@@ -23,3 +23,9 @@ E2E tests need a clean state. Starting a fresh environment per test guarantees t
 
 - **Reachability.** Tests and the MCP server run on the host, not inside the compose network, so the control API has to be reachable from there. It is published only on `127.0.0.1:8100`, never `0.0.0.0`, and only under the compose `test` profile (`make sim` for local demos). Every route except `/healthz` needs `Authorization: Bearer <SIM_CONTROL_TOKEN>`. The token has no default and must be at least 32 characters. The production deployment never includes the simulator.
 - **Reset epochs.** `POST /reset` bumps a per-namespace epoch, and the simulator drops any outgoing message produced under an older epoch. Messages queued before a reset are therefore never published after it. Namespaces match `^[a-z0-9]{1,16}$` and drone IDs are `<namespace>-dNNN`, so one namespace never matches another's drones. See [0009](0009-reset-epochs.md).
+
+## Amendment · M4 staff tests and attempt namespaces
+
+ADR 0019 scopes visitors by namespace. Staff can see the whole organization's fleet. In the M4 staff suite the worker owns synthetic actors and a namespace prefix. Each test attempt, including a rerun, gets a fresh namespace under that prefix and distinct drone IDs. Restrict all actions and event observations to the attempt's owned resources. The sb prefix belongs to visitors.
+
+Reset the attempt namespace before setup and again at cleanup. The simulator epoch fences its outbound queue. A fresh ID also isolates database history, soft-deleted registrations and messages already on the broker. The stack is shared by workers for the lifetime of a shard.
