@@ -1,8 +1,11 @@
-"""``GET``, ``POST`` and ``DELETE /sandbox``: a visitor's own simulation (ADR 0019).
+"""``GET``, ``POST`` and ``DELETE /sandbox`` and ``POST /sandbox/faults``: a visitor's own
+simulation (ADR 0019).
 
-All three need ``sandbox:use`` (visitors only) and answer 404 ``not_found`` while sandboxes
-are off. The body of ``POST`` is checked here, positions against the demo area, before
-anything reaches the manager: no visitor value goes to the simulator unvalidated.
+All four need ``sandbox:use`` (visitors only) and answer 404 ``not_found`` while sandboxes
+are off. The body of ``POST /sandbox`` is checked here, positions against the demo area,
+before anything reaches the manager: no visitor value goes to the simulator unvalidated. A
+fault passes only the drone (found in the visitor's scope) and the action, which picks one
+fixed simulator body.
 """
 
 from __future__ import annotations
@@ -12,10 +15,13 @@ from typing import Any, Final
 from flask import Response, current_app, jsonify
 from flask_smorest import Blueprint
 from marshmallow import RAISE, Schema, ValidationError, fields, validate, validates_schema
+from skyhaul_contracts.topology import DRONE_ID_RE
 
+from skyhaul_api.audit.service import record
 from skyhaul_api.auth.guard import principal
 from skyhaul_api.auth.permissions import Permission, require, sandbox_only
-from skyhaul_api.drones.routes import GeoPointSchema
+from skyhaul_api.database import db
+from skyhaul_api.drones.routes import GeoPointSchema, live_drone
 from skyhaul_api.errors import ApiError
 from skyhaul_api.openapi import (
     BODY_ERRORS,
@@ -28,6 +34,7 @@ from skyhaul_api.openapi import (
 )
 from skyhaul_api.sandbox import SANDBOX_KEY
 from skyhaul_api.sandbox.area import DemoArea
+from skyhaul_api.sandbox.control import FaultAction
 from skyhaul_api.sandbox.manager import SandboxManager, StartOptions, sandbox_json
 from skyhaul_api.validation import load_body
 
@@ -174,6 +181,59 @@ def stop_sandbox() -> Response:
     response = jsonify(sandbox_json(sandbox, manager.idle_s))
     response.status_code = 202
     return response
+
+
+class SandboxFaultSchema(Schema):
+    """``SandboxFault``: a drone and an action, nothing else (no duration, factor or count)."""
+
+    class Meta:
+        unknown = RAISE
+
+    drone_id = fields.String(
+        required=True,
+        validate=validate.Regexp(rf"^{DRONE_ID_RE.pattern}\Z", error="Not a drone id."),
+    )
+    action = fields.Enum(FaultAction, required=True)
+
+
+@blp.route("/sandbox/faults", methods=["POST"])
+@blp.doc(
+    operationId="injectSandboxFault",
+    summary="Break one of your drones on purpose (fixed fault actions)",
+    description=(
+        "The drone must belong to the caller's live sandbox, else 404. Each action is a fixed "
+        "simulator fault chosen by the server; no value from the request reaches the "
+        "simulator. The effect shows up as telemetry, alerts and NACKs. 422 for an unknown "
+        "action. Rate limit 6/min per sandbox (rate_limited). Audited as sandbox.fault with "
+        "the action only. 404 not_found when sandboxes are off. ADR 0019."
+    ),
+    parameters=[REQUEST_ID_PARAMETER],
+    requestBody=json_body("SandboxFault"),
+    responses=error_doc(*PROTECTED_ERRORS, 404, *BODY_ERRORS),
+    **SANDBOX_USE,
+)
+@blp.response(202, description="Accepted: the simulator took the fault", headers=REQUEST_ID_HEADERS)
+@require(Permission.SANDBOX_USE)
+@sandbox_only
+def inject_sandbox_fault() -> Response:
+    manager = _manager()
+    body = load_body(SandboxFaultSchema())
+    action: FaultAction = body["action"]
+    drone = live_drone(body["drone_id"])  # another namespace's drone is 404
+    user_id = principal().user.id
+    manager.inject_fault(user_id, drone.id, action)
+    session = db()
+    record(
+        session,
+        action="sandbox.fault",
+        outcome="success",
+        actor=user_id,
+        target_type="drone",
+        target_id=drone.id,
+        data={"action": action.value},
+    )
+    session.commit()
+    return Response(status=202)
 
 
 def _manager() -> SandboxManager:

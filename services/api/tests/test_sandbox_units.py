@@ -1,6 +1,6 @@
 """The sandbox manager's pure parts (#85, ADR 0019): namespaces, start points and patrols in
-the demo area, the start body, the ``Sandbox`` shape, the settings, and the control client's
-handling of the token. The flows run against Postgres and Redis in
+the demo area, the start body, the ``Sandbox`` shape, the settings, the control client's
+handling of the token, and the fixed fault bodies (#86). The flows run against Postgres and Redis in
 ``integration/test_sandboxes.py``."""
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from flask import Flask
 from jsonschema import Draft202012Validator
 from marshmallow import ValidationError
@@ -25,9 +26,9 @@ from skyhaul_api.auth.tokens import TOKEN_TTL, expiry, issue_for, verify_claims
 from skyhaul_api.config import load_config
 from skyhaul_api.sandbox import SANDBOX_KEY
 from skyhaul_api.sandbox import area as geo
-from skyhaul_api.sandbox.control import ControlError, HttpControlClient
+from skyhaul_api.sandbox.control import FAULT_BODIES, ControlError, FaultAction, HttpControlClient
 from skyhaul_api.sandbox.manager import sandbox_json
-from skyhaul_api.sandbox.routes import SandboxStartSchema
+from skyhaul_api.sandbox.routes import SandboxFaultSchema, SandboxStartSchema
 from skyhaul_fleet_core.models import Sandbox, SandboxError, SandboxState
 from skyhaul_fleet_core.namespaces import is_reserved
 from skyhaul_fleet_core.settings import SettingsError
@@ -253,3 +254,50 @@ def test_an_access_token_never_outlives_its_session_family() -> None:
     secret = secrets.token_hex(32)
     token = issue_for({"sub": str(uuid.uuid4()), "role": "visitor"}, secret, now, family_end)
     assert verify_claims(token, secret).expires_at <= family_end
+
+
+SIM_OPENAPI = Path(__file__).resolve().parents[2] / "drone_sim" / "openapi.yaml"
+FAULT_EXAMPLES = AREA_FILE.parents[1] / "examples" / "api" / "SandboxFault"
+
+
+def test_each_fault_action_sends_one_fixed_body_the_simulator_accepts() -> None:
+    """#86: the action picks the body, the simulator's own schema takes it, every fault that
+    lasts ends by itself, and no other request value gets through."""
+    expected = {
+        FaultAction.LINK_LOSS_30S: {"kind": "LINK_LOSS", "duration_s": 30},
+        FaultAction.NACK_NEXT: {"kind": "NACK_NEXT", "count": 1},
+        FaultAction.BATTERY_DRAIN: {"kind": "BATTERY_DRAIN", "factor": 20, "duration_s": 60},
+    }
+    assert {action: dict(body) for action, body in FAULT_BODIES.items()} == expected
+    simulator = yaml.safe_load(SIM_OPENAPI.read_text())
+    schemas = simulator["components"]["schemas"]
+    fault_request = Draft202012Validator(
+        {**schemas["FaultRequest"], "components": simulator["components"]}
+    )
+    for body in expected.values():
+        fault_request.validate(body)
+        assert body["kind"] == "NACK_NEXT" or body["duration_s"] is not None
+
+    drone = "sbabcdefghij-d002"
+    plan = [(201, {}, {"fault": {"kind": "x", "expires_in_s": None}}) for _ in expected]
+    with serve(plan) as server:
+        client = HttpControlClient(f"http://127.0.0.1:{server.server_port}", "t" * 32)
+        for action in expected:
+            client.add_fault(drone, action)
+        for outside in ("dev-d001", "sbabcdefghij-d002/../../reset"):
+            with pytest.raises(ValueError, match=r"^not a (drone id|sandbox namespace)$"):
+                client.add_fault(outside, FaultAction.NACK_NEXT)  # never sent
+        seen = server.seen  # type: ignore[attr-defined]
+    assert [(path, body) for path, _, body in seen] == [
+        (f"/drones/{drone}/faults", body) for body in expected.values()
+    ]
+
+    # The request body is the drone and the action only (the contract's examples).
+    schema = SandboxFaultSchema()
+    valid = json.loads((FAULT_EXAMPLES / "valid" / "link-loss.json").read_text())
+    assert schema.load(valid) == {**valid, "action": FaultAction.LINK_LOSS_30S}
+    invalid = sorted((FAULT_EXAMPLES / "invalid").glob("*.json"))
+    assert len(invalid) == 3
+    for example in invalid:
+        with pytest.raises(ValidationError):
+            schema.load(json.loads(example.read_text()))

@@ -263,6 +263,9 @@ WALK: dict[tuple[str, str], Check] = {
     ),
     ("DELETE", "/alerts/{alert_id}"): _remove_alert,
     ("POST", "/alerts/remove"): _remove_alerts,
+    ("POST", "/sandbox/faults"): lambda w: _missing(
+        w, w.me.client.sandbox.fault({"drone_id": w.other.drone, "action": "LINK_LOSS_30S"})
+    ),
     # Last: these change the caller's own sandbox.
     ("GET", "/sandbox"): _get_sandbox,
     ("POST", "/sandbox"): _start_sandbox,
@@ -365,6 +368,7 @@ def _unchanged(
     other: Tenant,
     resets: list[str],
     spawns: list[tuple[str, dict[str, float]]],
+    faults: list[tuple[str, dict[str, object]]],
 ) -> None:
     """B's rows are as seeded: nothing deleted, moved, acked, removed or added."""
     session.expire_all()
@@ -384,6 +388,7 @@ def _unchanged(
     # The simulator never got a call for B's namespace either.
     assert other.namespace not in resets
     assert other.namespace not in {namespace for namespace, _ in spawns}
+    assert other.drone not in {drone for drone, _ in faults}
 
 
 @pytest.mark.parametrize("with_sandbox", [True, False], ids=["visitor", "visitor-without-sandbox"])
@@ -408,7 +413,13 @@ def test_a_visitor_never_sees_or_changes_another_namespace_on_any_contract_path(
             raise AssertionError(f"{operation}: {failure}") from failure
     sandboxes.settle()
 
-    _unchanged(db_session, other, sandboxes.control.resets, sandboxes.control.spawns)
+    _unchanged(
+        db_session,
+        other,
+        sandboxes.control.resets,
+        sandboxes.control.spawns,
+        sandboxes.control.faults,
+    )
     # The 404s are scoping, not missing rows: B and staff still see B's drone.
     assert other.client.drone.get(other.drone).status_code == 200
     assert admin.client.drone.get(other.drone).status_code == 200

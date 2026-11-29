@@ -19,6 +19,7 @@ import redis
 from api_support.skyhaul_client import Actor
 from flask import Flask
 from skyhaul_api.sandbox import area as geo
+from skyhaul_api.sandbox.control import FAULT_BODIES, FaultAction
 from skyhaul_contracts.message import format_ts
 from skyhaul_fleet_core.keys import drone_state_key
 from skyhaul_fleet_core.models import (
@@ -345,10 +346,10 @@ def test_one_reaper_pass_runs_all_four_sweeps_then_prunes_finished_visitors(
 
     idle = sandbox(S.RUNNING, timedelta(minutes=11))
     stuck = sandbox(S.STARTING, timedelta(minutes=3))
-    lost = sandbox(S.RUNNING, timedelta(minutes=1))
+    lost = sandbox(S.RUNNING, timedelta(minutes=2))
     ended = sandbox(S.STOPPED, timedelta(minutes=1))
-    fresh = sandbox(S.RUNNING, timedelta(minutes=1))
-    old_beat = json.dumps(format_ts(datetime.now(UTC) - timedelta(minutes=1)))
+    fresh = sandbox(S.RUNNING, timedelta(minutes=2))
+    old_beat = json.dumps(format_ts(datetime.now(UTC) - timedelta(seconds=90)))
     client = redis.Redis.from_url(stack.redis_url)
     client.hset(drone_state_key(f"{lost.namespace}-d001"), "last_heartbeat_at", old_beat)
     client.close()
@@ -384,3 +385,27 @@ def test_one_reaper_pass_runs_all_four_sweeps_then_prunes_finished_visitors(
     db_session.expire_all()
     assert not exists(db_session, User, kept)
     assert not exists(db_session, Sandbox, kept_sandbox)
+
+
+def test_a_one_drone_sandbox_under_the_visitors_link_loss_is_not_stopped_by_the_reaper(
+    sandboxes: Sandboxes, make_user: Callable[[Role], User], db_session: Session, stack: Stack
+) -> None:
+    """#86: LINK_LOSS_30S silences the only drone for 30 s, plus up to one heartbeat period
+    and the ingest delay. The reaper's simulator_lost rule must not take that for a lost
+    simulator."""
+    sandbox = add_sandbox(db_session, make_user(Role.VISITOR), S.RUNNING, age=timedelta(minutes=2))
+    link_loss_s = FAULT_BODIES[FaultAction.LINK_LOSS_30S]["duration_s"]
+    assert isinstance(link_loss_s, int)
+    silent_since = datetime.now(UTC) - timedelta(seconds=link_loss_s + 5)
+    client = redis.Redis.from_url(stack.redis_url)
+    client.hset(
+        drone_state_key(f"{sandbox.namespace}-d001"),
+        "last_heartbeat_at",
+        json.dumps(format_ts(silent_since)),
+    )
+    client.close()
+
+    assert sandboxes.reaper.run_once() is True
+    current = row(db_session, sandbox.namespace)
+    assert (current.state, current.error) == (S.RUNNING, None)
+    assert sandbox.namespace not in sandboxes.control.resets

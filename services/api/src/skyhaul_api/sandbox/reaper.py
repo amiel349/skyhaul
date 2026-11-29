@@ -4,8 +4,9 @@ it holds ``pg_try_advisory_lock(reaper key)``, so one instance acts cluster-wide
 1. stops RUNNING sandboxes idle for ``SANDBOX_IDLE_S`` (``idle_expired``);
 2. rolls back STARTING or STOPPING rows older than 2 minutes (``operation_timeout``): an API
    process died mid-operation, or a step keeps failing;
-3. stops RUNNING sandboxes whose drones have had no heartbeat for 30 s (``simulator_lost``,
-   e.g. the simulator restarted);
+3. stops RUNNING sandboxes whose drones have had no heartbeat for 60 s (``simulator_lost``,
+   e.g. the simulator restarted); twice a visitor's 30 s link loss, so cutting the only
+   drone's link never ends the run;
 4. runs the stop steps again for sandboxes that ended in the last 5 minutes, which removes a
    drone a losing starter spawned or a state the ingestor wrote after the stop;
 5. prunes visitor users whose session is over (``auth.visitors.prune``).
@@ -38,7 +39,8 @@ log = logging.getLogger(__name__)
 
 REAPER_LOCK: Final = 0x5348_5342_0002
 STALE_AFTER: Final = timedelta(minutes=2)
-LOST_AFTER: Final = timedelta(seconds=30)
+# Twice the visitor's LINK_LOSS_30S: a one-drone sandbox whose only link is cut must survive.
+LOST_AFTER: Final = timedelta(seconds=60)
 REPEAT_STOP_FOR: Final = timedelta(minutes=5)
 
 S = SandboxState
@@ -126,7 +128,7 @@ class Reaper:
             )
 
     def _all_silent(self, sandbox: Sandbox, now: datetime) -> bool:
-        """No drone of the sandbox has a heartbeat newer than 30 s (or any state at all)."""
+        """No drone of the sandbox has a heartbeat newer than 60 s (or any state at all)."""
         ids = geo.drone_ids(sandbox.namespace, sandbox.drone_count)
         pipe = self._redis.pipeline(transaction=False)
         for drone_id in ids:
