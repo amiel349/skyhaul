@@ -13,7 +13,12 @@ from typing import Any
 import pytest
 from skyhaul_contracts.codec import Codec
 from skyhaul_contracts.types import MessageType
-from skyhaul_contracts.v1 import AckPayload, BatteryPayload, HeartbeatPayload
+from skyhaul_contracts.v1 import (
+    AckPayload,
+    BatteryPayload,
+    HeartbeatPayload,
+    MissionStatusPayload,
+)
 from skyhaul_fleet_core.models import CommandStatus
 from skyhaul_ingestor import batch as batch_module
 from skyhaul_ingestor import store
@@ -252,3 +257,18 @@ def test_ack_and_nack_are_not_stored_and_become_replies() -> None:
     ack = codec.new(MessageType.ACK, "u-d001", payload, str(uuid.uuid4()))
     reply = Reply(command_id, "u-d001", CommandStatus.ACKED, NOW)
     assert handle(ack, NOW) == Handled(None, None, reply)
+
+
+def test_a_final_mission_status_clears_the_live_mission_id_and_an_active_one_keeps_it() -> None:
+    def status(state: str) -> Any:
+        payload = MissionStatusPayload(
+            mission_id="m-1", state=state, waypoint_index=1, waypoints_total=2, progress_pct=50
+        )
+        return codec.new(MessageType.MISSION_STATUS, "u-d001", payload, None)
+
+    active = handle(status("ACTIVE"), NOW).state
+    assert active is not None
+    assert (active.group, active.fields) == ("mis", {"mission_id": "m-1"})
+    for final in ("COMPLETED", "ABORTED"):
+        msg = status(final)
+        assert handle(msg, NOW).state == StateUpdate("mis", msg.ts, {"mission_id": None})
