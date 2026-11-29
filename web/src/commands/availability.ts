@@ -6,8 +6,8 @@
 // Only what the UI knows for certain blocks a command; the server and the drone still decide the rest:
 // - a lost link or a dropped socket means the values may be old, so nothing is blocked;
 // - a missing flight state or battery blocks nothing that depends on it;
-// - MISSION_ACTIVE (GOTO) is never predicted: live state `mission_id` is also written by the final
-//   COMPLETED or ABORTED status and is never cleared, so it does not say a mission is still active;
+// - MISSION_ACTIVE (GOTO) is not predicted: live state `mission_id` is cleared by a final status, but
+//   it appears up to 2 s after the start and stays if no final status arrives;
 // - OUT_OF_BOUNDS depends on the geofence, which the UI does not have.
 import type { components, DirectCommandType, DroneLiveState } from "../api/types";
 
