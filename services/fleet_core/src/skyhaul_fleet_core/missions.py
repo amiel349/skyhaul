@@ -1,12 +1,15 @@
 """The contract's ``Mission``, ``MissionEvent`` and ``Alert`` shapes, shared by the API
-(responses) and the ingestor (``mission.updated`` and ``alert.*`` events), and the mission
-and link timeouts (m2-design section 8).
+(responses) and the ingestor (``mission.updated`` and ``alert.*`` events), the mission and
+link timeouts (m2-design section 8), and ``live_alerts()``, the one query base that hides
+removed alerts.
 """
 
 from __future__ import annotations
 
 from datetime import datetime
 from typing import Any, Final
+
+from sqlalchemy import Select, select
 
 from skyhaul_fleet_core.models import Alert, Mission, MissionEvent
 
@@ -19,6 +22,7 @@ LINK_LOSS_AFTER_S: Final = 5
 MISSION_UPDATED: Final = "mission.updated"
 ALERT_RAISED: Final = "alert.raised"
 ALERT_UPDATED: Final = "alert.updated"
+ALERT_REMOVED: Final = "alert.removed"
 
 FAILURE_REASON_MAX: Final = 256
 
@@ -26,6 +30,12 @@ FAILURE_REASON_MAX: Final = 256
 def failure_reason(text: str) -> str:
     """Plain text data within the contract's 256 characters."""
     return text[:FAILURE_REASON_MAX]
+
+
+def live_alerts() -> Select[Alert]:
+    """Alerts that are not removed. Every alert read goes through here; only removal itself
+    looks at removed rows (ADR 0020)."""
+    return select(Alert).where(Alert.deleted_at.is_(None))
 
 
 def mission_json(mission: Mission) -> dict[str, Any]:

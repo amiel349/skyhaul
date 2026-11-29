@@ -1,0 +1,57 @@
+"""Unit tests of alert removal (#69): the request schema against the contract's golden
+examples, the filter building and the cap. The routes themselves run on real Postgres in
+``integration/test_alert_removal.py``."""
+
+from __future__ import annotations
+
+import json
+import uuid
+from pathlib import Path
+from typing import Any
+
+import pytest
+from marshmallow import ValidationError
+from skyhaul_api.alerts.routes import BULK_CAP, AlertRemoveSchema, capped_ids, filtered
+from skyhaul_fleet_core.missions import live_alerts
+from sqlalchemy import Select
+from sqlalchemy.dialects import postgresql
+
+EXAMPLES = Path(__file__).resolve().parents[3] / "contracts" / "examples" / "api"
+REQUESTS = EXAMPLES / "AlertRemoveRequest"
+
+
+@pytest.mark.parametrize("path", sorted(REQUESTS.glob("*/*.json")), ids=lambda p: p.stem)
+def test_the_remove_request_schema_accepts_exactly_the_valid_golden_examples(path: Path) -> None:
+    body = json.loads(path.read_text())
+    if path.parent.name == "valid":
+        AlertRemoveSchema().load(body)
+    else:
+        with pytest.raises(ValidationError):
+            AlertRemoveSchema().load(body)
+
+
+def _conditions(statement: Select[Any]) -> list[str]:
+    """The WHERE conditions, without their bind parameters."""
+    where = str(statement.compile(dialect=postgresql.dialect())).split("WHERE ", 1)[1]
+    return [condition.split(" %(")[0] for condition in where.split(" AND ")]
+
+
+def test_every_given_filter_field_is_anded_onto_the_live_rows() -> None:
+    assert _conditions(filtered(live_alerts(), drone_id="d-1", severity="CRITICAL", open=True)) == [
+        "alerts.deleted_at IS NULL",
+        "alerts.cleared_at IS NULL",
+        "alerts.drone_id =",
+        "alerts.severity =",
+    ]
+    assert _conditions(filtered(live_alerts(), open=False)) == [
+        "alerts.deleted_at IS NULL",
+        "alerts.cleared_at IS NOT NULL",
+    ]
+    assert _conditions(filtered(live_alerts())) == ["alerts.deleted_at IS NULL"]
+
+
+def test_the_cap_keeps_the_first_500_and_says_whether_more_matched() -> None:
+    ids = [uuid.uuid4() for _ in range(BULK_CAP + 1)]
+    assert capped_ids(ids) == (ids[:BULK_CAP], True)
+    assert capped_ids(ids[:BULK_CAP]) == (ids[:BULK_CAP], False)
+    assert capped_ids([]) == ([], False)

@@ -31,6 +31,7 @@ def test_every_role_joins_fleet_and_its_own_role_room_only(role: Role) -> None:
         ("drone.state", (FLEET_ROOM,)),
         ("alert.raised", (FLEET_ROOM,)),
         ("alert.updated", (FLEET_ROOM,)),
+        ("alert.removed", (FLEET_ROOM,)),
         ("mission.updated", (FLEET_ROOM,)),
         ("command.updated", COMMAND_ROOMS),
     ],

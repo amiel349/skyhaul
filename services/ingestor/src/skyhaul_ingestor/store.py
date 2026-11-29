@@ -250,6 +250,9 @@ def raise_link_lost(session: Session, drone_id: str, raised_at: datetime) -> Ale
 
 
 def clear_link_lost(session: Session, drone_id: str, cleared_at: datetime) -> list[Alert]:
+    """Clear the drone's open LINK_LOST and return the cleared rows to push. A removed row is
+    cleared too, so it frees its slot in the unique index and the next outage raises a new
+    alert, but it is not returned: removed alerts are never pushed again (ADR 0020)."""
     statement = (
         update(Alert)
         .where(
@@ -261,7 +264,7 @@ def clear_link_lost(session: Session, drone_id: str, cleared_at: datetime) -> li
         .values(cleared_at=cleared_at)
         .returning(Alert)
     )
-    return list(session.scalars(statement))
+    return [alert for alert in session.scalars(statement) if alert.deleted_at is None]
 
 
 def open_link_lost(session: Session) -> set[str]:
