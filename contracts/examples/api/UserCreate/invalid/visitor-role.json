@@ -1,0 +1,5 @@
+{
+  "email": "someone@example.com",
+  "password": "example-password-not-a-secret",
+  "role": "visitor"
+}
