@@ -1,20 +1,32 @@
 import { page } from "vitest/browser";
 import { describe, expect, it } from "vitest";
 import { useCommandsStore } from "../stores/commands";
+import { useConnectionStore } from "../stores/connection";
 import { useMapPickStore } from "../stores/mapPick";
 import { worker } from "../../tests/worker";
 import { renderComponent } from "../../tests/render";
 import { fakeDb } from "../../tests/fake-db";
+import { liveStateFaketory } from "../../tests/faketories";
 import { commandEndpoints } from "../../tests/fake-endpoints";
 import CommandForm from "./CommandForm.vue";
 
 async function renderForm(linkLost = false) {
-  const { pinia } = await renderComponent(CommandForm, { props: { droneId: "d1", linkLost } });
+  const { pinia } = await renderComponent(CommandForm, { props: { droneId: "d1", linkLost, liveState: null } });
   return useCommandsStore(pinia);
 }
 
+/** A form for a drone with a known state, with live updates arriving. */
+async function renderFor(over: Parameters<typeof liveStateFaketory.build>[0]) {
+  const view = await renderComponent(CommandForm, {
+    props: { droneId: "d1", linkLost: false, liveState: liveStateFaketory.build(over) },
+  });
+  const connection = useConnectionStore(view.pinia);
+  connection.set("live");
+  return { view, connection };
+}
+
 async function renderGoTo() {
-  const { pinia } = await renderComponent(CommandForm, { props: { droneId: "d1", linkLost: false } });
+  const { pinia } = await renderComponent(CommandForm, { props: { droneId: "d1", linkLost: false, liveState: null } });
   await type().selectOptions("GOTO");
   return useMapPickStore(pinia);
 }
@@ -198,5 +210,45 @@ describe("CommandForm", () => {
     await send().click();
 
     await expect.poll(() => pick.target).toBeNull();
+  });
+
+  it("disables the commands that do not fit the drone state, and keeps the picked one when the state changes", async () => {
+    const { view } = await renderFor({ flight_state: "LANDED" });
+    await expect.element(page.getByRole("option", { name: "TAKEOFF (unavailable)" })).toBeDisabled();
+    await expect.element(page.getByRole("option", { name: "ARM", exact: true })).toBeEnabled();
+    await expect.element(send()).toBeEnabled();
+
+    await view.rerender({ liveState: liveStateFaketory.build({ flight_state: "ARMED" }) });
+
+    await expect.element(type()).toHaveValue("ARM");
+    await expect.element(send()).toBeDisabled();
+    await expect.element(page.getByRole("status")).toHaveTextContent("ARM is unavailable: Already armed.");
+    await expect.element(page.getByRole("option", { name: "TAKEOFF", exact: true })).toBeEnabled();
+  });
+
+  it("describes the select and a blocked Send with the reasons, for keyboard and screen reader users", async () => {
+    const { view } = await renderFor({ flight_state: "LANDED" });
+    await expect.element(type()).toHaveAccessibleDescription(expect.stringContaining("TAKEOFF: Arm the drone first."));
+    await expect
+      .element(type())
+      .toHaveAccessibleDescription(expect.stringContaining("GOTO, RETURN_HOME, LAND: Arm and take off first."));
+
+    await view.rerender({ liveState: liveStateFaketory.build({ flight_state: "LANDED", battery_pct: 12 }) });
+
+    await expect.element(send()).toHaveAccessibleDescription("ARM is unavailable: Battery below 15%.");
+  });
+
+  it("blocks nothing once the link is lost or live updates stop", async () => {
+    const { view, connection } = await renderFor({ flight_state: "FLYING" });
+    await expect.element(send()).toBeDisabled();
+
+    connection.set("reconnecting");
+    await expect.element(send()).toBeEnabled();
+    connection.set("live");
+    await expect.element(send()).toBeDisabled();
+    await view.rerender({ liveState: liveStateFaketory.build({ flight_state: "FLYING", link: "LOST" }) });
+
+    await expect.element(send()).toBeEnabled();
+    await expect.element(page.getByText("Unavailable now")).not.toBeInTheDocument();
   });
 });
