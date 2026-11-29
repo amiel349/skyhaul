@@ -75,7 +75,7 @@ Decisions made while writing it:
 ## 5. Sandbox manager and reaper (backend; deploy with automation)
 
 - **Migration `0010_sandboxes`**: table per ADR 0019, partial unique index `(user_id) WHERE state IN ('STARTING','RUNNING','STOPPING')`, index on `(state, last_activity_at)`. Grants for `skyhaul_api`.
-- **`skyhaul_api/sandbox/`**: `control.py` (the only control-API client, base URL and token from env, 5 s timeouts, token never logged; a fake for tests); `manager.py` (`start`, `stop`, `restart`, transitions only by conditional update); `worker.py` (bounded pool of 4); `reaper.py` (30 s loop under `pg_try_advisory_lock`).
+- **`skyhaul_api/sandbox/`**: `control.py` (the only control-API client, base URL and token from env, 5 s timeouts, token never logged; a fake for tests); `manager.py` (`start`, `stop`, `restart`, transitions only by conditional update); `worker.py` (bounded pool of 4); `reaper.py` (30 s loop under `pg_try_advisory_lock`). The reaper's `simulator_lost` rule stops a RUNNING sandbox only when none of its drones has had a heartbeat for **60 s** (ADR 0019 said 30 s; raised in #86 so that `LINK_LOSS_30S` on a one-drone sandbox, 30 s of silence plus a heartbeat period and the ingest delay, never ends the run).
 - Start sequence and stop sequence exactly as in the ADR; capacity under `pg_advisory_xact_lock`; namespace `sb` + 10 base32 chars; positions random inside the demo area or as given; patrols built from the demo area.
 - Ingestor: skip the `telemetry` insert for `sb` namespaces; link watchdog only alerts for registered drones.
 - Activity: auth hook updates `last_activity_at` for visitors at most every 30 s. `idle_expires_at` in the `Sandbox` schema.
@@ -91,7 +91,9 @@ Decisions made while writing it:
 ## 6. Faults (backend)
 
 - `POST /sandbox/faults`: drone through `get_scoped_or_404`; fixed mapping table action → simulator body; 6/min per sandbox; audited as `sandbox.fault` with the action only.
-- Tests: API with the fake control client (each action sends exactly its fixed body; other namespace 404; unknown action 422; 429).
+- The fault limiter key is `rl:sbx:<ns>:faults`, so the stop's `sandbox_limit_pattern` SCAN deletes it with the others.
+- The reaper's `simulator_lost` threshold is 60 s (section 5), twice `LINK_LOSS_30S`.
+- Tests: API with the fake control client (each action sends exactly its fixed body; other namespace 404; unknown action 422; 429); a reaper pass leaves a one-drone sandbox whose drone has been silent for the link loss plus 5 s RUNNING.
 
 ## 7. UI (frontend)
 
