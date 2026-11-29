@@ -11,7 +11,7 @@ The public demo must let a stranger try the dispatcher UI in one click, without 
 ## Decision
 
 **Shape**
-- Opening the site starts a simulation owned by the visitor: 5 drones by default, 1 to 10, random positions inside `contracts/geo/demo-area.v1.json` or points picked on the map, patrol missions optional. At most `SANDBOX_MAX_DRONES_TOTAL` (40) drones across all sandboxes. There is no shared live fleet and no anonymous viewer. Staff (admin, dispatcher, viewer) keep the normal login and see every namespace.
+- Opening the site starts a simulation owned by the visitor: 5 drones by default, 1 to 10, random positions inside `contracts/geo/demo-area.v1.json` or points picked on the map, patrol missions optional. At most `SANDBOX_MAX_DRONES_TOTAL` (40) drones across all sandboxes. There is no shared live fleet and no anonymous viewer. Staff (admin, dispatcher, viewer) keep the normal login and see every namespace except the sandboxes; an admin may also run a sandbox of their own and then sees that one (amendment below).
 - Off unless `SANDBOX_ENABLED=true`. The dev and test stacks leave it off.
 
 **Namespaces**
@@ -20,13 +20,13 @@ The public demo must let a stranger try the dispatcher UI in one click, without 
 
 **Tenancy: one choke point**
 - `drones`, `missions`, `alerts` and `commands` get a `namespace` column (not null, indexed; backfilled from the drone id prefix). `telemetry` is not touched: sandbox drones write none.
-- Every read and write of those tables goes through `scoped(query, principal)` in `skyhaul_api/tenancy.py`. A staff principal gets the query unchanged; a visitor principal gets `WHERE namespace = :ns`. Lookups by id use the same filter, so another namespace's resource is **404, never 403**: a visitor learns nothing about other sandboxes.
+- Every read and write of those tables goes through `scoped(query, principal)` in `skyhaul_api/tenancy.py`. A staff principal gets every namespace but the sandboxes, plus their own sandbox (amendment below); a visitor principal gets `WHERE namespace = :ns`. Lookups by id use the same filter, so another namespace's resource is **404, never 403**: a visitor learns nothing about other sandboxes.
 - The principal's namespace comes from the database (the visitor's active `sandboxes` row), not from the token. The `ns` claim from `access_claims(user)` is informative only, as the role claim is (ADR 0011).
 - Proof: a route-walking test over every path of `contracts/openapi/fleet-api.v1.json` with sandbox A's visitor against sandbox B's ids expects 404 (or 403 for routes the visitor role may not use at all) and never a B resource in a list. A new path without a fixture entry fails the test.
 
 **Visitor role and session**
 - `POST /auth/visitor` (`@public`) creates a `users` row with role `visitor`, a synthetic address `visitor-<uuid>@visitor.invalid` and no password (`password_hash` becomes nullable, with a check constraint that only visitors may lack one), then starts an ADR 0018 refresh family. `refresh_ttl(visitor)` is 2 hours absolute; `access_claims` adds `ns`. Visitor rows are deleted by the reaper once their family has expired (cascade).
-- Permissions: viewer plus `command:send`, `mission:write`, `alert:ack`, `alert:remove` ([ADR 0020](0020-alert-removal.md)), `sandbox:use`, all inside the own namespace. Never `drone:admin`, `user:admin` or `audit:read`. The manager registers drones as the system actor `system:sandbox`, not as the visitor.
+- Permissions: viewer plus `command:send`, `mission:write`, `alert:ack`, `alert:remove` ([ADR 0020](0020-alert-removal.md)), `sandbox:use`, all inside the own namespace. Never `drone:admin`, `user:admin` or `audit:read`. `sandbox:use` is held by visitor and admin (amendment below), never by dispatcher or viewer. The manager registers drones as the system actor `system:sandbox`, not as the visitor.
 - New sandboxes per client IP are capped per day (`SANDBOX_DAILY_PER_IP`, 10) and visitor sessions too (30/day). The IP comes from the trusted tunnel's header only (M7); until then, `request.remote_addr`.
 
 **Sandbox manager**
@@ -50,6 +50,22 @@ The public demo must let a stranger try the dispatcher UI in one click, without 
 **Socket.IO** (amends ADR 0014): rooms `ns:<namespace>` for a visitor and `all` for staff replace the role-wide `fleet` room; `role:dispatcher` and `role:admin` stay for `command.updated`. The fan-out derives the room from the event's `drone_id` (validated with `DRONE_ID_RE`; events come from the ingestor and the API over Redis, never from a client) and emits to `ns:<prefix>` and `all`. Events without a drone (`sandbox.updated`) carry an explicit `namespace`. When a visitor's sandbox changes namespace, the server disconnects their sockets; the client reconnects into the new room.
 
 **Unaffected**: M2 tests and the simulator's own tests. Sandboxes are off in the test stack, test namespaces never start with `sb`, staff roles are unscoped, and existing rows get their namespace from their id. The isolation test turns sandboxes on with a fake control client.
+
+## Amendment: admins run sandboxes, and staff never see another user's (#111, 2026-11-29)
+
+An admin can do everything a visitor can with a simulation of their own: start, New simulation, stop, and the three fault actions. At the same time, sandboxes become private to their owner for staff too. This replaces "staff see every namespace" above for sandbox namespaces; it does not change what staff see of the normal fleet.
+
+- **Permission**: admin gains `sandbox:use` (`x-role-permissions` in the contract and `ROLE_PERMISSIONS` agree, `make openapi-check`). Dispatcher and viewer do not get it.
+- **Tenancy**: `scoped()` gives staff `WHERE namespace NOT LIKE 'sb%' OR namespace = :own`, where `:own` is the namespace of the caller's own live sandbox (only an admin can have one; it comes from the `sandboxes` row by user id, as a visitor's does). Dispatchers, viewers and admins without a sandbox see the fleet outside the sandboxes and nothing of any sandbox. This applies to every read, write, lookup by id (another user's sandbox row is 404), list, the bulk alert removal and its dry-run count. A demoted admin loses `sandbox:use` and with it their own sandbox's view.
+- **Registration**: `POST /drones` refuses an id in the reserved `sb` prefix (422): only the sandbox manager registers sandbox drones. Before, an admin could have added a drone to a visitor's sandbox.
+- **System paths are unscoped**: the ingestor, the link watchdog, the manager's register and purge, the reaper and pruning do not go through `scoped()` and keep working on every namespace.
+- **Sockets** (amends ADR 0014 further): an event of a sandbox namespace goes to `ns:<namespace>` only, never to `all` or a role room; that covers `sandbox.updated`, `alert.removed` and `command.updated`. Staff join `all` and `role:<role>`; an admin with a live sandbox also joins its `ns:<namespace>`. When an admin starts or restarts, their sockets leave the old `ns:` room and enter the new one without a disconnect (they keep `all`, so nothing needs refetching); a visitor's sockets are still disconnected and reconnect. The connect re-check and the sweep apply the same move to admin sockets as a backstop; a run that just ended keeps its room, as for visitors.
+- **Faults**: the drone must be in the caller's own RUNNING sandbox (the manager checks it by user id), for an admin as for a visitor.
+- **Same run rules**: capacity, the per-IP daily cap, 5 starts/hour per user, idle expiry, the reaper sweeps and the 6/min fault limit keyed `rl:sbx:<ns>:faults` apply unchanged to an admin's sandbox. Any authenticated request by the owner counts as activity. A demoted or disabled admin's sandbox is not stopped at once; it idles out within `SANDBOX_IDLE_S`.
+- **Staff limits stay**: an admin's commands and mission writes keep the per-user staff counter (30/min commands and mission launches together, no mission-write cap) on every drone, their sandbox's included. Per-namespace keys exist so anonymous visitors behind one NAT do not starve each other; a signed-in admin is one accountable user, and the simulator still gets at most 30 commands a minute from them.
+- **Visitor-only rules stay visitor-only**: `refresh_ttl` and the `ns` claim, passwordless sessions (`POST /auth/visitor` creates visitors only) and pruning (`role = visitor` in the delete) never apply to an admin.
+- **Audit** is not scoped: `GET /audit` (admins only) still lists every user's `sandbox.start`, `sandbox.stop` and `sandbox.fault` with the sandbox namespace or drone id as target, the `drone.create` entries of sandbox drones (actor `system:sandbox`), alert removals with their namespace, and `permission.denied` routes. It shows that a sandbox existed and who ran it, never its live data. Scoping the audit log is left to a later decision.
+- **Proof**: the isolation walk runs as a visitor with and without a sandbox, an admin with and without one, a dispatcher and a viewer, each against another visitor's sandbox.
 
 ## Consequences
 

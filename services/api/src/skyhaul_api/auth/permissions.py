@@ -39,9 +39,16 @@ _DISPATCHER = _VIEWER | {
     Permission.ALERT_ACK,
     Permission.ALERT_REMOVE,
 }
-_ADMIN = _DISPATCHER | {Permission.DRONE_ADMIN, Permission.USER_ADMIN, Permission.AUDIT_READ}
+# An admin may also run a sandbox of their own (#111). Like all staff they see no other
+# user's sandbox (``skyhaul_api.tenancy``); /sandbox and faults act only on their own.
+_ADMIN = _DISPATCHER | {
+    Permission.DRONE_ADMIN,
+    Permission.USER_ADMIN,
+    Permission.AUDIT_READ,
+    Permission.SANDBOX_USE,
+}
 # Not nested with the staff roles (ADR 0019): the dispatcher's writes, inside the visitor's own
-# namespace only (``skyhaul_api.tenancy``), plus their sandbox. Never an admin permission.
+# namespace only (``skyhaul_api.tenancy``), plus their sandbox. Never an admin-only permission.
 _VISITOR = _DISPATCHER | {Permission.SANDBOX_USE}
 
 ROLE_PERMISSIONS: Final[dict[Role, frozenset[Permission]]] = {

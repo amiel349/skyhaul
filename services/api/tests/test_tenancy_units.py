@@ -31,12 +31,16 @@ def _principal(role: Role, namespace: str | None) -> Principal:
     return Principal(User(role=role), namespace)
 
 
-def test_staff_see_everything_and_a_visitor_only_their_namespace_or_nothing() -> None:
+def test_staff_see_no_sandbox_but_their_own_and_a_visitor_only_their_namespace() -> None:
     statement = select(Drone).where(Drone.deleted_at.is_(None))
     for role in STAFF_ROLES:
-        # Staff are never filtered, whatever the namespace field holds.
-        for namespace in (None, "sbaaaa"):
-            assert _sql(scoped(statement, _principal(role, namespace))) == _sql(statement)
+        # #111: every namespace but the sandboxes (sb prefix), plus the caller's own one.
+        fleet = _sql(scoped(statement, _principal(role, None)))
+        assert fleet.endswith("AND (drones.namespace NOT LIKE 'sb' || '%%')")
+        own = _sql(scoped(statement, _principal(role, "sbaaaa")))
+        assert own.endswith(
+            "AND ((drones.namespace NOT LIKE 'sb' || '%%') OR drones.namespace = 'sbaaaa')"
+        )
 
     mine = _sql(scoped(statement, _principal(Role.VISITOR, "sbaaaa")))
     assert "drones.namespace = 'sbaaaa'" in mine

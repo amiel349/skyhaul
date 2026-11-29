@@ -1,8 +1,12 @@
 """Socket.IO rooms (ADR 0014 as amended by ADR 0019). The server picks every room; clients
 cannot name one.
 
-- Staff sockets join ``all`` plus ``role:<role>``. A visitor socket joins ``ns:<namespace>``
-  of their sandbox and nothing else.
+- Staff sockets join ``all`` plus ``role:<role>``, and an admin with a live sandbox also
+  ``ns:<namespace>`` of it (#111). A visitor socket joins ``ns:<namespace>`` of their sandbox
+  and nothing else.
+- An event of a sandbox namespace (``sb`` prefix) goes to ``ns:<namespace>`` only, never to
+  ``all`` or a role room: no staff member gets another user's sandbox events. Every other
+  event goes to ``ns:<namespace>`` (which nobody joins) and the rule's staff rooms.
 - Every event name has a rule in ``EVENT_ROOMS``. The rule names the payload field the
   namespace comes from (``drone_id``, whose prefix is the namespace, or an explicit
   ``namespace``), and the staff rooms that also get it. Payloads come from the ingestor and
@@ -23,6 +27,7 @@ from skyhaul_contracts.topology import DRONE_ID_RE
 from skyhaul_fleet_core.commands import COMMAND_UPDATED
 from skyhaul_fleet_core.missions import ALERT_REMOVED
 from skyhaul_fleet_core.models import NAMESPACE_SQL_PATTERN, Role
+from skyhaul_fleet_core.namespaces import is_reserved
 
 from skyhaul_api.tenancy import Principal, is_staff
 
@@ -44,7 +49,8 @@ def rooms_for(principal: Principal) -> list[str] | None:
     """The rooms a socket joins at connect, or ``None`` for a visitor without a sandbox (the
     socket refuses them). The branch is on the role, never on ``namespace is None``."""
     if is_staff(principal.role):
-        return [ALL_ROOM, role_room(principal.role)]
+        own = [] if principal.namespace is None else [namespace_room(principal.namespace)]
+        return [ALL_ROOM, role_room(principal.role), *own]
     if principal.namespace is None:
         return None
     return [namespace_room(principal.namespace)]
@@ -110,4 +116,5 @@ def route(raw: bytes | str) -> tuple[str, dict[str, Any], tuple[str, ...]] | Non
     if namespace is None:
         log.warning("dropped an event without a namespace", extra={"event": event})
         return None
-    return event, data, (namespace_room(namespace), *rule.staff)
+    staff = () if is_reserved(namespace) else rule.staff
+    return event, data, (namespace_room(namespace), *staff)

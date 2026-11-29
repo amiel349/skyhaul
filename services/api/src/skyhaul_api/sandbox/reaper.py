@@ -9,9 +9,10 @@ it holds ``pg_try_advisory_lock(reaper key)``, so one instance acts cluster-wide
    drone's link never ends the run;
 4. runs the stop steps again for sandboxes that ended in the last 5 minutes, which removes a
    drone a losing starter spawned or a state the ingestor wrote after the stop;
-5. prunes visitor users whose session is over (``auth.visitors.prune``).
+5. prunes visitor users whose session is over (``auth.visitors.prune``); staff, an admin
+   with a sandbox included, are never pruned.
 
-Every stop is a conditional update that names its reason in the WHERE clause, so a visitor's
+Every stop is a conditional update that names its reason in the WHERE clause, so an owner's
 activity or another stop in between wins. The lock is session-level on a connection of its
 own in autocommit mode: no transaction stays open while the sweeps call the simulator.
 """

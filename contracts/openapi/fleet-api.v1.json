@@ -4,7 +4,7 @@
   "info": {
     "title": "Skyhaul fleet API",
     "version": "1.0.0-m2",
-    "description": "REST contract of the fleet API (services/api), and the Socket.IO event payloads it pushes. Design: docs/architecture/m2-design.md. The backend implements to this file and the UI generates types from it. Every operation needs a bearer JWT unless it has security: []. x-permission names the permission the server checks. Skyhaul serves a single organization. Visitors of the public demo (role visitor, ADR 0019) see and change only their own sandbox namespace; a resource of another namespace is 404, never 403. Staff roles see every namespace. Lists use keyset pagination: ?limit= and an opaque ?cursor=, answered as {items, next_cursor}. Sessions: the access token is renewed by POST /auth/refresh with an httpOnly refresh cookie and an X-CSRF-Token header (ADR 0018).",
+    "description": "REST contract of the fleet API (services/api), and the Socket.IO event payloads it pushes. Design: docs/architecture/m2-design.md. The backend implements to this file and the UI generates types from it. Every operation needs a bearer JWT unless it has security: []. x-permission names the permission the server checks. Skyhaul serves a single organization. Visitors of the public demo (role visitor, ADR 0019) see and change only their own sandbox namespace; a resource of another namespace is 404, never 403. Staff roles see every namespace except the visitor sandboxes; an admin may also run a sandbox of their own and then sees that one too, never another user's (#111). Lists use keyset pagination: ?limit= and an opaque ?cursor=, answered as {items, next_cursor}. Sessions: the access token is renewed by POST /auth/refresh with an httpOnly refresh cookie and an X-CSRF-Token header (ADR 0018).",
     "license": {
       "name": "MIT",
       "identifier": "MIT"
@@ -1750,7 +1750,7 @@
           "sandbox"
         ],
         "summary": "The caller's current sandbox",
-        "description": "The visitor's most recent sandbox, in any state (a STOPPED or FAILED one until they start the next). 404 when they never started one. Like every authenticated visitor request it counts as activity and moves idle_expires_at (recorded at most every 30 s). 404 not_found when sandboxes are off (SANDBOX_ENABLED=false). ADR 0019.",
+        "description": "The caller's own most recent sandbox, in any state (a STOPPED or FAILED one until they start the next); never another user's, for an admin either. 404 when they never started one. Like every authenticated request of a sandbox:use holder (visitor or admin) it counts as activity and moves idle_expires_at (recorded at most every 30 s). 404 not_found when sandboxes are off (SANDBOX_ENABLED=false). ADR 0019.",
         "responses": {
           "200": {
             "description": "OK",
@@ -1796,7 +1796,7 @@
           "sandbox"
         ],
         "summary": "Start a new simulation (and end the current one)",
-        "description": "Inserts the sandbox as STARTING with a new namespace and answers at once; the drones are spawned in the background and sandbox.updated reports RUNNING or FAILED. A RUNNING sandbox of the caller is stopped first (New simulation); its namespace is never reused and the caller's sockets are disconnected so they rejoin the new room. 409 sandbox_active while one is STARTING or STOPPING. 422 when positions does not have drone_count points or a point is outside contracts/geo/demo-area.v1.json. 429 sandbox_daily_limit (10 per client ip per day) or rate_limited (5 per hour per user). 503 sandbox_capacity when the drones of all sandboxes would exceed SANDBOX_MAX_DRONES_TOTAL (40). 404 not_found when sandboxes are off (SANDBOX_ENABLED=false). ADR 0019.",
+        "description": "Inserts the sandbox as STARTING with a new namespace and answers at once; the drones are spawned in the background and sandbox.updated reports RUNNING or FAILED. A RUNNING sandbox of the caller is stopped first (New simulation); its namespace is never reused and a visitor's sockets are disconnected so they rejoin the new room (an admin's are moved into it). An admin's sandbox has the same caps and limits. 409 sandbox_active while one is STARTING or STOPPING. 422 when positions does not have drone_count points or a point is outside contracts/geo/demo-area.v1.json. 429 sandbox_daily_limit (10 per client ip per day) or rate_limited (5 per hour per user). 503 sandbox_capacity when the drones of all sandboxes would exceed SANDBOX_MAX_DRONES_TOTAL (40). 404 not_found when sandboxes are off (SANDBOX_ENABLED=false). ADR 0019.",
         "responses": {
           "202": {
             "description": "Accepted: the new sandbox, STARTING",
@@ -1867,7 +1867,7 @@
           "sandbox"
         ],
         "summary": "Stop the current simulation (idempotent)",
-        "description": "Moves a STARTING, RUNNING or STOPPING sandbox to STOPPING and answers at once; sandbox.updated reports STOPPED. A stop during a start wins. 204 when the caller has no sandbox in those states. 404 not_found when sandboxes are off (SANDBOX_ENABLED=false). ADR 0019.",
+        "description": "Moves the caller's own STARTING, RUNNING or STOPPING sandbox to STOPPING and answers at once; sandbox.updated reports STOPPED. A stop during a start wins. Never another user's sandbox, for an admin either. 204 when the caller has no sandbox in those states. 404 not_found when sandboxes are off (SANDBOX_ENABLED=false). ADR 0019.",
         "responses": {
           "202": {
             "description": "Accepted: the sandbox, STOPPING",
@@ -1918,7 +1918,7 @@
           "sandbox"
         ],
         "summary": "Break one of your drones on purpose (fixed fault actions)",
-        "description": "The drone must belong to the caller's live sandbox, else 404. Each action is a fixed simulator fault chosen by the server; no value from the request reaches the simulator. The effect shows up as telemetry, alerts and NACKs. 422 for an unknown action. Rate limit 6/min per sandbox (rate_limited). Audited as sandbox.fault with the action only. 404 not_found when sandboxes are off. ADR 0019.",
+        "description": "The drone must belong to the caller's own RUNNING sandbox, else 404 (for an admin too). Each action is a fixed simulator fault chosen by the server; no value from the request reaches the simulator. The effect shows up as telemetry, alerts and NACKs. 422 for an unknown action. Rate limit 6/min per sandbox (rate_limited). Audited as sandbox.fault with the action only. 404 not_found when sandboxes are off. ADR 0019.",
         "responses": {
           "202": {
             "description": "Accepted: the simulator took the fault",
@@ -2219,7 +2219,7 @@
         }
       },
       "NotFound": {
-        "description": "The resource does not exist, or it belongs to another namespace (a visitor never learns that another sandbox's id exists, ADR 0019).",
+        "description": "The resource does not exist, or it belongs to a namespace the caller may not see (no caller, staff included, learns that another user's sandbox id exists; ADR 0019, #111).",
         "headers": {
           "X-Request-ID": {
             "$ref": "#/components/headers/RequestId"
@@ -2513,7 +2513,7 @@
         ]
       },
       "Role": {
-        "description": "admin, dispatcher and viewer are staff: they sign in with a password and see every namespace. visitor is a passwordless public-demo user scoped to the namespace of their own sandbox (ADR 0019). Not nested: visitor is viewer plus the write permissions inside the own namespace, without drone:admin, user:admin or audit:read.",
+        "description": "admin, dispatcher and viewer are staff: they sign in with a password and see every namespace except the visitor sandboxes (the reserved sb prefix). visitor is a passwordless public-demo user scoped to the namespace of their own sandbox (ADR 0019). Not nested: visitor is viewer plus the write permissions inside the own namespace, without drone:admin, user:admin or audit:read. sandbox:use belongs to visitor and admin: an admin can run a sandbox of their own like a visitor and then also sees that one sandbox; no staff role ever sees another user's sandbox (#111).",
         "type": "string",
         "enum": [
           "admin",
@@ -2910,7 +2910,7 @@
         ]
       },
       "DroneCreate": {
-        "description": "Register a drone. 409 drone_id_taken if the id is registered, including soft-deleted drones (ids are never reused).",
+        "description": "Register a drone. 409 drone_id_taken if the id is registered, including soft-deleted drones (ids are never reused). 422 for an id in a sandbox namespace (the sb prefix is reserved for the sandbox manager, #111).",
         "type": "object",
         "additionalProperties": false,
         "properties": {
@@ -3522,7 +3522,7 @@
         ]
       },
       "SocketAuth": {
-        "description": "Socket.IO connect auth payload for namespace /fleet. The server joins rooms itself; clients send no events. Staff join all plus role:<role>; a visitor joins ns:<namespace> of their sandbox and is refused with sandbox_required when they have none. When a visitor's sandbox changes namespace the server disconnects their sockets; the client reconnects into the new room and refetches over REST (ADR 0019).",
+        "description": "Socket.IO connect auth payload for namespace /fleet. The server joins rooms itself; clients send no events. Staff join all plus role:<role>, and an admin with a live sandbox also ns:<namespace> of it; a visitor joins ns:<namespace> of their sandbox and is refused with sandbox_required when they have none. Events of a sandbox namespace go to its ns:<namespace> room only. When a visitor's sandbox changes namespace the server disconnects their sockets; the client reconnects into the new room and refetches over REST (ADR 0019). An admin's sockets are moved into the new room instead and stay connected (#111).",
         "type": "object",
         "additionalProperties": false,
         "properties": {
@@ -3572,7 +3572,7 @@
         ]
       },
       "CommandUpdatedEvent": {
-        "description": "Socket.IO event command.updated. Sent to the dispatcher and admin rooms, and to ns:<namespace> of the drone (visitors hold command:send in their own namespace).",
+        "description": "Socket.IO event command.updated. Sent to ns:<namespace> of the drone, and, unless the drone is in a sandbox, to the dispatcher and admin rooms (visitors hold command:send in their own namespace; an admin gets their own sandbox's replies in its room, #111).",
         "$ref": "#/components/schemas/Command"
       },
       "MissionUpdatedEvent": {
@@ -3976,7 +3976,7 @@
         ]
       },
       "AlertRemovedEvent": {
-        "description": "Socket.IO event alert.removed: these alerts were removed and are never shown again. One id for a single removal, up to 500 for a bulk one; sent once per removal that changed something. All ids belong to one namespace: a staff bulk removal that spans several namespaces sends one event per namespace. Rooms: ns:<namespace> and all (ADR 0019, 0020).",
+        "description": "Socket.IO event alert.removed: these alerts were removed and are never shown again. One id for a single removal, up to 500 for a bulk one; sent once per removal that changed something. All ids belong to one namespace: a staff bulk removal that spans several namespaces sends one event per namespace. Rooms: ns:<namespace>, and all unless the namespace is a sandbox's (ADR 0019, 0020, #111).",
         "type": "object",
         "additionalProperties": false,
         "properties": {
@@ -4024,7 +4024,7 @@
         ]
       },
       "SandboxError": {
-        "description": "Why a run ended when the visitor did not end it. heartbeat_timeout: a drone sent no first heartbeat within 15 s (FAILED). simulator_error: the simulator refused or failed a call (FAILED). operation_timeout: a start or stop took over 2 minutes (FAILED). idle_expired: no activity for SANDBOX_IDLE_S (STOPPED). simulator_lost: the drones had no state for 30 s, e.g. the simulator restarted (STOPPED). A code only: never simulator text.",
+        "description": "Why a run ended when its owner did not end it. heartbeat_timeout: a drone sent no first heartbeat within 15 s (FAILED). simulator_error: the simulator refused or failed a call (FAILED). operation_timeout: a start or stop took over 2 minutes (FAILED). idle_expired: no activity for SANDBOX_IDLE_S (STOPPED). simulator_lost: the drones had no state for 30 s, e.g. the simulator restarted (STOPPED). A code only: never simulator text.",
         "type": "string",
         "enum": [
           "heartbeat_timeout",
@@ -4035,7 +4035,7 @@
         ]
       },
       "Sandbox": {
-        "description": "A visitor's simulation (ADR 0019). Only its owner sees it.",
+        "description": "A simulation owned by one visitor or admin (ADR 0019, #111). Only its owner sees it: GET /sandbox returns the caller's own, sandbox.updated reaches only its ns:<namespace> room, and its drones, missions, alerts and commands are 404 for everyone else, staff included.",
         "type": "object",
         "additionalProperties": false,
         "properties": {
@@ -4067,7 +4067,7 @@
             "description": "Patrol missions were started."
           },
           "idle_expires_at": {
-            "description": "RUNNING only: when the reaper stops the run unless the visitor makes an authenticated request first (last activity + SANDBOX_IDLE_S). null in every other state.",
+            "description": "RUNNING only: when the reaper stops the run unless the owner makes an authenticated request first (last activity + SANDBOX_IDLE_S). null in every other state.",
             "anyOf": [
               {
                 "type": "string",
@@ -4127,7 +4127,7 @@
         }
       },
       "SandboxUpdatedEvent": {
-        "description": "Socket.IO event sandbox.updated: the sandbox changed state (or its idle_expires_at moved). Rooms: ns:<namespace> and all. Best-effort like every push: after a (re)connect the client reads GET /sandbox (ADR 0014, ADR 0019).",
+        "description": "Socket.IO event sandbox.updated: the sandbox changed state (or its idle_expires_at moved). Room: ns:<namespace> only, which only the owner joins (a visitor, or an admin with a sandbox of their own); never all or a role room. Best-effort like every push: after a (re)connect the client reads GET /sandbox (ADR 0014, ADR 0019, #111).",
         "$ref": "#/components/schemas/Sandbox"
       },
       "SandboxFaultAction": {
@@ -4140,7 +4140,7 @@
         ]
       },
       "SandboxFault": {
-        "description": "A fault for one drone of the caller's sandbox. No parameters: durations and factors are fixed by the action.",
+        "description": "A fault for one drone of the caller's own RUNNING sandbox. No parameters: durations and factors are fixed by the action.",
         "type": "object",
         "additionalProperties": false,
         "properties": {
@@ -4202,7 +4202,8 @@
       "alert:remove",
       "drone:admin",
       "user:admin",
-      "audit:read"
+      "audit:read",
+      "sandbox:use"
     ],
     "dispatcher": [
       "fleet:read",

@@ -1,18 +1,20 @@
-"""The namespace isolation walk (ADR 0019, #82).
+"""The namespace isolation walk (ADR 0019, #82, #111).
 
-Two visitors, A and B, each own a namespace with a drone, a mission (with an event), a live
+B is a visitor who owns a sandbox namespace with a drone, a mission (with an event), a live
 alert, a removed alert, a command and a telemetry row. Every operation of the OpenAPI
 contract has an entry in ``WALK`` that calls it as the caller against B's ids: 404 (or 403
-where the visitor role lacks the permission), lists without B's rows, bulk removal that
+where the caller's role lacks the permission), lists without B's rows, bulk removal that
 neither counts nor touches B's alerts, and no response that mentions B at all. A contract
 operation without an entry, or an entry without an operation, fails the walk.
 
-The walk runs twice: as A (who must still see their own rows) and as a visitor without a
-sandbox (who must see nothing). Sandboxes are on for the walk, with a fake simulator, so
-``POST /auth/visitor`` and the ``/sandbox`` paths run for real. A and B are rows made here: a
-RUNNING ``sandboxes`` row each (``visitor_namespace`` reads it) and tokens minted directly.
-The ``/sandbox`` entries come last: a New simulation ends A's run and deletes A's rows, and
-must never touch B's.
+The walk runs once per caller: a visitor A with a sandbox of their own (who must still see
+their own rows), a visitor without a sandbox (who must see nothing), an admin with a sandbox
+of their own and one without, a dispatcher and a viewer. Staff see the fleet outside the
+sandboxes and, for an admin, their own sandbox, but never B's (#111). Sandboxes are on for the
+walk, with a fake simulator, so ``POST /auth/visitor`` and the ``/sandbox`` paths run for
+real. Sandbox rows and fleet rows are made here; visitor tokens are minted directly, staff
+sign in. The ``/sandbox`` entries come last: a New simulation ends the caller's run and
+deletes their rows, and must never touch B's.
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ from typing import Any
 import pytest
 from api_support.skyhaul_client import Actor, SkyhaulClient
 from flask import Flask
+from skyhaul_api.auth.permissions import Permission, has_permission
 from skyhaul_api.auth.sessions import access_claims
 from skyhaul_api.auth.tokens import issue_for
 from skyhaul_api.auth.visitors import visitor_email
@@ -48,6 +51,7 @@ from skyhaul_fleet_core.models import (
     Telemetry,
     User,
 )
+from skyhaul_fleet_core.namespaces import is_sandbox_drone
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from werkzeug.test import TestResponse
@@ -58,11 +62,12 @@ pytestmark = pytest.mark.integration
 
 HTTP_METHODS = {"get", "post", "put", "patch", "delete"}
 WAYPOINTS = [{"lat": 32.0, "lon": 34.8, "altitude_m": 30.0}]
+PAGE = 200
 
 
 @dataclass(frozen=True)
 class Tenant:
-    """A visitor and, if they have a namespace, one of each namespaced resource."""
+    """A user and, if they own a sandbox, one of each namespaced resource in it."""
 
     user: User
     client: SkyhaulClient
@@ -78,7 +83,7 @@ class Tenant:
         return {v for v in values if v}
 
     def markers(self) -> set[str]:
-        """Strings that must never appear in another visitor's responses."""
+        """Strings that must never appear in another user's responses."""
         return self.ids() | ({self.namespace} if self.namespace else set())
 
 
@@ -87,8 +92,13 @@ class World:
     me: Tenant  # the caller
     other: Tenant  # B: never seen, never changed
 
+    def may(self, permission: Permission) -> bool:
+        return has_permission(self.me.user.role, permission)
+
 
 Check = Callable[[World], None]
+Call = Callable[[World], TestResponse]
+Expect = Callable[[World, TestResponse], None]
 
 
 def _seen(w: World, response: TestResponse) -> TestResponse:
@@ -110,14 +120,50 @@ def _forbidden(w: World, response: TestResponse) -> None:
     assert response.get_json()["error"] == "forbidden"
 
 
-def _listed(w: World, response: TestResponse, own: str) -> None:
-    """Only the caller's rows, and their own one among them."""
+def _ok(w: World, response: TestResponse) -> None:
     _seen(w, response)
     assert response.status_code == 200
-    ids = {item["id"] for item in response.get_json()["items"]}
-    assert ids <= w.me.ids()
+
+
+def _invalid(w: World, response: TestResponse) -> None:
+    _seen(w, response)
+    assert response.status_code == 422
+
+
+def _gate(permission: Permission, call: Call, expect: Expect) -> Check:
+    """``expect`` when the caller's role holds ``permission``, else 403."""
+
+    def check(w: World) -> None:
+        response = call(w)
+        (expect if w.may(permission) else _forbidden)(w, response)
+
+    return check
+
+
+def _pages(w: World, fetch: Callable[[dict[str, str | int]], TestResponse]) -> list[Any]:
+    """Every item of a list, page by page (staff lists hold the whole fleet)."""
+    items: list[Any] = []
+    query: dict[str, str | int] = {"limit": PAGE}
+    while True:
+        response = _seen(w, fetch(query))
+        assert response.status_code == 200
+        body = response.get_json()
+        items += body["items"]
+        if not body["next_cursor"]:
+            return items
+        query = {"limit": PAGE, "cursor": body["next_cursor"]}
+
+
+def _listed(w: World, items: list[Any], own: str, drone_of: Callable[[Any], str]) -> None:
+    """The caller's own rows, their own one among them; staff also the fleet outside the
+    sandboxes, but no row of any sandbox not their own."""
+    for item in items:
+        if item["id"] in w.me.ids():
+            continue
+        assert w.me.user.role is not Role.VISITOR, f"a visitor sees {item['id']}"
+        assert not is_sandbox_drone(drone_of(item)), f"staff see sandbox row {item['id']}"
     if own:
-        assert own in ids
+        assert own in {item["id"] for item in items}
 
 
 def _empty(w: World, response: TestResponse) -> None:
@@ -149,60 +195,80 @@ def _me(w: World) -> None:
     assert response.get_json()["id"] == str(w.me.user.id)
 
 
+def _list_drones(w: World) -> None:
+    items = _pages(w, lambda query: w.me.client.fleet.get_fleet(query=query))
+    _listed(w, items, w.me.drone, lambda item: str(item["id"]))
+
+
 def _list_missions(w: World) -> None:
-    _listed(w, w.me.client.mission.list(), w.me.mission)
+    items = _pages(w, lambda query: w.me.client.mission.list(query=query))
+    _listed(w, items, w.me.mission, lambda item: str(item["drone_id"]))
     _empty(w, w.me.client.mission.list(query={"drone_id": w.other.drone}))
 
 
 def _list_alerts(w: World) -> None:
-    _listed(w, w.me.client.alert.list(), w.me.alert)
+    items = _pages(w, lambda query: w.me.client.alert.list(query=query))
+    _listed(w, items, w.me.alert, lambda item: str(item["drone_id"]))
     _empty(w, w.me.client.alert.list(query={"drone_id": w.other.drone}))
 
 
 def _remove_alert(w: World) -> None:
     """Removed or not, B's alert is 404 (alert-removal.md, "For #82")."""
-    _missing(w, w.me.client.alert.remove(w.other.alert))
-    _missing(w, w.me.client.alert.remove(w.other.removed_alert))
+    expect = _missing if w.may(Permission.ALERT_REMOVE) else _forbidden
+    expect(w, w.me.client.alert.remove(w.other.alert))
+    expect(w, w.me.client.alert.remove(w.other.removed_alert))
 
 
 def _remove_alerts(w: World) -> None:
-    """Scope first: the filter, the dry-run count, ``expected`` and the cap see A's only."""
-    api, own = w.me.client.alert, 1 if w.me.alert else 0
-    preview = _seen(w, api.remove_bulk({"filter": {}, "all": True, "dry_run": True}))
-    assert preview.get_json() == {"matched": own, "capped": False}
+    """Scope first: the filter, the dry-run count, ``expected`` and the cap see the caller's
+    view only. A visitor's is exactly their own alert; staff's is the fleet outside the
+    sandboxes (plus their own), and B's alert stays untouched (``_unchanged``)."""
+    api = w.me.client.alert
+    if not w.may(Permission.ALERT_REMOVE):
+        _forbidden(w, api.remove_bulk({"filter": {}, "all": True, "dry_run": True}))
+        return
+    preview = _seen(w, api.remove_bulk({"filter": {}, "all": True, "dry_run": True})).get_json()
+    if w.me.user.role is Role.VISITOR:
+        assert preview == {"matched": 1 if w.me.alert else 0, "capped": False}
     aimed = _seen(w, api.remove_bulk({"filter": {"drone_id": w.other.drone}, "dry_run": True}))
     assert aimed.get_json() == {"matched": 0, "capped": False}
-    removed = _seen(w, api.remove_bulk({"filter": {}, "all": True, "expected": own}))
-    assert removed.get_json() == {"removed": own, "capped": False}
+    removed = _seen(w, api.remove_bulk({"filter": {}, "all": True, "expected": preview["matched"]}))
+    assert removed.get_json() == {"removed": preview["matched"], "capped": preview["capped"]}
 
 
-def _get_sandbox(w: World) -> None:
-    """The caller's own sandbox, or 404 for a visitor who never started one."""
-    response = _seen(w, w.me.client.sandbox.get())
+def _get_sandbox(w: World, response: TestResponse) -> None:
+    """The caller's own sandbox, or 404 for one who never started one."""
+    _seen(w, response)
     if w.me.namespace is None:
         assert response.status_code == 404
     else:
         assert response.get_json()["namespace"] == w.me.namespace
 
 
-def _start_sandbox(w: World) -> None:
-    """A new namespace of the caller's own (A's earlier run ends; B's never)."""
-    body = _seen(w, w.me.client.sandbox.start({"drone_count": 1})).get_json()
+def _started(w: World, response: TestResponse) -> None:
+    """A new namespace of the caller's own (their earlier run ends; B's never)."""
+    body = _seen(w, response).get_json()
     assert body["state"] == "STARTING"
     assert body["namespace"] not in {w.me.namespace, w.other.namespace}
 
 
-def _stop_sandbox(w: World) -> None:
-    response = _seen(w, w.me.client.sandbox.stop())
+def _stopped(w: World, response: TestResponse) -> None:
+    _seen(w, response)
     assert response.status_code == 202
     assert response.get_json()["namespace"] != w.other.namespace
 
 
-def _register_in_other(w: World) -> None:
-    body = {"id": f"{w.other.namespace}-d002", "name": "x", "home": {"lat": 0, "lon": 0}}
-    _forbidden(w, w.me.client.drone.register(body))
+def _register_in_other(w: World, response: TestResponse) -> None:
+    """The sb prefix is reserved: nobody registers a drone into a sandbox (#111)."""
+    _invalid(w, response)
+    assert "id" in response.get_json()["fields"]
 
 
+def _other_drone(w: World) -> dict[str, Any]:
+    return {"id": f"{w.other.namespace}-d002", "name": "x", "home": {"lat": 0, "lon": 0}}
+
+
+P = Permission
 WALK: dict[tuple[str, str], Check] = {
     # No namespaced data: called, and nothing of B may come back.
     ("POST", "/auth/login"): _login_as_other,
@@ -212,19 +278,23 @@ WALK: dict[tuple[str, str], Check] = {
     ("GET", "/auth/me"): _me,
     ("GET", "/healthz"): lambda w: _quiet(w, w.me.client.health.liveness(versioned=True)),
     ("GET", "/readyz"): lambda w: _quiet(w, w.me.client.health.readiness(versioned=True)),
-    # Staff only: the visitor role lacks the permission (403 before any lookup).
-    ("GET", "/users"): lambda w: _forbidden(w, w.me.client.user.list()),
-    ("POST", "/users"): lambda w: _forbidden(w, w.me.client.user.create({})),
-    ("PATCH", "/users/{user_id}"): lambda w: _forbidden(
-        w, w.me.client.user.update(w.other.user.id, {"is_active": False})
+    # Admin only (403 before any lookup for everyone else). B is a visitor: 404 on /users.
+    ("GET", "/users"): _gate(P.USER_ADMIN, lambda w: w.me.client.user.list(), _ok),
+    ("POST", "/users"): _gate(P.USER_ADMIN, lambda w: w.me.client.user.create({}), _invalid),
+    ("PATCH", "/users/{user_id}"): _gate(
+        P.USER_ADMIN,
+        lambda w: w.me.client.user.update(w.other.user.id, {"is_active": False}),
+        _missing,
     ),
-    ("GET", "/audit"): lambda w: _forbidden(w, w.me.client.audit.list()),
-    ("POST", "/drones"): _register_in_other,
-    ("DELETE", "/drones/{drone_id}"): lambda w: _forbidden(
-        w, w.me.client.drone.remove(w.other.drone)
+    ("GET", "/audit"): _gate(P.AUDIT_READ, lambda w: w.me.client.audit.list(), _ok),
+    ("POST", "/drones"): _gate(
+        P.DRONE_ADMIN, lambda w: w.me.client.drone.register(_other_drone(w)), _register_in_other
     ),
-    # Namespaced: B's ids are 404, lists hold the caller's rows only.
-    ("GET", "/drones"): lambda w: _listed(w, w.me.client.fleet.get_fleet(), w.me.drone),
+    ("DELETE", "/drones/{drone_id}"): _gate(
+        P.DRONE_ADMIN, lambda w: w.me.client.drone.remove(w.other.drone), _missing
+    ),
+    # Namespaced: B's ids are 404, lists hold no B row.
+    ("GET", "/drones"): _list_drones,
     ("GET", "/drones/{drone_id}"): lambda w: _missing(w, w.me.client.drone.get(w.other.drone)),
     ("GET", "/drones/{drone_id}/telemetry"): lambda w: _missing(
         w, w.me.client.drone.telemetry(w.other.drone)
@@ -232,15 +302,17 @@ WALK: dict[tuple[str, str], Check] = {
     ("GET", "/drones/{drone_id}/commands"): lambda w: _missing(
         w, w.me.client.drone.commands(w.other.drone)
     ),
-    ("POST", "/drones/{drone_id}/commands"): lambda w: _missing(
-        w, w.me.client.drone.send(w.other.drone, {"type": "LAND"})
+    ("POST", "/drones/{drone_id}/commands"): _gate(
+        P.COMMAND_SEND, lambda w: w.me.client.drone.send(w.other.drone, {"type": "LAND"}), _missing
     ),
     ("GET", "/commands/{command_id}"): lambda w: _missing(
         w, w.me.client.command.get(w.other.command)
     ),
     ("GET", "/missions"): _list_missions,
-    ("POST", "/missions"): lambda w: _missing(
-        w, w.me.client.mission.create({"drone_id": w.other.drone, "waypoints": WAYPOINTS})
+    ("POST", "/missions"): _gate(
+        P.MISSION_WRITE,
+        lambda w: w.me.client.mission.create({"drone_id": w.other.drone, "waypoints": WAYPOINTS}),
+        _missing,
     ),
     ("GET", "/missions/{mission_id}"): lambda w: _missing(
         w, w.me.client.mission.get(w.other.mission)
@@ -248,28 +320,34 @@ WALK: dict[tuple[str, str], Check] = {
     ("GET", "/missions/{mission_id}/events"): lambda w: _missing(
         w, w.me.client.mission.events(w.other.mission)
     ),
-    ("POST", "/missions/{mission_id}/start"): lambda w: _missing(
-        w, w.me.client.mission.start(w.other.mission)
+    ("POST", "/missions/{mission_id}/start"): _gate(
+        P.MISSION_WRITE, lambda w: w.me.client.mission.start(w.other.mission), _missing
     ),
-    ("POST", "/missions/{mission_id}/abort"): lambda w: _missing(
-        w, w.me.client.mission.abort(w.other.mission, {"action": "LAND"})
+    ("POST", "/missions/{mission_id}/abort"): _gate(
+        P.MISSION_WRITE,
+        lambda w: w.me.client.mission.abort(w.other.mission, {"action": "LAND"}),
+        _missing,
     ),
-    ("POST", "/missions/{mission_id}/cancel"): lambda w: _missing(
-        w, w.me.client.mission.cancel(w.other.mission)
+    ("POST", "/missions/{mission_id}/cancel"): _gate(
+        P.MISSION_WRITE, lambda w: w.me.client.mission.cancel(w.other.mission), _missing
     ),
     ("GET", "/alerts"): _list_alerts,
-    ("POST", "/alerts/{alert_id}/ack"): lambda w: _missing(
-        w, w.me.client.alert.acknowledge(w.other.alert)
+    ("POST", "/alerts/{alert_id}/ack"): _gate(
+        P.ALERT_ACK, lambda w: w.me.client.alert.acknowledge(w.other.alert), _missing
     ),
     ("DELETE", "/alerts/{alert_id}"): _remove_alert,
     ("POST", "/alerts/remove"): _remove_alerts,
-    ("POST", "/sandbox/faults"): lambda w: _missing(
-        w, w.me.client.sandbox.fault({"drone_id": w.other.drone, "action": "LINK_LOSS_30S"})
+    ("POST", "/sandbox/faults"): _gate(
+        P.SANDBOX_USE,
+        lambda w: w.me.client.sandbox.fault({"drone_id": w.other.drone, "action": "LINK_LOSS_30S"}),
+        _missing,
     ),
     # Last: these change the caller's own sandbox.
-    ("GET", "/sandbox"): _get_sandbox,
-    ("POST", "/sandbox"): _start_sandbox,
-    ("DELETE", "/sandbox"): _stop_sandbox,
+    ("GET", "/sandbox"): _gate(P.SANDBOX_USE, lambda w: w.me.client.sandbox.get(), _get_sandbox),
+    ("POST", "/sandbox"): _gate(
+        P.SANDBOX_USE, lambda w: w.me.client.sandbox.start({"drone_count": 1}), _started
+    ),
+    ("DELETE", "/sandbox"): _gate(P.SANDBOX_USE, lambda w: w.me.client.sandbox.stop(), _stopped),
 }
 
 
@@ -334,17 +412,28 @@ def _seed(session: Session, user: User, namespace: str) -> dict[str, str]:
 
 
 @pytest.fixture
-def visitor(api_app: Flask, db_session: Session, sandboxes: Sandboxes) -> Callable[[bool], Tenant]:
-    """A visitor with a RUNNING sandbox and one of each resource in its namespace, or with
-    no sandbox. Sandboxes are on (fake simulator) while it is in use."""
+def tenant(
+    api_app: Flask,
+    db_session: Session,
+    sandboxes: Sandboxes,
+    make_user: Callable[[Role], User],
+    actor_for: Callable[[User], Actor],
+) -> Callable[[Role, bool], Tenant]:
+    """A visitor or staff user, with a RUNNING sandbox and one of each resource in its
+    namespace, or without one. Visitor tokens are minted, staff sign in. Sandboxes are on
+    (fake simulator) while it is in use."""
     secret = api_app.extensions["skyhaul.config"].jwt_secret
 
-    def make(with_sandbox: bool) -> Tenant:
-        user = User(email=visitor_email(), password_hash=None, role=Role.VISITOR)
-        db_session.add(user)
-        db_session.commit()
-        with api_app.app_context():
-            client = SkyhaulClient(api_app, token=issue_for(access_claims(user), secret))
+    def make(role: Role, with_sandbox: bool) -> Tenant:
+        if role is Role.VISITOR:
+            user = User(email=visitor_email(), password_hash=None, role=Role.VISITOR)
+            db_session.add(user)
+            db_session.commit()
+            with api_app.app_context():
+                client = SkyhaulClient(api_app, token=issue_for(access_claims(user), secret))
+        else:
+            user = make_user(role)
+            client = actor_for(user).client
         if not with_sandbox:
             return Tenant(user, client)
         namespace = geo.new_namespace()
@@ -391,21 +480,35 @@ def _unchanged(
     assert other.drone not in {drone for drone, _ in faults}
 
 
-@pytest.mark.parametrize("with_sandbox", [True, False], ids=["visitor", "visitor-without-sandbox"])
-def test_a_visitor_never_sees_or_changes_another_namespace_on_any_contract_path(
+CALLERS = [
+    (Role.VISITOR, True),
+    (Role.VISITOR, False),
+    (Role.ADMIN, True),
+    (Role.ADMIN, False),
+    (Role.DISPATCHER, False),
+    (Role.VIEWER, False),
+]
+
+
+@pytest.mark.parametrize(
+    ("role", "with_sandbox"),
+    CALLERS,
+    ids=[f"{role.value}{'' if own else '-without-sandbox'}" for role, own in CALLERS],
+)
+def test_nobody_sees_or_changes_another_users_sandbox_on_any_contract_path(
     contract: dict[str, Any],
-    visitor: Callable[[bool], Tenant],
-    admin: Actor,
+    tenant: Callable[[Role, bool], Tenant],
     db_session: Session,
     sandboxes: Sandboxes,
+    role: Role,
     with_sandbox: bool,
 ) -> None:
     operations = _operations(contract)
     assert not operations - set(WALK), "contract paths without an isolation entry"
     assert not set(WALK) - operations, "isolation entries for paths not in the contract"
 
-    other = visitor(True)
-    world = World(me=visitor(with_sandbox), other=other)
+    other = tenant(Role.VISITOR, True)
+    world = World(me=tenant(role, with_sandbox), other=other)
     for operation, check in WALK.items():
         try:
             check(world)
@@ -420,10 +523,10 @@ def test_a_visitor_never_sees_or_changes_another_namespace_on_any_contract_path(
         sandboxes.control.spawns,
         sandboxes.control.faults,
     )
-    # The 404s are scoping, not missing rows: B and staff still see B's drone.
+    # The 404s are scoping, not missing rows: B still sees B's drone.
     assert other.client.drone.get(other.drone).status_code == 200
-    assert admin.client.drone.get(other.drone).status_code == 200
     if world.me.namespace:
-        # A's New simulation ended A's run and deleted A's rows, and only A's.
+        # The caller's New simulation ended their run and deleted their rows, and only theirs.
         assert world.me.namespace in sandboxes.control.resets
-        assert admin.client.drone.get(world.me.drone).status_code == 404
+        db_session.expire_all()
+        assert db_session.get(Drone, world.me.drone) is None

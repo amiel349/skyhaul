@@ -13,12 +13,18 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from skyhaul_api.config import Config
 from skyhaul_api.realtime.fanout import EventFanout
-from skyhaul_api.realtime.socket import NAMESPACE, ExpirySweep, SessionRegistry, init_socketio
+from skyhaul_api.realtime.socket import (
+    NAMESPACE,
+    ExpirySweep,
+    SessionRegistry,
+    init_socketio,
+    move_staff_socket,
+)
 
 SOCKETIO_KEY: Final = "skyhaul.socketio"
 FANOUT_KEY: Final = "skyhaul.fanout"
 SWEEP_KEY: Final = "skyhaul.socket_sweep"
-DISCONNECT_KEY: Final = "skyhaul.socket_disconnect_user"
+NAMESPACE_CHANGED_KEY: Final = "skyhaul.socket_namespace_changed"
 
 
 def init_realtime(app: Flask, config: Config, sessions: sessionmaker[Session]) -> SocketIO:
@@ -34,30 +40,39 @@ def init_realtime(app: Flask, config: Config, sessions: sessionmaker[Session]) -
         server: Any = socketio.server  # type: ignore[attr-defined]  # missing from the stubs
         server.disconnect(sid, namespace=NAMESPACE)
 
-    def disconnect_user(user_id: uuid.UUID) -> int:
-        sids = registry.sids_of(user_id)
-        for sid in sids:
-            registry.remove(sid)
-            disconnect(sid)
-        return len(sids)
+    def move(sid: str, namespace: str) -> bool:
+        server: Any = socketio.server  # type: ignore[attr-defined]  # missing from the stubs
+        return move_staff_socket(server, registry, sid, namespace)
+
+    def namespace_changed(user_id: uuid.UUID, namespace: str) -> int:
+        changed = 0
+        for sid, session in registry.sessions_of(user_id).items():
+            if session.visitor:
+                registry.remove(sid)
+                disconnect(sid)
+                changed += 1
+            elif move(sid, namespace):
+                changed += 1
+        return changed
 
     fanout = EventFanout(config.redis_url, emit)
-    sweep = ExpirySweep(registry, sessions, disconnect, config.socket_sweep_s)
+    sweep = ExpirySweep(registry, sessions, disconnect, config.socket_sweep_s, move)
     fanout.start()
     sweep.start()
     app.extensions[SOCKETIO_KEY] = socketio
     app.extensions[FANOUT_KEY] = fanout
     app.extensions[SWEEP_KEY] = sweep
-    app.extensions[DISCONNECT_KEY] = disconnect_user
+    app.extensions[NAMESPACE_CHANGED_KEY] = namespace_changed
     return socketio
 
 
-def disconnect_namespace_user(app: Flask, user_id: uuid.UUID) -> int:
-    """Disconnect every socket of this user in this process: a visitor whose sandbox changed
-    namespace (ADR 0019, used by #85). The client reconnects into its new room. Returns the
-    number of sockets closed; 0 when realtime is not running in this app."""
-    disconnect_user: Callable[[uuid.UUID], int] | None = app.extensions.get(DISCONNECT_KEY)
-    return 0 if disconnect_user is None else disconnect_user(user_id)
+def namespace_changed(app: Flask, user_id: uuid.UUID, namespace: str) -> int:
+    """The user's sandbox now has ``namespace`` (ADR 0019, #85, #111). Their visitor sockets
+    in this process are disconnected and reconnect into the new room; their admin sockets
+    move from the old ``ns:`` room to the new one and stay connected. Returns the number of
+    sockets changed; 0 when realtime is not running in this app."""
+    changed: Callable[[uuid.UUID, str], int] | None = app.extensions.get(NAMESPACE_CHANGED_KEY)
+    return 0 if changed is None else changed(user_id, namespace)
 
 
 def stop_realtime(app: Flask) -> None:

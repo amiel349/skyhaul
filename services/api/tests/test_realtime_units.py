@@ -17,7 +17,12 @@ from skyhaul_api.commands.publisher import Outcome
 from skyhaul_api.openapi import SPEC_OPTIONS
 from skyhaul_api.realtime.fanout import EventFanout
 from skyhaul_api.realtime.rooms import ALL_ROOM, EVENT_ROOMS, rooms_for, route
-from skyhaul_api.realtime.socket import SessionRegistry, SocketSession, stale_sids
+from skyhaul_api.realtime.socket import (
+    SessionRegistry,
+    SocketSession,
+    moved_sids,
+    stale_sids,
+)
 from skyhaul_api.tenancy import STAFF_ROLES, Principal
 from skyhaul_fleet_core.models import Command, CommandStatus, Role, User
 
@@ -31,6 +36,11 @@ def principal(role: Role, namespace: str | None = None) -> Principal:
 @pytest.mark.parametrize("role", sorted(STAFF_ROLES))
 def test_every_staff_role_joins_all_and_its_own_role_room_only(role: Role) -> None:
     assert rooms_for(principal(role)) == [ALL_ROOM, f"role:{role.value}"]
+
+
+def test_an_admin_with_a_sandbox_also_joins_its_namespace_room() -> None:
+    # #111: their own sandbox's events reach them there, and only there.
+    assert rooms_for(principal(Role.ADMIN, "sba")) == [ALL_ROOM, "role:admin", "ns:sba"]
 
 
 def test_a_visitor_joins_only_their_namespace_room_and_without_one_is_refused() -> None:
@@ -48,12 +58,19 @@ def test_every_socket_event_the_api_declares_has_a_room_rule(contract: dict[str,
 @pytest.mark.parametrize(
     ("event", "data", "rooms"),
     [
-        ("drone.state", {"drone_id": "sba-d001"}, ("ns:sba", ALL_ROOM)),
-        ("alert.raised", {"drone_id": "sba-d001"}, ("ns:sba", ALL_ROOM)),
+        ("drone.state", {"drone_id": "u-d001"}, ("ns:u", ALL_ROOM)),
+        ("alert.raised", {"drone_id": "u-d001"}, ("ns:u", ALL_ROOM)),
         ("alert.updated", {"drone_id": "u-d002"}, ("ns:u", ALL_ROOM)),
-        ("mission.updated", {"drone_id": "sba-d001"}, ("ns:sba", ALL_ROOM)),
-        ("alert.removed", {"ids": ["x"], "namespace": "sba"}, ("ns:sba", ALL_ROOM)),
-        ("command.updated", {"drone_id": "sba-d001"}, ("ns:sba", *COMMAND_ROOMS)),
+        ("mission.updated", {"drone_id": "u-d001"}, ("ns:u", ALL_ROOM)),
+        ("alert.removed", {"ids": ["x"], "namespace": "u"}, ("ns:u", ALL_ROOM)),
+        ("command.updated", {"drone_id": "u-d001"}, ("ns:u", *COMMAND_ROOMS)),
+        # A sandbox's events (sb prefix) reach its own room only, never staff rooms (#111).
+        ("drone.state", {"drone_id": "sba-d001"}, ("ns:sba",)),
+        ("alert.raised", {"drone_id": "sba-d001"}, ("ns:sba",)),
+        ("mission.updated", {"drone_id": "sba-d001"}, ("ns:sba",)),
+        ("alert.removed", {"ids": ["x"], "namespace": "sba"}, ("ns:sba",)),
+        ("command.updated", {"drone_id": "sba-d001"}, ("ns:sba",)),
+        ("sandbox.updated", {"namespace": "sba"}, ("ns:sba",)),
     ],
 )
 def test_the_room_comes_from_the_event_name_and_the_namespace_of_its_drone(
@@ -121,7 +138,23 @@ def test_the_registry_finds_every_socket_of_one_user() -> None:
     registry.add("a", SocketSession(visitor, later))
     registry.add("b", SocketSession(other, later))
     registry.add("c", SocketSession(visitor, later))
-    assert sorted(registry.sids_of(visitor)) == ["a", "c"]
+    assert sorted(registry.sessions_of(visitor)) == ["a", "c"]
+
+
+def test_only_admin_sockets_of_a_changed_sandbox_are_moved() -> None:
+    """#111: an admin's socket follows their new namespace (moved, not disconnected); a run
+    that ended leaves it where it is; visitor sockets follow the stale rule instead."""
+    later = datetime.now(UTC) + timedelta(minutes=5)
+    admin, steady, visitor = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    sessions = {
+        "moved": SocketSession(admin, later, False, "sbold"),
+        "first": SocketSession(admin, later),
+        "same": SocketSession(steady, later, False, "sbsame"),
+        "ended": SocketSession(uuid.uuid4(), later, False, "sbended"),
+        "visitor": SocketSession(visitor, later, True, "sbvisit"),
+    }
+    live = {admin: "sbnew", steady: "sbsame", visitor: "sbnext"}
+    assert sorted(moved_sids(sessions, live)) == [("first", "sbnew"), ("moved", "sbnew")]
 
 
 class FakeSession:

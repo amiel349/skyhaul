@@ -69,14 +69,16 @@ def test_a_removal_across_namespaces_sends_one_event_per_namespace_routed_to_it(
     contract: dict[str, Any],
 ) -> None:
     a1, b1, a2 = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-    payloads = removed_events([(a1, "sba"), (b1, "sbb"), (a2, "sba")])
+    # A staff removal: the fleet namespace u and the admin's own sandbox sba (#111).
+    payloads = removed_events([(a1, "sba"), (b1, "u"), (a2, "sba")])
     assert payloads == [
         {"ids": [str(a1), str(a2)], "namespace": "sba"},
-        {"ids": [str(b1)], "namespace": "sbb"},
+        {"ids": [str(b1)], "namespace": "u"},
     ]
     components = contract["components"]
     schema = {**components["schemas"]["AlertRemovedEvent"], "components": components}
     for data in payloads:
         Draft202012Validator(schema).validate(data)
     routed = [route(json.dumps({"event": "alert.removed", "data": d})) for d in payloads]
-    assert [r[2] if r else None for r in routed] == [("ns:sba", "all"), ("ns:sbb", "all")]
+    # A sandbox's event reaches its own room only, never the staff room all.
+    assert [r[2] if r else None for r in routed] == [("ns:sba",), ("ns:u", "all")]

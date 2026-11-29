@@ -105,7 +105,20 @@ Decisions made while writing it:
 - Staff UI unchanged; visitor hides users and audit.
 - Tests: one component test file per new `.vue` with per-component fakes; a store unit test for the start flow and the 503/429 branches.
 
+## 8. Admin sandboxes and private sandboxes (#111, backend)
+
+ADR 0019, amendment "admins run sandboxes, and staff never see another user's". The issue's "admins still see every namespace" was changed by the product owner during the work: staff see the fleet outside the sandboxes, and an admin also their own sandbox, never another user's.
+
+- `ROLE_PERMISSIONS[ADMIN]` gains `sandbox:use`; contract role table, `Role`, `Sandbox`, `SandboxUpdatedEvent`, `SocketAuth`, `CommandUpdatedEvent`, `AlertRemovedEvent`, `DroneCreate`, `NotFound` and the `/sandbox` descriptions updated in the same PR.
+- `principal_for`: every `sandbox:use` holder gets their live sandbox namespace (`Principal.namespace`). `scoped()` for staff: `NOT LIKE 'sb%' OR namespace = :own`.
+- Guard: activity (`manager.touch`) whenever the principal has a namespace (visitor or admin).
+- `POST /drones`: 422 for an `sb` id.
+- Rate limits: faults per sandbox for admins too (`Principal.namespace`); commands and mission writes keep the staff (per-user) counters; start caps unchanged (same route).
+- Rooms: `rooms_for` adds `ns:<own>` for an admin with a sandbox; `route()` sends sandbox-namespace events to `ns:<ns>` only. `namespace_changed(user_id, namespace)` replaces `disconnect_namespace_user`: visitor sockets are disconnected, admin sockets moved (`move_staff_socket`); the connect re-check and the sweep (`moved_sids`) do the same move.
+- Tests: unit (role table, scoped SQL for staff, rooms of an admin, sandbox events never to staff rooms, `moved_sids`); contract (holders of `sandbox:use`); API integration: the isolation walk as visitor, admin (with and without a sandbox), dispatcher and viewer against another user's sandbox; an admin's sandbox runs, is kept alive by activity, uses the sandbox fault key and idles out; the reaper never prunes an admin; Socket.IO: sandbox events reach only their owner, staff get the fleet; an admin's socket follows their start and restart without a disconnect.
+- UI (frontend, not in #111): show the sandbox controls to admins too; an admin's fleet view now holds their own sandbox's drones next to the fleet, and nothing of other sandboxes.
+
 ## Open items carried into the issues
 
-- Whether staff dispatchers and viewers should see sandbox namespaces at all (ADR: yes, all staff see all).
+- Whether staff should see sandbox namespaces at all: settled by #111, no. Staff see the fleet outside the sandboxes; an admin also their own sandbox. Whether the audit log should be scoped the same way is open.
 - Exact cap values (40 total, 10 per IP per day) once the demo host size is known.

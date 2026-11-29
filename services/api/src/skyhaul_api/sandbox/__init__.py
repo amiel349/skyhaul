@@ -16,7 +16,7 @@ from sqlalchemy import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from skyhaul_api.config import Config
-from skyhaul_api.realtime import disconnect_namespace_user
+from skyhaul_api.realtime import namespace_changed
 from skyhaul_api.sandbox.area import load_area
 from skyhaul_api.sandbox.control import ControlClient, HttpControlClient
 from skyhaul_api.sandbox.manager import SandboxManager
@@ -44,8 +44,8 @@ def init_sandboxes(
             "the demo area file contracts/geo/demo-area.v1.json is missing"
         ) from None
 
-    def disconnect(user_id: uuid.UUID) -> int:
-        return disconnect_namespace_user(app, user_id)
+    def follow(user_id: uuid.UUID, namespace: str) -> int:
+        return namespace_changed(app, user_id, namespace)
 
     manager = SandboxManager(
         app=app,
@@ -57,7 +57,7 @@ def init_sandboxes(
         max_drones_total=config.sandbox_max_drones_total,
         idle_s=config.sandbox_idle_s,
         heartbeat_timeout_s=config.sandbox_heartbeat_timeout_s,
-        disconnect_user=disconnect,
+        namespace_changed=follow,
     )
     reaper = Reaper(manager, engine, sessions, redis_client, config.sandbox_reaper_s)
     reaper.start()
