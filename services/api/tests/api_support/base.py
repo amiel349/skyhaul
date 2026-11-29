@@ -1,10 +1,14 @@
 """Shared Flask transport for the test client and all its API domains."""
 
 from typing import Any
+from uuid import UUID
 
 from flask import Flask
 from flask.testing import FlaskClient
 from werkzeug.test import TestResponse
+
+Id = str | UUID
+Query = dict[str, str | int]
 
 
 class ApiConnection:

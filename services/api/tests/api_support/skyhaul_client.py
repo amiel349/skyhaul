@@ -8,18 +8,16 @@ from skyhaul_fleet_core.models import User
 from werkzeug.test import TestResponse
 
 from api_support.base import ApiConnection
-from api_support.domains import (
-    AlertApi,
-    AuditApi,
-    AuthApi,
-    CommandApi,
-    DroneApi,
-    FleetApi,
-    HealthApi,
-    MissionApi,
-    TestEndpoints,
-    UserApi,
-)
+from api_support.domains.alerts import AlertApi
+from api_support.domains.audit import AuditApi
+from api_support.domains.auth import AuthApi
+from api_support.domains.commands import CommandApi
+from api_support.domains.drones import DroneApi
+from api_support.domains.fleet import FleetApi
+from api_support.domains.health import HealthApi
+from api_support.domains.missions import MissionApi
+from api_support.domains.probes import TestEndpoints
+from api_support.domains.users import UserApi
 
 
 class SkyhaulClient:
