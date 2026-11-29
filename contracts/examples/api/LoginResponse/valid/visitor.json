@@ -1,0 +1,13 @@
+{
+  "access_token": "example-access-token-not-a-jwt",
+  "token_type": "Bearer",
+  "expires_in": 900,
+  "csrf_token": "example-csrf-token-not-a-secret-00000000000",
+  "user": {
+    "id": "7a1c3e5f-2b4d-4c6e-8f10-000000000002",
+    "email": "visitor-0b6f2a1e-4c3d-4e5f-9a8b-7c6d5e4f3a2b@visitor.invalid",
+    "role": "visitor",
+    "is_active": true,
+    "created_at": "2026-11-29T09:00:00.000Z"
+  }
+}

@@ -27,6 +27,9 @@ class Config:
     refresh_token_ttl_s: int = 604800
     refresh_grace_s: int = 10
     auth_cookie_secure: bool = True
+    # Visitor sessions of the public demo (ADR 0019). Off unless SANDBOX_ENABLED=true.
+    sandbox_enabled: bool = False
+    visitor_session_ttl_s: int = 7200
 
 
 def load_config() -> Config:
@@ -44,6 +47,8 @@ def load_config() -> Config:
         refresh_token_ttl_s=optional_int("REFRESH_TOKEN_TTL_S", 604800),
         refresh_grace_s=optional_int("REFRESH_GRACE_S", 10),
         auth_cookie_secure=optional_bool("AUTH_COOKIE_SECURE", default=True),
+        sandbox_enabled=optional_bool("SANDBOX_ENABLED", default=False),
+        visitor_session_ttl_s=optional_int("VISITOR_SESSION_TTL_S", 7200),
     )
 
 

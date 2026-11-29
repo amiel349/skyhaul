@@ -5,10 +5,11 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from flask import has_request_context, request
+from flask import has_request_context
 from skyhaul_fleet_core.models import AuditEntry
 from sqlalchemy.orm import Session
 
+from skyhaul_api.client_ip import client_ip
 from skyhaul_api.database import new_session
 from skyhaul_api.logs import request_id
 
@@ -28,7 +29,7 @@ def record(
     ip: str | None = None
     if has_request_context():
         entry_data["request_id"] = request_id()
-        ip = request.remote_addr
+        ip = client_ip()
     session.add(
         AuditEntry(
             actor_user_id=actor,

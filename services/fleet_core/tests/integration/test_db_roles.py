@@ -11,7 +11,7 @@ from alembic import command
 from pg_support import SERVICE_ROLES, RolesPostgres, roles_postgres
 from skyhaul_fleet_core.migrate import alembic_config
 from sqlalchemy import create_engine, text
-from sqlalchemy.exc import ProgrammingError
+from sqlalchemy.exc import DBAPIError, ProgrammingError
 
 pytestmark = pytest.mark.integration
 
@@ -93,3 +93,17 @@ def test_service_roles_are_refused_what_they_do_not_need(
 
 def test_the_ingestor_may_run_telemetry_retention(pg: RolesPostgres) -> None:
     run(pg, "skyhaul_ingestor", "DELETE FROM telemetry WHERE ts < now() - interval '7 days'")
+
+
+def test_the_api_may_delete_visitor_users_but_never_a_staff_user(pg: RolesPostgres) -> None:
+    # Pruning visitors (0009): DELETE on users is granted, and a trigger refuses other rows.
+    run(
+        pg,
+        "skyhaul_owner",
+        "INSERT INTO users (id, email, password_hash, role) VALUES "
+        "(gen_random_uuid(), 'staff-roles@example.com', 'x', 'viewer'), "
+        "(gen_random_uuid(), 'v-roles@visitor.invalid', NULL, 'visitor')",
+    )
+    run(pg, "skyhaul_api", "DELETE FROM users WHERE email = 'v-roles@visitor.invalid'")
+    with pytest.raises(DBAPIError, match="only visitor users may be deleted"):
+        run(pg, "skyhaul_api", "DELETE FROM users WHERE email = 'staff-roles@example.com'")

@@ -20,6 +20,7 @@ from skyhaul_fleet_core.models import RefreshToken, Role, User
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
+from skyhaul_api import tenancy
 from skyhaul_api.config import Config
 
 PRUNE_AFTER: Final = timedelta(days=1)
@@ -74,14 +75,22 @@ def digest(value: str) -> bytes:
 
 
 def refresh_ttl(role: Role, config: Config) -> timedelta:
-    """The absolute lifetime of a session family. One value for every role today."""
-    del role  # a short-lived VISITOR role will return its own value here
+    """The absolute lifetime of a session family: short for a visitor (ADR 0019)."""
+    if role is Role.VISITOR:
+        return timedelta(seconds=config.visitor_session_ttl_s)
     return timedelta(seconds=config.refresh_token_ttl_s)
 
 
 def access_claims(user: User) -> dict[str, Any]:
-    """The access-token claims of ``user``, for login and refresh alike."""
-    return {"sub": str(user.id), "role": user.role.value}
+    """The access-token claims of ``user``, for login and refresh alike. A visitor with a
+    sandbox also gets ``ns``; it is informative only, the guard reads the namespace from the
+    database (ADR 0019)."""
+    claims: dict[str, Any] = {"sub": str(user.id), "role": user.role.value}
+    if not tenancy.is_staff(user.role):
+        namespace = tenancy.visitor_namespace(user.id)
+        if namespace is not None:
+            claims["ns"] = namespace
+    return claims
 
 
 def start(session: Session, user: User, now: datetime, config: Config) -> Issued:

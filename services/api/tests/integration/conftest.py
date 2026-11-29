@@ -24,6 +24,9 @@ from flask import Flask
 from pg_support import roles_postgres
 from skyhaul_api import create_app
 from skyhaul_api.auth.passwords import hash_password
+from skyhaul_api.auth.sessions import access_claims
+from skyhaul_api.auth.tokens import issue_for
+from skyhaul_api.auth.visitors import visitor_email
 from skyhaul_api.commands.routes import PUBLISHER_KEY
 from skyhaul_api.config import Config
 from skyhaul_api.realtime import stop_realtime
@@ -131,18 +134,24 @@ def db_session(stack: Stack) -> Iterator[Session]:
 
 @pytest.fixture
 def password() -> str:
-    """The password of every user made by ``make_user``."""
+    """The password of every staff user made by ``make_user``."""
     return PASSWORD
 
 
 @pytest.fixture
 def make_user(db_session: Session) -> Callable[[Role], User]:
+    """A staff user with ``PASSWORD``, or a visitor as ``POST /auth/visitor`` makes one: a
+    synthetic address and no password."""
+
     def make(role: Role) -> User:
-        user = User(
-            email=f"{role.value}-{uuid.uuid4().hex[:8]}@example.com",
-            password_hash=hash_password(PASSWORD),
-            role=role,
-        )
+        if role is Role.VISITOR:
+            user = User(email=visitor_email(), password_hash=None, role=role)
+        else:
+            user = User(
+                email=f"{role.value}-{uuid.uuid4().hex[:8]}@example.com",
+                password_hash=hash_password(PASSWORD),
+                role=role,
+            )
         db_session.add(user)
         db_session.commit()
         return user
@@ -163,7 +172,13 @@ def token_for(api: SkyhaulClient) -> Callable[[User], str]:
 
 @pytest.fixture
 def actor_for(api_app: Flask) -> Callable[[User], Actor]:
+    """Staff sign in with their password. A visitor cannot, so their access token is minted
+    with the claims a visitor session carries."""
+
     def authenticate(user: User) -> Actor:
+        if user.role is Role.VISITOR:
+            secret = api_app.extensions["skyhaul.config"].jwt_secret
+            return Actor(user, SkyhaulClient(api_app, token=issue_for(access_claims(user), secret)))
         client = SkyhaulClient(api_app)
         client.sign_in(user.email, PASSWORD)
         return Actor(user, client)

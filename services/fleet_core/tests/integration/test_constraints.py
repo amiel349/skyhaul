@@ -62,7 +62,7 @@ def _command(drone_id: str, user: User) -> Command:
     )
 
 
-def _rejected(session: Session, row: Drone | Mission | Command) -> bool:
+def _rejected(session: Session, row: Drone | Mission | Command | User) -> bool:
     """True if the database refuses to insert ``row``. A Core insert bypasses the ORM identity
     map, so the database itself decides; the savepoint keeps the session usable."""
     table = type(row).__table__
@@ -140,3 +140,13 @@ def test_drone_initiated_telemetry_without_a_correlation_id_is_stored(session: S
         )
     )
     session.flush()
+
+
+def test_only_a_visitor_may_have_no_password(session: Session) -> None:
+    def passwordless(role: Role) -> User:
+        email = f"{uuid.uuid4().hex}@example.test"
+        return User(id=uuid.uuid4(), email=email, password_hash=None, role=role)
+
+    assert not _rejected(session, passwordless(Role.VISITOR))
+    for role in (Role.ADMIN, Role.DISPATCHER, Role.VIEWER):
+        assert _rejected(session, passwordless(role)), role

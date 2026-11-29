@@ -171,4 +171,6 @@ def test_the_namespace_migration_backfills_from_the_drone_id_and_adds_the_visito
             for table in ("commands", "alerts", "missions"):
                 connection.execute(text(f"DELETE FROM {table} WHERE drone_id = 'nsmig-d001'"))  # noqa: S608
             connection.execute(text("DELETE FROM drones WHERE id = 'nsmig-d001'"))
+            # Since 0009 only visitor rows can be deleted, by any role.
+            connection.execute(text("UPDATE users SET role = 'visitor' WHERE id = :user"), rows)
             connection.execute(text("DELETE FROM users WHERE id = :user"), rows)

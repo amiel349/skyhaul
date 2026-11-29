@@ -131,11 +131,20 @@ class Base(DeclarativeBase):
 
 
 class User(Base):
+    """A staff user, or a visitor of the public demo (ADR 0019): a visitor has a synthetic
+    ``@visitor.invalid`` address and no password, and is the only kind of user that is ever
+    deleted (migration 0009 enforces both)."""
+
     __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint(
+            "password_hash IS NOT NULL OR role = 'visitor'", name="password_or_visitor"
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     email: Mapped[str] = mapped_column(CITEXT(), unique=True)
-    password_hash: Mapped[str]
+    password_hash: Mapped[str | None]
     role: Mapped[Role] = mapped_column(_enum(Role, "user_role"))
     is_active: Mapped[bool] = mapped_column(server_default=text("true"))
     created_at: Mapped[datetime] = _created_at()
@@ -310,8 +319,10 @@ class AuditEntry(Base):
     __table_args__ = (Index("ix_audit_log_ts", text("ts DESC")),)
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
-    # Null for a failed login with an unknown email.
-    actor_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    # Null for a failed login with an unknown email, and once a visitor actor is pruned.
+    actor_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
     action: Mapped[str]
     target_type: Mapped[str | None]
     target_id: Mapped[str | None]

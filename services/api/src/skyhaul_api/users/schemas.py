@@ -1,4 +1,5 @@
-"""Input schemas (the contract's LoginRequest, UserCreate, UserUpdate) and the User output."""
+"""Input schemas (the contract's LoginRequest, VisitorSessionRequest, UserCreate, UserUpdate)
+and the User output."""
 
 from __future__ import annotations
 
@@ -20,6 +21,13 @@ class LoginSchema(Schema):
 
     email = fields.Email(required=True, validate=validate.Length(max=EMAIL_MAX))
     password = fields.String(required=True, validate=validate.Length(min=1, max=PASSWORD_MAX))
+
+
+class VisitorSessionSchema(Schema):
+    """Always ``{}``: any field is refused (ADR 0019)."""
+
+    class Meta:
+        unknown = RAISE
 
 
 class UserCreateSchema(Schema):
