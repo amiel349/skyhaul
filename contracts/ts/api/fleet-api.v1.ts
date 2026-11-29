@@ -334,7 +334,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List alerts, newest first */
+        /**
+         * List alerts, newest first
+         * @description Removed alerts are never listed (ADR 0020).
+         */
         get: operations["listAlerts"];
         put?: never;
         post?: never;
@@ -355,8 +358,53 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Acknowledge an alert (idempotent) */
+        /**
+         * Acknowledge an alert (idempotent)
+         * @description A removed alert is 404 (ADR 0020).
+         */
         post: operations["ackAlert"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/alerts/{alert_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                alert_id: components["parameters"]["AlertId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove an alert for everyone (soft delete; idempotent)
+         * @description The alert is never returned again and alert.removed is sent once. Removing an alert that is already removed is the same 204, with no second audit entry or event. 404 means no alert with this id ever existed (ADR 0020).
+         */
+        delete: operations["removeAlert"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/alerts/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove every alert matching a filter, at most 500 per call, or count them (dry_run)
+         * @description Rate limit: 20 calls per minute per user, dry runs included. One audit entry (alert.remove_bulk) and one alert.removed event per call that removed at least one alert (ADR 0020).
+         */
+        post: operations["removeAlerts"];
         delete?: never;
         options?: never;
         head?: never;
@@ -761,6 +809,52 @@ export interface components {
             /** @description CSRF token bound to the refresh cookie set with this response (also set in the skyhaul_csrf cookie). Echo it in X-CSRF-Token on /auth/refresh and /auth/logout. Not a credential on its own. */
             csrf_token: string;
         };
+        /**
+         * @description A permission the server checks (x-permission on each operation). x-role-permissions at the top of this document maps each Role to its complete permission list (not inherited); the server's table must equal it (ADR 0011).
+         * @enum {string}
+         */
+        Permission: "fleet:read" | "mission:read" | "alert:read" | "command:send" | "mission:write" | "alert:ack" | "alert:remove" | "drone:admin" | "user:admin" | "audit:read";
+        /** @description Which alerts a bulk removal matches. Every given field must match; an absent field matches any value. Same meaning as the GET /alerts query parameters of the same names. */
+        AlertFilter: {
+            drone_id?: components["schemas"]["DroneId"];
+            severity?: components["schemas"]["AlertSeverity"];
+            /** @description true: only alerts not cleared; false: only cleared ones. */
+            open?: boolean;
+        };
+        /** @description Remove the alerts that match filter, newest first (raised_at, then id, descending, as GET /alerts lists them), at most 500 per call. An empty filter matches every alert and needs all: true; all: true needs an empty filter. */
+        AlertRemoveRequest: {
+            filter: components["schemas"]["AlertFilter"];
+            /**
+             * @description Confirms that an empty filter means every alert.
+             * @constant
+             */
+            all?: true;
+            /**
+             * @description true: count the matches (AlertRemovePreview) and change nothing: no removal, no audit entry, no event.
+             * @default false
+             */
+            dry_run: boolean;
+            /** @description The matched count the user confirmed (from a dry run). If the matches, capped at 500, are not exactly this many when the call runs, nothing is removed and the answer is 409 alerts_changed. Ignored when dry_run is true. */
+            expected?: number;
+        } & (unknown & unknown);
+        /** @description A bulk removal that ran. removed is 0 when nothing matched (then no audit entry and no event). */
+        AlertRemoveResult: {
+            /** @description Alerts removed by this call. */
+            removed: number;
+            /** @description true: more than 500 matched, so matching alerts remain; call again to remove the next ones. */
+            capped: boolean;
+        };
+        /** @description A dry run: nothing changed. */
+        AlertRemovePreview: {
+            /** @description Alerts the same call without dry_run would remove now (at most 500). */
+            matched: number;
+            /** @description true: more than 500 match; one call removes only the newest 500. */
+            capped: boolean;
+        };
+        /** @description Socket.IO event alert.removed: these alerts were removed and are never shown again. One id for a single removal, up to 500 for a bulk one; sent once per removal that changed something. Room: fleet (every signed-in role; all hold alert:read). */
+        AlertRemovedEvent: {
+            ids: components["schemas"]["Uuid"][];
+        };
     };
     responses: {
         /** @description Malformed request (bad JSON, bad query parameter, bad cursor). */
@@ -803,7 +897,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description Live mission exists, drone id taken, or illegal state transition. */
+        /** @description Live mission exists, drone id taken, illegal state transition, or the alerts matching a bulk removal changed since it was confirmed (alerts_changed). */
         Conflict: {
             headers: {
                 "X-Request-ID": components["headers"]["RequestId"];
@@ -925,6 +1019,8 @@ export interface components {
         CsrfHeader: string;
         /** @description Opaque refresh token (32 random bytes, base64url), set by login and refresh, sent by the browser only to /api/v1/auth, never readable by script. Missing, unknown, expired, revoked or reused: 401 session_invalid. ADR 0018. */
         RefreshCookie: string;
+        /** @description Only alerts of this severity. Any other value is a 400. */
+        AlertSeverityQuery: components["schemas"]["AlertSeverity"];
     };
     requestBodies: never;
     headers: {
@@ -1710,6 +1806,8 @@ export interface operations {
                 open?: components["parameters"]["OpenQuery"];
                 /** @description Only this drone. */
                 drone_id?: components["parameters"]["DroneIdQuery"];
+                /** @description Only alerts of this severity. Any other value is a 400. */
+                severity?: components["parameters"]["AlertSeverityQuery"];
                 /** @description Page size. */
                 limit?: components["parameters"]["Limit"];
                 /** @description next_cursor from the previous page. */
@@ -1768,6 +1866,70 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    removeAlert: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Accepted if it is a UUID, otherwise replaced by a generated one. Echoed in the response and in every log line. */
+                "X-Request-ID"?: components["parameters"]["RequestIdHeader"];
+            };
+            path: {
+                alert_id: components["parameters"]["AlertId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed, or already removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    removeAlerts: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Accepted if it is a UUID, otherwise replaced by a generated one. Echoed in the response and in every log line. */
+                "X-Request-ID"?: components["parameters"]["RequestIdHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AlertRemoveRequest"];
+            };
+        };
+        responses: {
+            /** @description AlertRemoveResult, or AlertRemovePreview when dry_run is true */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertRemoveResult"] | components["schemas"]["AlertRemovePreview"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["Unprocessable"];
             429: components["responses"]["TooManyRequests"];
         };
     };

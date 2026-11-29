@@ -100,5 +100,67 @@ def test_socket_events_are_named_component_schemas() -> None:
         "mission.updated",
         "alert.raised",
         "alert.updated",
+        "alert.removed",
     }
     assert SPEC["x-socketio"]["client_events"] == {}
+
+
+def _operations() -> Iterator[tuple[str, str, dict[str, Any]]]:
+    for path, item in SPEC["paths"].items():
+        for method, op in item.items():
+            if method != "parameters":
+                yield path, method, op
+
+
+def test_role_table_covers_every_role_and_every_permission_in_use() -> None:
+    table = SPEC["x-role-permissions"]
+    permissions = SPEC["components"]["schemas"]["Permission"]["enum"]
+    assert set(table) == set(SPEC["components"]["schemas"]["Role"]["enum"])
+    assert set().union(*map(set, table.values())) == set(permissions)
+    for path, method, op in _operations():
+        if op.get("security") != [] and op["x-permission"] != "any":  # any: signed in
+            assert op["x-permission"] in permissions, f"{method} {path}"
+    # Roles are nested: viewer < dispatcher < admin (ADR 0011).
+    assert set(table["viewer"]) < set(table["dispatcher"]) < set(table["admin"])
+
+
+def test_alert_remove_belongs_to_dispatcher_and_admin_only() -> None:
+    table = SPEC["x-role-permissions"]
+    holders = {role for role, permissions in table.items() if "alert:remove" in permissions}
+    assert holders == {"dispatcher", "admin"}
+    assert SPEC["paths"]["/alerts/{alert_id}"]["delete"]["x-permission"] == "alert:remove"
+    assert SPEC["paths"]["/alerts/remove"]["post"]["x-permission"] == "alert:remove"
+
+
+def test_alert_list_filters_by_severity_with_the_alert_severity_enum() -> None:
+    names = {p["$ref"].rsplit("/", 1)[-1] for p in SPEC["paths"]["/alerts"]["get"]["parameters"]}
+    assert {"OpenQuery", "DroneIdQuery", "AlertSeverityQuery"} <= names
+    param = SPEC["components"]["parameters"]["AlertSeverityQuery"]
+    assert (param["in"], param["name"]) == ("query", "severity")
+    assert param["schema"] == {"$ref": "#/components/schemas/AlertSeverity"}
+
+
+def test_alert_removal_responses() -> None:
+    single = SPEC["paths"]["/alerts/{alert_id}"]["delete"]["responses"]
+    assert set(single) == {"204", "400", "401", "403", "404", "429"}
+    assert "content" not in single["204"]
+    bulk = SPEC["paths"]["/alerts/remove"]["post"]["responses"]
+    assert {"200", "400", "401", "403", "409", "422", "429"} <= set(bulk)
+
+
+def test_alert_schema_has_no_removal_fields() -> None:
+    # Removed alerts are never returned, so the Alert shape does not change (ADR 0020).
+    assert not {"deleted_at", "deleted_by", "removed"} & set(
+        SPEC["components"]["schemas"]["Alert"]["properties"]
+    )
+
+
+def test_bulk_removal_cap_is_the_same_everywhere() -> None:
+    schemas = SPEC["components"]["schemas"]
+    caps = {
+        schemas["AlertRemoveRequest"]["properties"]["expected"]["maximum"],
+        schemas["AlertRemoveResult"]["properties"]["removed"]["maximum"],
+        schemas["AlertRemovePreview"]["properties"]["matched"]["maximum"],
+        schemas["AlertRemovedEvent"]["properties"]["ids"]["maxItems"],
+    }
+    assert caps == {500}

@@ -1,0 +1,8 @@
+{
+  "filter": {
+    "drone_id": "gw0-d001",
+    "severity": "CRITICAL",
+    "open": true
+  },
+  "expected": 4
+}

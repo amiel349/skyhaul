@@ -1,0 +1,5 @@
+{
+  "error": "alerts_changed",
+  "detail": "The matching alerts changed since the removal was confirmed. Nothing was removed.",
+  "request_id": "7a1c3e5f-2b4d-4c6e-8f10-0000000000bb"
+}
