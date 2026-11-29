@@ -64,6 +64,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/visitor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a passwordless visitor session for the public demo
+         * @description Public. Creates a visitor user (role visitor, no password) and starts a session family as login does: a refresh cookie sent with the request is revoked first, and the session lasts at most VISITOR_SESSION_TTL_S (2 hours, absolute). The body must be the JSON object {}, so a cross-site form cannot start a session. The visitor has no sandbox yet; the client starts one with POST /sandbox. Rate limits per client ip: 5/min (rate_limited) and 30/day (visitor_daily_limit). 404 not_found when sandboxes are off (SANDBOX_ENABLED=false). ADR 0018, ADR 0019.
+         */
+        post: operations["startVisitorSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/me": {
         parameters: {
             query?: never;
@@ -88,7 +108,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List users */
+        /**
+         * List users
+         * @description Staff users only (admin, dispatcher, viewer). Visitor users of the public demo are short-lived and never listed (ADR 0019).
+         */
         get: operations["listUsers"];
         put?: never;
         /** Create a user */
@@ -114,7 +137,10 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Change a user's role or active flag */
+        /**
+         * Change a user's role or active flag
+         * @description Staff users only: a visitor user's id is 404. The role must be a StaffRole (ADR 0019).
+         */
         patch: operations["updateUser"];
         trace?: never;
     };
@@ -553,6 +579,8 @@ export interface components {
             /** @description CSRF token bound to the refresh cookie set with this response (also set in the skyhaul_csrf cookie). Echo it in X-CSRF-Token on /auth/refresh and /auth/logout. Not a credential on its own. */
             csrf_token: string;
         };
+        /** @description Always the empty object. A JSON body is required so that only a same-origin script, never a cross-site form, can start a visitor session (ADR 0019). */
+        VisitorSessionRequest: Record<string, never>;
         User: {
             id: components["schemas"]["Uuid"];
             /** Format: email */
@@ -952,7 +980,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description Rate limit exceeded. */
+        /** @description Rate limit exceeded (rate_limited), or a daily cap per client ip reached (visitor_daily_limit on POST /auth/visitor). Retry-After says when to try again. */
         TooManyRequests: {
             headers: {
                 "X-Request-ID": components["headers"]["RequestId"];
@@ -1149,6 +1177,44 @@ export interface operations {
                 content?: never;
             };
             403: components["responses"]["CsrfFailed"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    startVisitorSession: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Accepted if it is a UUID, otherwise replaced by a generated one. Echoed in the response and in every log line. */
+                "X-Request-ID"?: components["parameters"]["RequestIdHeader"];
+            };
+            path?: never;
+            cookie?: {
+                /** @description Opaque refresh token (32 random bytes, base64url), set by login and refresh, sent by the browser only to /api/v1/auth, never readable by script. Missing, unknown, expired, revoked or reused: 401 session_invalid. ADR 0018. */
+                skyhaul_refresh?: components["parameters"]["RefreshCookie"];
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VisitorSessionRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Set-Cookie": components["headers"]["SetSessionCookies"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["Unprocessable"];
             429: components["responses"]["TooManyRequests"];
         };
     };
