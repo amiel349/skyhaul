@@ -21,6 +21,8 @@ from skyhaul_fleet_core.models import (
 )
 from skyhaul_fleet_core.namespaces import is_sandbox_drone
 
+from skyhaul_ingestor.battery import Reading
+
 STORED: Final = frozenset(
     {MessageType.POSITION, MessageType.BATTERY, MessageType.MISSION_STATUS, MessageType.ALERT}
 )
@@ -66,14 +68,16 @@ class Handled:
     mission: MissionUpdate | None = None
     alert: dict[str, Any] | None = None
     heartbeat: bool = False
+    battery: Reading | None = None
 
 
 def handle(msg: Message[BaseModel], received_at: datetime) -> Handled:
     """Stored types give a row, HEARTBEAT gives state and a heartbeat, ACK and NACK give a
-    reply, MISSION_STATUS a mission update and ALERT an alert row.
+        reply, MISSION_STATUS a mission update and ALERT an alert row. BATTERY also gives a reading,
+    which may clear battery alerts.
 
-    Sandbox drones (``sb`` namespaces, ADR 0019) get no telemetry row: their state lives in
-    Redis only. Their replies, mission statuses and alerts are handled as for any drone."""
+        Sandbox drones (``sb`` namespaces, ADR 0019) get no telemetry row: their state lives in
+        Redis only. Their replies, mission statuses and alerts are handled as for any drone."""
     payload = msg.payload.model_dump(mode="json")
     stored = msg.type in STORED and not is_sandbox_drone(msg.drone_id)
     row = _row(msg, payload, received_at) if stored else None
@@ -84,7 +88,14 @@ def handle(msg: Message[BaseModel], received_at: datetime) -> Handled:
         _mission(msg, payload),
         _alert(msg, payload),
         heartbeat=msg.type is MessageType.HEARTBEAT,
+        battery=_battery(msg, payload),
     )
+
+
+def _battery(msg: Message[BaseModel], payload: dict[str, Any]) -> Reading | None:
+    if msg.type is not MessageType.BATTERY:
+        return None
+    return Reading(msg.drone_id, parse_ts(msg.ts), payload["charge_pct"])
 
 
 def _mission(msg: Message[BaseModel], payload: dict[str, Any]) -> MissionUpdate | None:

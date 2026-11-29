@@ -2,8 +2,9 @@
 
 The transaction stores telemetry, applies ACK and NACK replies to their commands and
 MISSION_STATUS to missions (forward-only CAS updates, in arrival order), and inserts drone
-alerts once per msg_id. Redis then gets the latest state and the ``command.updated``,
-``mission.updated`` and ``alert.raised`` events.
+alerts once per msg_id, then clears the battery alerts a BATTERY message shows recovered
+(``battery.py``). Redis then gets the latest state and the ``command.updated``,
+``mission.updated``, ``alert.raised`` and ``alert.updated`` events.
 Nothing is acked before the commit. A failed flush keeps the batch for the next attempt;
 the insert skips stored msg_ids and the Redis writes are idempotent, so a retry is safe.
 """
@@ -18,10 +19,18 @@ from datetime import UTC, datetime
 from typing import Any, Final
 
 from skyhaul_fleet_core.commands import COMMAND_UPDATED, command_json
-from skyhaul_fleet_core.missions import ALERT_RAISED, MISSION_UPDATED, alert_json, mission_json
+from skyhaul_fleet_core.missions import (
+    ALERT_RAISED,
+    ALERT_UPDATED,
+    MISSION_UPDATED,
+    alert_json,
+    mission_json,
+)
+from skyhaul_fleet_core.models import Alert
 from sqlalchemy.orm import Session, sessionmaker
 
 from skyhaul_ingestor import store
+from skyhaul_ingestor.battery import BATTERY_CODES, Key, OpenBatteryAlerts
 from skyhaul_ingestor.handlers import Handled, MissionUpdate, Reply
 from skyhaul_ingestor.registry import RegistryCache
 from skyhaul_ingestor.state import StateWriter
@@ -76,6 +85,7 @@ class Flusher:
         self._wall_clock = wall_clock
         # Registered drones that sent a HEARTBEAT in the flushed batch (the link watchdog).
         self._on_heartbeats = on_heartbeats
+        self._battery = OpenBatteryAlerts()
 
     def flush(self, batch: Batch, ack: Callable[[int], None]) -> None:
         """Write and ack ``batch``, then empty it. Raises (and keeps it) if a step fails."""
@@ -91,8 +101,11 @@ class Flusher:
             }
             inserted = store.insert_telemetry(session, list(rows.values()))
             applied = Counter[str]()
-            events = self._apply(session, batch, known, applied)
-        batch.events.extend(events)  # only once committed
+            events, alerts = self._apply(session, batch, known, applied)
+            cleared, open_battery = self._clear_battery(session, batch, known, alerts)
+        # Only once committed: a failed flush is retried with the same events and open set.
+        batch.events.extend(events + cleared)
+        self._battery.replace(open_battery)
         updates = [
             (item.drone_id, state)
             for item in batch.items
@@ -121,9 +134,10 @@ class Flusher:
 
     def _apply(
         self, session: Session, batch: Batch, known: set[str], applied: Counter[str]
-    ) -> list[dict[str, Any]]:
+    ) -> tuple[list[dict[str, Any]], list[Alert]]:
         """Apply replies, mission statuses and alerts in arrival order, with one event per
-        change. Unknown, duplicate, mismatched or out-of-order messages change nothing."""
+        change. Unknown, duplicate, mismatched or out-of-order messages change nothing.
+        Returns the events and the new alerts."""
         events: list[dict[str, Any]] = []
         for item in batch.items:
             if item.drone_id not in known:
@@ -139,7 +153,24 @@ class Flusher:
         )
         applied["alerts"] += len(alerts)
         events += [{"event": ALERT_RAISED, "data": alert_json(a)} for a in alerts]
-        return events
+        return events, alerts
+
+    def _clear_battery(
+        self, session: Session, batch: Batch, known: set[str], alerts: list[Alert]
+    ) -> tuple[list[dict[str, Any]], dict[Key, datetime]]:
+        """Clear the battery alerts this batch shows recovered. Queries only when an open
+        one has a recovered reading, plus once to seed after a start. Returns the
+        ``alert.updated`` events and the open set to keep after the commit."""
+        raised = [((a.drone_id, a.code), a.raised_at) for a in alerts if a.code in BATTERY_CODES]
+        if not self._battery.seeded:
+            raised += store.open_battery_alerts(session)
+        readings = [r for i in batch.items if i.drone_id in known and (r := i.handled.battery)]
+        clears, open_battery = self._battery.plan(raised, readings)
+        events: list[dict[str, Any]] = []
+        for clear in clears:
+            cleared = store.clear_battery_alerts(session, clear, self._wall_clock())
+            events += [{"event": ALERT_UPDATED, "data": alert_json(a)} for a in cleared]
+        return events, open_battery
 
     def _apply_reply(
         self, session: Session, reply: Reply, applied: Counter[str]
