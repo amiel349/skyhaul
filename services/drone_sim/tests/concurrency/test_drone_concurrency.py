@@ -23,6 +23,9 @@ from skyhaul_drone_sim.outbox import Outgoing
 NORTH = offset_point(north_m=2000.0)  # target A
 SOUTH = offset_point(north_m=-2000.0)  # target B
 ROUNDS = 40
+# Both test threads yield this long: Python locks are not fair, so loops that never pause
+# starve whoever waits for the board lock (#90).
+YIELD_S = 0.0005
 
 
 @dataclass(frozen=True)
@@ -62,6 +65,7 @@ def test_goto_b_while_moving_to_a_means_no_later_tick_moves_toward_a(
     def ticks() -> None:
         while not stop.is_set():
             board.due(0.0, 0.01)  # 0.1 m per tick: never arrives during the test
+            time.sleep(YIELD_S)
 
     ticker = threading.Thread(target=ticks)
     ticker.start()
@@ -71,6 +75,7 @@ def test_goto_b_while_moving_to_a_means_no_later_tick_moves_toward_a(
             assert drone is not None
             if drone.state is FlightState.HOVERING:
                 break
+            time.sleep(YIELD_S)
         marks = []
         for _ in range(ROUNDS):
             send(board, "GOTO", goto(NORTH))
@@ -97,6 +102,7 @@ def wait_for_steps(steps: list[Step], count: int, timeout_s: float = 10.0) -> No
     deadline = time.monotonic() + timeout_s
     while len(steps) < count:
         assert time.monotonic() < deadline, "the ticker stopped"
+        time.sleep(YIELD_S)
 
 
 def count_threads_while_running(drone_count: int) -> tuple[int, set[str]]:
