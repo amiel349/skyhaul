@@ -83,7 +83,7 @@ Skyhaul serves a single organization: there is no tenant table, column or key ([
   - Access token only in M2. Refresh tokens (httpOnly cookie plus CSRF) come in M3.
 - **Roles and permissions:**
   - viewer: `fleet:read`, `mission:read`, `alert:read`
-  - dispatcher: viewer plus `command:send`, `mission:write`, `alert:ack`
+  - dispatcher: viewer plus `command:send`, `mission:write`, `alert:ack`, `alert:remove` (M3, [ADR 0020](../adr/0020-alert-removal.md))
   - admin: dispatcher plus `drone:admin`, `user:admin`, `audit:read`
 - **`@require(Permission.X)`:** sets `g.principal = Principal(user_id, role)`.
 - **Default deny:** a `before_request` hook refuses any endpoint that has neither `@require` nor `@public`. A test walks `app.url_map` to prove every route has one.
@@ -106,7 +106,7 @@ The contract is [`contracts/openapi/fleet-api.v1.json`](../../contracts/openapi/
 | Telemetry | `GET /drones/{id}/telemetry?type=&since=&until=&limit=&cursor=` | `fleet:read` |
 | Commands | `POST /drones/{id}/commands` `{type, payload}` → **202** `Command`; `GET /drones/{id}/commands`; `GET /commands/{id}` | `command:send`; `fleet:read` |
 | Missions | `POST /missions` `{drone_id, waypoints, start}` → 201 `{mission, commands}`; `GET /missions?state=&drone_id=`; `GET /missions/{id}`; `GET /missions/{id}/events`; `POST /missions/{id}/start` → 202; `POST /missions/{id}/abort` `{action: RETURN_HOME or LAND}` → 202; `POST /missions/{id}/cancel` (PLANNED → CANCELLED, 409 otherwise) | `mission:write`; `mission:read` |
-| Alerts | `GET /alerts?open=&drone_id=`; `POST /alerts/{id}/ack` | `alert:read`; `alert:ack` |
+| Alerts | `GET /alerts?open=&drone_id=&severity=`; `POST /alerts/{id}/ack`; `DELETE /alerts/{id}`, `POST /alerts/remove` (M3, [ADR 0020](../adr/0020-alert-removal.md)) | `alert:read`; `alert:ack`; `alert:remove` |
 | Audit | `GET /audit` | `audit:read` |
 | Health | `GET /healthz` (process alive), `GET /readyz` (DB, Redis, publisher connected; 503 otherwise) | public |
 

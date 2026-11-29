@@ -26,7 +26,7 @@ The public demo must let a stranger try the dispatcher UI in one click, without 
 
 **Visitor role and session**
 - `POST /auth/visitor` (`@public`) creates a `users` row with role `visitor`, a synthetic address `visitor-<uuid>@visitor.invalid` and no password (`password_hash` becomes nullable, with a check constraint that only visitors may lack one), then starts an ADR 0018 refresh family. `refresh_ttl(visitor)` is 2 hours absolute; `access_claims` adds `ns`. Visitor rows are deleted by the reaper once their family has expired (cascade).
-- Permissions: viewer plus `command:send`, `mission:write`, `alert:ack`, `sandbox:use`, all inside the own namespace. Never `drone:admin`, `user:admin` or `audit:read`. The manager registers drones as the system actor `system:sandbox`, not as the visitor.
+- Permissions: viewer plus `command:send`, `mission:write`, `alert:ack`, `alert:remove` ([ADR 0020](0020-alert-removal.md)), `sandbox:use`, all inside the own namespace. Never `drone:admin`, `user:admin` or `audit:read`. The manager registers drones as the system actor `system:sandbox`, not as the visitor.
 - New sandboxes per client IP are capped per day (`SANDBOX_DAILY_PER_IP`, 10) and visitor sessions too (30/day). The IP comes from the trusted tunnel's header only (M7); until then, `request.remote_addr`.
 
 **Sandbox manager**
