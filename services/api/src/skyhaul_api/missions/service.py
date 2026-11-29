@@ -18,7 +18,6 @@ from skyhaul_contracts.codec import Codec
 from skyhaul_fleet_core.missions import MISSION_UPDATED, failure_reason, mission_json
 from skyhaul_fleet_core.models import Command, Mission, MissionEvent, MissionState
 from skyhaul_fleet_core.transitions import cas_update
-from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -29,6 +28,7 @@ from skyhaul_api.commands.publisher import CommandPublisher, Outcome
 from skyhaul_api.commands.routes import CODEC_KEY, PUBLISHER_KEY
 from skyhaul_api.drones.routes import live_states
 from skyhaul_api.errors import ApiError
+from skyhaul_api.tenancy import Principal, get_scoped_or_404, scoped_select
 
 LIVE_INDEX: Final = "uq_missions_live_drone"
 LAUNCH_TYPES: Final = ("ARM", "START_MISSION")
@@ -50,27 +50,33 @@ def is_live_conflict(exc: IntegrityError) -> bool:
     )
 
 
-def find(session: Session, mission_id: uuid.UUID) -> Mission:
-    mission = session.get(Mission, mission_id)
-    if mission is None:
-        raise ApiError(404, "not_found", "The mission does not exist.")
-    return mission
+def find(session: Session, caller: Principal, mission_id: uuid.UUID) -> Mission:
+    """The caller's mission; 404 if it does not exist or is in another namespace.
+
+    Later writes to it by id (``cas_update``) need no second filter: the id came from here."""
+    return get_scoped_or_404(session, Mission, mission_id, caller)
 
 
-def find_by_key(session: Session, user_id: uuid.UUID, key: str) -> Mission | None:
+def find_by_key(session: Session, caller: Principal, key: str) -> Mission | None:
     return session.scalars(
-        select(Mission).where(Mission.created_by == user_id, Mission.idempotency_key == key)
+        scoped_select(Mission, caller).where(
+            Mission.created_by == caller.user.id, Mission.idempotency_key == key
+        )
     ).first()
 
 
 def replay(
-    session: Session, existing: Mission, drone_id: str, waypoints: list[dict[str, Any]]
+    session: Session,
+    caller: Principal,
+    existing: Mission,
+    drone_id: str,
+    waypoints: list[dict[str, Any]],
 ) -> tuple[Mission, list[Command]]:
     """The original mission and its launch commands. The same key for another mission: 409."""
     if existing.drone_id != drone_id or existing.waypoints != waypoints:
         raise ApiError(409, "idempotency_key_reused", "The key was used for another mission.")
     launched = session.scalars(
-        select(Command)
+        scoped_select(Command, caller)
         .where(Command.mission_id == existing.id, Command.type.in_(LAUNCH_TYPES))
         .order_by(Command.created_at)
     ).all()

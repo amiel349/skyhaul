@@ -19,7 +19,7 @@ from skyhaul_contracts.message import format_ts
 from skyhaul_contracts.topology import DRONE_ID_RE
 from skyhaul_fleet_core.keys import drone_state_key
 from skyhaul_fleet_core.live_state import read_live_state
-from skyhaul_fleet_core.models import Drone, Telemetry
+from skyhaul_fleet_core.models import NAMESPACE_SQL_PATTERN, Drone, Telemetry
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
@@ -38,6 +38,7 @@ from skyhaul_api.openapi import (
     schema_ref,
 )
 from skyhaul_api.pagination import paginate
+from skyhaul_api.tenancy import find_scoped, get_scoped_or_404, not_found, scoped_select
 from skyhaul_api.validation import load_body, page_args, time_arg
 
 log = logging.getLogger(__name__)
@@ -58,13 +59,20 @@ class GeoPointSchema(Schema):
     )
 
 
+# The namespace column (the id up to its first "-") must be a simulator namespace.
+NAMESPACE_PREFIX_RE = NAMESPACE_SQL_PATTERN.removesuffix("$") + r"(-|\Z)"
+
+
 class DroneCreateSchema(Schema):
     class Meta:
         unknown = RAISE
 
     id = fields.String(
         required=True,
-        validate=validate.Regexp(rf"^{DRONE_ID_RE.pattern}\Z", error="Not a drone id."),
+        validate=[
+            validate.Regexp(rf"^{DRONE_ID_RE.pattern}\Z", error="Not a drone id."),
+            validate.Regexp(NAMESPACE_PREFIX_RE, error="The namespace part is too long."),
+        ],
     )
     name = fields.String(required=True, validate=validate.Length(min=1, max=128))
     home = fields.Nested(GeoPointSchema, required=True)
@@ -125,7 +133,7 @@ def list_drones() -> Response:
     limit, cursor = page_args()
     page = paginate(
         db(),
-        select(Drone).where(Drone.deleted_at.is_(None)),
+        scoped_select(Drone, principal()).where(Drone.deleted_at.is_(None)),
         ts_column=Drone.created_at,
         id_column=Drone.id,
         id_type=str,
@@ -151,7 +159,8 @@ def list_drones() -> Response:
 def create_drone() -> Response:
     body = load_body(DroneCreateSchema())
     session = db()
-    if session.get(Drone, body["id"]) is not None:
+    # Ids are global: only staff hold drone:admin, and staff see every namespace.
+    if find_scoped(session, Drone, body["id"], principal()) is not None:
         raise _id_taken()
     drone = Drone(
         id=body["id"], name=body["name"], home_lat=body["home"]["lat"], home_lon=body["home"]["lon"]
@@ -241,9 +250,10 @@ def delete_drone(drone_id: str) -> Response:
 
 
 def live_drone(drone_id: str) -> Drone:
-    drone = db().get(Drone, drone_id)
-    if drone is None or drone.deleted_at is not None:
-        raise ApiError(404, "not_found", "The drone does not exist.")
+    """The caller's drone, unless it is soft-deleted; 404 otherwise (another namespace too)."""
+    drone = get_scoped_or_404(db(), Drone, drone_id, principal())
+    if drone.deleted_at is not None:
+        raise not_found(Drone)
     return drone
 
 

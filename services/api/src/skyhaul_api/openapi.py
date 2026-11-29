@@ -42,8 +42,11 @@ SPEC_OPTIONS: Final[dict[str, Any]] = {
             "it pushes. Design: docs/architecture/m2-design.md. The backend implements to "
             "this file and the UI generates types from it. Every operation needs a bearer JWT "
             "unless it has security: []. x-permission names the permission the server checks. "
-            "Skyhaul serves a single organization. Lists use keyset pagination: ?limit= and an "
-            "opaque ?cursor=, answered as {items, next_cursor}. Sessions: the access token is "
+            "Skyhaul serves a single organization. Visitors of the public demo (role visitor, "
+            "ADR 0019) see and change only their own sandbox namespace; a resource of another "
+            "namespace is 404, never 403. Staff roles see every namespace. Lists use keyset "
+            "pagination: ?limit= and an opaque ?cursor=, answered as {items, next_cursor}. "
+            "Sessions: the access token is "
             "renewed by POST /auth/refresh with an httpOnly refresh cookie and an X-CSRF-Token "
             "header (ADR 0018)."
         ),

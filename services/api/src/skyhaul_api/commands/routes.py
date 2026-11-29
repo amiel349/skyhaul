@@ -16,7 +16,6 @@ from psycopg.errors import UniqueViolation
 from skyhaul_contracts.codec import Codec
 from skyhaul_fleet_core.commands import command_json
 from skyhaul_fleet_core.models import Command
-from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from skyhaul_api.auth.guard import principal
@@ -25,7 +24,6 @@ from skyhaul_api.commands import service
 from skyhaul_api.commands.publisher import CommandPublisher
 from skyhaul_api.database import db
 from skyhaul_api.drones.routes import live_drone
-from skyhaul_api.errors import ApiError
 from skyhaul_api.logs import request_id
 from skyhaul_api.openapi import (
     BODY_ERRORS,
@@ -37,6 +35,7 @@ from skyhaul_api.openapi import (
     schema_ref,
 )
 from skyhaul_api.pagination import paginate
+from skyhaul_api.tenancy import get_scoped_or_404, scoped_select
 from skyhaul_api.validation import idempotency_key, load_body, page_args
 
 blp = Blueprint("commands", __name__)
@@ -79,13 +78,14 @@ def send_command(drone_id: str) -> Response:
     drone = live_drone(drone_id)
     body = load_body(CommandRequestSchema())
     key = idempotency_key()
-    user_id = principal().user.id
+    caller = principal()
+    user_id = caller.user.id
     session = db()
     codec: Codec = current_app.extensions[CODEC_KEY]
     message, wire = service.build_message(
         codec, body["type"], drone.id, body["payload"], request_id()
     )
-    if key is not None and (existing := service.find_by_key(session, user_id, key)) is not None:
+    if key is not None and (existing := service.find_by_key(session, caller, key)) is not None:
         return _accepted(service.replay(existing, message))
     try:
         command = service.store(session, message, user_id=user_id, idempotency_key=key)
@@ -94,7 +94,7 @@ def send_command(drone_id: str) -> Response:
         session.rollback()
         if key is None or not isinstance(exc.orig, UniqueViolation):
             raise
-        existing = service.find_by_key(session, user_id, key)
+        existing = service.find_by_key(session, caller, key)
         if existing is None:
             raise
         return _accepted(service.replay(existing, message))
@@ -119,7 +119,7 @@ def list_drone_commands(drone_id: str) -> Response:
     limit, cursor = page_args()
     page = paginate(
         db(),
-        select(Command).where(Command.drone_id == drone.id),
+        scoped_select(Command, principal()).where(Command.drone_id == drone.id),
         ts_column=Command.created_at,
         id_column=Command.id,
         id_type=uuid.UUID,
@@ -140,9 +140,7 @@ def list_drone_commands(drone_id: str) -> Response:
 @blp.response(200, schema_ref("Command"), description="OK", headers=REQUEST_ID_HEADERS)
 @require(Permission.FLEET_READ)
 def get_command(command_id: uuid.UUID) -> Response:
-    command = db().get(Command, command_id)
-    if command is None:
-        raise ApiError(404, "not_found", "The command does not exist.")
+    command = get_scoped_or_404(db(), Command, command_id, principal())
     return jsonify(command_json(command))
 
 

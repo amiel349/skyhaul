@@ -21,13 +21,13 @@ from skyhaul_contracts.types import PAYLOADS, MessageType
 from skyhaul_fleet_core.commands import COMMAND_UPDATED, command_json
 from skyhaul_fleet_core.models import Command, CommandStatus
 from skyhaul_fleet_core.transitions import cas_update
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from skyhaul_api import events
 from skyhaul_api.audit.service import record
 from skyhaul_api.commands.publisher import CommandPublisher, Outcome, PublisherFull
 from skyhaul_api.errors import ApiError
+from skyhaul_api.tenancy import Principal, scoped_select
 
 log = logging.getLogger(__name__)
 
@@ -77,9 +77,11 @@ def _encode_fields(errors: tuple[str, ...]) -> dict[str, list[str]]:
     return fields
 
 
-def find_by_key(session: Session, user_id: uuid.UUID, key: str) -> Command | None:
+def find_by_key(session: Session, caller: Principal, key: str) -> Command | None:
     return session.scalars(
-        select(Command).where(Command.requested_by == user_id, Command.idempotency_key == key)
+        scoped_select(Command, caller).where(
+            Command.requested_by == caller.user.id, Command.idempotency_key == key
+        )
     ).first()
 
 

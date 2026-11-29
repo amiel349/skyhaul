@@ -33,6 +33,7 @@ from skyhaul_api.openapi import (
     schema_ref,
 )
 from skyhaul_api.pagination import paginate
+from skyhaul_api.tenancy import scoped_select
 from skyhaul_api.validation import idempotency_key, load_body, page_args
 
 blp = Blueprint("missions", __name__)
@@ -91,11 +92,12 @@ def create_mission() -> Response:
     body = load_body(MissionCreateSchema())
     drone = live_drone(body["drone_id"])
     key = idempotency_key()
-    user_id = principal().user.id
+    caller = principal()
+    user_id = caller.user.id
     session = db()
     waypoints = body["waypoints"]
-    if key is not None and (existing := service.find_by_key(session, user_id, key)) is not None:
-        return _dispatch(201, *service.replay(session, existing, drone.id, waypoints))
+    if key is not None and (existing := service.find_by_key(session, caller, key)) is not None:
+        return _dispatch(201, *service.replay(session, caller, existing, drone.id, waypoints))
     try:
         mission = service.create(
             session,
@@ -111,10 +113,10 @@ def create_mission() -> Response:
         if service.is_live_conflict(exc):
             raise service.mission_live() from None
         # A concurrent request with the same key won the insert.
-        existing = service.find_by_key(session, user_id, key) if key else None
+        existing = service.find_by_key(session, caller, key) if key else None
         if existing is None:
             raise
-        return _dispatch(201, *service.replay(session, existing, drone.id, waypoints))
+        return _dispatch(201, *service.replay(session, caller, existing, drone.id, waypoints))
     sent = service.launch(session, mission, user_id) if body["start"] else []
     return _dispatch(201, service.pushed(mission), sent)
 
@@ -131,7 +133,7 @@ def create_mission() -> Response:
 @require(Permission.MISSION_READ)
 def list_missions() -> Response:
     limit, cursor = page_args()
-    statement = select(Mission)
+    statement = scoped_select(Mission, principal())
     state = request.args.get("state")
     if state is not None:
         if state not in MissionState.__members__:
@@ -163,7 +165,7 @@ def list_missions() -> Response:
 @blp.response(200, schema_ref("Mission"), description="OK", headers=REQUEST_ID_HEADERS)
 @require(Permission.MISSION_READ)
 def get_mission(mission_id: uuid.UUID) -> Response:
-    return jsonify(mission_json(service.find(db(), mission_id)))
+    return jsonify(mission_json(service.find(db(), principal(), mission_id)))
 
 
 @blp.route("/missions/<uuid:mission_id>/events", methods=["GET"])
@@ -178,7 +180,7 @@ def get_mission(mission_id: uuid.UUID) -> Response:
 @require(Permission.MISSION_READ)
 def list_mission_events(mission_id: uuid.UUID) -> Response:
     session = db()
-    mission = service.find(session, mission_id)
+    mission = service.find(session, principal(), mission_id)
     limit, cursor = page_args()
     page = paginate(
         session,
@@ -207,7 +209,7 @@ def list_mission_events(mission_id: uuid.UUID) -> Response:
 @require(Permission.MISSION_WRITE)
 def start_mission(mission_id: uuid.UUID) -> Response:
     session = db()
-    mission = service.find(session, mission_id)
+    mission = service.find(session, principal(), mission_id)
     user_id = principal().user.id
     service.start(session, mission, user_id)
     sent = service.launch(session, mission, user_id)
@@ -231,7 +233,7 @@ def start_mission(mission_id: uuid.UUID) -> Response:
 @require(Permission.MISSION_WRITE)
 def abort_mission(mission_id: uuid.UUID) -> Response:
     session = db()
-    mission = service.find(session, mission_id)
+    mission = service.find(session, principal(), mission_id)
     body = load_body(MissionAbortSchema())
     command = service.abort(session, mission, principal().user.id, body["action"])
     session.refresh(mission)
@@ -250,7 +252,7 @@ def abort_mission(mission_id: uuid.UUID) -> Response:
 @require(Permission.MISSION_WRITE)
 def cancel_mission(mission_id: uuid.UUID) -> Response:
     session = db()
-    mission = service.find(session, mission_id)
+    mission = service.find(session, principal(), mission_id)
     service.cancel(session, mission, principal().user.id)
     return jsonify(mission_json(service.pushed(mission)))
 

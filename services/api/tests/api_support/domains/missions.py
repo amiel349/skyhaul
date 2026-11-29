@@ -2,12 +2,12 @@ from typing import Any
 
 from werkzeug.test import TestResponse
 
-from api_support.base import ApiBase, Id
+from api_support.base import ApiBase, Id, Query
 
 
 class MissionApi(ApiBase):
-    def list(self, **options: Any) -> TestResponse:
-        return self._get("/missions", **options)
+    def list(self, *, query: Query | None = None, **options: Any) -> TestResponse:
+        return self._get("/missions", query_string=query, **options)
 
     def create(self, body: dict[str, Any], **options: Any) -> TestResponse:
         return self._post("/missions", json=body, **options)

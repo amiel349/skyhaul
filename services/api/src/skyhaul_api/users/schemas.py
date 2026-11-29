@@ -10,7 +10,8 @@ from skyhaul_fleet_core.models import Role, User
 EMAIL_MAX = 254
 PASSWORD_MAX = 1024
 NEW_PASSWORD_MIN = 12
-ROLES = [role.value for role in Role]
+# The contract's StaffRole: an admin can never assign visitor (ADR 0019).
+STAFF_ROLES = [role.value for role in Role if role is not Role.VISITOR]
 
 
 class LoginSchema(Schema):
@@ -29,14 +30,14 @@ class UserCreateSchema(Schema):
     password = fields.String(
         required=True, validate=validate.Length(min=NEW_PASSWORD_MIN, max=PASSWORD_MAX)
     )
-    role = fields.String(required=True, validate=validate.OneOf(ROLES))
+    role = fields.String(required=True, validate=validate.OneOf(STAFF_ROLES))
 
 
 class UserUpdateSchema(Schema):
     class Meta:
         unknown = RAISE
 
-    role = fields.String(validate=validate.OneOf(ROLES))
+    role = fields.String(validate=validate.OneOf(STAFF_ROLES))
     is_active = fields.Boolean(truthy={True}, falsy={False})
 
     @validates_schema

@@ -7,8 +7,9 @@ worker each socket holds one of the worker's threads; WebSocket goes through
 
 - Connect: the token comes only from the Socket.IO ``auth`` payload. A ``token`` in the query
   string is refused (URLs get logged). The user must exist and be active; the server joins
-  the rooms from the user's role in the database. Refusals answer ``connect_error`` with
-  ``{"message": "unauthorized"}`` or ``{"message": "token_expired"}``.
+  the rooms from the user's role in the database. A visitor is refused until rooms per
+  namespace exist (ADR 0019): the ``fleet`` room carries every namespace. Refusals answer
+  ``connect_error`` with ``{"message": "unauthorized"}`` or ``{"message": "token_expired"}``.
 - No client event has a handler, so anything a client sends (a ``join`` included) is ignored.
 - The sweep thread disconnects sessions whose token expired or whose user was disabled.
 """
@@ -34,6 +35,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from skyhaul_api.auth.tokens import ExpiredTokenError, InvalidTokenError, verify_claims
 from skyhaul_api.realtime.rooms import rooms_for
+from skyhaul_api.tenancy import is_staff
 
 log = logging.getLogger(__name__)
 
@@ -104,6 +106,9 @@ def init_socketio(
             if user is None or not user.is_active:
                 raise Refused(UNAUTHORIZED)
             role = user.role
+        if not is_staff(role):
+            log.info("socket refused: visitor sockets need namespace rooms (#83)")
+            raise Refused(UNAUTHORIZED)
         sid: str = request.sid  # type: ignore[attr-defined]
         for room in rooms_for(role):
             join_room(room, sid=sid, namespace=NAMESPACE)

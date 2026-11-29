@@ -1,8 +1,10 @@
 """Alerts: drone ALERT messages and the derived LINK_LOST, listed newest first, their
 acknowledgement (who and when; idempotent) and their removal for everyone (soft, ADR 0020).
 
-Every read goes through ``live_alerts()``, so a removed alert is never listed, acked or
-counted. Only the removal routes look at removed rows.
+Every read goes through ``scoped_live_alerts()``, so a removed alert, or one of another
+namespace, is never listed, acked or counted. Only the removal routes look at removed rows,
+and they too only within the caller's namespace (``skyhaul_api.tenancy``): scope first, then
+the removed check, filter, cap and ``expected``.
 """
 
 from __future__ import annotations
@@ -22,9 +24,9 @@ from marshmallow import (
     validates_schema,
 )
 from skyhaul_contracts.topology import DRONE_ID_RE
-from skyhaul_fleet_core.missions import ALERT_REMOVED, ALERT_UPDATED, alert_json, live_alerts
+from skyhaul_fleet_core.missions import ALERT_REMOVED, ALERT_UPDATED, alert_json
 from skyhaul_fleet_core.models import Alert, AlertSeverity
-from sqlalchemy import Select, func, select, update
+from sqlalchemy import Select, func
 
 from skyhaul_api import events
 from skyhaul_api.audit.service import record
@@ -42,6 +44,14 @@ from skyhaul_api.openapi import (
     schema_ref,
 )
 from skyhaul_api.pagination import paginate
+from skyhaul_api.tenancy import (
+    Principal,
+    find_scoped,
+    is_staff,
+    not_found,
+    scoped_live_alerts,
+    scoped_update,
+)
 from skyhaul_api.validation import bool_arg, load_body, page_args
 
 blp = Blueprint("alerts", __name__)
@@ -133,7 +143,7 @@ def severity_arg() -> str | None:
 def list_alerts() -> Response:
     limit, cursor = page_args()
     statement = filtered(
-        live_alerts(),
+        scoped_live_alerts(principal()),
         drone_id=request.args.get("drone_id"),
         severity=severity_arg(),
         open=bool_arg("open"),
@@ -163,11 +173,12 @@ def list_alerts() -> Response:
 @require(Permission.ALERT_ACK)
 def ack_alert(alert_id: uuid.UUID) -> Response:
     session = db()
-    alert = session.scalar(live_alerts().where(Alert.id == alert_id).with_for_update())
+    caller = principal()
+    alert = session.scalar(scoped_live_alerts(caller).where(Alert.id == alert_id).with_for_update())
     if alert is None:
-        raise ApiError(404, "not_found", "The alert does not exist.")
+        raise not_found(Alert)
     if alert.acknowledged_at is None:
-        user_id = principal().user.id
+        user_id = caller.user.id
         alert.acknowledged_by = user_id
         alert.acknowledged_at = datetime.now(UTC)
         record(
@@ -201,19 +212,21 @@ def ack_alert(alert_id: uuid.UUID) -> Response:
 @require(Permission.ALERT_REMOVE)
 def remove_alert(alert_id: uuid.UUID) -> Response:
     session = db()
-    user_id = principal().user.id
+    caller = principal()
+    user_id = caller.user.id
     # The row lock and READ COMMITTED's re-check give the row to exactly one caller: only
     # that caller writes the audit entry and sends the event.
     removed = session.execute(
-        update(Alert)
+        scoped_update(Alert, caller)
         .where(Alert.id == alert_id, Alert.deleted_at.is_(None))
         .values(deleted_at=func.now(), deleted_by=user_id)
         .returning(Alert.drone_id, Alert.code)
         .execution_options(synchronize_session=False)
     ).first()
     if removed is None:
-        if session.scalar(select(Alert.id).where(Alert.id == alert_id)) is None:
-            raise ApiError(404, "not_found", "The alert does not exist.")
+        # Removed rows count here, but only the caller's: another namespace's is 404.
+        if find_scoped(session, Alert, alert_id, caller) is None:
+            raise not_found(Alert)
         return Response(status=204)
     record(
         session,
@@ -229,11 +242,11 @@ def remove_alert(alert_id: uuid.UUID) -> Response:
     return Response(status=204)
 
 
-def removal_candidates(criteria: dict[str, Any]) -> Select[uuid.UUID]:
-    """Ids of the live alerts matching ``criteria``, newest first (the list order), one more
-    than the cap so ``capped_ids`` can tell whether more matched."""
+def removal_candidates(caller: Principal, criteria: dict[str, Any]) -> Select[uuid.UUID]:
+    """Ids of the caller's live alerts matching ``criteria``, newest first (the list order),
+    one more than the cap so ``capped_ids`` can tell whether more matched."""
     return (
-        filtered(live_alerts().with_only_columns(Alert.id), **criteria)
+        filtered(scoped_live_alerts(caller).with_only_columns(Alert.id), **criteria)
         .order_by(Alert.raised_at.desc(), Alert.id.desc())
         .limit(BULK_CAP + 1)
     )
@@ -269,7 +282,8 @@ def remove_alerts() -> Response:
     body = load_body(AlertRemoveSchema())
     criteria: dict[str, Any] = body["filter"]
     session = db()
-    candidates = removal_candidates(criteria)
+    caller = principal()
+    candidates = removal_candidates(caller, criteria)
     if body["dry_run"]:
         matched, capped = capped_ids(list(session.scalars(candidates)))
         return jsonify(matched=len(matched), capped=capped)
@@ -286,20 +300,18 @@ def remove_alerts() -> Response:
         )
     if not ids:
         return jsonify(removed=0, capped=False)
-    user_id = principal().user.id
+    user_id = caller.user.id
     session.execute(
-        update(Alert)
+        scoped_update(Alert, caller)
         .where(Alert.id.in_(ids))
         .values(deleted_at=func.now(), deleted_by=user_id)
         .execution_options(synchronize_session=False)
     )
-    record(
-        session,
-        action="alert.remove_bulk",
-        outcome="success",
-        actor=user_id,
-        data={"count": len(ids), "capped": capped, "filter": criteria or {"all": True}},
-    )
+    data: dict[str, Any] = {"count": len(ids), "capped": capped}
+    data["filter"] = criteria or {"all": True}
+    if not is_staff(caller.role):
+        data["namespace"] = caller.namespace
+    record(session, action="alert.remove_bulk", outcome="success", actor=user_id, data=data)
     session.commit()
     events.push(ALERT_REMOVED, {"ids": [str(i) for i in ids]})
     return jsonify(removed=len(ids), capped=capped)
