@@ -488,6 +488,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sandbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The caller's current sandbox
+         * @description The visitor's most recent sandbox, in any state (a STOPPED or FAILED one until they start the next). 404 when they never started one. Like every authenticated visitor request it counts as activity and moves idle_expires_at (recorded at most every 30 s). 404 not_found when sandboxes are off (SANDBOX_ENABLED=false). ADR 0019.
+         */
+        get: operations["getSandbox"];
+        put?: never;
+        /**
+         * Start a new simulation (and end the current one)
+         * @description Inserts the sandbox as STARTING with a new namespace and answers at once; the drones are spawned in the background and sandbox.updated reports RUNNING or FAILED. A RUNNING sandbox of the caller is stopped first (New simulation); its namespace is never reused and the caller's sockets are disconnected so they rejoin the new room. 409 sandbox_active while one is STARTING or STOPPING. 422 when positions does not have drone_count points or a point is outside contracts/geo/demo-area.v1.json. 429 sandbox_daily_limit (10 per client ip per day) or rate_limited (5 per hour per user). 503 sandbox_capacity when the drones of all sandboxes would exceed SANDBOX_MAX_DRONES_TOTAL (40). 404 not_found when sandboxes are off (SANDBOX_ENABLED=false). ADR 0019.
+         */
+        post: operations["startSandbox"];
+        /**
+         * Stop the current simulation (idempotent)
+         * @description Moves a STARTING, RUNNING or STOPPING sandbox to STOPPING and answers at once; sandbox.updated reports STOPPED. A stop during a start wins. 204 when the caller has no sandbox in those states. 404 not_found when sandboxes are off (SANDBOX_ENABLED=false). ADR 0019.
+         */
+        delete: operations["stopSandbox"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -898,6 +926,46 @@ export interface components {
          * @enum {string}
          */
         StaffRole: "admin" | "dispatcher" | "viewer";
+        /** @description A sandbox namespace: sb plus 10 lowercase base32 characters, new for every simulation and never reused. A Namespace (ADR 0019). */
+        SandboxNamespace: string;
+        /**
+         * @description STARTING -> RUNNING -> STOPPING -> STOPPED; STARTING or STOPPING -> FAILED. STOPPED and FAILED are terminal.
+         * @enum {string}
+         */
+        SandboxState: "STARTING" | "RUNNING" | "STOPPING" | "STOPPED" | "FAILED";
+        /**
+         * @description Why a run ended when the visitor did not end it. heartbeat_timeout: a drone sent no first heartbeat within 15 s (FAILED). simulator_error: the simulator refused or failed a call (FAILED). operation_timeout: a start or stop took over 2 minutes (FAILED). idle_expired: no activity for SANDBOX_IDLE_S (STOPPED). simulator_lost: the drones had no state for 30 s, e.g. the simulator restarted (STOPPED). A code only: never simulator text.
+         * @enum {string}
+         */
+        SandboxError: "heartbeat_timeout" | "simulator_error" | "operation_timeout" | "idle_expired" | "simulator_lost";
+        /** @description A visitor's simulation (ADR 0019). Only its owner sees it. */
+        Sandbox: {
+            namespace: components["schemas"]["SandboxNamespace"];
+            state: components["schemas"]["SandboxState"];
+            /** @description Drones in this run. */
+            drone_count: number;
+            /** @description The drones of this run, <namespace>-d001 up, assigned when it starts. They are in the fleet only while the run is live. */
+            drone_ids: string[];
+            /** @description Patrol missions were started. */
+            patrols: boolean;
+            /** @description RUNNING only: when the reaper stops the run unless the visitor makes an authenticated request first (last activity + SANDBOX_IDLE_S). null in every other state. */
+            idle_expires_at: string | null;
+            error: components["schemas"]["SandboxError"] | null;
+        };
+        /** @description Options of a new simulation. {} starts 5 drones at random points in the demo area, without patrols. */
+        SandboxStart: {
+            /** @default 5 */
+            drone_count: number;
+            /** @description Start points picked on the map, one per drone (exactly drone_count items, inside contracts/geo/demo-area.v1.json; the server checks both, 422). Absent: random points in the demo area. */
+            positions?: components["schemas"]["GeoPoint"][];
+            /**
+             * @description Create and start one patrol mission per drone inside the demo area.
+             * @default false
+             */
+            patrols: boolean;
+        };
+        /** @description Socket.IO event sandbox.updated: the sandbox changed state (or its idle_expires_at moved). Rooms: ns:<namespace> and all. Best-effort like every push: after a (re)connect the client reads GET /sandbox (ADR 0014, ADR 0019). */
+        SandboxUpdatedEvent: components["schemas"]["Sandbox"];
     };
     responses: {
         /** @description Malformed request (bad JSON, bad query parameter, bad cursor). */
@@ -940,7 +1008,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description Live mission exists, drone id taken, illegal state transition, or the alerts matching a bulk removal changed since it was confirmed (alerts_changed). */
+        /** @description Live mission exists, drone id taken, illegal state transition, the alerts matching a bulk removal changed since it was confirmed (alerts_changed), or a sandbox is starting or stopping (sandbox_active). */
         Conflict: {
             headers: {
                 "X-Request-ID": components["headers"]["RequestId"];
@@ -980,7 +1048,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description Rate limit exceeded (rate_limited), or a daily cap per client ip reached (visitor_daily_limit on POST /auth/visitor). Retry-After says when to try again. */
+        /** @description Rate limit exceeded (rate_limited), or a daily cap per client ip reached (visitor_daily_limit on POST /auth/visitor, sandbox_daily_limit on POST /sandbox). Retry-After says when to try again. */
         TooManyRequests: {
             headers: {
                 "X-Request-ID": components["headers"]["RequestId"];
@@ -991,7 +1059,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description command_not_sent: the broker did not confirm the publish, or the publisher queue is full. */
+        /** @description command_not_sent: the broker did not confirm the publish, or the publisher queue is full. sandbox_capacity: all sandboxes together are at the drone cap; try again later. */
         ServiceUnavailable: {
             headers: {
                 "X-Request-ID": components["headers"]["RequestId"];
@@ -2106,6 +2174,109 @@ export interface operations {
                     "application/json": components["schemas"]["Readiness"];
                 };
             };
+        };
+    };
+    getSandbox: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Accepted if it is a UUID, otherwise replaced by a generated one. Echoed in the response and in every log line. */
+                "X-Request-ID"?: components["parameters"]["RequestIdHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Sandbox"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    startSandbox: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Accepted if it is a UUID, otherwise replaced by a generated one. Echoed in the response and in every log line. */
+                "X-Request-ID"?: components["parameters"]["RequestIdHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SandboxStart"];
+            };
+        };
+        responses: {
+            /** @description Accepted: the new sandbox, STARTING */
+            202: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Sandbox"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    stopSandbox: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Accepted if it is a UUID, otherwise replaced by a generated one. Echoed in the response and in every log line. */
+                "X-Request-ID"?: components["parameters"]["RequestIdHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted: the sandbox, STOPPING */
+            202: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Sandbox"];
+                };
+            };
+            /** @description Nothing to stop */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
         };
     };
 }
