@@ -11,10 +11,10 @@ from typing import Any
 
 import jwt
 import pytest
+from api_support.skyhaul_client import SkyhaulClient
 from argon2 import extract_parameters
 from argon2.profiles import RFC_9106_LOW_MEMORY
 from flask import Flask
-from flask.testing import FlaskClient
 from skyhaul_api.auth.passwords import hash_password, verify_password
 from skyhaul_api.auth.permissions import (
     ANY_USER,
@@ -139,12 +139,12 @@ def test_every_route_is_marked_and_matches_the_contract_permission(
 
 def test_a_route_without_a_marker_is_refused(app: Flask) -> None:
     app.add_url_rule("/api/v1/_test/unmarked", "unmarked", lambda: "reachable")
-    response = app.test_client().get("/api/v1/_test/unmarked")
+    response = SkyhaulClient(app).test_endpoints.unmarked()
     assert response.status_code == 403
     assert "reachable" not in response.get_data(as_text=True)
 
 
-def test_every_protected_route_without_a_token_is_401(app: Flask, client: FlaskClient) -> None:
+def test_every_protected_route_without_a_token_is_401(app: Flask, client: SkyhaulClient) -> None:
     protected = [
         (m, p) for m, p, e in _api_routes(app) if access_of(app.view_functions[e]) != PUBLIC
     ]
@@ -154,17 +154,15 @@ def test_every_protected_route_without_a_token_is_401(app: Flask, client: FlaskC
         path = re.sub(r"\{(?!drone_id)\w+_id\}", str(uuid.uuid4()), path)
         url = API_PREFIX + path.replace("{drone_id}", "d-1")
         for headers in ({}, {"Authorization": "Bearer not-a-token"}, {"Authorization": "Basic x"}):
-            response = client.open(url, method=method, headers=headers)
+            response = client.probe_route(method, url, headers=headers)
             assert response.status_code == 401, (method, path, headers)
             assert response.get_json()["error"] == "unauthorized"
     assert ANY_USER in {access_of(app.view_functions[e]) for _, _, e in _api_routes(app)}
 
 
-def test_login_fails_closed_with_503_when_redis_is_down(client: FlaskClient) -> None:
+def test_login_fails_closed_with_503_when_redis_is_down(client: SkyhaulClient) -> None:
     """The unit app's Redis is unreachable: the limiter refuses instead of letting it through."""
-    response = client.post(
-        "/api/v1/auth/login", json={"email": "a@example.com", "password": "secret-password"}
-    )
+    response = client.auth.login("a@example.com", "secret-password")
     assert response.status_code == 503
     assert response.get_json()["error"] == "rate_limit_unavailable"
     assert "secret-password" not in response.get_data(as_text=True)

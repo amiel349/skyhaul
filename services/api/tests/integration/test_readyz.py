@@ -9,7 +9,7 @@ import secrets
 import time
 
 import pytest
-from flask.testing import FlaskClient
+from api_support.skyhaul_client import SkyhaulClient
 from skyhaul_api import create_app
 from skyhaul_api.commands.routes import PUBLISHER_KEY
 from skyhaul_api.config import Config
@@ -26,10 +26,10 @@ REDIS_IMAGE = "redis:7.4-alpine"
 RABBITMQ_IMAGE = "rabbitmq:3.13-management-alpine"
 
 
-def _checks_become(client: FlaskClient, expected: dict[str, bool], timeout_s: float = 20) -> None:
+def _checks_become(client: SkyhaulClient, expected: dict[str, bool], timeout_s: float = 20) -> None:
     deadline = time.monotonic() + timeout_s
     while True:
-        body = client.get("/readyz").get_json()
+        body = client.health.readiness().get_json()
         if body["checks"] == expected:
             return
         assert time.monotonic() < deadline, body
@@ -56,20 +56,20 @@ def test_readyz_is_200_when_dependencies_answer_and_503_naming_the_one_that_does
                 rabbitmq_password=amqp_password,
             )
         )
-        client = app.test_client()
+        client = SkyhaulClient(app)
         try:
             # Up: the command publisher connects in the background.
             _checks_become(client, {"db": True, "redis": True, "publisher": True})
-            assert client.get("/api/v1/readyz").status_code == 200
+            assert client.health.readiness(versioned=True).status_code == 200
 
             # The broker goes away: the publisher's connection drops and the API is unready.
             rabbit.get_wrapped_container().stop()
             _checks_become(client, {"db": True, "redis": True, "publisher": False})
-            response = client.get("/readyz")
+            response = client.health.readiness()
             assert (response.status_code, response.get_json()["status"]) == (503, "not_ready")
 
             redis.get_wrapped_container().stop()
-            response = client.get("/readyz")
+            response = client.health.readiness()
             assert response.status_code == 503
             assert response.get_json()["checks"] == {
                 "db": True,
@@ -78,7 +78,7 @@ def test_readyz_is_200_when_dependencies_answer_and_503_naming_the_one_that_does
             }
 
             postgres.get_wrapped_container().stop()
-            response = client.get("/readyz")
+            response = client.health.readiness()
             assert response.get_json()["checks"] == {
                 "db": False,
                 "redis": False,

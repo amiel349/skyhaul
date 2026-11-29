@@ -49,6 +49,9 @@ class ControlClient:
         result: dict[str, Any] = reply.body
         return result
 
+    def inject_fault(self, drone_id: str, body: dict[str, Any]) -> Reply:
+        return self.call("POST", f"/drones/{drone_id}/faults", body)
+
     def stats(self) -> dict[str, Any]:
         reply = self.call("GET", "/stats")
         assert reply.status == 200, reply

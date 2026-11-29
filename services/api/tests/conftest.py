@@ -10,8 +10,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from api_support.skyhaul_client import SkyhaulClient
 from flask import Flask, jsonify, request
-from flask.testing import FlaskClient
 from jsonschema import Draft202012Validator
 from skyhaul_api import create_app
 from skyhaul_api.auth.permissions import public
@@ -80,5 +80,5 @@ def app() -> Iterator[Flask]:
 
 
 @pytest.fixture
-def client(app: Flask) -> FlaskClient:
-    return app.test_client()
+def client(app: Flask) -> SkyhaulClient:
+    return SkyhaulClient(app)
