@@ -1,6 +1,6 @@
 # 0011 · Auth and roles, single organization
 
-Status: accepted · 2026-11-24
+Status: accepted · 2026-11-24 · amended by [ADR 0020](0020-alert-removal.md) (dispatcher and admin gain `alert:remove`) and [ADR 0019](0019-visitor-sandboxes.md)
 
 ## Context
 
