@@ -85,9 +85,15 @@ disallow_untyped_decorators = false
 [tool.pytest.ini_options]
 testpaths = ["services", "contracts", "scripts"]
 addopts = "--import-mode=importlib -ra"
-# Shared test helpers: `sim_support` (simulator fakes, builders, the command client),
+# Shared test helpers: `api_support` (fleet API client),
+# `sim_support` (simulator fakes, builders, the command client),
 # `mcp_support` (MCP server harness with a mocked control API and a fake broker) and
 # `pg_support` (Postgres with the real initdb.d roles).
-pythonpath = ["services/drone_sim/tests", "services/mcp_sim/tests", "services/fleet_core/tests"]
+pythonpath = [
+    "services/api/tests",
+    "services/drone_sim/tests",
+    "services/mcp_sim/tests",
+    "services/fleet_core/tests",
+]
 markers = ["integration: needs Docker (Testcontainers); run with `make test-integration`"]
 timeout = 30

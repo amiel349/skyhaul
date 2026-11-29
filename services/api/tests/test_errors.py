@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 import logging
 import uuid
+from collections.abc import Callable
 
 import pytest
+from api_support.skyhaul_client import SkyhaulClient
 from flask import Flask
-from flask.testing import FlaskClient
 from jsonschema import Draft202012Validator
 from skyhaul_api.logs import JsonFormatter
+from werkzeug.test import TestResponse
 
 SENSITIVE_HEADER = "Bearer header-value-that-must-not-leak"
 SENSITIVE_INPUT = "input-value-that-must-not-leak"
@@ -23,35 +25,42 @@ def _access_line(caplog: pytest.LogCaptureFixture) -> dict[str, object]:
 
 
 @pytest.mark.parametrize(
-    ("method", "path", "kwargs", "status", "error"),
+    ("probe", "status", "error"),
     [
-        ("get", "/api/v1/nowhere", {}, 404, "not_found"),
-        ("delete", "/api/v1/healthz", {}, 405, "method_not_allowed"),
+        (lambda client, headers: client.test_endpoints.missing(headers=headers), 404, "not_found"),
         (
-            "post",
-            "/api/v1/_test/echo",
-            {"data": '{"x": "' + SENSITIVE_INPUT, "content_type": "application/json"},
+            lambda client, headers: client.test_endpoints.reject_health_delete(headers=headers),
+            405,
+            "method_not_allowed",
+        ),
+        (
+            lambda client, headers: client.test_endpoints.echo(
+                '{"x": "' + SENSITIVE_INPUT, headers=headers
+            ),
             400,
             "bad_request",
         ),
         (
-            "post",
-            "/api/v1/_test/echo",
-            {"data": SENSITIVE_INPUT, "content_type": "text/plain"},
+            lambda client, headers: client.test_endpoints.echo(
+                SENSITIVE_INPUT, content_type="text/plain", headers=headers
+            ),
             415,
             "unsupported_media_type",
         ),
-        ("get", "/api/v1/_test/fault", {}, 500, "internal_error"),
+        (
+            lambda client, headers: client.test_endpoints.fault(headers=headers),
+            500,
+            "internal_error",
+        ),
     ],
+    ids=["missing", "wrong-method", "malformed-json", "wrong-content-type", "fault"],
 )
 def test_errors_have_the_contract_shape_and_carry_the_request_id(
-    client: FlaskClient,
+    client: SkyhaulClient,
     error_validator: Draft202012Validator,
     caplog: pytest.LogCaptureFixture,
     fault_secret: str,
-    method: str,
-    path: str,
-    kwargs: dict[str, str],
+    probe: Callable[[SkyhaulClient, dict[str, str]], TestResponse],
     status: int,
     error: str,
 ) -> None:
@@ -59,7 +68,7 @@ def test_errors_have_the_contract_shape_and_carry_the_request_id(
     request_id = str(uuid.uuid4())
     headers = {"X-Request-ID": request_id, "Authorization": SENSITIVE_HEADER}
 
-    response = getattr(client, method)(path, headers=headers, **kwargs)
+    response = probe(client, headers)
 
     body = response.get_json()
     assert response.status_code == status
@@ -78,12 +87,12 @@ def test_errors_have_the_contract_shape_and_carry_the_request_id(
 
 @pytest.mark.parametrize("sent", [None, "not-a-uuid", "x" * 200])
 def test_a_missing_or_invalid_request_id_is_replaced_not_echoed(
-    client: FlaskClient, caplog: pytest.LogCaptureFixture, sent: str | None
+    client: SkyhaulClient, caplog: pytest.LogCaptureFixture, sent: str | None
 ) -> None:
     caplog.set_level(logging.INFO)
     headers = {"X-Request-ID": sent} if sent else {}
 
-    response = client.get("/api/v1/nowhere", headers=headers)
+    response = client.test_endpoints.missing(headers=headers)
 
     generated = response.headers["X-Request-ID"]
     assert generated != sent
@@ -93,11 +102,11 @@ def test_a_missing_or_invalid_request_id_is_replaced_not_echoed(
 
 
 def test_a_body_over_64_kib_gets_413_with_the_error_shape(
-    client: FlaskClient, error_validator: Draft202012Validator
+    client: SkyhaulClient, error_validator: Draft202012Validator
 ) -> None:
     body = json.dumps({"pad": "x" * (64 * 1024)})
 
-    response = client.post("/api/v1/_test/echo", data=body, content_type="application/json")
+    response = client.test_endpoints.echo(body)
 
     assert response.status_code == 413
     error_validator.validate(response.get_json())

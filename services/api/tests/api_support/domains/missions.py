@@ -1,0 +1,28 @@
+from typing import Any
+
+from werkzeug.test import TestResponse
+
+from api_support.base import ApiBase, Id
+
+
+class MissionApi(ApiBase):
+    def list(self, **options: Any) -> TestResponse:
+        return self._get("/missions", **options)
+
+    def create(self, body: dict[str, Any], **options: Any) -> TestResponse:
+        return self._post("/missions", json=body, **options)
+
+    def get(self, mission_id: Id, **options: Any) -> TestResponse:
+        return self._get(f"/missions/{mission_id}", **options)
+
+    def events(self, mission_id: Id, **options: Any) -> TestResponse:
+        return self._get(f"/missions/{mission_id}/events", **options)
+
+    def start(self, mission_id: Id, **options: Any) -> TestResponse:
+        return self._post(f"/missions/{mission_id}/start", **options)
+
+    def cancel(self, mission_id: Id, **options: Any) -> TestResponse:
+        return self._post(f"/missions/{mission_id}/cancel", **options)
+
+    def abort(self, mission_id: Id, body: dict[str, Any], **options: Any) -> TestResponse:
+        return self._post(f"/missions/{mission_id}/abort", json=body, **options)
