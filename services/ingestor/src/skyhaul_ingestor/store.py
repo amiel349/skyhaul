@@ -26,6 +26,7 @@ from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from skyhaul_ingestor.battery import BATTERY_CODES, Clear, Key
 from skyhaul_ingestor.handlers import MissionUpdate, Reply
 
 # Session.execute is typed as Result, which has no rowcount; for INSERT and DELETE it is a
@@ -285,3 +286,33 @@ def open_link_lost(session: Session) -> set[str]:
         )
     )
     return set(rows)
+
+
+def open_battery_alerts(session: Session) -> list[tuple[Key, datetime]]:
+    """The newest ``raised_at`` per drone and code of the open battery alerts, so a
+    restarted ingestor can still clear the ones raised before it started (#110)."""
+    newest = func.max(Alert.raised_at)
+    rows = session.execute(
+        select(Alert.drone_id, Alert.code, newest)
+        .where(Alert.code.in_(sorted(BATTERY_CODES)), Alert.cleared_at.is_(None))
+        .group_by(Alert.drone_id, Alert.code)
+    )
+    return [((drone_id, code), raised_at) for drone_id, code, raised_at in rows]
+
+
+def clear_battery_alerts(session: Session, clear: Clear, cleared_at: datetime) -> list[Alert]:
+    """Clear the drone's open alerts of this code raised before the recovered reading, so
+    older telemetry never clears a newer alert. Returns the rows to push: as for LINK_LOST,
+    a removed row is cleared but not returned (ADR 0020)."""
+    statement = (
+        update(Alert)
+        .where(
+            Alert.drone_id == clear.drone_id,
+            Alert.code == clear.code,
+            Alert.cleared_at.is_(None),
+            Alert.raised_at < clear.before,
+        )
+        .values(cleared_at=cleared_at)
+        .returning(Alert)
+    )
+    return [alert for alert in session.scalars(statement) if alert.deleted_at is None]
