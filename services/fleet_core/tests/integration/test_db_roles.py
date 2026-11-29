@@ -76,8 +76,9 @@ def test_audit_log_is_insert_only_for_the_api(pg: RolesPostgres) -> None:
     ("role", "sql"),
     [
         ("skyhaul_api", "CREATE TABLE intruder (id int)"),
-        ("skyhaul_api", "DELETE FROM commands"),
+        ("skyhaul_api", "TRUNCATE commands"),
         ("skyhaul_api", "DELETE FROM telemetry"),
+        ("skyhaul_api", "DELETE FROM sandboxes"),
         ("skyhaul_ingestor", "CREATE TABLE intruder (id int)"),
         ("skyhaul_ingestor", "SELECT 1 FROM users"),
         ("skyhaul_ingestor", "DELETE FROM commands"),
@@ -107,3 +108,19 @@ def test_the_api_may_delete_visitor_users_but_never_a_staff_user(pg: RolesPostgr
     run(pg, "skyhaul_api", "DELETE FROM users WHERE email = 'v-roles@visitor.invalid'")
     with pytest.raises(DBAPIError, match="only visitor users may be deleted"):
         run(pg, "skyhaul_api", "DELETE FROM users WHERE email = 'staff-roles@example.com'")
+
+
+def test_the_api_may_delete_sandbox_fleet_rows_but_never_a_staff_namespace_row(
+    pg: RolesPostgres,
+) -> None:
+    # A sandbox stop (0010) deletes its namespace's rows; a trigger refuses any other row.
+    run(
+        pg,
+        "skyhaul_owner",
+        "INSERT INTO drones (id, name, home_lat, home_lon) VALUES "
+        "('sbrolesaaaaa-d001', 'S', 0, 0), ('roles-d001', 'D', 0, 0)",
+    )
+    run(pg, "skyhaul_api", "DELETE FROM drones WHERE id = 'sbrolesaaaaa-d001'")
+    with pytest.raises(DBAPIError, match="only sandbox rows may be deleted"):
+        run(pg, "skyhaul_api", "DELETE FROM drones WHERE id = 'roles-d001'")
+    run(pg, "skyhaul_owner", "DELETE FROM drones WHERE id = 'roles-d001'")  # owner unrestricted

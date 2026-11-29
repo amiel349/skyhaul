@@ -47,6 +47,8 @@ NAMING_CONVENTION = {
 DRONE_ID_SQL_PATTERN = f"^{DRONE_ID_RE.pattern}$"
 # A simulator namespace (ADR 0009); drone ids are ``<namespace>-dNNN``.
 NAMESPACE_SQL_PATTERN = "^[a-z0-9]{1,16}$"
+# A sandbox namespace (ADR 0019): ``sb`` plus 10 lowercase base32 characters.
+SANDBOX_NAMESPACE_SQL_PATTERN = "^sb[a-z2-7]{10}$"
 
 
 class Role(StrEnum):
@@ -98,6 +100,38 @@ class AlertSeverity(StrEnum):
 class AlertSource(StrEnum):
     DRONE = "DRONE"
     DERIVED = "DERIVED"
+
+
+class SandboxState(StrEnum):
+    """The contract's ``SandboxState`` (ADR 0019)."""
+
+    STARTING = "STARTING"
+    RUNNING = "RUNNING"
+    STOPPING = "STOPPING"
+    STOPPED = "STOPPED"
+    FAILED = "FAILED"
+
+
+LIVE_SANDBOX_STATES: frozenset[SandboxState] = frozenset(
+    {SandboxState.STARTING, SandboxState.RUNNING, SandboxState.STOPPING}
+)
+"""Non-terminal: at most one per user (``uq_sandboxes_live_user``), counted for capacity."""
+
+
+class SandboxError(StrEnum):
+    """The contract's ``SandboxError``: a fixed code, never simulator text."""
+
+    HEARTBEAT_TIMEOUT = "heartbeat_timeout"
+    SIMULATOR_ERROR = "simulator_error"
+    OPERATION_TIMEOUT = "operation_timeout"
+    IDLE_EXPIRED = "idle_expired"
+    SIMULATOR_LOST = "simulator_lost"
+
+
+FAILED_SANDBOX_ERRORS: frozenset[SandboxError] = frozenset(
+    {SandboxError.HEARTBEAT_TIMEOUT, SandboxError.SIMULATOR_ERROR, SandboxError.OPERATION_TIMEOUT}
+)
+"""A stop that carries one of these ends FAILED; any other stop ends STOPPED."""
 
 
 def _enum(cls: type[StrEnum], name: str) -> Enum:
@@ -330,6 +364,46 @@ class AuditEntry(Base):
     ip: Mapped[str | None] = mapped_column(INET())
     ts: Mapped[datetime] = mapped_column(server_default=func.now())
     data: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
+
+
+class Sandbox(Base):
+    """A visitor's simulation (ADR 0019). State changes only by conditional update
+    (``skyhaul_fleet_core.transitions.SANDBOX_TRANSITIONS``). The row is written before any
+    simulator call, so no sandbox namespace exists in the simulator without a row."""
+
+    __tablename__ = "sandboxes"
+    __table_args__ = (
+        # One non-terminal sandbox per user.
+        Index(
+            "uq_sandboxes_live_user",
+            "user_id",
+            unique=True,
+            postgresql_where=text("state IN ('STARTING', 'RUNNING', 'STOPPING')"),
+        ),
+        Index("ix_sandboxes_state_last_activity_at", "state", "last_activity_at"),
+        Index("ix_sandboxes_user_id_created_at", "user_id", text("created_at DESC")),
+        CheckConstraint(f"namespace ~ '{SANDBOX_NAMESPACE_SQL_PATTERN}'", name="namespace"),
+        CheckConstraint("drone_count BETWEEN 1 AND 10", name="drone_count"),
+        CheckConstraint(
+            "error IS NULL OR error IN ("
+            + ", ".join(f"'{code.value}'" for code in SandboxError)
+            + ")",
+            name="error",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    # A visitor's terminal sandboxes go with the user when it is pruned.
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    namespace: Mapped[str] = mapped_column(unique=True)
+    state: Mapped[SandboxState] = mapped_column(_enum(SandboxState, "sandbox_state"))
+    drone_count: Mapped[int]
+    # ``positions`` (one point per drone, resolved at start) and ``patrols``.
+    options: Mapped[dict[str, Any]]
+    created_at: Mapped[datetime] = _created_at()
+    last_activity_at: Mapped[datetime] = _created_at()
+    state_changed_at: Mapped[datetime] = _created_at()
+    error: Mapped[str | None]
 
 
 class RefreshToken(Base):
