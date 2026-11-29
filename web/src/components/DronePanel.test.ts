@@ -1,6 +1,7 @@
 import { commandFaketory, droneFaketory, droneStateEventFaketory, liveStateFaketory } from "../../tests/faketories";
 import { page, userEvent } from "vitest/browser";
 import { describe, expect, it } from "vitest";
+import { useConnectionStore } from "../stores/connection";
 import { useFleetStore } from "../stores/fleet";
 import { useSelectionStore } from "../stores/selection";
 import { fakeDb } from "../../tests/fake-db";
@@ -82,6 +83,17 @@ describe("DronePanel", () => {
 
     await expect.element(commandForm()).toBeInTheDocument();
     await expect.element(page.getByRole("listitem")).toMatchTextContent("LAND");
+  });
+
+  it("gives the form the drone's live state, so it disables what cannot work", async () => {
+    const { pinia } = await renderPanel(
+      "d1",
+      droneFaketory.build({ id: "d1", state: liveStateFaketory.build({ flight_state: "LANDED" }) }),
+    );
+
+    useConnectionStore(pinia).set("live");
+
+    await expect.element(commandForm().getByRole("option", { name: "TAKEOFF (unavailable)" })).toBeDisabled();
   });
 
   it("tells the form the link is lost", async () => {
