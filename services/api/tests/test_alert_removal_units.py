@@ -1,6 +1,6 @@
-"""Unit tests of alert removal (#69): the request schema against the contract's golden
-examples, the filter building and the cap. The routes themselves run on real Postgres in
-``integration/test_alert_removal.py``."""
+"""Unit tests of alert removal (#69, #83): the request schema against the contract's golden
+examples, the filter building, the cap and one event per namespace. The routes themselves
+run on real Postgres in ``integration/test_alert_removal.py``."""
 
 from __future__ import annotations
 
@@ -10,8 +10,16 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from jsonschema import Draft202012Validator
 from marshmallow import ValidationError
-from skyhaul_api.alerts.routes import BULK_CAP, AlertRemoveSchema, capped_ids, filtered
+from skyhaul_api.alerts.routes import (
+    BULK_CAP,
+    AlertRemoveSchema,
+    capped_ids,
+    filtered,
+    removed_events,
+)
+from skyhaul_api.realtime.rooms import route
 from skyhaul_fleet_core.missions import live_alerts
 from sqlalchemy import Select
 from sqlalchemy.dialects import postgresql
@@ -55,3 +63,20 @@ def test_the_cap_keeps_the_first_500_and_says_whether_more_matched() -> None:
     assert capped_ids(ids) == (ids[:BULK_CAP], True)
     assert capped_ids(ids[:BULK_CAP]) == (ids[:BULK_CAP], False)
     assert capped_ids([]) == ([], False)
+
+
+def test_a_removal_across_namespaces_sends_one_event_per_namespace_routed_to_it(
+    contract: dict[str, Any],
+) -> None:
+    a1, b1, a2 = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    payloads = removed_events([(a1, "sba"), (b1, "sbb"), (a2, "sba")])
+    assert payloads == [
+        {"ids": [str(a1), str(a2)], "namespace": "sba"},
+        {"ids": [str(b1)], "namespace": "sbb"},
+    ]
+    components = contract["components"]
+    schema = {**components["schemas"]["AlertRemovedEvent"], "components": components}
+    for data in payloads:
+        Draft202012Validator(schema).validate(data)
+    routed = [route(json.dumps({"event": "alert.removed", "data": d})) for d in payloads]
+    assert [r[2] if r else None for r in routed] == [("ns:sba", "all"), ("ns:sbb", "all")]

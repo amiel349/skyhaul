@@ -738,25 +738,30 @@ export interface components {
                 publisher: boolean;
             };
         };
-        /** @description Socket.IO connect auth payload for namespace /fleet. The server joins rooms itself; clients send no events in M2. */
+        /** @description Socket.IO connect auth payload for namespace /fleet. The server joins rooms itself; clients send no events. Staff join all plus role:<role>; a visitor joins ns:<namespace> of their sandbox and is refused with sandbox_required when they have none. When a visitor's sandbox changes namespace the server disconnects their sockets; the client reconnects into the new room and refetches over REST (ADR 0019). */
         SocketAuth: {
             /** @description The access token. Sent in the Socket.IO auth payload, never in the query string. */
             token: string;
         };
         /** @description Payload of connect_error, and of the disconnect reason when the expiry sweep closes a session. */
         SocketConnectError: {
-            /** @enum {string} */
-            message: "unauthorized" | "token_expired";
+            /**
+             * @description unauthorized and token_expired: get a new token and reconnect. sandbox_required: a visitor without a sandbox; start one (POST /sandbox), then reconnect.
+             * @enum {string}
+             */
+            message: "unauthorized" | "token_expired" | "sandbox_required";
         };
         /** @description Socket.IO event drone.state: at most once per drone per ingestor flush. */
         DroneStateEvent: {
             drone_id: components["schemas"]["DroneId"];
             state: components["schemas"]["DroneLiveState"];
         };
-        /** @description Socket.IO event command.updated. Sent to the dispatcher and admin rooms only. */
+        /** @description Socket.IO event command.updated. Sent to the dispatcher and admin rooms, and to ns:<namespace> of the drone (visitors hold command:send in their own namespace). */
         CommandUpdatedEvent: components["schemas"]["Command"];
         /** @description Socket.IO event mission.updated. */
         MissionUpdatedEvent: components["schemas"]["Mission"];
+        /** @description A simulator namespace: the part of a drone id before the first '-' (drone ids are <namespace>-dNNN). Visitor sandboxes use sb plus 10 base32 characters; the sb prefix is reserved for them (ADR 0019). */
+        Namespace: string;
         /** @description Socket.IO event alert.raised. */
         AlertRaisedEvent: components["schemas"]["Alert"];
         /** @description Socket.IO event alert.updated (acknowledged or cleared). */
@@ -854,9 +859,11 @@ export interface components {
             /** @description true: more than 500 match; one call removes only the newest 500. */
             capped: boolean;
         };
-        /** @description Socket.IO event alert.removed: these alerts were removed and are never shown again. One id for a single removal, up to 500 for a bulk one; sent once per removal that changed something. Room: fleet (every signed-in role; all hold alert:read). */
+        /** @description Socket.IO event alert.removed: these alerts were removed and are never shown again. One id for a single removal, up to 500 for a bulk one; sent once per removal that changed something. All ids belong to one namespace: a staff bulk removal that spans several namespaces sends one event per namespace. Rooms: ns:<namespace> and all (ADR 0019, 0020). */
         AlertRemovedEvent: {
             ids: components["schemas"]["Uuid"][];
+            /** @description The namespace of every alert in ids. The server routes the event by it; clients need not read it. The server always sends it; it is optional in the schema so the field stays additive (ADR 0020). */
+            namespace?: components["schemas"]["Namespace"];
         };
         /**
          * @description The roles an admin can give through /users. visitor is never assigned: visitor users are created only by POST /auth/visitor (ADR 0019).
