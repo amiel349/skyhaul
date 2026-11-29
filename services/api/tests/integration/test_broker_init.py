@@ -5,15 +5,13 @@ API, and a publish to a forbidden exchange fails."""
 
 from __future__ import annotations
 
-import base64
 import secrets
-import urllib.error
-import urllib.request
 from collections.abc import Callable, Iterator
 from typing import Any
 
 import pika
 import pytest
+from api_support.broker_management import whoami_status
 from pika.exceptions import ChannelClosedByBroker
 from skyhaul_api import broker_init
 from skyhaul_api.broker_init import API_USER, INGESTOR_USER, BrokerInitConfig
@@ -116,11 +114,4 @@ def test_the_ingestor_user_reads_its_queue_only(broker: BrokerInitConfig) -> Non
 
 @pytest.mark.parametrize("user", [API_USER, INGESTOR_USER])
 def test_service_users_have_no_management_access(broker: BrokerInitConfig, user: str) -> None:
-    raw = f"{user}:{broker.passwords[user]}".encode()
-    request = urllib.request.Request(
-        f"http://{broker.host}:{broker.management_port}/api/whoami",
-        headers={"Authorization": "Basic " + base64.b64encode(raw).decode()},
-    )
-    with pytest.raises(urllib.error.HTTPError) as caught:
-        urllib.request.urlopen(request, timeout=5)  # noqa: S310
-    assert caught.value.code == 401
+    assert whoami_status(broker, user) == 401

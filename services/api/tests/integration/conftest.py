@@ -19,8 +19,8 @@ import pika
 import pytest
 import redis
 from alembic import command
+from api_support.skyhaul_client import Actor, SkyhaulClient
 from flask import Flask
-from flask.testing import FlaskClient
 from pg_support import roles_postgres
 from skyhaul_api import create_app
 from skyhaul_api.auth.passwords import hash_password
@@ -117,8 +117,8 @@ def _flush_rate_limits(request: pytest.FixtureRequest) -> None:
 
 
 @pytest.fixture
-def api(api_app: Flask) -> FlaskClient:
-    return api_app.test_client()
+def api(api_app: Flask) -> SkyhaulClient:
+    return SkyhaulClient(api_app)
 
 
 @pytest.fixture
@@ -151,9 +151,9 @@ def make_user(db_session: Session) -> Callable[[Role], User]:
 
 
 @pytest.fixture
-def token_for(api: FlaskClient) -> Callable[[User], str]:
+def token_for(api: SkyhaulClient) -> Callable[[User], str]:
     def login(user: User) -> str:
-        response = api.post("/api/v1/auth/login", json={"email": user.email, "password": PASSWORD})
+        response = api.auth.login(user.email, PASSWORD)
         assert response.status_code == 200, response.get_json()
         token: str = response.get_json()["access_token"]
         return token
@@ -161,5 +161,36 @@ def token_for(api: FlaskClient) -> Callable[[User], str]:
     return login
 
 
-def bearer(token: str) -> dict[str, str]:
-    return {"Authorization": f"Bearer {token}"}
+@pytest.fixture
+def actor_for(api_app: Flask) -> Callable[[User], Actor]:
+    def authenticate(user: User) -> Actor:
+        client = SkyhaulClient(api_app)
+        client.sign_in(user.email, PASSWORD)
+        return Actor(user, client)
+
+    return authenticate
+
+
+@pytest.fixture
+def make_actor(
+    make_user: Callable[[Role], User], actor_for: Callable[[User], Actor]
+) -> Callable[[Role], Actor]:
+    def make(role: Role) -> Actor:
+        return actor_for(make_user(role))
+
+    return make
+
+
+@pytest.fixture
+def admin(make_actor: Callable[[Role], Actor]) -> Actor:
+    return make_actor(Role.ADMIN)
+
+
+@pytest.fixture
+def dispatcher(make_actor: Callable[[Role], Actor]) -> Actor:
+    return make_actor(Role.DISPATCHER)
+
+
+@pytest.fixture
+def viewer(make_actor: Callable[[Role], Actor]) -> Actor:
+    return make_actor(Role.VIEWER)

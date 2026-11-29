@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import pytest
-from flask.testing import FlaskClient
+from api_support.skyhaul_client import SkyhaulClient
 
 
-@pytest.mark.parametrize("path", ["/healthz", "/api/v1/healthz"])
+@pytest.mark.parametrize("versioned", [False, True], ids=["unversioned", "versioned"])
 def test_healthz_answers_200_without_auth_and_without_secrets(
-    client: FlaskClient, path: str
+    client: SkyhaulClient, versioned: bool
 ) -> None:
-    response = client.get(path)  # no Authorization header
+    response = client.health.liveness(versioned=versioned)
 
     assert response.status_code == 200
     assert response.get_json() == {"status": "ok"}

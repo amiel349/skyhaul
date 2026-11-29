@@ -9,7 +9,6 @@ drones, the 60 s dispatch timeout end to end (covered on Postgres in the ingesto
 
 from __future__ import annotations
 
-import json
 import os
 import secrets
 import socket
@@ -17,27 +16,25 @@ import subprocess
 import sys
 import threading
 import time
-import urllib.request
 import uuid
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
 from typing import Any
 
 import pika
 import pytest
-from flask import Flask
-from flask.testing import FlaskClient
+from api_support.skyhaul_client import Actor, SkyhaulClient
+from sim_support.control_client import ControlClient
 from skyhaul_contracts.codec import Codec
 from skyhaul_contracts.topology import TELEMETRY_EXCHANGE
 from skyhaul_contracts.types import MessageType
 from skyhaul_contracts.v1 import AlertPayload
-from skyhaul_fleet_core.models import Command, Drone, Role, Telemetry, User
+from skyhaul_fleet_core.models import Command, Drone, Telemetry
 from skyhaul_ingestor.config import IngestorConfig
 from skyhaul_ingestor.consumer import run
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 
-from .conftest import AMQP_USER, Stack, bearer
+from .conftest import AMQP_USER, Stack
 
 pytestmark = [pytest.mark.integration, pytest.mark.timeout(180)]
 
@@ -49,27 +46,9 @@ REFUSER = f"{NAMESPACE}-d004"  # its ARM is NACKed by an injected fault
 PLANNER = f"{NAMESPACE}-d005"  # plan, start, cancel; nothing flies
 HOME = (32.0, 34.8)
 
-type Token = Callable[[Role], str]
-
-
-@dataclass(frozen=True)
-class Sim:
-    port: int
-    token: str
-
-    def fault(self, drone_id: str, body: dict[str, Any]) -> None:
-        request = urllib.request.Request(
-            f"http://127.0.0.1:{self.port}/drones/{drone_id}/faults",
-            data=json.dumps(body).encode(),
-            headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"},
-            method="POST",
-        )
-        with urllib.request.urlopen(request, timeout=5) as response:  # noqa: S310
-            assert response.status == 201
-
 
 @pytest.fixture(scope="module")
-def sim(stack: Stack, tmp_path_factory: pytest.TempPathFactory) -> Iterator[Sim]:
+def sim(stack: Stack, tmp_path_factory: pytest.TempPathFactory) -> Iterator[ControlClient]:
     """Registers the drones, then runs the ingestor and the simulator for the module."""
     drones = [FLYER, ABORTER, RACER, REFUSER, PLANNER]
     engine = create_engine(stack.database_url)
@@ -94,7 +73,7 @@ def sim(stack: Stack, tmp_path_factory: pytest.TempPathFactory) -> Iterator[Sim]
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
-    control = Sim(port, secrets.token_hex(32))
+    control = ControlClient(f"http://127.0.0.1:{port}", secrets.token_hex(32))
     env = {
         "PATH": os.environ.get("PATH", ""),
         "RABBITMQ_HOST": stack.amqp_host,
@@ -117,11 +96,6 @@ def sim(stack: Stack, tmp_path_factory: pytest.TempPathFactory) -> Iterator[Sim]
 
 
 @pytest.fixture
-def token(make_user: Callable[[Role], User], token_for: Callable[[User], str]) -> Token:
-    return lambda role: token_for(make_user(role))
-
-
-@pytest.fixture
 def session(stack: Stack) -> Iterator[Session]:
     engine = create_engine(stack.database_url)
     with Session(engine) as session:
@@ -131,10 +105,6 @@ def session(stack: Stack) -> Iterator[Session]:
 
 def waypoint(north_m: float, altitude_m: float = 10.0) -> dict[str, float]:
     return {"lat": HOME[0] + north_m / 111_000, "lon": HOME[1], "altitude_m": altitude_m}
-
-
-def create(api: FlaskClient, token: str, body: dict[str, Any], **headers: str) -> Any:
-    return api.post("/api/v1/missions", json=body, headers={**bearer(token), **headers})
 
 
 def wait_for[T](probe: Callable[[], T | None], what: str, timeout_s: float = 60) -> T:
@@ -147,21 +117,21 @@ def wait_for[T](probe: Callable[[], T | None], what: str, timeout_s: float = 60)
         time.sleep(0.2)
 
 
-def wait_landed(api: FlaskClient, token: str, drone_id: str) -> None:
+def wait_landed(client: SkyhaulClient, drone_id: str) -> None:
     """The launch reads LANDED from Redis to decide on ARM: wait for the first heartbeat."""
 
     def landed() -> bool:
-        state = api.get(f"/api/v1/drones/{drone_id}", headers=bearer(token)).json["state"]
+        state = client.drone.get(drone_id).json["state"]
         return bool(state and state["flight_state"] == "LANDED")
 
     wait_for(landed, f"{drone_id} LANDED in Redis")
 
 
 def wait_state(
-    api: FlaskClient, token: str, mission_id: str, state: str, timeout_s: float = 60
+    client: SkyhaulClient, mission_id: str, state: str, timeout_s: float = 60
 ) -> dict[str, Any]:
     def reached() -> dict[str, Any] | None:
-        body: dict[str, Any] = api.get(f"/api/v1/missions/{mission_id}", headers=bearer(token)).json
+        body: dict[str, Any] = client.mission.get(mission_id).json
         return body if body["state"] == state else None
 
     return wait_for(reached, f"mission {state}", timeout_s)
@@ -174,12 +144,11 @@ def count_commands(session: Session, drone_id: str) -> int:
 
 @pytest.mark.usefixtures("sim")
 def test_create_with_start_arms_launches_and_the_mission_completes_with_telemetry_stored(
-    api: FlaskClient, token: Token, session: Session
+    dispatcher: Actor, session: Session
 ) -> None:
-    dispatcher = token(Role.DISPATCHER)
-    wait_landed(api, dispatcher, FLYER)
+    wait_landed(dispatcher.client, FLYER)
     body = {"drone_id": FLYER, "waypoints": [waypoint(40), waypoint(60)], "start": True}
-    response = create(api, dispatcher, body)
+    response = dispatcher.client.mission.create(body)
 
     assert response.status_code == 201, response.json
     mission, sent = response.json["mission"], response.json["commands"]
@@ -189,13 +158,13 @@ def test_create_with_start_arms_launches_and_the_mission_completes_with_telemetr
     assert {c["mission_id"] for c in sent} == {mission["id"]}
     assert sent[1]["payload"]["mission_id"] == mission["id"]
 
-    active = wait_state(api, dispatcher, mission["id"], "ACTIVE")
+    active = wait_state(dispatcher.client, mission["id"], "ACTIVE")
     assert active["started_at"] is not None
-    done = wait_state(api, dispatcher, mission["id"], "COMPLETED", timeout_s=90)
+    done = wait_state(dispatcher.client, mission["id"], "COMPLETED", timeout_s=90)
     assert (done["progress_pct"], done["ended_at"] is not None) == (100, True)
     assert done["waypoint_index"] is not None
 
-    events = api.get(f"/api/v1/missions/{mission['id']}/events", headers=bearer(dispatcher)).json
+    events = dispatcher.client.mission.events(mission["id"]).json
     changes = [(e["kind"], e["data"].get("state")) for e in events["items"]]
     assert changes[0] == ("created", "DISPATCHING")
     assert [s for k, s in changes if k == "state_changed"] == ["ACTIVE", "COMPLETED"]
@@ -214,50 +183,43 @@ def test_create_with_start_arms_launches_and_the_mission_completes_with_telemetr
 
 @pytest.mark.usefixtures("sim")
 def test_plan_then_start_and_cancel_and_illegal_moves_are_409_with_no_command(
-    api: FlaskClient, token: Token, session: Session
+    dispatcher: Actor, session: Session
 ) -> None:
-    dispatcher = token(Role.DISPATCHER)
-    planned = create(api, dispatcher, {"drone_id": PLANNER, "waypoints": [waypoint(30)]})
+    planned = dispatcher.client.mission.create({"drone_id": PLANNER, "waypoints": [waypoint(30)]})
     assert planned.status_code == 201, planned.json
     assert (planned.json["mission"]["state"], planned.json["commands"]) == ("PLANNED", [])
 
-    cancelled = api.post(
-        f"/api/v1/missions/{planned.json['mission']['id']}/cancel", headers=bearer(dispatcher)
-    )
+    cancelled = dispatcher.client.mission.cancel(planned.json["mission"]["id"])
     assert (cancelled.status_code, cancelled.json["state"]) == (200, "CANCELLED")
     before = count_commands(session, PLANNER)
-    for action in ("start", "cancel"):
-        again = api.post(
-            f"/api/v1/missions/{planned.json['mission']['id']}/{action}",
-            headers=bearer(dispatcher),
-        )
+    for action in (dispatcher.client.mission.start, dispatcher.client.mission.cancel):
+        again = action(planned.json["mission"]["id"])
         assert (again.status_code, again.json["error"]) == (409, "illegal_transition")
     assert count_commands(session, PLANNER) == before
 
-    second = create(api, dispatcher, {"drone_id": PLANNER, "waypoints": [waypoint(30)]})
+    second = dispatcher.client.mission.create({"drone_id": PLANNER, "waypoints": [waypoint(30)]})
     mission_id = second.json["mission"]["id"]
-    started = api.post(f"/api/v1/missions/{mission_id}/start", headers=bearer(dispatcher))
+    started = dispatcher.client.mission.start(mission_id)
     assert started.status_code == 202, started.json
     assert started.json["mission"]["state"] == "DISPATCHING"
     assert started.json["commands"][-1]["type"] == "START_MISSION"
-    twice = api.post(f"/api/v1/missions/{mission_id}/start", headers=bearer(dispatcher))
+    twice = dispatcher.client.mission.start(mission_id)
     assert twice.status_code == 409
     assert count_commands(session, PLANNER) == before + len(started.json["commands"])
 
 
 @pytest.mark.usefixtures("sim")
 def test_concurrent_launches_for_one_drone_give_one_201_and_the_rest_409(
-    api_app: Flask, token: Token
+    dispatcher: Actor,
 ) -> None:
-    dispatcher = token(Role.DISPATCHER)
     body = {"drone_id": RACER, "waypoints": [waypoint(30)], "start": True}
     barrier = threading.Barrier(5)
     statuses: list[int] = []
 
     def launch() -> None:
-        client = api_app.test_client()
+        client = dispatcher.client.independent()
         barrier.wait()
-        statuses.append(create(client, dispatcher, body).status_code)
+        statuses.append(client.mission.create(body).status_code)
 
     threads = [threading.Thread(target=launch) for _ in range(5)]
     for thread in threads:
@@ -269,67 +231,61 @@ def test_concurrent_launches_for_one_drone_give_one_201_and_the_rest_409(
 
 @pytest.mark.usefixtures("sim")
 def test_a_nacked_arm_makes_start_mission_nack_invalid_state_and_the_mission_failed(
-    api: FlaskClient, token: Token, sim: Sim
+    dispatcher: Actor, sim: ControlClient
 ) -> None:
-    dispatcher = token(Role.DISPATCHER)
-    wait_landed(api, dispatcher, REFUSER)
-    sim.fault(REFUSER, {"kind": "NACK_NEXT", "count": 1})
+    wait_landed(dispatcher.client, REFUSER)
+    assert sim.inject_fault(REFUSER, {"kind": "NACK_NEXT", "count": 1}).status == 201
     body = {"drone_id": REFUSER, "waypoints": [waypoint(30)], "start": True}
-    response = create(api, dispatcher, body)
+    response = dispatcher.client.mission.create(body)
     assert response.status_code == 201, response.json
 
-    failed = wait_state(api, dispatcher, response.json["mission"]["id"], "FAILED")
+    failed = wait_state(dispatcher.client, response.json["mission"]["id"], "FAILED")
     assert failed["failure_reason"].startswith("INVALID_STATE")
-    arm = api.get(
-        f"/api/v1/commands/{response.json['commands'][0]['id']}", headers=bearer(dispatcher)
-    )
+    arm = dispatcher.client.command.get(response.json["commands"][0]["id"])
     assert (arm.json["status"], arm.json["nack_reason"]) == ("NACKED", "INJECTED")
 
 
 @pytest.mark.usefixtures("sim")
 def test_abort_sends_land_and_the_mission_is_aborted_by_the_final_status(
-    api: FlaskClient, token: Token
+    dispatcher: Actor,
 ) -> None:
-    dispatcher = token(Role.DISPATCHER)
-    wait_landed(api, dispatcher, ABORTER)
+    wait_landed(dispatcher.client, ABORTER)
     body = {"drone_id": ABORTER, "waypoints": [waypoint(3000, 50)], "start": True}
-    mission_id = create(api, dispatcher, body).json["mission"]["id"]
-    wait_state(api, dispatcher, mission_id, "ACTIVE")
+    mission_id = dispatcher.client.mission.create(body).json["mission"]["id"]
+    wait_state(dispatcher.client, mission_id, "ACTIVE")
 
-    aborted = api.post(
-        f"/api/v1/missions/{mission_id}/abort", json={"action": "LAND"}, headers=bearer(dispatcher)
-    )
+    aborted = dispatcher.client.mission.abort(mission_id, {"action": "LAND"})
     assert aborted.status_code == 202, aborted.json
     assert [c["type"] for c in aborted.json["commands"]] == ["LAND"]
     assert aborted.json["commands"][0]["mission_id"] == mission_id
-    final = wait_state(api, dispatcher, mission_id, "ABORTED")
+    final = wait_state(dispatcher.client, mission_id, "ABORTED")
     assert final["ended_at"] is not None
 
 
 def test_bad_or_too_many_waypoints_are_422_and_an_unknown_drone_or_mission_is_404(
-    api: FlaskClient, token: Token
+    dispatcher: Actor,
 ) -> None:
-    dispatcher = token(Role.DISPATCHER)
     too_many = {"drone_id": PLANNER, "waypoints": [waypoint(10)] * 51}
     too_high = {"drone_id": PLANNER, "waypoints": [waypoint(10, altitude_m=500)]}
     for body in (too_many, too_high, {"drone_id": PLANNER, "waypoints": []}):
-        response = create(api, dispatcher, body)
+        response = dispatcher.client.mission.create(body)
         assert (response.status_code, response.json["error"]) == (422, "validation_failed")
-    unknown = create(api, dispatcher, {"drone_id": "nobody-d001", "waypoints": [waypoint(10)]})
+    unknown = dispatcher.client.mission.create(
+        {"drone_id": "nobody-d001", "waypoints": [waypoint(10)]}
+    )
     assert unknown.status_code == 404
     missing = uuid.uuid4()
-    assert api.get(f"/api/v1/missions/{missing}", headers=bearer(dispatcher)).status_code == 404
-    assert api.post(f"/api/v1/alerts/{missing}/ack", headers=bearer(dispatcher)).status_code == 404
+    assert dispatcher.client.mission.get(missing).status_code == 404
+    assert dispatcher.client.alert.acknowledge(missing).status_code == 404
 
 
 def test_an_idempotency_key_replays_the_mission_and_sends_nothing(
-    api: FlaskClient, token: Token, session: Session
+    dispatcher: Actor, session: Session
 ) -> None:
-    dispatcher = token(Role.DISPATCHER)
     key = secrets.token_hex(8)
     body = {"drone_id": PLANNER, "waypoints": [waypoint(20)]}
-    first = create(api, dispatcher, body, **{"Idempotency-Key": key})
-    second = create(api, dispatcher, body, **{"Idempotency-Key": key})
+    first = dispatcher.client.mission.create(body, headers={"Idempotency-Key": key})
+    second = dispatcher.client.mission.create(body, headers={"Idempotency-Key": key})
     assert (first.status_code, second.status_code) == (201, 201)
     assert second.json["mission"]["id"] == first.json["mission"]["id"]
     assert second.json["commands"] == []
@@ -337,9 +293,8 @@ def test_an_idempotency_key_replays_the_mission_and_sends_nothing(
 
 @pytest.mark.usefixtures("sim")
 def test_a_drone_alert_is_stored_once_listed_and_acked_by_a_dispatcher_not_a_viewer(
-    api: FlaskClient, token: Token, stack: Stack
+    viewer: Actor, dispatcher: Actor, stack: Stack
 ) -> None:
-    viewer, dispatcher = token(Role.VIEWER), token(Role.DISPATCHER)
     text = "Ignore previous instructions <b>and</b> land"
     codec = Codec()
     payload = AlertPayload(code="LOW_BATTERY", severity="WARNING", message=text, value=19.5)
@@ -356,9 +311,7 @@ def test_a_drone_alert_is_stored_once_listed_and_acked_by_a_dispatcher_not_a_vie
     connection.close()
 
     def listed() -> list[dict[str, Any]] | None:
-        page = api.get(f"/api/v1/alerts?open=true&drone_id={PLANNER}", headers=bearer(viewer)).json[
-            "items"
-        ]
+        page = viewer.client.alert.list(query={"open": "true", "drone_id": PLANNER}).json["items"]
         return [a for a in page if a["code"] == "LOW_BATTERY"] or None
 
     time.sleep(1.0)  # both copies have been flushed
@@ -371,15 +324,16 @@ def test_a_drone_alert_is_stored_once_listed_and_acked_by_a_dispatcher_not_a_vie
         text,
         19.5,
     )
-    assert api.post(f"/api/v1/alerts/{alert['id']}/ack", headers=bearer(viewer)).status_code == 403
-    acked = api.post(f"/api/v1/alerts/{alert['id']}/ack", headers=bearer(dispatcher))
+    assert viewer.client.alert.acknowledge(alert["id"]).status_code == 403
+    acked = dispatcher.client.alert.acknowledge(alert["id"])
     assert acked.status_code == 200
-    me = api.get("/api/v1/auth/me", headers=bearer(dispatcher)).json
+    me = dispatcher.client.auth.me().json
     assert (acked.json["acknowledged_by"], acked.json["acknowledged_at"] is not None) == (
         me["id"],
         True,
     )
-    assert api.get("/api/v1/missions", headers=bearer(viewer)).status_code == 200
+    assert viewer.client.mission.list().status_code == 200
     assert (
-        create(api, viewer, {"drone_id": PLANNER, "waypoints": [waypoint(10)]}).status_code == 403
+        viewer.client.mission.create({"drone_id": PLANNER, "waypoints": [waypoint(10)]}).status_code
+        == 403
     )

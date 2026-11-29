@@ -22,8 +22,8 @@ from typing import Any
 
 import pika
 import pytest
+from api_support.skyhaul_client import Actor, SkyhaulClient
 from flask import Flask
-from flask.testing import FlaskClient
 from skyhaul_api import create_app
 from skyhaul_api.commands.routes import PUBLISHER_KEY
 from skyhaul_api.realtime import stop_realtime
@@ -37,7 +37,7 @@ from skyhaul_ingestor.consumer import run
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 
-from .conftest import AMQP_USER, Stack, bearer
+from .conftest import AMQP_USER, Stack
 
 pytestmark = [pytest.mark.integration, pytest.mark.timeout(120)]
 
@@ -48,8 +48,6 @@ NACKING = f"{NAMESPACE}-d002"  # disarmed: TAKEOFF is refused with INVALID_STATE
 SILENT = f"{NAMESPACE}-d099"  # registered here, unknown to the simulator: no reply
 OTHER = f"{NAMESPACE}-d003"
 TIMEOUT_S = 2
-
-type Token = Callable[[Role], str]
 
 
 @pytest.fixture(scope="module")
@@ -104,11 +102,6 @@ def _start_sim(stack: Stack, drones: list[str], log_path: Path) -> subprocess.Po
 
 
 @pytest.fixture
-def token(make_user: Callable[[Role], User], token_for: Callable[[User], str]) -> Token:
-    return lambda role: token_for(make_user(role))
-
-
-@pytest.fixture
 def session(stack: Stack) -> Iterator[Session]:
     engine = create_engine(stack.database_url)
     with Session(engine) as session:
@@ -116,18 +109,12 @@ def session(stack: Stack) -> Iterator[Session]:
     engine.dispose()
 
 
-def send(api: FlaskClient, token: str, drone_id: str, body: dict[str, Any], **headers: str) -> Any:
-    return api.post(
-        f"/api/v1/drones/{drone_id}/commands", json=body, headers={**bearer(token), **headers}
-    )
-
-
 def wait_status(
-    api: FlaskClient, token: str, command_id: str, status: str, timeout_s: float = 30
+    client: SkyhaulClient, command_id: str, status: str, timeout_s: float = 30
 ) -> dict[str, Any]:
     deadline = time.monotonic() + timeout_s
     while True:
-        body: dict[str, Any] = api.get(f"/api/v1/commands/{command_id}", headers=bearer(token)).json
+        body: dict[str, Any] = client.command.get(command_id).json
         if body["status"] == status:
             return body
         assert time.monotonic() < deadline, f"command stayed {body['status']}, wanted {status}"
@@ -154,11 +141,12 @@ def publish_reply(stack: Stack, drone_id: str, kind: MessageType, payload: Any) 
 
 @pytest.mark.usefixtures("fleet")
 def test_a_dispatcher_command_is_stored_audited_confirmed_and_acked_by_the_drone(
-    api: FlaskClient, token: Token, session: Session
+    dispatcher: Actor, session: Session
 ) -> None:
-    dispatcher = token(Role.DISPATCHER)
     request_id = str(uuid.uuid4())
-    response = send(api, dispatcher, ACKING, {"type": "ARM"}, **{"X-Request-ID": request_id})
+    response = dispatcher.client.drone.send(
+        ACKING, {"type": "ARM"}, headers={"X-Request-ID": request_id}
+    )
 
     assert response.status_code == 202, response.json
     created = response.json
@@ -171,13 +159,13 @@ def test_a_dispatcher_command_is_stored_audited_confirmed_and_acked_by_the_drone
     )
     assert created["sent_at"] is not None or created["status"] == "ACKED"
 
-    acked = wait_status(api, dispatcher, created["id"], "ACKED")
+    acked = wait_status(dispatcher.client, created["id"], "ACKED")
     assert (acked["late"], acked["nack_reason"], acked["replied_at"] is not None) == (
         False,
         None,
         True,
     )
-    listed = api.get(f"/api/v1/drones/{ACKING}/commands", headers=bearer(dispatcher)).json
+    listed = dispatcher.client.drone.commands(ACKING).json
     assert created["id"] in [c["id"] for c in listed["items"]]
 
     row = session.get(Command, uuid.UUID(created["id"]))
@@ -188,11 +176,14 @@ def test_a_dispatcher_command_is_stored_audited_confirmed_and_acked_by_the_drone
 
 
 @pytest.mark.usefixtures("fleet")
-def test_a_refused_command_is_nacked_with_reason_and_detail(api: FlaskClient, token: Token) -> None:
-    dispatcher = token(Role.DISPATCHER)
-    response = send(api, dispatcher, NACKING, {"type": "TAKEOFF", "payload": {"altitude_m": 20}})
+def test_a_refused_command_is_nacked_with_reason_and_detail(
+    api: SkyhaulClient, dispatcher: Actor
+) -> None:
+    response = dispatcher.client.drone.send(
+        NACKING, {"type": "TAKEOFF", "payload": {"altitude_m": 20}}
+    )
     assert response.status_code == 202, response.json
-    nacked = wait_status(api, dispatcher, response.json["id"], "NACKED")
+    nacked = wait_status(dispatcher.client, response.json["id"], "NACKED")
     assert nacked["nack_reason"] == "INVALID_STATE"
     assert isinstance(nacked["nack_detail"], str)
     assert nacked["nack_detail"]
@@ -208,12 +199,12 @@ def test_a_refused_command_is_nacked_with_reason_and_detail(api: FlaskClient, to
     ],
 )
 def test_a_contract_violation_or_start_mission_is_422_and_nothing_is_stored(
-    api: FlaskClient, token: Token, session: Session, body: dict[str, Any]
+    make_actor: Callable[[Role], Actor], session: Session, body: dict[str, Any]
 ) -> None:
     drone_id = f"v{secrets.token_hex(3)}-d001"
     session.add(Drone(id=drone_id, name="Test drone", home_lat=32.0, home_lon=34.8))
     session.commit()
-    response = send(api, token(Role.DISPATCHER), drone_id, body)
+    response = make_actor(Role.DISPATCHER).client.drone.send(drone_id, body)
     assert response.status_code == 422
     assert response.json["error"] == "validation_failed"
     assert response.json["fields"]
@@ -222,38 +213,38 @@ def test_a_contract_violation_or_start_mission_is_422_and_nothing_is_stored(
 
 
 def test_viewers_get_403_unknown_drones_404_and_a_31st_command_a_minute_429(
-    api: FlaskClient, token: Token, session: Session
+    make_actor: Callable[[Role], Actor], session: Session
 ) -> None:
-    viewer = token(Role.VIEWER)
-    assert send(api, viewer, ACKING, {"type": "ARM"}).status_code == 403
+    viewer = make_actor(Role.VIEWER)
+    assert viewer.client.drone.send(ACKING, {"type": "ARM"}).status_code == 403
 
-    dispatcher = token(Role.DISPATCHER)
+    dispatcher = make_actor(Role.DISPATCHER)
     missing = f"m{secrets.token_hex(3)}-d001"
-    statuses = [send(api, dispatcher, missing, {"type": "ARM"}).status_code for _ in range(31)]
+    statuses = [
+        dispatcher.client.drone.send(missing, {"type": "ARM"}).status_code for _ in range(31)
+    ]
     assert statuses[:30] == [404] * 30
     assert count_commands(session, missing) == 0
 
-    limited = send(api, dispatcher, missing, {"type": "ARM"})
+    limited = dispatcher.client.drone.send(missing, {"type": "ARM"})
     assert limited.status_code == 429
     assert int(limited.headers["Retry-After"]) > 0
     # Mission launches spend from the same counter, so they cannot bypass the limit.
-    launch = api.post(
-        "/api/v1/missions", json={"drone_id": missing, "start": True}, headers=bearer(dispatcher)
-    )
+    launch = dispatcher.client.mission.create({"drone_id": missing, "start": True})
     assert launch.status_code == 429
     # Per user: another dispatcher is not limited.
-    assert send(api, token(Role.DISPATCHER), missing, {"type": "ARM"}).status_code == 404
+    assert (
+        make_actor(Role.DISPATCHER).client.drone.send(missing, {"type": "ARM"}).status_code == 404
+    )
 
 
 @pytest.mark.usefixtures("fleet")
 def test_the_same_idempotency_key_returns_the_original_and_publishes_nothing(
-    api: FlaskClient,
-    token: Token,
+    dispatcher: Actor,
     session: Session,
     api_app: Flask,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    dispatcher = token(Role.DISPATCHER)
     publisher = api_app.extensions[PUBLISHER_KEY]
     submitted: list[str] = []
     original_submit = publisher.submit
@@ -264,15 +255,20 @@ def test_the_same_idempotency_key_returns_the_original_and_publishes_nothing(
 
     monkeypatch.setattr(publisher, "submit", counting_submit)
     key = secrets.token_hex(8)
-    first = send(api, dispatcher, OTHER, {"type": "ARM"}, **{"Idempotency-Key": key})
-    second = send(api, dispatcher, OTHER, {"type": "ARM"}, **{"Idempotency-Key": key})
-    without_key = [send(api, dispatcher, OTHER, {"type": "ARM"}) for _ in range(2)]
+    first = dispatcher.client.drone.send(OTHER, {"type": "ARM"}, headers={"Idempotency-Key": key})
+    second = dispatcher.client.drone.send(OTHER, {"type": "ARM"}, headers={"Idempotency-Key": key})
+    without_key = [dispatcher.client.drone.send(OTHER, {"type": "ARM"}) for _ in range(2)]
 
     goto_key = secrets.token_hex(8)
     goto = {"type": "GOTO", "payload": {"lat": 32.0, "lon": 34.8, "altitude_m": 30}}
     elsewhere = {"type": "GOTO", "payload": {"lat": 32.1, "lon": 34.8, "altitude_m": 30}}
-    assert send(api, dispatcher, SILENT, goto, **{"Idempotency-Key": goto_key}).status_code == 202
-    reused = send(api, dispatcher, SILENT, elsewhere, **{"Idempotency-Key": goto_key})
+    assert (
+        dispatcher.client.drone.send(
+            SILENT, goto, headers={"Idempotency-Key": goto_key}
+        ).status_code
+        == 202
+    )
+    reused = dispatcher.client.drone.send(SILENT, elsewhere, headers={"Idempotency-Key": goto_key})
     assert (reused.status_code, reused.json["error"]) == (409, "idempotency_key_reused")
 
     assert (first.status_code, second.status_code) == (202, 202)
@@ -285,13 +281,12 @@ def test_the_same_idempotency_key_returns_the_original_and_publishes_nothing(
 
 @pytest.mark.usefixtures("fleet")
 def test_no_reply_times_out_and_a_late_reply_wins_while_duplicates_and_strangers_do_not(
-    api: FlaskClient, token: Token, stack: Stack
+    dispatcher: Actor, stack: Stack
 ) -> None:
-    dispatcher = token(Role.DISPATCHER)
-    response = send(api, dispatcher, SILENT, {"type": "ARM"})
+    response = dispatcher.client.drone.send(SILENT, {"type": "ARM"})
     assert response.status_code == 202, response.json
     command_id = response.json["id"]
-    timed_out = wait_status(api, dispatcher, command_id, "TIMED_OUT", timeout_s=TIMEOUT_S + 10)
+    timed_out = wait_status(dispatcher.client, command_id, "TIMED_OUT", timeout_s=TIMEOUT_S + 10)
     assert timed_out["replied_at"] is None
 
     # Another drone naming this command changes nothing.
@@ -299,7 +294,7 @@ def test_no_reply_times_out_and_a_late_reply_wins_while_duplicates_and_strangers
     publish_reply(stack, OTHER, MessageType.ACK, ack)
     # The real drone answers late: it wins, with late=true.
     publish_reply(stack, SILENT, MessageType.ACK, ack)
-    acked = wait_status(api, dispatcher, command_id, "ACKED")
+    acked = wait_status(dispatcher.client, command_id, "ACKED")
     assert acked["late"] is True
 
     # A later NACK for the same command never moves it backwards.
@@ -308,7 +303,7 @@ def test_no_reply_times_out_and_a_late_reply_wins_while_duplicates_and_strangers
     )
     publish_reply(stack, SILENT, MessageType.NACK, nack)
     time.sleep(1.0)
-    final = api.get(f"/api/v1/commands/{command_id}", headers=bearer(dispatcher)).json
+    final = dispatcher.client.command.get(command_id).json
     assert (final["status"], final["nack_reason"]) == ("ACKED", None)
 
 
@@ -332,17 +327,13 @@ def test_an_unroutable_or_unreachable_broker_is_503_command_not_sent_and_failed(
     for config in (stack.config(rabbitmq_vhost=vhost), unreachable):
         app = create_app(config)
         try:
-            client = app.test_client()
+            client = SkyhaulClient(app)
             drone_id = f"f{secrets.token_hex(3)}-d001"
             with Session(create_engine(stack.database_url)) as session:
                 session.add(Drone(id=drone_id, name="Test drone", home_lat=32.0, home_lon=34.8))
                 session.commit()
-                login = client.post(
-                    "/api/v1/auth/login",
-                    json={"email": dispatcher.email, "password": password},
-                )
-                token = login.json["access_token"]
-                response = send(client, token, drone_id, {"type": "ARM"})
+                client.sign_in(dispatcher.email, password)
+                response = client.drone.send(drone_id, {"type": "ARM"})
                 assert response.status_code == 503
                 assert response.json["error"] == "command_not_sent"
                 rows = session.scalars(select(Command).where(Command.drone_id == drone_id)).all()

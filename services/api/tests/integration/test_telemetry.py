@@ -9,11 +9,11 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 import redis
-from flask.testing import FlaskClient
-from skyhaul_fleet_core.models import Drone, Role, Telemetry, User
+from api_support.skyhaul_client import Actor
+from skyhaul_fleet_core.models import Drone, Role, Telemetry
 from sqlalchemy.orm import Session
 
-from .conftest import Stack, bearer
+from .conftest import Stack
 
 pytestmark = pytest.mark.integration
 
@@ -39,19 +39,18 @@ def _drone_with_rows(db_session: Session, count: int) -> str:
 
 
 def test_telemetry_history_pages_newest_first_for_every_role_and_404s_unknown_drones(
-    api: FlaskClient,
     db_session: Session,
-    make_user: Callable[[Role], User],
-    token_for: Callable[[User], str],
+    make_actor: Callable[[Role], Actor],
 ) -> None:
     drone_id = _drone_with_rows(db_session, 60)
-    url = f"/api/v1/drones/{drone_id}/telemetry"
     for role in (Role.VIEWER, Role.DISPATCHER, Role.ADMIN):
-        assert api.get(url, headers=bearer(token_for(make_user(role)))).status_code == 200
-    headers = bearer(token_for(make_user(Role.VIEWER)))
+        assert make_actor(role).client.drone.telemetry(drone_id).status_code == 200
+    viewer = make_actor(Role.VIEWER)
 
-    first = api.get(url, headers=headers).get_json()
-    second = api.get(f"{url}?cursor={first['next_cursor']}", headers=headers).get_json()
+    first = viewer.client.drone.telemetry(drone_id).get_json()
+    second = viewer.client.drone.telemetry(
+        drone_id, query={"cursor": first["next_cursor"]}
+    ).get_json()
     seen = [item["payload"]["i"] for item in first["items"] + second["items"]]
     assert seen == list(range(59, -1, -1))  # default page 50, newest first, no gaps
     assert second["next_cursor"] is None
@@ -69,23 +68,21 @@ def test_telemetry_history_pages_newest_first_for_every_role_and_404s_unknown_dr
         (T0 + timedelta(seconds=10)).isoformat(),
         (T0 + timedelta(seconds=20)).isoformat(),
     )
-    window = api.get(
-        url, headers=headers, query_string={"type": "POSITION", "since": since, "until": until}
+    window = viewer.client.drone.telemetry(
+        drone_id, query={"type": "POSITION", "since": since, "until": until}
     ).get_json()
     assert [item["payload"]["i"] for item in window["items"]] == [19, 17, 15, 13, 11]
-    assert api.get(f"{url}?limit=200", headers=headers).status_code == 200
-    assert api.get(f"{url}?limit=201", headers=headers).status_code == 400
-    assert api.get(f"{url}?type=HEARTBEAT", headers=headers).status_code == 400
-    missing = api.get("/api/v1/drones/no-such-drone/telemetry", headers=headers)
+    assert viewer.client.drone.telemetry(drone_id, query={"limit": "200"}).status_code == 200
+    assert viewer.client.drone.telemetry(drone_id, query={"limit": "201"}).status_code == 400
+    assert viewer.client.drone.telemetry(drone_id, query={"type": "HEARTBEAT"}).status_code == 400
+    missing = viewer.client.drone.telemetry("no-such-drone")
     assert missing.status_code == 404
 
 
 def test_drone_list_and_detail_merge_the_redis_latest_state(
-    api: FlaskClient,
     stack: Stack,
     db_session: Session,
-    make_user: Callable[[Role], User],
-    token_for: Callable[[User], str],
+    make_actor: Callable[[Role], Actor],
 ) -> None:
     with_state, without = _drone_with_rows(db_session, 0), _drone_with_rows(db_session, 0)
     fields = {
@@ -102,11 +99,11 @@ def test_drone_list_and_detail_merge_the_redis_latest_state(
     }
     client = redis.Redis.from_url(stack.redis_url)
     client.hset(f"drone:{with_state}", mapping={k: json.dumps(v) for k, v in fields.items()})
-    headers = bearer(token_for(make_user(Role.VIEWER)))
+    viewer = make_actor(Role.VIEWER)
 
-    listed = api.get("/api/v1/drones?limit=200", headers=headers).get_json()["items"]
+    listed = viewer.client.fleet.get_fleet(query={"limit": "200"}).get_json()["items"]
     states = {d["id"]: d["state"] for d in listed}
-    detail = api.get(f"/api/v1/drones/{with_state}", headers=headers).get_json()
+    detail = viewer.client.drone.get(with_state).get_json()
 
     assert states[without] is None
     assert states[with_state]["flight_state"] == "HOVERING"
