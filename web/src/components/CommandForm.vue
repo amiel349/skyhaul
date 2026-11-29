@@ -43,8 +43,36 @@ const unavailable = computed(() => {
   }
   return [...byReason].map(([reason, names]) => ({ reason, names: names.join(", ") }));
 });
-// The picked command is never changed for the dispatcher: if the drone moves on, only Send is disabled.
 const blocked = computed(() => reasons.value.get(type.value) ?? null);
+
+// The form opens on a command the drone can take. That is chosen once per drone, as soon as its state
+// is known, and never after: if the drone moves on, only Send is disabled, so Send never changes
+// its meaning under the dispatcher. A command they picked themselves is left alone.
+const stateKnown = computed(
+  () => connection.status === "live" && props.liveState?.link !== "LOST" && Boolean(props.liveState?.flight_state),
+);
+let settled = false;
+watch(
+  () => props.droneId,
+  () => {
+    settled = false;
+    type.value = "ARM";
+  },
+);
+watch(
+  [() => props.droneId, stateKnown],
+  () => {
+    if (settled || !stateKnown.value) return;
+    settled = true;
+    if (blocked.value) type.value = COMMAND_TYPES.find((name) => !reasons.value.get(name)) ?? type.value;
+  },
+  { immediate: true },
+);
+
+function pick(value: string): void {
+  settled = true;
+  type.value = value as DirectCommandType;
+}
 
 // A new type or another drone starts a fresh form.
 watch([type, () => props.droneId], () => {
@@ -138,7 +166,7 @@ async function submit(): Promise<void> {
         :options="typeOptions"
         :aria-describedby="unavailable.length > 0 ? 'command-unavailable' : undefined"
         data-testid="command-type"
-        @update:model-value="type = $event as DirectCommandType"
+        @update:model-value="pick($event)"
       />
       <div
         v-if="unavailable.length > 0"
