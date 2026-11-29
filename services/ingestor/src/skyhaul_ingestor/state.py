@@ -40,11 +40,19 @@ redis.call('EXPIRE', key, ARGV[4])
 return redis.call('HGETALL', key)
 """
 
+# KEYS[1] the hash, ARGV[1] the JSON-encoded link. Writes only an existing hash.
+SET_LINK: Final = """
+if redis.call('EXISTS', KEYS[1]) == 0 then return false end
+redis.call('HSET', KEYS[1], 'link', ARGV[1])
+return redis.call('HGETALL', KEYS[1])
+"""
+
 
 class StateWriter:
     def __init__(self, client: redis.Redis) -> None:
         self._client = client
         self._script = client.register_script(NEWER_WINS)
+        self._set_link = client.register_script(SET_LINK)
 
     def write(self, updates: Sequence[tuple[str, StateUpdate]], seen_at: datetime) -> int:
         """Apply the updates, then publish one ``drone.state`` per changed drone. Idempotent,
@@ -76,13 +84,15 @@ class StateWriter:
         pipe.execute()
 
     def set_link(self, drone_id: str, link: str) -> None:
-        """Set ``link`` (UP or LOST) of an existing hash and publish its ``drone.state``."""
-        key = drone_state_key(drone_id)
-        pipe = self._client.pipeline(transaction=True)
-        pipe.hset(key, "link", json.dumps(link))
-        pipe.hgetall(key)
-        raw = pipe.execute()[1]
-        event = {"drone_id": drone_id, "state": read_live_state(raw)}
+        """Set ``link`` (UP or LOST) of an existing hash and publish its ``drone.state``. A
+        missing hash stays missing (a stopped sandbox's state was deleted, ADR 0019)."""
+        raw = self._set_link(keys=[drone_state_key(drone_id)], args=[json.dumps(link)])
+        if not raw:
+            return
+        event = {
+            "drone_id": drone_id,
+            "state": read_live_state(dict(zip(raw[::2], raw[1::2], strict=True))),
+        }
         self._client.publish(EVENTS_CHANNEL, json.dumps({"event": "drone.state", "data": event}))
 
     def last_heartbeats(self, drone_ids: Sequence[str] | None = None) -> dict[str, datetime]:

@@ -1,4 +1,5 @@
-"""Command and mission state machines (m2-design sections 6 and 8) and the CAS update.
+"""Command, mission and sandbox state machines (m2-design sections 6 and 8, ADR 0019) and the
+CAS update.
 
 Every state change goes through ``cas_update``: ``UPDATE ... WHERE id = :id AND state IN
 (allowed sources)``. A duplicate or out-of-order message then changes nothing, so a row
@@ -16,7 +17,13 @@ from typing import Any, Final
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 
-from skyhaul_fleet_core.models import Command, CommandStatus, Mission, MissionState
+from skyhaul_fleet_core.models import (
+    Command,
+    CommandStatus,
+    Mission,
+    MissionState,
+    SandboxState,
+)
 
 S = CommandStatus
 COMMAND_TRANSITIONS: Final[Mapping[CommandStatus, frozenset[CommandStatus]]] = MappingProxyType(
@@ -46,6 +53,24 @@ MISSION_TRANSITIONS: Final[Mapping[MissionState, frozenset[MissionState]]] = Map
         M.CANCELLED: frozenset(),
     }
 )
+
+SB = SandboxState
+SANDBOX_TRANSITIONS: Final[Mapping[SandboxState, frozenset[SandboxState]]] = MappingProxyType(
+    {
+        # A stop during a start wins: STARTING may go to STOPPING, and the starter's final
+        # STARTING -> RUNNING then matches nothing.
+        SB.STARTING: frozenset({SB.RUNNING, SB.STOPPING}),
+        SB.RUNNING: frozenset({SB.STOPPING}),
+        # A stop that runs again (a second DELETE, the reaper) moves nothing: its steps are
+        # idempotent and only the final move to STOPPED or FAILED is conditional.
+        SB.STOPPING: frozenset({SB.STOPPED, SB.FAILED}),
+        SB.STOPPED: frozenset(),
+        SB.FAILED: frozenset(),
+    }
+)
+"""ADR 0019 also names STARTING -> FAILED: here a failed start goes through STOPPING (its
+rollback is the stop) carrying the error that makes that stop end FAILED, so a crash in
+between still leaves a row the reaper can finish."""
 
 
 def allowed_from[E: StrEnum](table: Mapping[E, frozenset[E]], target: E) -> frozenset[E]:

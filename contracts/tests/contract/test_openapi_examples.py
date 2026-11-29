@@ -51,6 +51,19 @@ def test_every_api_example_folder_has_valid_and_invalid_examples() -> None:
             assert list((folder / kind).glob("*.json")), f"{folder.name}/{kind}"
 
 
+def test_valid_sandbox_start_positions_are_inside_the_demo_area() -> None:
+    # The schema fixes only the shape; the server checks the bounds (422). Golden bodies a
+    # client may copy must be accepted by the server too.
+    box = json.loads((CONTRACTS / "geo" / "demo-area.v1.json").read_text())["bounds"]
+    for path in sorted((EXAMPLES / "SandboxStart" / "valid").glob("*.json")):
+        body = json.loads(path.read_text())
+        points = body.get("positions", [])
+        assert len(points) in (0, body.get("drone_count", 5)), path.name
+        for point in points:
+            assert box["lat_min"] <= point["lat"] <= box["lat_max"], path.name
+            assert box["lon_min"] <= point["lon"] <= box["lon_max"], path.name
+
+
 def test_session_endpoints_send_the_csrf_header_and_take_the_cookie() -> None:
     for path in ("/auth/refresh", "/auth/logout"):
         op = SPEC["paths"][path]["post"]

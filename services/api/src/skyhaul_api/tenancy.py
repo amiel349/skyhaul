@@ -15,17 +15,30 @@ anywhere but here.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, Final, overload
 
 from skyhaul_fleet_core.missions import live_alerts
-from skyhaul_fleet_core.models import Alert, Command, Drone, Mission, Role, User
+from skyhaul_fleet_core.models import (
+    LIVE_SANDBOX_STATES,
+    Alert,
+    Command,
+    Drone,
+    Mission,
+    MissionEvent,
+    Role,
+    Sandbox,
+    User,
+)
+from skyhaul_fleet_core.namespaces import SANDBOX_NAMESPACE_RE
 from sqlalchemy import (
     ColumnElement,
     Select,
     SQLColumnExpression,
     Table,
     Update,
+    delete,
     exists,
     false,
     or_,
@@ -34,6 +47,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Session
 
+from skyhaul_api.database import db
 from skyhaul_api.errors import ApiError
 
 STAFF_ROLES: Final = frozenset({Role.ADMIN, Role.DISPATCHER, Role.VIEWER})
@@ -65,10 +79,23 @@ def is_staff(role: Role) -> bool:
 
 
 def visitor_namespace(user_id: uuid.UUID) -> str | None:
-    """The namespace of the visitor's active sandbox. There is no ``sandboxes`` table until
-    the sandbox manager (#85) implements this, so no visitor has a namespace yet."""
-    del user_id
-    return None
+    """The namespace of the visitor's non-terminal sandbox (STARTING, RUNNING or STOPPING),
+    read in the current request's session; ``None`` when there is none."""
+    return live_namespaces(db(), [user_id]).get(user_id)
+
+
+def live_namespaces(session: Session, user_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, str]:
+    """User id to the namespace of their non-terminal sandbox (at most one each, by the
+    partial unique index). Users without one are absent."""
+    wanted = list(user_ids)
+    if not wanted:
+        return {}
+    rows = session.execute(
+        select(Sandbox.user_id, Sandbox.namespace).where(
+            Sandbox.user_id.in_(wanted), Sandbox.state.in_(LIVE_SANDBOX_STATES)
+        )
+    )
+    return {user_id: namespace for user_id, namespace in rows}
 
 
 def principal_for(user: User) -> Principal:
@@ -139,6 +166,22 @@ def referenced_by_fleet_rows(user_id: SQLColumnExpression[uuid.UUID]) -> ColumnE
             )
         ),
     )
+
+
+def purge_namespace(session: Session, namespace: str) -> int:
+    """Delete every row of a sandbox namespace (the sandbox stop, ADR 0019): mission events,
+    commands, alerts, missions, drones, in foreign-key order. Not a principal's view: only
+    the sandbox manager calls it, and only with a sandbox namespace (the database refuses any
+    other for the API role too). Idempotent. The caller commits. Returns the drones deleted."""
+    if not SANDBOX_NAMESPACE_RE.fullmatch(namespace):
+        raise ValueError("not a sandbox namespace")
+    missions = select(Mission.id).where(Mission.namespace == namespace)
+    session.execute(delete(MissionEvent).where(MissionEvent.mission_id.in_(missions)))
+    session.execute(delete(Command).where(Command.namespace == namespace))
+    session.execute(delete(Alert).where(Alert.namespace == namespace))
+    session.execute(delete(Mission).where(Mission.namespace == namespace))
+    result = session.execute(delete(Drone).where(Drone.namespace == namespace))
+    return int(getattr(result, "rowcount", 0))
 
 
 def not_found(model: type[Any]) -> ApiError:

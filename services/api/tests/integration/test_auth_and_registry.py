@@ -24,6 +24,8 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from .conftest import Sandboxes
+
 pytestmark = pytest.mark.integration
 
 CONVERTER = re.compile(r"<(?:[^<>:]+:)?([^<>]+)>")
@@ -187,7 +189,10 @@ def test_the_permission_matrix_holds_for_every_gated_route_and_denials_are_audit
     api_app: Flask,
     make_actor: Callable[[Role], Actor],
     db_session: Session,
+    sandboxes: Sandboxes,
 ) -> None:
+    """Sandboxes are on, so the sandbox routes reach the permission check (off, they are
+    404 for everyone before it, ``test_auth_units.py``)."""
     routes = _protected_routes(api_app)
     assert len(routes) >= 8
     for role in Role:

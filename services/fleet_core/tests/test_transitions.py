@@ -7,8 +7,20 @@ import json
 from pathlib import Path
 
 import pytest
-from skyhaul_fleet_core.models import CommandStatus, MissionState
-from skyhaul_fleet_core.transitions import COMMAND_TRANSITIONS, MISSION_TRANSITIONS, allowed_from
+from skyhaul_fleet_core.models import (
+    FAILED_SANDBOX_ERRORS,
+    LIVE_SANDBOX_STATES,
+    CommandStatus,
+    MissionState,
+    SandboxError,
+    SandboxState,
+)
+from skyhaul_fleet_core.transitions import (
+    COMMAND_TRANSITIONS,
+    MISSION_TRANSITIONS,
+    SANDBOX_TRANSITIONS,
+    allowed_from,
+)
 
 CONTRACT = Path(__file__).resolve().parents[3] / "contracts" / "openapi" / "fleet-api.v1.json"
 SCHEMAS = json.loads(CONTRACT.read_text())["components"]["schemas"]
@@ -65,3 +77,28 @@ MISSION_CASES = [
 @pytest.mark.parametrize(("source", "target", "allowed"), MISSION_CASES)
 def test_mission_moves(source: MissionState, target: MissionState, allowed: bool) -> None:
     assert (source in allowed_from(MISSION_TRANSITIONS, target)) is allowed
+
+
+SB = SandboxState
+
+
+def test_the_sandbox_table_is_adr_0019_and_a_stop_ends_by_its_code() -> None:
+    assert set(SANDBOX_TRANSITIONS) == set(SCHEMAS["SandboxState"]["enum"])
+    assert {s: set(t) for s, t in SANDBOX_TRANSITIONS.items()} == {
+        # A failed start goes through STOPPING (its rollback is the stop).
+        SB.STARTING: {SB.RUNNING, SB.STOPPING},
+        SB.RUNNING: {SB.STOPPING},
+        SB.STOPPING: {SB.STOPPED, SB.FAILED},
+        SB.STOPPED: set(),
+        SB.FAILED: set(),
+    }
+    # A stop that won makes the starter's final move match nothing.
+    assert SB.STOPPING not in allowed_from(SANDBOX_TRANSITIONS, SB.RUNNING)
+    assert {SB.STARTING, SB.RUNNING, SB.STOPPING} == LIVE_SANDBOX_STATES
+    # The contract's failure codes end FAILED; the reaper's and the visitor's end STOPPED.
+    assert {code.value for code in SandboxError} == set(SCHEMAS["SandboxError"]["enum"])
+    assert {code.value for code in FAILED_SANDBOX_ERRORS} == {
+        "heartbeat_timeout",
+        "simulator_error",
+        "operation_timeout",
+    }

@@ -35,7 +35,7 @@ from skyhaul_api.auth.cookies import (
 from skyhaul_api.auth.guard import principal
 from skyhaul_api.auth.passwords import hash_password, needs_rehash, verify_dummy, verify_password
 from skyhaul_api.auth.permissions import public, require
-from skyhaul_api.auth.tokens import TOKEN_TTL, issue_for
+from skyhaul_api.auth.tokens import expiry, issue_for
 from skyhaul_api.config import Config
 from skyhaul_api.database import db
 from skyhaul_api.errors import ApiError, error_response
@@ -299,10 +299,13 @@ def _revoke_presented_cookie(session: Any, now: datetime) -> None:
 
 def _session_response(issued: sessions.Issued, now: datetime) -> Response:
     config = _config()
+    # The access token never outlives its session family (a visitor's lasts 2 hours).
+    claims = sessions.access_claims(issued.user)
+    expires_at = expiry(now, issued.expires_at)
     body: dict[str, Any] = {
-        "access_token": issue_for(sessions.access_claims(issued.user), config.jwt_secret, now),
+        "access_token": issue_for(claims, config.jwt_secret, now, issued.expires_at),
         "token_type": "Bearer",
-        "expires_in": int(TOKEN_TTL.total_seconds()),
+        "expires_in": max(1, int((expires_at - now).total_seconds())),
         "user": user_json(issued.user),
         "csrf_token": issued.csrf,
     }

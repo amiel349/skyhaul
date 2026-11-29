@@ -1,0 +1,11 @@
+{
+  "namespace": "sbk3q7m2x4ab",
+  "state": "STARTING",
+  "drone_count": 11,
+  "drone_ids": [
+    "sbk3q7m2x4ab-d001"
+  ],
+  "patrols": false,
+  "idle_expires_at": null,
+  "error": null
+}
