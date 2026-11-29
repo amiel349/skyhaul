@@ -3,6 +3,7 @@ import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Alert } from "../api/types";
 import { fake } from "../../tests/fake-socket";
+import { fakeDb } from "../../tests/fake-db";
 import { loginOk, server, url } from "../../tests/node-server";
 import { alertFaketory } from "../../tests/faketories";
 import { useAlertsStore } from "./alerts";
@@ -131,6 +132,85 @@ describe("alerts store", () => {
     fake.handlers!.onAlertUpdated(alert("a1", { cleared_at: "2026-01-01T00:06:00Z" }));
 
     expect(store.byId.get("a1")?.cleared_at).toBe("2026-01-01T00:06:00Z");
+  });
+
+  it("removes rows on alert.removed, ignores unknown ids and repeats, and lets nothing bring a row back", async () => {
+    server.use(loginOk, listAlerts([alert("a1"), alert("a2")]));
+    await useAuthStore().login("a@skyhaul.dev", "pw");
+    useFleetStore().startRealtime();
+    const store = useAlertsStore();
+    store.applyUpdate(alert("a1"));
+    store.applyUpdate(alert("a2"));
+
+    fake.handlers!.onAlertRemoved({ ids: ["a1", "never-held"] });
+    fake.handlers!.onAlertRemoved({ ids: ["a1"] });
+    fake.handlers!.onAlertUpdated(alert("a1", { cleared_at: "2026-01-01T00:06:00Z" })); // late, from the ingestor
+    fake.handlers!.onAlertRaised(alert("never-held"));
+    await store.load(); // an answer that still lists a1
+
+    expect([...store.byId.keys()]).toEqual(["a2"]);
+  });
+
+  it("removes a row from the answer to its own DELETE, with no socket; a later event changes nothing", async () => {
+    fakeDb.alerts.add(alert("a1"), alert("a2"));
+    server.use(
+      http.delete(url("/alerts/a1"), () => new HttpResponse(null, { status: 204 })),
+    );
+    const store = useAlertsStore();
+    store.applyUpdate(alert("a1"));
+    store.applyUpdate(alert("a2"));
+
+    const result = await store.remove("a1");
+    store.applyRemoved(["a1"]);
+    store.applyUpdate(alert("a1"));
+
+    expect(result).toEqual({ ok: true });
+    expect([...store.byId.keys()]).toEqual(["a2"]);
+    expect(store.removeError.size).toBe(0);
+  });
+
+  it("sends the confirmed filter and count, drops the matching rows and shows the next ones the server holds", async () => {
+    const bodies: unknown[] = [];
+    server.use(
+      http.post(url("/alerts/remove"), async ({ request }) => {
+        bodies.push(await request.json());
+        return HttpResponse.json({ removed: 2, capped: false });
+      }),
+      listAlerts([]),
+    );
+    const store = useAlertsStore();
+    store.applyUpdate(alert("a1", { severity: "CRITICAL" }));
+    store.applyUpdate(alert("a2", { severity: "CRITICAL" }));
+    store.applyUpdate(alert("a3", { severity: "WARNING" }));
+
+    const result = await store.removeMatching({ severity: "CRITICAL", open: true }, 2);
+    await store.removeMatching({}, 1);
+
+    expect(result).toEqual({ ok: true, removed: 2, capped: false });
+    expect(bodies).toEqual([
+      { filter: { severity: "CRITICAL", open: true }, dry_run: false, expected: 2 },
+      { filter: {}, all: true, dry_run: false, expected: 1 }, // an empty filter must say all
+    ]);
+    expect(store.byId.size).toBe(0);
+  });
+
+  it("after a reconnect drops a cleared row the server no longer lists, but not rows older than the page", async () => {
+    server.use(
+      http.get(url("/alerts"), ({ request }) =>
+        new URL(request.url).searchParams.get("open") === "true"
+          ? HttpResponse.json({ items: [], next_cursor: null })
+          : HttpResponse.json({ items: [alert("kept", { raised_at: "2026-01-01T00:05:00Z" })], next_cursor: "more" }),
+      ),
+    );
+    const store = useAlertsStore();
+    store.filter.openOnly = false;
+    const cleared_at = "2026-01-01T00:20:00Z";
+    store.applyUpdate(alert("removed-meanwhile", { cleared_at, raised_at: "2026-01-01T00:09:00Z" }));
+    store.applyUpdate(alert("older-than-page", { cleared_at, raised_at: "2026-01-01T00:01:00Z" }));
+
+    await store.refetch();
+
+    expect([...store.byId.keys()].sort()).toEqual(["kept", "older-than-page"]);
   });
 
   it("logout clears the alerts and the filters", async () => {
