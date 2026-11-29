@@ -1,13 +1,47 @@
 import { defineStore } from "pinia";
 import { computed, reactive, shallowReactive } from "vue";
 import { api } from "../api/client";
-import type { Alert, AlertSeverity } from "../api/types";
+import type {
+  Alert,
+  AlertFilter,
+  AlertRemovePreview,
+  AlertRemoveRequest,
+  AlertSeverity,
+  components,
+} from "../api/types";
 
 export type SeverityFilter = AlertSeverity | "ALL";
 
 export type AckResult =
   | { ok: true; already: boolean }
   | { ok: false; kind: "forbidden" | "not_found" | "failed"; message: string };
+
+export type RemoveFailure = { ok: false; message: string };
+export type RemoveResult = { ok: true } | RemoveFailure;
+export type DryRunResult = ({ ok: true } & AlertRemovePreview) | RemoveFailure;
+/** `changed`: the server no longer matches the confirmed count (409 alerts_changed); nothing was removed. */
+export type BulkRemoveResult =
+  | { ok: true; removed: number; capped: boolean }
+  | (RemoveFailure & { changed: boolean });
+
+type AlertPage = components["schemas"]["AlertPage"];
+
+/** The same meaning as the server's filter (GET /alerts and POST /alerts/remove): every given field must match. */
+export function matchesFilter(alert: Alert, filter: AlertFilter): boolean {
+  return (
+    (filter.severity === undefined || alert.severity === filter.severity) &&
+    (filter.drone_id === undefined || alert.drone_id === filter.drone_id) &&
+    (filter.open === undefined || filter.open === !alert.cleared_at)
+  );
+}
+
+function removeRequest(filter: AlertFilter, rest: { dry_run: boolean; expected?: number }): AlertRemoveRequest {
+  // The server refuses an empty filter unless the caller says it means every alert.
+  return Object.keys(filter).length === 0 ? { filter, all: true, ...rest } : { filter, ...rest };
+}
+
+const failureMessage = (status: number, general: string): string => (status === 403 ? "Not allowed" : general);
+const UNREACHABLE = "Could not reach the server";
 
 const SEVERITY_RANK: Record<AlertSeverity, number> = { CRITICAL: 0, WARNING: 1, INFO: 2 };
 
@@ -45,23 +79,29 @@ const same = (a: Alert, b: Alert): boolean => JSON.stringify(a) === JSON.stringi
 
 export const useAlertsStore = defineStore("alerts", () => {
   const byId = shallowReactive(new Map<string, Alert>());
-  /** The dispatcher's view. The API filters by `open` and `drone_id`; severity is filtered here. */
+  /** The dispatcher's view. The API filters the same way; rows we already hold are filtered here too. */
   const filter = reactive({ severity: "ALL" as SeverityFilter, droneId: "", openOnly: true });
   const loadError = reactive({ failed: false });
   const ackError = shallowReactive(new Map<string, string>());
   const acking = shallowReactive(new Set<string>());
+  const removeError = shallowReactive(new Map<string, string>());
+  const removing = shallowReactive(new Set<string>());
+  /**
+   * Removed ids, kept for the session: a late alert.raised, alert.updated or old answer must not
+   * bring one back (ids are never reused, ADR 0020).
+   */
+  const tombstones = new Set<string>();
   /** Bumped by reset(): an answer that was in flight at sign-out is dropped. */
   let epoch = 0;
 
   const sorted = computed(() => [...byId.values()].sort(order));
-  const visible = computed(() =>
-    sorted.value.filter(
-      (alert) =>
-        (filter.severity === "ALL" || alert.severity === filter.severity) &&
-        (filter.droneId === "" || alert.drone_id === filter.droneId) &&
-        (!filter.openOnly || !alert.cleared_at),
-    ),
-  );
+  /** What the table's filters ask the server for. */
+  const activeFilter = computed<AlertFilter>(() => ({
+    ...(filter.severity === "ALL" ? {} : { severity: filter.severity }),
+    ...(filter.droneId === "" ? {} : { drone_id: filter.droneId }),
+    ...(filter.openOnly ? { open: true } : {}),
+  }));
+  const visible = computed(() => sorted.value.filter((alert) => matchesFilter(alert, activeFilter.value)));
   /** Unread = open (not cleared) and not yet acknowledged by anyone. */
   const unread = computed(() => sorted.value.filter(isUnread).length);
   /** Unread among the rows the table shows, so the count beside the title never contradicts the table. */
@@ -69,6 +109,7 @@ export const useAlertsStore = defineStore("alerts", () => {
 
   /** Insert or merge by id. An older state, or a duplicate, changes nothing. */
   function applyUpdate(incoming: Alert): void {
+    if (tombstones.has(incoming.id)) return;
     const known = byId.get(incoming.id);
     if (!known) {
       byId.set(incoming.id, incoming);
@@ -78,7 +119,17 @@ export const useAlertsStore = defineStore("alerts", () => {
     if (!same(known, next)) byId.set(incoming.id, next);
   }
 
-  async function fetchPage(query: { open?: boolean; drone_id?: string }): Promise<Alert[] | null> {
+  /** The server removed these for everyone (alert.removed, or the answer to our own DELETE). Safe to repeat. */
+  function applyRemoved(ids: readonly string[]): void {
+    for (const id of ids) {
+      tombstones.add(id);
+      byId.delete(id);
+      ackError.delete(id);
+      removeError.delete(id);
+    }
+  }
+
+  async function fetchPage(query: AlertFilter): Promise<AlertPage | null> {
     try {
       const { data } = await api.GET("/alerts", { params: { query: { ...query, limit: 200 } } });
       if (!data) {
@@ -86,49 +137,54 @@ export const useAlertsStore = defineStore("alerts", () => {
         return null;
       }
       loadError.failed = false;
-      return data.items;
+      return data;
     } catch {
       loadError.failed = true;
       return null;
     }
   }
 
-  /** Fetch what the current filters ask for (`?open=`, `?drone_id=`) and merge it in. */
-  async function load(): Promise<void> {
-    const started = epoch;
-    const items = await fetchPage({
-      open: filter.openOnly ? true : undefined,
-      drone_id: filter.droneId || undefined,
-    });
-    if (started !== epoch || !items) return;
-    for (const item of items) applyUpdate(item);
-  }
-
   /**
-   * Refresh after opening the page or a socket reconnect. REST is the source of truth: the open
-   * alerts replace what we hold (one that is gone from the open list was cleared while we were
-   * away), then the current filters are fetched too if they ask for more than that.
+   * Fetch the alerts matching `query` and make what we hold agree: merge the page, and drop a matching
+   * row the answer no longer contains (cleared or removed while we were not listening).
    */
-  async function refetch(): Promise<void> {
+  async function sync(query: AlertFilter): Promise<void> {
     const started = epoch;
     // Only an alert we already held when the request left can be judged gone: the answer is a
     // snapshot, so one raised over the socket while it was in flight is newer and must stay.
-    const heldBefore = new Set(byId.keys());
-    const items = await fetchPage({ open: true });
-    if (started !== epoch) return;
-    if (items) {
-      const open = new Set(items.map((a) => a.id));
-      for (const [id, alert] of [...byId]) {
-        if (heldBefore.has(id) && !alert.cleared_at && !open.has(id)) byId.delete(id);
-      }
-      for (const item of items) applyUpdate(item);
+    const heldBefore = [...byId.keys()];
+    const page = await fetchPage(query);
+    if (started !== epoch || !page) return;
+    const listed = new Set(page.items.map((a) => a.id));
+    // The list is newest first. With more pages to come, it says nothing about rows at or below its last one.
+    const floor = page.next_cursor ? page.items.at(-1)?.raised_at : undefined;
+    for (const id of heldBefore) {
+      const alert = byId.get(id);
+      if (!alert || listed.has(id) || !matchesFilter(alert, query)) continue;
+      if (floor === undefined || alert.raised_at > floor) byId.delete(id);
     }
-    if (!filter.openOnly || filter.droneId !== "") await load();
+    for (const item of page.items) applyUpdate(item);
+  }
+
+  /** Fetch what the current filters ask for (`?open=`, `?drone_id=`, `?severity=`). */
+  async function load(): Promise<void> {
+    await sync({ ...activeFilter.value });
+  }
+
+  /**
+   * Refresh after opening the page or a socket reconnect. REST is the source of truth: first the open
+   * alerts (the unread count needs all of them), then the current filters if they ask for something else.
+   */
+  async function refetch(): Promise<void> {
+    const started = epoch;
+    await sync({ open: true });
+    if (started !== epoch) return;
+    if (!filter.openOnly || filter.droneId !== "" || filter.severity !== "ALL") await load();
   }
 
   function setFilter(patch: Partial<typeof filter>): void {
     Object.assign(filter, patch);
-    if (patch.openOnly !== undefined || patch.droneId !== undefined) void load();
+    void load();
   }
 
   async function ack(id: string): Promise<AckResult> {
@@ -164,8 +220,81 @@ export const useAlertsStore = defineStore("alerts", () => {
     }
   }
 
+  /** Remove one alert for everyone. The row leaves only once the server agreed. */
+  async function remove(id: string): Promise<RemoveResult> {
+    const started = epoch;
+    removeError.delete(id);
+    removing.add(id);
+    let message: string;
+    try {
+      const { response } = await api.DELETE("/alerts/{alert_id}", { params: { path: { alert_id: id } } });
+      if (started !== epoch) return { ok: true };
+      if (response.ok) {
+        applyRemoved([id]);
+        return { ok: true };
+      }
+      message = failureMessage(response.status, "Could not remove the alert");
+    } catch {
+      message = UNREACHABLE;
+    } finally {
+      if (started === epoch) removing.delete(id);
+    }
+    // Someone else may have removed it while our call failed: then there is no row to explain.
+    if (started === epoch && byId.has(id)) removeError.set(id, message);
+    return { ok: false, message };
+  }
+
+  /** How many alerts a bulk removal with this filter would remove now. Changes nothing. */
+  async function dryRun(target: AlertFilter): Promise<DryRunResult> {
+    try {
+      const { data, response } = await api.POST("/alerts/remove", { body: removeRequest(target, { dry_run: true }) });
+      if (data && "matched" in data) return { ok: true, matched: data.matched, capped: data.capped };
+      return { ok: false, message: failureMessage(response.status, "Could not remove the alerts") };
+    } catch {
+      return { ok: false, message: UNREACHABLE };
+    }
+  }
+
+  /**
+   * Remove every alert matching `target`, only if there are still `expected` of them. The answer has
+   * counts and no ids, so the rows are reconciled by filter (alert.removed brings the ids if we are connected).
+   */
+  async function removeMatching(target: AlertFilter, expected: number): Promise<BulkRemoveResult> {
+    const started = epoch;
+    // A row that arrives while the call is in flight was not part of what the user confirmed.
+    const heldBefore = [...byId.keys()];
+    try {
+      const { data, error, response } = await api.POST("/alerts/remove", {
+        body: removeRequest(target, { dry_run: false, expected }),
+      });
+      if (data && "removed" in data) {
+        const done = { ok: true, removed: data.removed, capped: data.capped } as const;
+        if (started !== epoch) return done;
+        if (!data.capped) {
+          // Every match is gone. Not tombstoned: a held row may be stale, and the reload then brings it back.
+          for (const id of heldBefore) {
+            const alert = byId.get(id);
+            if (alert && matchesFilter(alert, target)) byId.delete(id);
+          }
+        }
+        // When capped, only the server knows which rows went. Either way the next matches move into the table.
+        await sync(target);
+        return done;
+      }
+      const changed = response.status === 409 && error?.error === "alerts_changed";
+      // Show what the server holds now before the user is asked again.
+      if (changed && started === epoch) await sync(target);
+      return { ok: false, changed, message: failureMessage(response.status, "Could not remove the alerts") };
+    } catch {
+      return { ok: false, changed: false, message: UNREACHABLE };
+    }
+  }
+
   function reset(): void {
     epoch += 1;
+    tombstones.clear();
+    removeError.clear();
+    removing.clear();
     byId.clear();
     ackError.clear();
     acking.clear();
@@ -175,5 +304,27 @@ export const useAlertsStore = defineStore("alerts", () => {
     filter.openOnly = true;
   }
 
-  return { byId, filter, loadError, ackError, acking, visible, unread, visibleUnread, applyUpdate, load, refetch, setFilter, ack, reset };
+  return {
+    byId,
+    filter,
+    activeFilter,
+    loadError,
+    ackError,
+    acking,
+    removeError,
+    removing,
+    visible,
+    unread,
+    visibleUnread,
+    applyUpdate,
+    applyRemoved,
+    load,
+    refetch,
+    setFilter,
+    ack,
+    remove,
+    dryRun,
+    removeMatching,
+    reset,
+  };
 });

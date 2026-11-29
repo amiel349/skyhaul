@@ -1,5 +1,5 @@
-// Fake alert table behind GET /alerts and POST /alerts/{id}/ack: an ack shows up in the next GET.
-import type { Alert } from "../../src/api/types";
+// Fake alert table behind the alert endpoints: an ack or a removal shows up in the next GET.
+import type { Alert, AlertRemoveRequest } from "../../src/api/types";
 import { registerReset } from "../reset";
 
 /** Who an acknowledgement is recorded for: the default faketory user, so "you" in the UI. */
@@ -11,6 +11,12 @@ export const alertsDb = {
   listed: [] as URLSearchParams[],
   /** The id of every POST /alerts/{id}/ack the API received. */
   acked: [] as string[],
+  /** The id of every DELETE /alerts/{id} the API received. */
+  deleted: [] as string[],
+  /** The body of every POST /alerts/remove, dry runs included. */
+  bulkRemovals: [] as AlertRemoveRequest[],
+  /** Ids that were removed: a repeated DELETE is still a 204. */
+  gone: new Set<string>(),
   add(...alerts: Alert[]): void {
     this.alerts.push(...alerts);
   },
@@ -26,7 +32,15 @@ export const alertsDb = {
     }
     return alert;
   },
+  /** Removed as the API shows it: never listed again. */
+  remove(...ids: string[]): void {
+    for (const id of ids) if (this.find(id)) this.gone.add(id);
+    this.alerts = this.alerts.filter((a) => !ids.includes(a.id));
+  },
   reset(): void {
+    this.deleted = [];
+    this.bulkRemovals = [];
+    this.gone = new Set();
     this.alerts = [];
     this.listed = [];
     this.acked = [];

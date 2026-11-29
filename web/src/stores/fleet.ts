@@ -125,6 +125,7 @@ export const useFleetStore = defineStore("fleet", () => {
       onCommandUpdated: (event) => useCommandsStore().applyUpdate(event),
       onAlertRaised: (event) => useAlertsStore().applyUpdate(event),
       onAlertUpdated: (event) => useAlertsStore().applyUpdate(event),
+      onAlertRemoved: (event) => useAlertsStore().applyRemoved(event.ids),
       onAuthError: () => auth.logout("expired"),
     });
   }
