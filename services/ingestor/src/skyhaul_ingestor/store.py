@@ -215,7 +215,14 @@ def sweep_missions(session: Session, *, started_before: datetime) -> list[Missio
 
 
 def insert_alerts(session: Session, rows: Sequence[dict[str, Any]]) -> list[Alert]:
-    """Insert drone alerts, once per msg_id. Returns the new ones."""
+    """Insert drone alerts, once per msg_id. Returns the new ones.
+
+    Only for drones registered right now: the registry cache may still list a sandbox drone
+    whose rows a stop has just deleted (ADR 0019), and its alert would fail the foreign key
+    and with it the whole batch. A delete between this check and the insert fails the flush
+    once; the retry checks again."""
+    live = registered_ids(session, {row["drone_id"] for row in rows}) if rows else set()
+    rows = [row for row in rows if row["drone_id"] in live]
     if not rows:
         return []
     statement = (
@@ -229,7 +236,8 @@ def insert_alerts(session: Session, rows: Sequence[dict[str, Any]]) -> list[Aler
 
 def raise_link_lost(session: Session, drone_id: str, raised_at: datetime) -> Alert | None:
     """The derived LINK_LOST. The partial unique index keeps one open per drone, so a second
-    watchdog or a restart inserts nothing (None)."""
+    watchdog or a restart inserts nothing (None). The caller checks that the drone is still
+    registered (``registered_ids``): a stopped sandbox's drones are deleted (ADR 0019)."""
     statement = (
         insert(Alert)
         .values(
