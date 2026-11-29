@@ -41,7 +41,7 @@ from skyhaul_fleet_core.models import Telemetry
 from skyhaul_ingestor import consumer
 from skyhaul_ingestor.batch import Flusher
 from skyhaul_ingestor.consumer import EXIT_NO_QUEUE
-from skyhaul_ingestor.handlers import StateUpdate
+from skyhaul_ingestor.handlers import StateUpdate, handle
 from skyhaul_ingestor.state import StateWriter
 from skyhaul_ingestor.watchdog import Retention
 from sqlalchemy import Engine, create_engine, func, select, text
@@ -197,6 +197,32 @@ def test_older_ts_never_overwrites_newer_state_and_one_event_per_drone_per_flush
     assert json.loads(message["data"])["data"]["state"]["position"]["lat"] == 1.0
     assert events.get_message(timeout=0.5) is None
     assert writer.write([pos(0.5, now - timedelta(seconds=5))], now) == 0
+
+
+def test_live_mission_id_is_cleared_by_a_final_status_and_late_statuses_change_nothing(
+    redis_client: redis.Redis, drone_id: str, stack: Stack
+) -> None:
+    writer = StateWriter(redis.Redis.from_url(stack.redis_url))
+    start = datetime.now(UTC)
+
+    def status(mission_id: str, state: str, after_s: float) -> tuple[str, StateUpdate]:
+        payload = MissionStatusPayload(
+            mission_id=mission_id, state=state, waypoint_index=0, waypoints_total=1, progress_pct=0
+        )
+        ts = start + timedelta(seconds=after_s)
+        update = handle(codec.new(MessageType.MISSION_STATUS, drone_id, payload, None, ts=ts), ts)
+        assert update.state is not None
+        return drone_id, update.state
+
+    def live_mission_id() -> Any:
+        return json.loads(redis_client.hget(f"drone:{drone_id}", "mission_id") or '"missing"')
+
+    writer.write([status("m-a", "ACTIVE", 2), status("m-a", "COMPLETED", 4)], start)
+    assert live_mission_id() is None
+    writer.write([status("m-a", "ACTIVE", 3)], start)  # delayed: no finished mission comes back
+    assert live_mission_id() is None
+    writer.write([status("m-b", "ACTIVE", 8), status("m-a", "ABORTED", 5)], start)
+    assert live_mission_id() == "m-b"  # a late final status of A leaves the newer B
 
 
 def test_undecodable_message_goes_to_the_dlx_and_good_ones_keep_flowing(

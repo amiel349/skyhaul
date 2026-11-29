@@ -167,7 +167,10 @@ def _state(type: MessageType, ts: str, p: dict[str, Any]) -> StateUpdate | None:
             fields = {"battery_pct": p["charge_pct"], "est_remaining_s": p["est_remaining_s"]}
             return StateUpdate("bat", ts, fields)
         case MessageType.MISSION_STATUS:
-            return StateUpdate("mis", ts, {"mission_id": p["mission_id"]})
+            # The final status ends the mission: the drone has none until the next one starts.
+            # Newer ts wins, so a late final or a delayed ACTIVE never overwrites newer news.
+            active = p["state"] == MissionState.ACTIVE
+            return StateUpdate("mis", ts, {"mission_id": p["mission_id"] if active else None})
         case _:
             return None
 
