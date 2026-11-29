@@ -268,11 +268,19 @@ function confirmRemoval(): void {
 }
 .head {
   display: flex;
-  align-items: center;
+  /* The filters have a label above them: controls line up at the bottom, not at the middle. */
+  align-items: flex-end;
   flex-wrap: wrap;
   gap: 12px;
   padding: 8px 14px;
   border-bottom: 1px solid var(--line);
+}
+/* As tall as a select, so the title and its count sit level with the controls. */
+.head h2,
+.head > .count {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
 }
 .head h2 {
   margin: 0;

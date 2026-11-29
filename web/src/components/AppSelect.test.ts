@@ -51,6 +51,13 @@ describe("AppSelect", () => {
     await expect.element(select()).toHaveDisplayValue("Bravo");
   });
 
+  it("shows a disabled option as one that cannot be chosen", async () => {
+    await render({ options: [OPTIONS[0], { ...OPTIONS[1], disabled: true }] });
+
+    await expect.element(page.getByRole("option", { name: "Bravo" })).toBeDisabled();
+    await expect.element(page.getByRole("option", { name: "Alpha" })).toBeEnabled();
+  });
+
   it("cannot be used when disabled", async () => {
     await render({ disabled: true });
 

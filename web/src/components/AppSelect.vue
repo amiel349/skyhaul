@@ -4,6 +4,7 @@ import { computed, useAttrs, useId } from "vue";
 export interface SelectOption {
   value: string;
   label: string;
+  disabled?: boolean;
 }
 
 defineOptions({ inheritAttrs: false });
@@ -54,6 +55,7 @@ function onChange(event: Event): void {
         v-for="option in options"
         :key="option.value"
         :value="option.value"
+        :disabled="option.disabled"
       >
         {{ option.label }}
       </option>

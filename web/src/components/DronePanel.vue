@@ -201,6 +201,7 @@ const armed = computed(() => (state.value?.armed == null ? NO_DATA : state.value
           <CommandForm
             :drone-id="drone.id"
             :link-lost="stale"
+            :live-state="state"
           />
         </div>
       </div>

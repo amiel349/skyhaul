@@ -1,24 +1,50 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
-import type { DirectCommandType } from "../api/types";
+import type { DirectCommandType, DroneLiveState } from "../api/types";
+import { blockedReason } from "../commands/availability";
 import { COMMAND_TYPES, FIELDS, parsePoint, validatePayload, type FieldErrors, type FieldName } from "../commands/payload";
 import { useCommandsStore } from "../stores/commands";
+import { useConnectionStore } from "../stores/connection";
 import { useMapPickStore } from "../stores/mapPick";
 import AppButton from "./AppButton.vue";
 import AppSelect from "./AppSelect.vue";
 
-const props = defineProps<{ droneId: string; linkLost: boolean }>();
+const props = defineProps<{ droneId: string; linkLost: boolean; liveState: DroneLiveState | null }>();
 
 const commands = useCommandsStore();
+const connection = useConnectionStore();
 const mapPick = useMapPickStore();
 const type = ref<DirectCommandType>("ARM");
-const typeOptions = COMMAND_TYPES.map((name) => ({ value: name, label: name }));
 const values = reactive<Partial<Record<FieldName, string>>>({});
 const fieldErrors = ref<FieldErrors>({});
 const error = ref<string | null>(null);
 const sending = ref(false);
 
 const fields = computed(() => FIELDS[type.value]);
+
+// What the drone is certain to refuse now (commands/availability.ts).
+const reasons = computed(
+  () =>
+    new Map(
+      COMMAND_TYPES.map((name) => [name, blockedReason(name, props.liveState, connection.status === "live")] as const),
+    ),
+);
+const typeOptions = computed(() =>
+  COMMAND_TYPES.map((name) => {
+    const disabled = Boolean(reasons.value.get(name));
+    return { value: name, label: disabled ? `${name} (unavailable)` : name, disabled };
+  }),
+);
+// A disabled option cannot be reached from the keyboard, so the reasons are also text that describes the select.
+const unavailable = computed(() => {
+  const byReason = new Map<string, DirectCommandType[]>();
+  for (const [name, reason] of reasons.value) {
+    if (reason) byReason.set(reason, [...(byReason.get(reason) ?? []), name]);
+  }
+  return [...byReason].map(([reason, names]) => ({ reason, names: names.join(", ") }));
+});
+// The picked command is never changed for the dispatcher: if the drone moves on, only Send is disabled.
+const blocked = computed(() => reasons.value.get(type.value) ?? null);
 
 // A new type or another drone starts a fresh form.
 watch([type, () => props.droneId], () => {
@@ -54,7 +80,7 @@ function show(message: string): void {
 }
 
 async function submit(): Promise<void> {
-  if (sending.value) return;
+  if (sending.value || blocked.value) return;
   error.value = null;
   const checked = validatePayload(type.value, values);
   if (!checked.ok) {
@@ -110,9 +136,26 @@ async function submit(): Promise<void> {
         :model-value="type"
         label="Command"
         :options="typeOptions"
+        :aria-describedby="unavailable.length > 0 ? 'command-unavailable' : undefined"
         data-testid="command-type"
         @update:model-value="type = $event as DirectCommandType"
       />
+      <div
+        v-if="unavailable.length > 0"
+        id="command-unavailable"
+        class="unavailable"
+        data-testid="command-unavailable"
+      >
+        Unavailable now:
+        <ul>
+          <li
+            v-for="group in unavailable"
+            :key="group.reason"
+          >
+            {{ group.names }}: {{ group.reason }}.
+          </li>
+        </ul>
+      </div>
     </div>
     <template
       v-for="spec in fields"
@@ -163,11 +206,22 @@ async function submit(): Promise<void> {
     >
       {{ error }}
     </p>
+    <p
+      v-if="blocked"
+      id="command-blocked"
+      class="warn"
+      role="status"
+      data-testid="command-blocked"
+    >
+      {{ type }} is unavailable: {{ blocked }}.
+    </p>
     <AppButton
       type="submit"
       class="send"
       variant="primary"
       :loading="sending"
+      :disabled="blocked !== null"
+      :aria-describedby="blocked ? 'command-blocked' : undefined"
       data-testid="command-send"
     >
       {{ sending ? "Sending..." : "Send" }}
@@ -220,6 +274,16 @@ input[aria-invalid="true"] {
   border: 1px solid var(--warn);
   border-radius: 6px;
   color: var(--warn);
+}
+.unavailable ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.unavailable {
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
 }
 .pick {
   justify-self: start;
