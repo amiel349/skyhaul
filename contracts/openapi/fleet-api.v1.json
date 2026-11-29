@@ -209,6 +209,73 @@
         ]
       }
     },
+    "/auth/visitor": {
+      "post": {
+        "operationId": "startVisitorSession",
+        "tags": [
+          "auth"
+        ],
+        "summary": "Start a passwordless visitor session for the public demo",
+        "description": "Public. Creates a visitor user (role visitor, no password) and starts a session family as login does: a refresh cookie sent with the request is revoked first, and the session lasts at most VISITOR_SESSION_TTL_S (2 hours, absolute). The body must be the JSON object {}, so a cross-site form cannot start a session. The visitor has no sandbox yet; the client starts one with POST /sandbox. Rate limits per client ip: 5/min (rate_limited) and 30/day (visitor_daily_limit). 404 not_found when sandboxes are off (SANDBOX_ENABLED=false). ADR 0018, ADR 0019.",
+        "responses": {
+          "201": {
+            "description": "Created",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Set-Cookie": {
+                "$ref": "#/components/headers/SetSessionCookies"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VisitorSessionRequest"
+              }
+            }
+          }
+        },
+        "security": [],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/RefreshCookie"
+          }
+        ]
+      }
+    },
     "/auth/me": {
       "get": {
         "operationId": "getMe",
@@ -291,7 +358,8 @@
             "$ref": "#/components/responses/TooManyRequests"
           }
         },
-        "x-permission": "user:admin"
+        "x-permission": "user:admin",
+        "description": "Staff users only (admin, dispatcher, viewer). Visitor users of the public demo are short-lived and never listed (ADR 0019)."
       },
       "post": {
         "operationId": "createUser",
@@ -429,7 +497,8 @@
           {
             "$ref": "#/components/parameters/RequestIdHeader"
           }
-        ]
+        ],
+        "description": "Staff users only: a visitor user's id is 404. The role must be a StaffRole (ADR 0019)."
       }
     },
     "/drones": {
@@ -1994,7 +2063,7 @@
         }
       },
       "TooManyRequests": {
-        "description": "Rate limit exceeded.",
+        "description": "Rate limit exceeded (rate_limited), or a daily cap per client ip reached (visitor_daily_limit on POST /auth/visitor). Retry-After says when to try again.",
         "headers": {
           "X-Request-ID": {
             "$ref": "#/components/headers/RequestId"
@@ -2341,6 +2410,12 @@
           "user",
           "csrf_token"
         ]
+      },
+      "VisitorSessionRequest": {
+        "description": "Always the empty object. A JSON body is required so that only a same-origin script, never a cross-site form, can start a visitor session (ADR 0019).",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
       },
       "User": {
         "type": "object",

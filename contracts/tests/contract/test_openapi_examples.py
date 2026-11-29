@@ -62,3 +62,21 @@ def test_session_endpoints_send_the_csrf_header_and_take_the_cookie() -> None:
     # The refresh token is never in a JSON body.
     for name in ("LoginResponse", "RefreshResponse"):
         assert "refresh_token" not in SPEC["components"]["schemas"][name]["properties"]
+
+
+def test_visitor_session_is_public_json_only_and_answers_like_login() -> None:
+    op = SPEC["paths"]["/auth/visitor"]["post"]
+    assert op["security"] == []
+    refs = {p["$ref"].rsplit("/", 1)[-1] for p in op["parameters"]}
+    assert "RefreshCookie" in refs  # a planted cookie is revoked first, as on login
+    created = op["responses"]["201"]
+    assert created["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/LoginResponse"
+    }
+    assert "Set-Cookie" in created["headers"]
+    # A required JSON body: a cross-site form cannot start a session (415 otherwise).
+    assert op["requestBody"]["required"] is True
+    assert set(op["requestBody"]["content"]) == {"application/json"}
+    assert {"415", "429"} <= set(op["responses"])
+    body = SPEC["components"]["schemas"]["VisitorSessionRequest"]
+    assert (body["properties"], body["additionalProperties"]) == ({}, False)

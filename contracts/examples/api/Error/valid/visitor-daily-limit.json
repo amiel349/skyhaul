@@ -1,0 +1,5 @@
+{
+  "error": "visitor_daily_limit",
+  "detail": "Too many demo sessions from this network today. Try again tomorrow.",
+  "request_id": "7a1c3e5f-2b4d-4c6e-8f10-0000000000c1"
+}
