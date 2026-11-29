@@ -292,6 +292,12 @@ function confirmRemoval(): void {
 }
 .head > .count {
   margin-right: auto;
+  /* The number is in another font: its words share a baseline, and that line sits in the middle. */
+  flex-wrap: wrap;
+  align-content: center;
+  align-items: baseline;
+  box-sizing: border-box;
+  padding-top: 2px; /* 1 px down: puts that line on the title's */
 }
 .head > .field {
   width: 150px;
