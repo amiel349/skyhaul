@@ -239,7 +239,8 @@ describe("CommandForm", () => {
   });
 
   it("blocks nothing once the link is lost or live updates stop", async () => {
-    const { view, connection } = await renderFor({ flight_state: "FLYING" });
+    const { view, connection } = await renderFor({ flight_state: "LANDED" });
+    await view.rerender({ liveState: liveStateFaketory.build({ flight_state: "FLYING" }) });
     await expect.element(send()).toBeDisabled();
 
     connection.set("reconnecting");
@@ -250,5 +251,21 @@ describe("CommandForm", () => {
 
     await expect.element(send()).toBeEnabled();
     await expect.element(page.getByText("Unavailable now")).not.toBeInTheDocument();
+  });
+
+  it("opens on a command each drone can take, once, as soon as its state is known", async () => {
+    const { view } = await renderFor({ flight_state: "FLYING" });
+    await expect.element(type()).toHaveValue("GOTO");
+    await expect.element(send()).toBeEnabled();
+
+    // The same drone moving on never changes the selection.
+    await view.rerender({ liveState: liveStateFaketory.build({ flight_state: "LANDED" }) });
+    await expect.element(type()).toHaveValue("GOTO");
+    await expect.element(send()).toBeDisabled();
+
+    // Another drone gets its own starting command.
+    await view.rerender({ droneId: "d2", liveState: liveStateFaketory.build({ flight_state: "ARMED" }) });
+    await expect.element(type()).toHaveValue("TAKEOFF");
+    await expect.element(send()).toBeEnabled();
   });
 });
