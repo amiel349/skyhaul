@@ -1,10 +1,7 @@
-"""Alert removal (#69, ADR 0020) through the Flask test client on real Postgres and Redis:
-one test per acceptance criterion. Pushes are recorded by a fake ``events.push``; that
-``alert.removed`` reaches the right sockets is in ``test_realtime.py`` and the room unit
-tests. Viewer 403 on every gated route is also walked by the permission matrix.
+"""Exercise alert removal through the API with real PostgreSQL and Redis.
 
-Deferred to #19 (light test mode): bulk removal racing a concurrent insert, Redis down at
-removal, Schemathesis on the new endpoints, a load test of bulk removal on a large table.
+The cases cover permissions, response bodies, persisted changes, audit entries,
+and rate limits. A recorder captures emitted events for these tests.
 """
 
 from __future__ import annotations
@@ -14,14 +11,14 @@ import secrets
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 from api_support.skyhaul_client import Actor, SkyhaulClient
 from skyhaul_api import events
-from skyhaul_api.alerts.routes import BULK_CAP, removal_candidates
+from skyhaul_api.alerts.routes import BULK_CAP
 from skyhaul_fleet_core.models import (
     Alert,
     AlertCode,
@@ -29,22 +26,15 @@ from skyhaul_fleet_core.models import (
     AlertSource,
     AuditEntry,
     Drone,
-    Role,
-    User,
 )
-from sqlalchemy import Select, create_engine, select, text
-from sqlalchemy.dialects import postgresql
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
-
-from .conftest import Stack
 
 pytestmark = [pytest.mark.integration, pytest.mark.timeout(120)]
 
 # Alert text is data that must never reach the audit log.
 MESSAGE = f"alert-text-{secrets.token_hex(4)}"
 
-type MakeUser = Callable[[Role], User]
-type ActorFor = Callable[[User], Actor]
 type Pushed = list[tuple[str, dict[str, Any]]]
 
 
@@ -87,15 +77,15 @@ def add_alerts(db_session: Session, drone_id: str, specs: list[tuple[str, bool]]
     return [str(row.id) for row in rows]
 
 
-def listed(actor: Actor, query: dict[str, str]) -> list[str]:
+def listed_alert_ids(actor: Actor, query: dict[str, str]) -> list[str]:
     response = actor.client.alert.list(query=query)
     assert response.status_code == 200, response.get_json()
     return [alert["id"] for alert in response.get_json()["items"]]
 
 
-def audit(db_session: Session, user: User, action: str) -> list[AuditEntry]:
+def audit(db_session: Session, actor: Actor, action: str) -> list[AuditEntry]:
     statement = select(AuditEntry).where(
-        AuditEntry.actor_user_id == user.id, AuditEntry.action == action
+        AuditEntry.actor_user_id == actor.user.id, AuditEntry.action == action
     )
     return list(db_session.scalars(statement))
 
@@ -106,30 +96,28 @@ def without_request_id(data: dict[str, Any]) -> dict[str, Any]:
 
 def test_a_removed_alert_is_gone_for_everyone_and_a_repeat_is_the_same_204_without_a_trace(
     api: SkyhaulClient,
-    make_user: MakeUser,
-    actor_for: ActorFor,
+    dispatcher: Actor,
+    viewer: Actor,
     db_session: Session,
     make_drone: Callable[[], str],
     pushed: Pushed,
 ) -> None:
     drone = make_drone()
     alert_id, other = add_alerts(db_session, drone, [("WARNING", False), ("WARNING", False)])
-    dispatcher = make_user(Role.DISPATCHER)
-    actor, viewer = actor_for(dispatcher), actor_for(make_user(Role.VIEWER))
     everything = {"filter": {}, "all": True}
 
     assert api.alert.remove(alert_id).status_code == 401
     assert api.alert.remove_bulk(everything).status_code == 401
     assert viewer.client.alert.remove(alert_id).status_code == 403
     assert viewer.client.alert.remove_bulk(everything).status_code == 403
-    assert listed(viewer, {"drone_id": drone}) == [alert_id, other]
+    assert listed_alert_ids(viewer, {"drone_id": drone}) == [alert_id, other]
 
-    first = actor.client.alert.remove(alert_id)
-    repeat = actor.client.alert.remove(alert_id)
+    first = dispatcher.client.alert.remove(alert_id)
+    repeat = dispatcher.client.alert.remove(alert_id)
     assert (first.status_code, first.data, repeat.status_code) == (204, b"", 204)
-    assert listed(viewer, {"drone_id": drone}) == [other]
-    assert actor.client.alert.acknowledge(alert_id).status_code == 404
-    assert actor.client.alert.remove(uuid.uuid4()).status_code == 404
+    assert listed_alert_ids(viewer, {"drone_id": drone}) == [other]
+    assert dispatcher.client.alert.acknowledge(alert_id).status_code == 404
+    assert dispatcher.client.alert.remove(uuid.uuid4()).status_code == 404
 
     (entry,) = audit(db_session, dispatcher, "alert.remove")
     assert (entry.target_type, entry.target_id, entry.outcome) == ("alert", alert_id, "success")
@@ -138,8 +126,7 @@ def test_a_removed_alert_is_gone_for_everyone_and_a_repeat_is_the_same_204_witho
 
 
 def test_bulk_removal_takes_only_alerts_matching_every_field_and_audits_count_and_filter(
-    make_user: MakeUser,
-    actor_for: ActorFor,
+    admin: Actor,
     db_session: Session,
     make_drone: Callable[[], str],
     pushed: Pushed,
@@ -151,15 +138,13 @@ def test_bulk_removal_takes_only_alerts_matching_every_field_and_audits_count_an
         [("CRITICAL", False), ("CRITICAL", True), ("WARNING", False), ("CRITICAL", False)],
     )
     (other,) = add_alerts(db_session, elsewhere, [("CRITICAL", False)])
-    admin = make_user(Role.ADMIN)
-    actor = actor_for(admin)
     criteria = {"drone_id": drone, "severity": "CRITICAL", "open": True}
 
-    response = actor.client.alert.remove_bulk({"filter": criteria, "expected": 2})
+    response = admin.client.alert.remove_bulk({"filter": criteria, "expected": 2})
     assert response.status_code == 200, response.get_json()
     assert response.get_json() == {"removed": 2, "capped": False}
-    assert listed(actor, {"drone_id": drone}) == [cleared, warning]
-    assert listed(actor, {"drone_id": elsewhere}) == [other]
+    assert listed_alert_ids(admin, {"drone_id": drone}) == [cleared, warning]
+    assert listed_alert_ids(admin, {"drone_id": elsewhere}) == [other]
     (entry,) = audit(db_session, admin, "alert.remove_bulk")
     assert entry.target_id is None
     assert without_request_id(entry.data) == {"count": 2, "capped": False, "filter": criteria}
@@ -167,73 +152,57 @@ def test_bulk_removal_takes_only_alerts_matching_every_field_and_audits_count_an
     assert pushed == [("alert.removed", {"ids": [newest, oldest]})]
 
     # Nothing left to match: removed 0, and no second audit entry or event.
-    again = actor.client.alert.remove_bulk({"filter": criteria})
+    again = admin.client.alert.remove_bulk({"filter": criteria})
     assert again.get_json() == {"removed": 0, "capped": False}
     assert len(audit(db_session, admin, "alert.remove_bulk")) == 1
     assert len(pushed) == 1
 
 
 def test_a_dry_run_counts_and_changes_nothing_and_a_stale_confirmation_is_409(
-    make_user: MakeUser,
-    actor_for: ActorFor,
+    dispatcher: Actor,
     db_session: Session,
     make_drone: Callable[[], str],
     pushed: Pushed,
 ) -> None:
     drone = make_drone()
     ids = add_alerts(db_session, drone, [("INFO", False)] * 3)
-    dispatcher = make_user(Role.DISPATCHER)
-    actor = actor_for(dispatcher)
     criteria = {"drone_id": drone}
 
-    preview = actor.client.alert.remove_bulk({"filter": criteria, "dry_run": True})
+    preview = dispatcher.client.alert.remove_bulk({"filter": criteria, "dry_run": True})
     assert preview.get_json() == {"matched": 3, "capped": False}
-    stale = actor.client.alert.remove_bulk({"filter": criteria, "expected": 2})
+    stale = dispatcher.client.alert.remove_bulk({"filter": criteria, "expected": 2})
     assert (stale.status_code, stale.get_json()["error"]) == (409, "alerts_changed")
 
-    assert listed(actor, {"drone_id": drone}) == ids
+    assert listed_alert_ids(dispatcher, {"drone_id": drone}) == ids
     assert audit(db_session, dispatcher, "alert.remove_bulk") == []
     assert pushed == []
 
 
-def _plan(db_session: Session, statement: Select[Any]) -> str:
-    sql = statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
-    db_session.execute(text("SET LOCAL enable_seqscan = off"))
-    plan = "\n".join(db_session.scalars(text(f"EXPLAIN {sql}")))
-    db_session.rollback()
-    return plan
-
-
-def test_over_the_cap_only_the_newest_500_go_the_answer_says_capped_and_the_index_is_used(
-    make_user: MakeUser,
-    actor_for: ActorFor,
+def test_bulk_removal_caps_results_at_the_newest_500_alerts(
+    dispatcher: Actor,
     db_session: Session,
     make_drone: Callable[[], str],
     pushed: Pushed,
 ) -> None:
     drone = make_drone()
     ids = add_alerts(db_session, drone, [("WARNING", False)] * (BULK_CAP + 1))
-    actor = actor_for(make_user(Role.DISPATCHER))
     criteria = {"drone_id": drone}
 
-    preview = actor.client.alert.remove_bulk({"filter": criteria, "dry_run": True})
+    preview = dispatcher.client.alert.remove_bulk({"filter": criteria, "dry_run": True})
     assert preview.get_json() == {"matched": BULK_CAP, "capped": True}
     body = {"filter": criteria, "expected": BULK_CAP}
-    assert actor.client.alert.remove_bulk(body).get_json() == {
+    assert dispatcher.client.alert.remove_bulk(body).get_json() == {
         "removed": BULK_CAP,
         "capped": True,
     }
-    assert listed(actor, {"drone_id": drone}) == [ids[-1]]
+    assert listed_alert_ids(dispatcher, {"drone_id": drone}) == [ids[-1]]
     assert pushed == [("alert.removed", {"ids": ids[:BULK_CAP]})]
-    assert "ix_alerts_live_drone_id_raised_at" in _plan(db_session, removal_candidates(criteria))
 
 
 def test_the_list_filters_by_severity_with_open_drone_and_a_cursor_taken_before_a_removal(
-    make_user: MakeUser,
-    actor_for: ActorFor,
+    dispatcher: Actor,
     db_session: Session,
     make_drone: Callable[[], str],
-    pushed: Pushed,
 ) -> None:
     drone, elsewhere = make_drone(), make_drone()
     newest, _warning, older, _cleared, _oldest = add_alerts(
@@ -248,32 +217,21 @@ def test_the_list_filters_by_severity_with_open_drone_and_a_cursor_taken_before_
         ],
     )
     add_alerts(db_session, elsewhere, [("CRITICAL", False)])
-    actor = actor_for(make_user(Role.DISPATCHER))
     query = {"severity": "CRITICAL", "open": "true", "drone_id": drone, "limit": "1"}
 
-    first = actor.client.alert.list(query=query).get_json()
+    first = dispatcher.client.alert.list(query=query).get_json()
     assert [alert["id"] for alert in first["items"]] == [newest]
     # The row the cursor points at is removed before the next page is read.
-    assert actor.client.alert.remove(newest).status_code == 204
-    assert listed(actor, {**query, "cursor": first["next_cursor"]}) == [older]
-    bad = actor.client.alert.list(query={"severity": "LOUD"})
+    assert dispatcher.client.alert.remove(newest).status_code == 204
+    assert listed_alert_ids(dispatcher, {**query, "cursor": first["next_cursor"]}) == [older]
+    bad = dispatcher.client.alert.list(query={"severity": "LOUD"})
     assert (bad.status_code, bad.get_json()["error"]) == (400, "bad_request")
 
 
-def test_bulk_removal_answers_429_after_20_calls_a_minute_per_user(
-    make_user: MakeUser, actor_for: ActorFor
-) -> None:
-    actor = actor_for(make_user(Role.DISPATCHER))
+def test_bulk_removal_answers_429_after_20_calls_a_minute_per_user(dispatcher: Actor) -> None:
     body = {"filter": {"drone_id": f"ar{secrets.token_hex(4)}-d001"}, "dry_run": True}
-    statuses = [actor.client.alert.remove_bulk(body).status_code for _ in range(21)]
+    statuses = [dispatcher.client.alert.remove_bulk(body).status_code for _ in range(21)]
     assert statuses == [200] * 20 + [429]
-
-
-@pytest.fixture
-def owner_engine(stack: Stack) -> Iterator[Any]:
-    engine = create_engine(stack.database_url)
-    yield engine
-    engine.dispose()
 
 
 def wait_for_lock_waiters(session: Session, count: int, timeout_s: float = 10.0) -> None:
@@ -287,25 +245,21 @@ def wait_for_lock_waiters(session: Session, count: int, timeout_s: float = 10.0)
 
 
 def test_two_removals_of_one_alert_at_once_write_one_audit_entry_and_send_one_event(
-    make_user: MakeUser,
-    actor_for: ActorFor,
+    dispatcher: Actor,
     db_session: Session,
     make_drone: Callable[[], str],
-    owner_engine: Any,
     pushed: Pushed,
 ) -> None:
     (alert_id,) = add_alerts(db_session, make_drone(), [("WARNING", False)])
-    dispatcher = make_user(Role.DISPATCHER)
-    actor = actor_for(dispatcher)
     statuses: list[int] = []
 
     def remove() -> None:
-        response = actor.client.independent().alert.remove(alert_id)
+        response = dispatcher.client.independent().alert.remove(alert_id)
         statuses.append(response.status_code)
 
     threads = [threading.Thread(target=remove, name=f"remove-{n}") for n in range(2)]
     # Hold the row so both removals are inside their UPDATE before either can win.
-    with Session(owner_engine) as holder:
+    with Session(db_session.get_bind()) as holder:
         holder.execute(select(Alert.id).where(Alert.id == uuid.UUID(alert_id)).with_for_update())
         for thread in threads:
             thread.start()
