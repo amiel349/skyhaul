@@ -150,7 +150,13 @@ services:
       SANDBOX_MAX_DRONES_TOTAL: ${SANDBOX_MAX_DRONES_TOTAL:-40}
       SANDBOX_IDLE_S: ${SANDBOX_IDLE_S:-600}
       SANDBOX_DAILY_PER_IP: ${SANDBOX_DAILY_PER_IP:-10}
-      SIM_CONTROL_URL: http://drone-sim-demo:8100
+      # The demo simulator by default. Local UI work only: SANDBOX_SIM_URL=http://drone-sim:8100
+      # in .env.dev lets the test profile's simulator (make sim) serve the sandboxes next to the
+      # seeded dev drones, so only one simulator consumes commands. Never run drone-sim and
+      # drone-sim-demo together (they share the command queue). Not SIM_CONTROL_URL: the MCP
+      # server's host-side http://127.0.0.1:8100 may be exported in the shell, and compose
+      # would take it.
+      SIM_CONTROL_URL: ${SANDBOX_SIM_URL:-http://drone-sim-demo:8100}
       # The sandbox manager is its only reader; empty is refused once sandboxes are on.
       SIM_CONTROL_TOKEN: ${SIM_CONTROL_TOKEN:-}
     ports:
