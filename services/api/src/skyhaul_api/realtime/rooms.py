@@ -66,6 +66,8 @@ EVENT_ROOMS: Final[dict[str, RoomRule]] = {
     "alert.updated": BY_DRONE,
     # Carries no drone; the API sends one event per namespace with the field set.
     ALERT_REMOVED: RoomRule("namespace"),
+    # The Sandbox itself, which names its namespace.
+    "sandbox.updated": RoomRule("namespace"),
     # Of the staff, only roles that may send commands see their replies.
     COMMAND_UPDATED: RoomRule("drone_id", (role_room(Role.DISPATCHER), role_room(Role.ADMIN))),
 }

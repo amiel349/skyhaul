@@ -6,6 +6,9 @@ import importlib.util
 import random
 from pathlib import Path
 
+import pytest
+from skyhaul_fleet_core.namespaces import SANDBOX_PREFIX
+
 _SPEC = importlib.util.spec_from_file_location("seed", Path(__file__).with_name("seed.py"))
 assert _SPEC
 assert _SPEC.loader
@@ -46,3 +49,10 @@ def test_only_drones_with_a_live_state_are_ready_for_a_mission() -> None:
     ]
 
     assert seed.drones_with_state(items) == {"d1"}
+
+
+def test_the_seed_refuses_the_reserved_sandbox_prefix() -> None:
+    assert seed.RESERVED_PREFIX == SANDBOX_PREFIX
+    seed.check_namespace(seed.NAMESPACE)
+    with pytest.raises(SystemExit, match="reserved"):
+        seed.check_namespace("sbabcdefghij")

@@ -31,6 +31,9 @@ if os.environ.get("SKYHAUL_ENV", "dev") == "dev" and (ROOT / ".env.dev").exists(
 COMPOSE += ["-f", "deploy/compose.yaml"]
 API = os.environ.get("SKYHAUL_API_URL", "http://127.0.0.1:8000").rstrip("/") + "/api/v1"
 NAMESPACE = "dev"
+# Runs with the system python3, outside the workspace, so it cannot import
+# skyhaul_fleet_core.namespaces.SANDBOX_PREFIX; test_seed.py checks they agree.
+RESERVED_PREFIX = "sb"
 DRONES = 3
 # The one source of the demo area (Tel Aviv): drones start inside it and the map opens on it.
 AREA: dict[str, Any] = json.loads((ROOT / "contracts/geo/demo-area.v1.json").read_text())
@@ -238,7 +241,14 @@ def spawn(home: dict[str, float]) -> str:
     return str(spawned[0]["drone_id"])
 
 
+def check_namespace(namespace: str) -> None:
+    """The `sb` prefix belongs to the sandbox manager of the public demo (ADR 0019)."""
+    if namespace.startswith(RESERVED_PREFIX):
+        fail(f"namespaces starting with '{RESERVED_PREFIX}' are reserved for visitor sandboxes")
+
+
 def main() -> None:
+    check_namespace(NAMESPACE)
     email, password = dev_admin()
     token = login(email, password)
 

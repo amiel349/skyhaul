@@ -1,9 +1,11 @@
 """Rate limits with Flask-Limiter on Redis. Login (ADR 0011): 5/min per (ip, email) and
-20/min per ip. Refresh and logout: 30/min per ip each. Commands: 30/min per user. Alert
-removal (ADR 0020): bulk 20/min per user (dry runs included), single 300/min per user.
-Visitor sessions (ADR 0019): 5/min and 30/day per ip; the daily cap answers
-``visitor_daily_limit``. With Redis down the limiter fails closed: the limited endpoint
-answers 503.
+20/min per ip. Refresh and logout: 30/min per ip each. Commands: 30/min per user (per
+sandbox for a visitor). Alert removal (ADR 0020): bulk 20/min per user (dry runs included),
+single 300/min per user. Visitor sessions (ADR 0019): 5/min and 30/day per ip; the daily cap
+answers ``visitor_daily_limit``. Sandboxes (ADR 0019): 5 starts/hour per user and
+``SANDBOX_DAILY_PER_IP``/day per ip (``sandbox_daily_limit``), mission writes 20/min and
+fault actions 6/min per sandbox. With Redis down the limiter fails closed: the limited
+endpoint answers 503.
 
 Every per-ip key comes from ``skyhaul_api.client_ip``. Keys carry a hash of the email, never
 the email itself.
@@ -19,6 +21,7 @@ from flask import Flask, Response, current_app, request
 from flask_limiter import Limiter, RateLimitExceeded, RequestLimit
 from limits.errors import StorageError
 from redis import RedisError
+from skyhaul_fleet_core.keys import sandbox_limit_key
 
 from skyhaul_api.audit.service import record_now
 from skyhaul_api.auth.guard import principal
@@ -51,6 +54,18 @@ ALERT_REMOVE_LIMITS: Final = {
 VISITOR_ENDPOINT: Final = "auth.start_visitor_session"
 VISITOR_PER_IP: Final = "5/minute"
 VISITOR_PER_IP_DAILY: Final = "30/day"
+# Sandboxes (ADR 0019): New simulation 5/hour per user and SANDBOX_DAILY_PER_IP per ip and
+# day, counting only starts that were accepted; a sandbox's mission writes 20/min. Its
+# command counter (30/min) is the one above, keyed by the namespace. Keys of a sandbox carry
+# ``rl:sbx:<namespace>:`` so its stop finds and deletes them.
+SANDBOX_START_ENDPOINT: Final = "sandbox.start_sandbox"
+SANDBOX_STARTS_PER_USER: Final = "5/hour"
+MISSION_WRITE_ENDPOINTS: Final = (*MISSION_COMMAND_ENDPOINTS, "missions.cancel_mission")
+SANDBOX_MISSION_WRITES: Final = "20/minute"
+MISSION_WRITE_SCOPE: Final = "missions"
+# Fault actions (ADR 0019): 6/min per sandbox, every attempt counted.
+SANDBOX_FAULT_ENDPOINT: Final = "sandbox.inject_sandbox_fault"
+SANDBOX_FAULTS: Final = "6/minute"
 STORAGE_TIMEOUT_S: Final = 2
 
 
@@ -68,6 +83,46 @@ def client_ip_and_email() -> str:
 def user_key() -> str:
     """The signed-in user; the guard has authenticated the request before any view runs."""
     return f"user:{principal().user.id}"
+
+
+def _sandbox_namespace() -> str | None:
+    """The caller's sandbox namespace: a visitor with a live sandbox, else None."""
+    return principal().namespace
+
+
+def command_key() -> str:
+    """Commands are counted per sandbox for a visitor (ADR 0019: keyed by namespace, so
+    visitors behind one NAT do not starve each other), per user for staff."""
+    namespace = _sandbox_namespace()
+    return user_key() if namespace is None else sandbox_limit_key(namespace, "commands")
+
+
+def mission_write_key() -> str:
+    namespace = _sandbox_namespace()
+    return user_key() if namespace is None else sandbox_limit_key(namespace, "missions")
+
+
+def fault_key() -> str:
+    """Per sandbox; a visitor without one is counted per user (and then gets a 404)."""
+    namespace = _sandbox_namespace()
+    return user_key() if namespace is None else sandbox_limit_key(namespace, "faults")
+
+
+def _not_in_sandbox() -> bool:
+    return _sandbox_namespace() is None
+
+
+def _accepted(response: Response) -> bool:
+    """Only a sandbox that was started (202) uses up the hourly and daily allowance."""
+    return response.status_code == 202
+
+
+def _sandbox_daily_limit(_limit: RequestLimit) -> Response:
+    return error_response(429, "sandbox_daily_limit", "Too many sandboxes from this address today.")
+
+
+def _sandbox_daily() -> str:
+    return f"{current_app.extensions['skyhaul.config'].sandbox_daily_per_ip}/day"
 
 
 def _audit_breach(_limit: RequestLimit) -> None:
@@ -118,10 +173,38 @@ def init_rate_limits(app: Flask, redis_url: str) -> Limiter:
     )(visitor)
     app.view_functions[VISITOR_ENDPOINT] = visitor
     # One shared scope: a command and a mission launch spend from a single counter.
-    commands = limiter.shared_limit(COMMANDS_PER_USER, scope=COMMAND_SCOPE, key_func=user_key)
+    commands = limiter.shared_limit(COMMANDS_PER_USER, scope=COMMAND_SCOPE, key_func=command_key)
     for endpoint in (COMMAND_ENDPOINT, *MISSION_COMMAND_ENDPOINTS):
         view = app.view_functions[endpoint]
         app.view_functions[endpoint] = commands(view)
+    # A sandbox's mission writes on top (ADR 0019); staff are not counted here.
+    mission_writes = limiter.shared_limit(
+        SANDBOX_MISSION_WRITES,
+        scope=MISSION_WRITE_SCOPE,
+        key_func=mission_write_key,
+        exempt_when=_not_in_sandbox,
+    )
+    for endpoint in MISSION_WRITE_ENDPOINTS:
+        view = app.view_functions[endpoint]
+        app.view_functions[endpoint] = mission_writes(view)
+    start: Any = app.view_functions[SANDBOX_START_ENDPOINT]
+    start = limiter.limit(
+        SANDBOX_STARTS_PER_USER,
+        key_func=user_key,
+        exempt_when=_sandbox_off,
+        deduct_when=_accepted,
+    )(start)
+    start = limiter.limit(
+        _sandbox_daily,
+        key_func=ip_key,
+        exempt_when=_sandbox_off,
+        deduct_when=_accepted,
+        on_breach=_sandbox_daily_limit,
+    )(start)
+    app.view_functions[SANDBOX_START_ENDPOINT] = start
+    fault: Any = app.view_functions[SANDBOX_FAULT_ENDPOINT]
+    fault = limiter.limit(SANDBOX_FAULTS, key_func=fault_key, exempt_when=_sandbox_off)(fault)
+    app.view_functions[SANDBOX_FAULT_ENDPOINT] = fault
     for endpoint, limit in ALERT_REMOVE_LIMITS.items():
         view = app.view_functions[endpoint]
         app.view_functions[endpoint] = limiter.limit(limit, key_func=user_key)(view)

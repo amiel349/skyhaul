@@ -24,6 +24,7 @@ TABLES = {
     "alerts",
     "telemetry",
     "audit_log",
+    "sandboxes",
 }
 
 

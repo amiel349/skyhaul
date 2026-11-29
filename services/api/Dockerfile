@@ -15,6 +15,8 @@ RUN uv sync --frozen --no-dev --package skyhaul-api --no-editable
 FROM python:3.12-slim
 RUN useradd --create-home --uid 10001 app
 COPY --from=build /app/.venv /app/.venv
+# The sandbox manager reads the demo area from here (skyhaul_api.sandbox.area).
+COPY contracts/geo /app/contracts/geo
 ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1
 USER app
 EXPOSE 8000

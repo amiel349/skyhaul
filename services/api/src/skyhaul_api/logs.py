@@ -18,7 +18,15 @@ from flask import Flask, Response, g, has_request_context, request
 
 REQUEST_ID_HEADER = "X-Request-ID"
 # Fields that callers may pass through ``extra=``; everything else on a record is ignored.
-EXTRA_FIELDS = ("request_id", "correlation_id", "method", "path", "status", "duration_ms")
+EXTRA_FIELDS = (
+    "request_id",
+    "correlation_id",
+    "namespace",
+    "method",
+    "path",
+    "status",
+    "duration_ms",
+)
 
 access_log = logging.getLogger("skyhaul_api.access")
 

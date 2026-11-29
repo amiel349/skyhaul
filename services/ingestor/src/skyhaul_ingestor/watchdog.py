@@ -7,7 +7,8 @@
   timeout (10 s) becomes TIMED_OUT and PENDING for longer than 30 s becomes FAILED. Each
   change is published as ``command.updated``. In the same pass a mission DISPATCHING for
   longer than 60 s without ACTIVE becomes FAILED (``mission.updated``).
-- The link watchdog (m2-design section 8): derived LINK_LOST alerts, see ``LinkWatchdog``.
+- The link watchdog (m2-design section 8): derived LINK_LOST alerts, see ``LinkWatchdog``. Only
+  registered drones get one (a stopped sandbox's drones are deleted, ADR 0019).
 """
 
 from __future__ import annotations
@@ -163,6 +164,13 @@ class LinkDetector:
         self._lost.discard(drone_id)
         self._back.discard(drone_id)
 
+    def forget(self, drone_id: str) -> None:
+        """Stop watching a drone that is no longer registered; its next heartbeat (if any)
+        watches it again."""
+        self._last.pop(drone_id, None)
+        self._lost.discard(drone_id)
+        self._back.discard(drone_id)
+
 
 class LinkWatchdog:
     """LINK_LOST (m2-design section 8): every second, a watched drone silent for 5 s gets one
@@ -226,8 +234,13 @@ class LinkWatchdog:
                 self.detector.heard([drone_id], now - max(0.0, age))
                 continue
             with self._sessions.begin() as session:
-                alert = store.raise_link_lost(session, drone_id, wall)
+                registered = bool(store.registered_ids(session, {drone_id}))
+                alert = store.raise_link_lost(session, drone_id, wall) if registered else None
                 events = [{"event": ALERT_RAISED, "data": alert_json(alert)}] if alert else []
+            if not registered:
+                # Deleted (a stopped sandbox, ADR 0019): no alert, and no longer watched.
+                self.detector.forget(drone_id)
+                continue
             self.detector.mark_lost(drone_id)
             self._state.set_link(drone_id, "LOST")
             _publish(self._state, events, "link lost")

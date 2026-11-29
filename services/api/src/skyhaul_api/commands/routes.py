@@ -96,7 +96,9 @@ def send_command(drone_id: str) -> Response:
             raise
         existing = service.find_by_key(session, caller, key)
         if existing is None:
-            raise
+            # The key is the user's, but its command is in a namespace the caller no longer
+            # sees (a visitor's earlier sandbox): a reuse, never a 500.
+            raise service.key_reused() from None
         return _accepted(service.replay(existing, message))
 
     publisher: CommandPublisher = current_app.extensions[PUBLISHER_KEY]

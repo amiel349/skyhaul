@@ -1,0 +1,14 @@
+{
+  "drone_count": 2,
+  "positions": [
+    {
+      "lat": 32.0853,
+      "lon": 34.7918
+    },
+    {
+      "lat": 32.0741,
+      "lon": 34.8122
+    }
+  ],
+  "patrols": true
+}

@@ -31,6 +31,7 @@ from skyhaul_api.errors import ApiError
 from skyhaul_api.tenancy import Principal, get_scoped_or_404, scoped_select
 
 LIVE_INDEX: Final = "uq_missions_live_drone"
+KEY_INDEX: Final = "uq_missions_created_by_idempotency_key"
 LAUNCH_TYPES: Final = ("ARM", "START_MISSION")
 ABORT_ACTIONS: Final = ("RETURN_HOME", "LAND")
 
@@ -41,6 +42,17 @@ def mission_live() -> ApiError:
 
 def illegal(state: MissionState) -> ApiError:
     return ApiError(409, "illegal_transition", f"Not allowed while the mission is {state.value}.")
+
+
+def key_reused() -> ApiError:
+    return ApiError(409, "idempotency_key_reused", "The key was used for another mission.")
+
+
+def is_key_conflict(exc: IntegrityError) -> bool:
+    diag = getattr(exc.orig, "diag", None)
+    return isinstance(exc.orig, UniqueViolation) and (
+        getattr(diag, "constraint_name", None) == KEY_INDEX
+    )
 
 
 def is_live_conflict(exc: IntegrityError) -> bool:
@@ -74,7 +86,7 @@ def replay(
 ) -> tuple[Mission, list[Command]]:
     """The original mission and its launch commands. The same key for another mission: 409."""
     if existing.drone_id != drone_id or existing.waypoints != waypoints:
-        raise ApiError(409, "idempotency_key_reused", "The key was used for another mission.")
+        raise key_reused()
     launched = session.scalars(
         scoped_select(Command, caller)
         .where(Command.mission_id == existing.id, Command.type.in_(LAUNCH_TYPES))

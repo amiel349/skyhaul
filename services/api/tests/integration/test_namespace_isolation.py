@@ -8,9 +8,11 @@ neither counts nor touches B's alerts, and no response that mentions B at all. A
 operation without an entry, or an entry without an operation, fails the walk.
 
 The walk runs twice: as A (who must still see their own rows) and as a visitor without a
-sandbox (who must see nothing). Sandboxes are on for the walk, so ``POST /auth/visitor`` is
-called for real. Until the sandbox manager (#85) exists, A and B are rows made here, with
-tokens minted directly and namespaces set through ``tenancy.visitor_namespace``.
+sandbox (who must see nothing). Sandboxes are on for the walk, with a fake simulator, so
+``POST /auth/visitor`` and the ``/sandbox`` paths run for real. A and B are rows made here: a
+RUNNING ``sandboxes`` row each (``visitor_namespace`` reads it) and tokens minted directly.
+The ``/sandbox`` entries come last: a New simulation ends A's run and deletes A's rows, and
+must never touch B's.
 """
 
 from __future__ import annotations
@@ -18,17 +20,17 @@ from __future__ import annotations
 import secrets
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 from api_support.skyhaul_client import Actor, SkyhaulClient
 from flask import Flask
-from skyhaul_api import tenancy
 from skyhaul_api.auth.sessions import access_claims
 from skyhaul_api.auth.tokens import issue_for
 from skyhaul_api.auth.visitors import visitor_email
+from skyhaul_api.sandbox import area as geo
 from skyhaul_fleet_core.models import (
     Alert,
     AlertCode,
@@ -41,12 +43,16 @@ from skyhaul_fleet_core.models import (
     MissionEvent,
     MissionState,
     Role,
+    Sandbox,
+    SandboxState,
     Telemetry,
     User,
 )
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from werkzeug.test import TestResponse
+
+from .conftest import Sandboxes
 
 pytestmark = pytest.mark.integration
 
@@ -170,6 +176,28 @@ def _remove_alerts(w: World) -> None:
     assert removed.get_json() == {"removed": own, "capped": False}
 
 
+def _get_sandbox(w: World) -> None:
+    """The caller's own sandbox, or 404 for a visitor who never started one."""
+    response = _seen(w, w.me.client.sandbox.get())
+    if w.me.namespace is None:
+        assert response.status_code == 404
+    else:
+        assert response.get_json()["namespace"] == w.me.namespace
+
+
+def _start_sandbox(w: World) -> None:
+    """A new namespace of the caller's own (A's earlier run ends; B's never)."""
+    body = _seen(w, w.me.client.sandbox.start({"drone_count": 1})).get_json()
+    assert body["state"] == "STARTING"
+    assert body["namespace"] not in {w.me.namespace, w.other.namespace}
+
+
+def _stop_sandbox(w: World) -> None:
+    response = _seen(w, w.me.client.sandbox.stop())
+    assert response.status_code == 202
+    assert response.get_json()["namespace"] != w.other.namespace
+
+
 def _register_in_other(w: World) -> None:
     body = {"id": f"{w.other.namespace}-d002", "name": "x", "home": {"lat": 0, "lon": 0}}
     _forbidden(w, w.me.client.drone.register(body))
@@ -235,6 +263,13 @@ WALK: dict[tuple[str, str], Check] = {
     ),
     ("DELETE", "/alerts/{alert_id}"): _remove_alert,
     ("POST", "/alerts/remove"): _remove_alerts,
+    ("POST", "/sandbox/faults"): lambda w: _missing(
+        w, w.me.client.sandbox.fault({"drone_id": w.other.drone, "action": "LINK_LOSS_30S"})
+    ),
+    # Last: these change the caller's own sandbox.
+    ("GET", "/sandbox"): _get_sandbox,
+    ("POST", "/sandbox"): _start_sandbox,
+    ("DELETE", "/sandbox"): _stop_sandbox,
 }
 
 
@@ -299,32 +334,42 @@ def _seed(session: Session, user: User, namespace: str) -> dict[str, str]:
 
 
 @pytest.fixture
-def visitor(
-    api_app: Flask, db_session: Session, monkeypatch: pytest.MonkeyPatch
-) -> Callable[[bool], Tenant]:
-    """A visitor in a namespace of their own with one of each resource, or with none.
-    Sandboxes are on while it is in use."""
-    namespaces: dict[uuid.UUID, str] = {}
-    monkeypatch.setattr(tenancy, "visitor_namespace", namespaces.get)
-    config = api_app.extensions["skyhaul.config"]
-    monkeypatch.setitem(api_app.extensions, "skyhaul.config", replace(config, sandbox_enabled=True))
-    secret = config.jwt_secret
+def visitor(api_app: Flask, db_session: Session, sandboxes: Sandboxes) -> Callable[[bool], Tenant]:
+    """A visitor with a RUNNING sandbox and one of each resource in its namespace, or with
+    no sandbox. Sandboxes are on (fake simulator) while it is in use."""
+    secret = api_app.extensions["skyhaul.config"].jwt_secret
 
     def make(with_sandbox: bool) -> Tenant:
         user = User(email=visitor_email(), password_hash=None, role=Role.VISITOR)
         db_session.add(user)
         db_session.commit()
-        client = SkyhaulClient(api_app, token=issue_for(access_claims(user), secret))
+        with api_app.app_context():
+            client = SkyhaulClient(api_app, token=issue_for(access_claims(user), secret))
         if not with_sandbox:
             return Tenant(user, client)
-        namespace = f"sb{secrets.token_hex(5)}"
-        namespaces[user.id] = namespace
+        namespace = geo.new_namespace()
+        db_session.add(
+            Sandbox(
+                user_id=user.id,
+                namespace=namespace,
+                state=SandboxState.RUNNING,
+                drone_count=1,
+                options={"positions": [], "patrols": False},
+            )
+        )
+        db_session.commit()
         return Tenant(user, client, namespace, **_seed(db_session, user, namespace))
 
     return make
 
 
-def _unchanged(session: Session, other: Tenant) -> None:
+def _unchanged(
+    session: Session,
+    other: Tenant,
+    resets: list[str],
+    spawns: list[tuple[str, dict[str, float]]],
+    faults: list[tuple[str, dict[str, object]]],
+) -> None:
     """B's rows are as seeded: nothing deleted, moved, acked, removed or added."""
     session.expire_all()
     prefix = f"{other.namespace}-%"
@@ -338,6 +383,12 @@ def _unchanged(session: Session, other: Tenant) -> None:
         select(func.count()).select_from(Command).where(Command.drone_id.like(prefix)),
     ]
     assert [session.scalar(count) for count in counts] == [1, 1, 1]
+    sandbox = session.scalars(select(Sandbox).where(Sandbox.namespace == other.namespace)).one()
+    assert (sandbox.state, sandbox.error) == (SandboxState.RUNNING, None)
+    # The simulator never got a call for B's namespace either.
+    assert other.namespace not in resets
+    assert other.namespace not in {namespace for namespace, _ in spawns}
+    assert other.drone not in {drone for drone, _ in faults}
 
 
 @pytest.mark.parametrize("with_sandbox", [True, False], ids=["visitor", "visitor-without-sandbox"])
@@ -346,6 +397,7 @@ def test_a_visitor_never_sees_or_changes_another_namespace_on_any_contract_path(
     visitor: Callable[[bool], Tenant],
     admin: Actor,
     db_session: Session,
+    sandboxes: Sandboxes,
     with_sandbox: bool,
 ) -> None:
     operations = _operations(contract)
@@ -359,10 +411,19 @@ def test_a_visitor_never_sees_or_changes_another_namespace_on_any_contract_path(
             check(world)
         except AssertionError as failure:
             raise AssertionError(f"{operation}: {failure}") from failure
+    sandboxes.settle()
 
-    _unchanged(db_session, other)
+    _unchanged(
+        db_session,
+        other,
+        sandboxes.control.resets,
+        sandboxes.control.spawns,
+        sandboxes.control.faults,
+    )
     # The 404s are scoping, not missing rows: B and staff still see B's drone.
     assert other.client.drone.get(other.drone).status_code == 200
     assert admin.client.drone.get(other.drone).status_code == 200
     if world.me.namespace:
-        assert admin.client.drone.get(world.me.drone).status_code == 200
+        # A's New simulation ended A's run and deleted A's rows, and only A's.
+        assert world.me.namespace in sandboxes.control.resets
+        assert admin.client.drone.get(world.me.drone).status_code == 404

@@ -22,6 +22,7 @@ from skyhaul_api.auth.permissions import (
     ROLE_PERMISSIONS,
     Permission,
     access_of,
+    is_sandbox_only,
 )
 from skyhaul_api.auth.tokens import (
     AUDIENCE,
@@ -147,18 +148,24 @@ def test_a_route_without_a_marker_is_refused(app: Flask) -> None:
 
 
 def test_every_protected_route_without_a_token_is_401(app: Flask, client: SkyhaulClient) -> None:
-    protected = [
-        (m, p) for m, p, e in _api_routes(app) if access_of(app.view_functions[e]) != PUBLIC
+    """With sandboxes off (the default) a sandbox route is 404 for everyone instead, before
+    any authentication: it looks like an unknown path."""
+    routes = [
+        (m, p, is_sandbox_only(app.view_functions[e]))
+        for m, p, e in _api_routes(app)
+        if access_of(app.view_functions[e]) != PUBLIC
     ]
-    assert protected
-    for method, path in protected:
+    assert any(off for *_, off in routes)
+    assert any(not off for *_, off in routes)
+    for method, path, off in routes:
         # Every path id is a UUID except the drone id.
         path = re.sub(r"\{(?!drone_id)\w+_id\}", str(uuid.uuid4()), path)
         url = API_PREFIX + path.replace("{drone_id}", "d-1")
+        status, error = (404, "not_found") if off else (401, "unauthorized")
         for headers in ({}, {"Authorization": "Bearer not-a-token"}, {"Authorization": "Basic x"}):
             response = client.probe_route(method, url, headers=headers)
-            assert response.status_code == 401, (method, path, headers)
-            assert response.get_json()["error"] == "unauthorized"
+            assert response.status_code == status, (method, path, headers)
+            assert response.get_json()["error"] == error
     assert ANY_USER in {access_of(app.view_functions[e]) for _, _, e in _api_routes(app)}
 
 

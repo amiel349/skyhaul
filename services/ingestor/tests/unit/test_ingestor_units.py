@@ -21,6 +21,7 @@ from skyhaul_ingestor.batch import FLUSH_MAX_MESSAGES, Batch, Flusher, Pending
 from skyhaul_ingestor.consumer import Ingestor
 from skyhaul_ingestor.handlers import Handled, Reply, StateUpdate, handle
 from skyhaul_ingestor.registry import RegistryCache
+from skyhaul_ingestor.watchdog import LinkDetector, LinkWatchdog
 from sqlalchemy.exc import OperationalError
 
 NOW = datetime(2026, 11, 25, 12, tzinfo=UTC)
@@ -156,6 +157,45 @@ def test_heartbeat_updates_state_but_is_not_stored() -> None:
     stored = handle(battery(), NOW)
     assert stored.row is not None
     assert stored.row["type"] == "BATTERY"
+
+
+def test_a_sandbox_drone_gets_state_but_never_a_telemetry_row(db: dict[str, Any]) -> None:
+    """ADR 0019: ``sb`` namespaces keep their state in Redis only."""
+    db["registered"] = {"sbabcdefghij-d001", "u-d001"}
+    events: list[str] = []
+    flush, state, counters = flusher(events)
+    batch = Batch()
+    batch.add(pending(1, battery("sbabcdefghij-d001")), now=0.0)
+    batch.add(pending(2, battery("u-d001")), now=0.0)
+    flush.flush(batch, lambda tag: events.append(f"ack {tag}"))
+    assert [row["drone_id"] for row in db["rows"]] == ["u-d001"]
+    assert [drone_id for drone_id, _ in state.updates or []] == ["sbabcdefghij-d001", "u-d001"]
+    assert counters["acked"] == 2
+
+
+def test_the_link_watchdog_raises_nothing_for_a_deleted_drone_and_stops_watching_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stopped sandbox's drones are deleted while the watchdog still watches them."""
+    raised: list[str] = []
+    monkeypatch.setattr(store, "registered_ids", lambda _s, _ids: set())
+    monkeypatch.setattr(store, "open_link_lost", lambda _s: set())
+    monkeypatch.setattr(store, "raise_link_lost", lambda _s, d, _t: raised.append(d))
+    links: list[tuple[str, str]] = []
+
+    class Silent:
+        def last_heartbeats(self, _ids: object = None) -> dict[str, datetime]:
+            return {}
+
+        def set_link(self, drone_id: str, link: str) -> None:
+            links.append((drone_id, link))
+
+    sessions: Any = FakeSessions([])
+    watchdog = LinkWatchdog(sessions, Silent(), LinkDetector(after_s=5))  # type: ignore[arg-type]
+    watchdog.heard(["sbabcdefghij-d001"], now=0.0)
+    watchdog.maybe_run(10.0)
+    assert (raised, links) == ([], [])
+    assert watchdog.detector.silent(100.0) == []
 
 
 def test_registry_cache_keeps_positives_30_s_and_negatives_5_s() -> None:

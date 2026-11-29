@@ -8,6 +8,7 @@ with the drone messages must equal the message contracts.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -101,6 +102,7 @@ def test_socket_events_are_named_component_schemas() -> None:
         "alert.raised",
         "alert.updated",
         "alert.removed",
+        "sandbox.updated",
     }
     assert SPEC["x-socketio"]["client_events"] == {}
 
@@ -199,3 +201,70 @@ def test_bulk_removal_cap_is_the_same_everywhere() -> None:
         schemas["AlertRemovedEvent"]["properties"]["ids"]["maxItems"],
     }
     assert caps == {500}
+
+
+def test_sandbox_endpoints_are_for_visitors_and_answer_as_the_plan_says() -> None:
+    paths = SPEC["paths"]
+    for method in ("get", "post", "delete"):
+        assert paths["/sandbox"][method]["x-permission"] == "sandbox:use", method
+    start = paths["/sandbox"]["post"]["responses"]
+    assert {"202", "409", "422", "429", "503"} <= set(start)
+    assert not {"200", "201"} & set(start)  # the start runs in the background
+    stop = paths["/sandbox"]["delete"]["responses"]
+    assert {"202", "204"} <= set(stop)
+    assert "content" not in stop["204"]
+    for status, op in (("200", "get"), ("202", "post"), ("202", "delete")):
+        body = paths["/sandbox"][op]["responses"][status]["content"]["application/json"]
+        assert body["schema"] == {"$ref": "#/components/schemas/Sandbox"}, op
+    event = SPEC["x-socketio"]["server_events"]["sandbox.updated"]
+    assert event == {"$ref": "#/components/schemas/SandboxUpdatedEvent"}
+    assert SPEC["components"]["schemas"]["SandboxUpdatedEvent"]["$ref"].endswith("/Sandbox")
+
+
+def test_sandbox_drone_cap_is_the_same_everywhere() -> None:
+    schemas = SPEC["components"]["schemas"]
+    start, sandbox = schemas["SandboxStart"]["properties"], schemas["Sandbox"]["properties"]
+    assert (start["drone_count"]["minimum"], start["drone_count"]["maximum"]) == (1, 10)
+    assert start["drone_count"]["default"] == 5
+    assert (sandbox["drone_count"]["minimum"], sandbox["drone_count"]["maximum"]) == (1, 10)
+    assert start["positions"]["maxItems"] == sandbox["drone_ids"]["maxItems"] == 10
+
+
+def test_sandbox_namespace_is_a_namespace_and_its_drones_carry_it() -> None:
+    schemas = SPEC["components"]["schemas"]
+    sandbox_ns = schemas["SandboxNamespace"]["pattern"]
+    assert sandbox_ns == "^sb[a-z2-7]{10}$"  # sb + 10 lowercase base32 (ADR 0019)
+    drone = schemas["Sandbox"]["properties"]["drone_ids"]["items"]["pattern"]
+    assert drone == sandbox_ns.removesuffix("$") + "-d[0-9]{3}$"
+    # Every sandbox namespace is a Namespace and every sandbox drone id a DroneId.
+    for ns in ("sb" + "a" * 10, "sb" + "7" * 10, "sbk3q7m2x4ab"):
+        assert re.fullmatch(sandbox_ns[1:-1], ns)
+        assert re.fullmatch(schemas["Namespace"]["pattern"][1:-1], ns)
+        assert re.fullmatch(schemas["DroneId"]["pattern"][1:-1], f"{ns}-d010")
+
+
+def test_sandbox_never_exposes_its_owner_or_simulator_details() -> None:
+    properties = set(SPEC["components"]["schemas"]["Sandbox"]["properties"])
+    assert properties == {
+        "namespace",
+        "state",
+        "drone_count",
+        "drone_ids",
+        "patrols",
+        "idle_expires_at",
+        "error",
+    }
+    assert "enum" in SPEC["components"]["schemas"]["SandboxError"]  # codes, never free text
+
+
+def test_sandbox_faults_are_three_fixed_actions_with_no_simulator_values() -> None:
+    schemas = SPEC["components"]["schemas"]
+    assert schemas["SandboxFaultAction"]["enum"] == ["LINK_LOSS_30S", "NACK_NEXT", "BATTERY_DRAIN"]
+    fault = schemas["SandboxFault"]
+    # Nothing but the drone and the action: no duration, factor or count from the visitor.
+    assert set(fault["properties"]) == set(fault["required"]) == {"drone_id", "action"}
+    assert fault["additionalProperties"] is False
+    op = SPEC["paths"]["/sandbox/faults"]["post"]
+    assert op["x-permission"] == "sandbox:use"
+    assert {"202", "404", "422", "429"} <= set(op["responses"])
+    assert "content" not in op["responses"]["202"]

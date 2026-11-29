@@ -1,0 +1,11 @@
+{
+  "namespace": "sbm5t2r6w7cd",
+  "state": "FAILED",
+  "drone_count": 1,
+  "drone_ids": [
+    "sbm5t2r6w7cd-d001"
+  ],
+  "patrols": false,
+  "idle_expires_at": null,
+  "error": "spawn refused: 503 from http://drone-sim:8080/spawn"
+}

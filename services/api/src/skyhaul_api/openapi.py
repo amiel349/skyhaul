@@ -56,7 +56,17 @@ SPEC_OPTIONS: Final[dict[str, Any]] = {
     "security": [{"bearerAuth": []}],
     "tags": [
         {"name": name}
-        for name in ("auth", "users", "drones", "commands", "missions", "alerts", "audit", "health")
+        for name in (
+            "auth",
+            "users",
+            "drones",
+            "commands",
+            "missions",
+            "alerts",
+            "audit",
+            "sandbox",
+            "health",
+        )
     ],
     "x-socketio": {
         "namespace": "/fleet",
@@ -69,6 +79,7 @@ SPEC_OPTIONS: Final[dict[str, Any]] = {
             "alert.raised": _schema("AlertRaisedEvent"),
             "alert.updated": _schema("AlertUpdatedEvent"),
             "alert.removed": _schema("AlertRemovedEvent"),
+            "sandbox.updated": _schema("SandboxUpdatedEvent"),
         },
         "client_events": {},
     },

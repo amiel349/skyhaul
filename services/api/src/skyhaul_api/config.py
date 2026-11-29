@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from typing import Any
+from urllib.parse import urlsplit
 
 from skyhaul_fleet_core.settings import SettingsError, optional_int, require, require_secret
 
@@ -27,9 +29,19 @@ class Config:
     refresh_token_ttl_s: int = 604800
     refresh_grace_s: int = 10
     auth_cookie_secure: bool = True
-    # Visitor sessions of the public demo (ADR 0019). Off unless SANDBOX_ENABLED=true.
+    # Visitor sessions and sandboxes of the public demo (ADR 0019). Off unless
+    # SANDBOX_ENABLED=true; only then are the simulator control API settings read.
     sandbox_enabled: bool = False
     visitor_session_ttl_s: int = 7200
+    sandbox_max_drones_total: int = 40
+    sandbox_idle_s: int = 600
+    sandbox_daily_per_ip: int = 10
+    sim_control_url: str = ""
+    # Held only by the sandbox manager's control client; never logged.
+    sim_control_token: str = field(default="", repr=False)
+    # Not environment settings: tests shorten them.
+    sandbox_reaper_s: float = 30.0
+    sandbox_heartbeat_timeout_s: float = 15.0
 
 
 def load_config() -> Config:
@@ -47,9 +59,38 @@ def load_config() -> Config:
         refresh_token_ttl_s=optional_int("REFRESH_TOKEN_TTL_S", 604800),
         refresh_grace_s=optional_int("REFRESH_GRACE_S", 10),
         auth_cookie_secure=optional_bool("AUTH_COOKIE_SECURE", default=True),
-        sandbox_enabled=optional_bool("SANDBOX_ENABLED", default=False),
         visitor_session_ttl_s=optional_int("VISITOR_SESSION_TTL_S", 7200),
+        **_sandbox_settings(),
     )
+
+
+def _sandbox_settings() -> dict[str, Any]:
+    """With sandboxes off nothing else is read, so no simulator setting is needed."""
+    if not optional_bool("SANDBOX_ENABLED", default=False):
+        return {"sandbox_enabled": False}
+    return {
+        "sandbox_enabled": True,
+        "sandbox_max_drones_total": optional_int("SANDBOX_MAX_DRONES_TOTAL", 40),
+        "sandbox_idle_s": optional_int("SANDBOX_IDLE_S", 600),
+        "sandbox_daily_per_ip": optional_int("SANDBOX_DAILY_PER_IP", 10),
+        "sim_control_url": _http_url("SIM_CONTROL_URL"),
+        "sim_control_token": require_secret("SIM_CONTROL_TOKEN", min_length=32),
+    }
+
+
+def _http_url(name: str) -> str:
+    """An http(s) URL with a host, without credentials, query or fragment."""
+    value = require(name).strip().rstrip("/")
+    parsed = urlsplit(value)
+    if (
+        parsed.scheme not in ("http", "https")
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise SettingsError(f"{name} must be an http(s) URL without credentials or query")
+    return value
 
 
 def optional_bool(name: str, *, default: bool) -> bool:

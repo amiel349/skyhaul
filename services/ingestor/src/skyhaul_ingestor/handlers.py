@@ -19,6 +19,7 @@ from skyhaul_fleet_core.models import (
     CommandStatus,
     MissionState,
 )
+from skyhaul_fleet_core.namespaces import is_sandbox_drone
 
 STORED: Final = frozenset(
     {MessageType.POSITION, MessageType.BATTERY, MessageType.MISSION_STATUS, MessageType.ALERT}
@@ -69,9 +70,13 @@ class Handled:
 
 def handle(msg: Message[BaseModel], received_at: datetime) -> Handled:
     """Stored types give a row, HEARTBEAT gives state and a heartbeat, ACK and NACK give a
-    reply, MISSION_STATUS a mission update and ALERT an alert row."""
+    reply, MISSION_STATUS a mission update and ALERT an alert row.
+
+    Sandbox drones (``sb`` namespaces, ADR 0019) get no telemetry row: their state lives in
+    Redis only. Their replies, mission statuses and alerts are handled as for any drone."""
     payload = msg.payload.model_dump(mode="json")
-    row = _row(msg, payload, received_at) if msg.type in STORED else None
+    stored = msg.type in STORED and not is_sandbox_drone(msg.drone_id)
+    row = _row(msg, payload, received_at) if stored else None
     return Handled(
         row,
         _state(msg.type, msg.ts, payload),

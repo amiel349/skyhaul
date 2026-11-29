@@ -13,12 +13,14 @@ from __future__ import annotations
 import secrets
 import uuid
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
 
 import pika
 import pytest
 import redis
 from alembic import command
+from api_support.fake_control import FakeControl
 from api_support.skyhaul_client import Actor, SkyhaulClient
 from flask import Flask
 from pg_support import roles_postgres
@@ -29,11 +31,15 @@ from skyhaul_api.auth.tokens import issue_for
 from skyhaul_api.auth.visitors import visitor_email
 from skyhaul_api.commands.routes import PUBLISHER_KEY
 from skyhaul_api.config import Config
+from skyhaul_api.database import SESSIONS_KEY
 from skyhaul_api.realtime import stop_realtime
+from skyhaul_api.sandbox import REAPER_KEY, SANDBOX_KEY, init_sandboxes, stop_sandboxes
+from skyhaul_api.sandbox.manager import SandboxManager
+from skyhaul_api.sandbox.reaper import Reaper
 from skyhaul_contracts.topology import declare_ingestor_queue, declare_topology
 from skyhaul_fleet_core.migrate import alembic_config
-from skyhaul_fleet_core.models import Role, User
-from sqlalchemy import create_engine
+from skyhaul_fleet_core.models import LIVE_SANDBOX_STATES, Role, Sandbox, SandboxState, User
+from sqlalchemy import create_engine, update
 from sqlalchemy.orm import Session
 from testcontainers.community.rabbitmq import RabbitMqContainer
 from testcontainers.community.redis import RedisContainer
@@ -43,6 +49,9 @@ RABBITMQ_IMAGE = "rabbitmq:3.13-management-alpine"
 AMQP_USER = "skyhaul-test"
 # Generated per run: test credentials are never literals.
 PASSWORD = secrets.token_urlsafe(18)
+# Upper bounds for waits on events, never sleeps.
+WORKER_DRAIN_S = 20.0
+HEARTBEAT_TIMEOUT_S = 5.0
 
 
 @dataclass(frozen=True)
@@ -124,6 +133,73 @@ def api(api_app: Flask) -> SkyhaulClient:
     return SkyhaulClient(api_app)
 
 
+@dataclass(frozen=True)
+class Sandboxes:
+    """Sandboxes switched on in an app for one test, with a fake simulator."""
+
+    manager: SandboxManager
+    control: FakeControl
+    reaper: Reaper
+
+    def settle(self) -> None:
+        """Wait until every start and stop the test began has finished (no sleeping)."""
+        assert self.manager.worker.drain(WORKER_DRAIN_S), "sandbox jobs did not finish"
+
+
+@contextmanager
+def switch_on_sandboxes(
+    app: Flask, stack: Stack, monkeypatch: pytest.MonkeyPatch, **settings: object
+) -> Iterator[Sandboxes]:
+    """``SANDBOX_ENABLED`` for ``app`` with a ``FakeControl``. The reaper thread waits an hour
+    (tests call ``run_once``). Every sandbox left live by an earlier test is ended first, so
+    the capacity sum starts at 0."""
+    _end_live_sandboxes(stack)
+    config = replace(
+        app.extensions["skyhaul.config"],
+        sandbox_enabled=True,
+        sandbox_reaper_s=3600,
+        sandbox_heartbeat_timeout_s=HEARTBEAT_TIMEOUT_S,
+        **settings,
+    )
+    monkeypatch.setitem(app.extensions, "skyhaul.config", config)
+    control = FakeControl(stack.redis_url)
+    manager = init_sandboxes(
+        app,
+        config,
+        app.extensions["skyhaul.engine"],
+        app.extensions[SESSIONS_KEY],
+        app.extensions["skyhaul.redis"],
+        control,
+    )
+    try:
+        yield Sandboxes(manager, control, app.extensions[REAPER_KEY])
+    finally:
+        control.release()
+        manager.worker.drain(WORKER_DRAIN_S)
+        stop_sandboxes(app)
+        app.extensions.pop(SANDBOX_KEY, None)
+        app.extensions.pop(REAPER_KEY, None)
+        control.close()
+        _end_live_sandboxes(stack)
+
+
+@pytest.fixture
+def sandboxes(api_app: Flask, stack: Stack, monkeypatch: pytest.MonkeyPatch) -> Iterator[Sandboxes]:
+    with switch_on_sandboxes(api_app, stack, monkeypatch) as on:
+        yield on
+
+
+def _end_live_sandboxes(stack: Stack) -> None:
+    engine = create_engine(stack.database_url)
+    with engine.begin() as connection:
+        connection.execute(
+            update(Sandbox)
+            .where(Sandbox.state.in_(LIVE_SANDBOX_STATES))
+            .values(state=SandboxState.STOPPED)
+        )
+    engine.dispose()
+
+
 @pytest.fixture
 def db_session(stack: Stack) -> Iterator[Session]:
     engine = create_engine(stack.database_url)
@@ -178,7 +254,9 @@ def actor_for(api_app: Flask) -> Callable[[User], Actor]:
     def authenticate(user: User) -> Actor:
         if user.role is Role.VISITOR:
             secret = api_app.extensions["skyhaul.config"].jwt_secret
-            return Actor(user, SkyhaulClient(api_app, token=issue_for(access_claims(user), secret)))
+            with api_app.app_context():  # the ns claim is read from the database
+                claims = access_claims(user)
+            return Actor(user, SkyhaulClient(api_app, token=issue_for(claims, secret)))
         client = SkyhaulClient(api_app)
         client.sign_in(user.email, PASSWORD)
         return Actor(user, client)
