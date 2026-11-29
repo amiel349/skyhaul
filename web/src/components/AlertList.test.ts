@@ -15,6 +15,9 @@ const A3 = "00000000-0000-4000-8000-0000000000a3";
 
 const render = (role: "dispatcher" | "viewer" = "dispatcher") => renderComponent(AlertList, { user: { role } });
 const rows = () => page.getByRole("listitem");
+const removeButton = (code: string) => page.getByRole("button", { name: `Remove ${code} on d1` });
+const dialog = () => page.getByRole("dialog", { name: "Remove this alert?" });
+const acked = { acknowledged_by: "u1", acknowledged_at: "2026-01-01T00:05:00Z" };
 
 describe("AlertList", () => {
   it("loads the open alerts and lists severity, code, drone, message and raised time", async () => {
@@ -189,5 +192,74 @@ describe("AlertList", () => {
     await expect.element(page.getByText("<img src=x onerror=alert(1)> <b>bold</b>")).toBeInTheDocument();
     // No role or text query can prove an element was NOT created from the message.
     expect(document.querySelector("img[src='x']")).toBeNull();
+  });
+
+  it("asks before removing an unacknowledged alert and removes it only after Confirm", async () => {
+    fakeDb.alerts.add(alertFaketory.build({ id: A1, message: "Battery below 20%" }));
+    await render();
+
+    await userEvent.click(removeButton("LOW_BATTERY"));
+    await expect.element(dialog()).toBeInTheDocument();
+    expect(fakeDb.alerts.deleted).toEqual([]);
+    await userEvent.click(dialog().getByRole("button", { name: "Remove" }));
+
+    await expect.element(page.getByText("Battery below 20%")).not.toBeInTheDocument();
+    await expect.element(dialog()).not.toBeInTheDocument();
+    await expect.element(page.getByRole("heading", { name: "Alerts" })).toHaveFocus();
+    expect(fakeDb.alerts.deleted).toEqual([A1]);
+  });
+
+  it("removes an acknowledged alert at once, with no dialog", async () => {
+    fakeDb.alerts.add(alertFaketory.build({ id: A1, message: "Seen one", ...acked }));
+    await render();
+
+    await userEvent.click(removeButton("LOW_BATTERY"));
+
+    await expect.element(page.getByText("Seen one")).not.toBeInTheDocument();
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    expect(fakeDb.alerts.deleted).toEqual([A1]);
+  });
+
+  it("drops the rows and the count when someone else removes alerts", async () => {
+    fakeDb.alerts.add(
+      alertFaketory.build({ id: A1, message: "Goes away" }),
+      alertFaketory.build({ id: A2, message: "Stays here" }),
+    );
+    const { pinia } = await render();
+    await expect.element(page.getByRole("status", { name: "2 alerts, 2 unread" })).toBeInTheDocument();
+
+    // What the socket's alert.removed handler calls (the wiring is in the store test).
+    useAlertsStore(pinia).applyRemoved([A1]);
+
+    await expect.element(page.getByText("Goes away")).not.toBeInTheDocument();
+    await expect.element(page.getByText("Stays here")).toBeInTheDocument();
+    await expect.element(page.getByRole("status", { name: "1 alert, 1 unread" })).toBeInTheDocument();
+  });
+
+  it.each(["viewer", "signed out"] as const)("shows no Remove buttons to a %s user", async (who) => {
+    fakeDb.alerts.add(alertFaketory.build({ id: A1 }));
+
+    await (who === "viewer" ? render("viewer") : renderComponent(AlertList));
+
+    await expect.element(page.getByText("LOW_BATTERY", { exact: true })).toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: /^Remove/ })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [403, "Not allowed"],
+    [500, "Could not remove the alert"],
+  ])("keeps the row and says why when removal answers %i, and lets the user try again", async (status, message) => {
+    fakeDb.alerts.add(alertFaketory.build({ id: A1, message: "Still here" }));
+    worker.use(...alertEndpoints.failRemovalWith(status));
+    await render();
+
+    await userEvent.click(removeButton("LOW_BATTERY"));
+    await userEvent.click(dialog().getByRole("button", { name: "Remove" }));
+
+    await expect.element(page.getByRole("alert")).toHaveTextContent(message);
+    await expect.element(dialog()).not.toBeInTheDocument();
+    await expect.element(page.getByText("Still here")).toBeInTheDocument();
+    await expect.element(removeButton("LOW_BATTERY")).toBeEnabled();
+    await expect.element(removeButton("LOW_BATTERY")).toHaveFocus();
   });
 });

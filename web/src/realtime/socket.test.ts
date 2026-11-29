@@ -16,6 +16,7 @@ describe("fleet socket", () => {
       onCommandUpdated: vi.fn(),
       onAlertRaised: vi.fn(),
       onAlertUpdated: vi.fn(),
+      onAlertRemoved: vi.fn(),
       onAuthError: vi.fn(),
     });
 
@@ -41,17 +42,19 @@ describe("fleet socket", () => {
       onCommandUpdated,
       onAlertRaised: vi.fn(),
       onAlertUpdated: vi.fn(),
+      onAlertRemoved: vi.fn(),
       onAuthError: vi.fn(),
     });
 
     expect(on).toHaveBeenCalledWith("command.updated", onCommandUpdated);
   });
 
-  it("passes alert.raised and alert.updated events to their handlers", () => {
+  it("passes alert.raised, alert.updated and alert.removed events to their handlers", () => {
     const on = vi.fn();
     io.mockReturnValueOnce({ on, disconnect: vi.fn(), removeAllListeners: vi.fn() });
     const onAlertRaised = vi.fn();
     const onAlertUpdated = vi.fn();
+    const onAlertRemoved = vi.fn();
     openFleetSocket(() => "tok-1", {
       onConnect: vi.fn(),
       onDisconnect: vi.fn(),
@@ -59,10 +62,12 @@ describe("fleet socket", () => {
       onCommandUpdated: vi.fn(),
       onAlertRaised,
       onAlertUpdated,
+      onAlertRemoved,
       onAuthError: vi.fn(),
     });
 
     expect(on).toHaveBeenCalledWith("alert.raised", onAlertRaised);
     expect(on).toHaveBeenCalledWith("alert.updated", onAlertUpdated);
+    expect(on).toHaveBeenCalledWith("alert.removed", onAlertRemoved);
   });
 });

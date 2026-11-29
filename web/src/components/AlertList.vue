@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted } from "vue";
+import { computed, nextTick, onMounted, ref, shallowRef } from "vue";
 import type { Alert, AlertSeverity } from "../api/types";
 import { useAlertsStore, type SeverityFilter } from "../stores/alerts";
 import { useAuthStore } from "../stores/auth";
@@ -9,6 +9,8 @@ import { formatTimestamp } from "./format";
 import AlertBadge from "./AlertBadge.vue";
 import AppButton from "./AppButton.vue";
 import AppSelect from "./AppSelect.vue";
+import ConfirmDialog from "./ConfirmDialog.vue";
+import RemoveFilteredAlerts from "./RemoveFilteredAlerts.vue";
 import StatusChip from "./StatusChip.vue";
 import type { Tone } from "./status";
 
@@ -26,11 +28,17 @@ const TONE: Record<AlertSeverity, Tone> = { CRITICAL: "crit", WARNING: "warn", I
 // Viewers see alerts but cannot acknowledge (the server refuses it too; full role work is issue #44).
 const canAck = computed(() => auth.user !== null && auth.user.role !== "viewer");
 
+// Mirrors who holds alert:remove (x-role-permissions in the contract). An allow list, so a new role gets
+// no controls until it is added here. The server checks the permission on every call.
+const canRemove = computed(() => auth.user?.role === "dispatcher" || auth.user?.role === "admin");
+
 const droneName = (id: string): string => fleet.drones.get(id)?.name ?? id;
 // Every drone that is known or has an alert, so an alert for an unknown drone can still be filtered.
 const droneOptions = computed(() => {
   const ids = new Set<string>(fleet.drones.keys());
   for (const alert of alerts.byId.values()) ids.add(alert.drone_id);
+  // The chosen drone stays an option after its last alert is removed.
+  if (alerts.filter.droneId) ids.add(alerts.filter.droneId);
   return [...ids].sort().map((id) => ({ id, name: droneName(id) }));
 });
 
@@ -47,6 +55,31 @@ const droneSelectOptions = computed(() => [
 const needsAck = (alert: Alert): boolean => !alert.cleared_at && !alert.acknowledged_at;
 const ackedBy = (alert: Alert): string =>
   alert.acknowledged_by && alert.acknowledged_by === auth.user?.id ? "you" : (alert.acknowledged_by ?? "unknown");
+
+const heading = ref<HTMLHeadingElement | null>(null);
+/** A removal takes the focused button with it: park the focus on the title, not on the page. */
+async function keepFocus(): Promise<void> {
+  await nextTick();
+  if (document.activeElement === null || document.activeElement === document.body) heading.value?.focus();
+}
+
+/** The unacknowledged alert the dialog asks about, as it was when Remove was pressed. */
+const confirming = shallowRef<Alert | null>(null);
+
+async function removeAlert(id: string): Promise<void> {
+  const result = await alerts.remove(id);
+  if (confirming.value?.id === id) confirming.value = null;
+  if (result.ok) await keepFocus();
+}
+
+function askToRemove(alert: Alert): void {
+  if (alert.acknowledged_at) void removeAlert(alert.id);
+  else confirming.value = alert;
+}
+
+function confirmRemoval(): void {
+  if (confirming.value) void removeAlert(confirming.value.id);
+}
 </script>
 
 <template>
@@ -56,7 +89,11 @@ const ackedBy = (alert: Alert): string =>
     data-testid="alerts"
   >
     <div class="head">
-      <h2 id="alerts-heading">
+      <h2
+        id="alerts-heading"
+        ref="heading"
+        tabindex="-1"
+      >
         Alerts
       </h2>
       <AlertBadge
@@ -86,6 +123,10 @@ const ackedBy = (alert: Alert): string =>
         :options="OPEN_OPTIONS"
         data-testid="alerts-filter-open"
         @update:model-value="alerts.setFilter({ openOnly: $event === 'open' })"
+      />
+      <RemoveFilteredAlerts
+        v-if="canRemove"
+        @removed="void keepFocus()"
       />
     </div>
     <p
@@ -138,18 +179,30 @@ const ackedBy = (alert: Alert): string =>
             class="mono muted"
             :data-testid="`alert-raised-${alert.id}`"
           >{{ formatTimestamp(alert.raised_at) }}</span>
-          <AppButton
-            v-if="canAck && needsAck(alert)"
-            class="ack"
-            variant="secondary"
-            size="sm"
-            :loading="alerts.acking.has(alert.id)"
-            :aria-label="`Acknowledge ${alert.code} on ${droneName(alert.drone_id)}`"
-            :data-testid="`alert-ack-${alert.id}`"
-            @click="void alerts.ack(alert.id)"
-          >
-            Acknowledge
-          </AppButton>
+          <span class="actions">
+            <AppButton
+              v-if="canAck && needsAck(alert)"
+              variant="secondary"
+              size="sm"
+              :loading="alerts.acking.has(alert.id)"
+              :aria-label="`Acknowledge ${alert.code} on ${droneName(alert.drone_id)}`"
+              :data-testid="`alert-ack-${alert.id}`"
+              @click="void alerts.ack(alert.id)"
+            >
+              Acknowledge
+            </AppButton>
+            <AppButton
+              v-if="canRemove"
+              variant="danger"
+              size="sm"
+              :loading="alerts.removing.has(alert.id)"
+              :aria-label="`Remove ${alert.code} on ${droneName(alert.drone_id)}`"
+              :data-testid="`alert-remove-${alert.id}`"
+              @click="askToRemove(alert)"
+            >
+              Remove
+            </AppButton>
+          </span>
         </div>
         <!-- Drone text is untrusted: always interpolated, never HTML. -->
         <div :data-testid="`alert-message-${alert.id}`">
@@ -177,8 +230,30 @@ const ackedBy = (alert: Alert): string =>
         >
           {{ alerts.ackError.get(alert.id) }}
         </p>
+        <p
+          v-if="alerts.removeError.get(alert.id)"
+          class="err"
+          role="alert"
+          :data-testid="`alert-remove-error-${alert.id}`"
+        >
+          {{ alerts.removeError.get(alert.id) }}
+        </p>
       </li>
     </ul>
+    <ConfirmDialog
+      :open="confirming !== null"
+      title="Remove this alert?"
+      confirm-label="Remove"
+      :busy="confirming !== null && alerts.removing.has(confirming.id)"
+      testid="alert-remove-dialog"
+      @confirm="confirmRemoval"
+      @cancel="confirming = null"
+    >
+      <p v-if="confirming">
+        {{ confirming.code }} on {{ droneName(confirming.drone_id) }} has not been acknowledged yet. It is removed for
+        everyone and cannot be undone.
+      </p>
+    </ConfirmDialog>
   </section>
 </template>
 
@@ -256,8 +331,10 @@ const ackedBy = (alert: Alert): string =>
   cursor: pointer;
   font: inherit;
 }
-.ack {
+.actions {
   margin-left: auto;
+  display: flex;
+  gap: 8px;
 }
 .mono {
   font-family: var(--font-mono);
