@@ -109,8 +109,8 @@ async function confirm(): Promise<void> {
 <template>
   <div class="bulk">
     <AppButton
+      class="trigger"
       variant="danger"
-      size="sm"
       :disabled="shown === 0"
       data-testid="alerts-remove-filtered"
       @click="ask"
@@ -180,6 +180,11 @@ async function confirm(): Promise<void> {
 <style scoped>
 .bulk {
   display: contents;
+}
+/* A flex child of the header row (through .bulk): the default size is as tall as a select, and sitting at the
+   bottom puts it level with the selects, which have their label above, also after the row wraps. */
+.trigger {
+  align-self: flex-end;
 }
 .line {
   flex-basis: 100%;
