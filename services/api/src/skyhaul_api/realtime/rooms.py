@@ -13,6 +13,8 @@ from typing import Any, Final
 from skyhaul_fleet_core.commands import COMMAND_UPDATED
 from skyhaul_fleet_core.models import Role
 
+from skyhaul_api.tenancy import is_staff
+
 log = logging.getLogger(__name__)
 
 FLEET_ROOM: Final = "fleet"
@@ -23,7 +25,11 @@ def role_room(role: Role) -> str:
 
 
 def rooms_for(role: Role) -> list[str]:
-    """The rooms a socket of this role joins at connect."""
+    """The rooms a socket of this staff role joins at connect. ``fleet`` carries every
+    namespace, so a visitor never joins it: the socket refuses visitors until rooms per
+    namespace exist (ADR 0019, #83)."""
+    if not is_staff(role):
+        raise ValueError("only staff roles join the fleet room")
     return [FLEET_ROOM, role_room(role)]
 
 

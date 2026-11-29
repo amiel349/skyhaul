@@ -28,6 +28,7 @@ class Permission(StrEnum):
     DRONE_ADMIN = "drone:admin"
     USER_ADMIN = "user:admin"
     AUDIT_READ = "audit:read"
+    SANDBOX_USE = "sandbox:use"
 
 
 _VIEWER = frozenset({Permission.FLEET_READ, Permission.MISSION_READ, Permission.ALERT_READ})
@@ -38,11 +39,15 @@ _DISPATCHER = _VIEWER | {
     Permission.ALERT_REMOVE,
 }
 _ADMIN = _DISPATCHER | {Permission.DRONE_ADMIN, Permission.USER_ADMIN, Permission.AUDIT_READ}
+# Not nested with the staff roles (ADR 0019): the dispatcher's writes, inside the visitor's own
+# namespace only (``skyhaul_api.tenancy``), plus their sandbox. Never an admin permission.
+_VISITOR = _DISPATCHER | {Permission.SANDBOX_USE}
 
 ROLE_PERMISSIONS: Final[dict[Role, frozenset[Permission]]] = {
     Role.VIEWER: _VIEWER,
     Role.DISPATCHER: _DISPATCHER,
     Role.ADMIN: _ADMIN,
+    Role.VISITOR: _VISITOR,
 }
 
 

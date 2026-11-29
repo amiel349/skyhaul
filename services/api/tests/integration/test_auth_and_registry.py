@@ -233,6 +233,17 @@ def test_unknown_ids_are_404_for_authorized_users_and_viewers_get_403_on_writes(
         assert response.status_code == 403
 
 
+def test_an_admin_can_never_assign_the_visitor_role(admin: Actor, viewer: Actor) -> None:
+    # ADR 0019: visitor users only come from POST /auth/visitor; /users takes StaffRole.
+    body = {"email": f"v-{uuid.uuid4().hex[:8]}@example.com", "password": secrets.token_urlsafe(16)}
+    for response in (
+        admin.client.user.create({**body, "role": "visitor"}),
+        admin.client.user.update(viewer.user.id, {"role": "visitor"}),
+    ):
+        assert response.status_code == 422
+        assert "role" in response.get_json()["fields"]
+
+
 def test_user_admin_actions_are_audited_and_audit_is_admin_only(
     admin: Actor, dispatcher: Actor, viewer: Actor, db_session: Session
 ) -> None:

@@ -120,14 +120,40 @@ def test_role_table_covers_every_role_and_every_permission_in_use() -> None:
     for path, method, op in _operations():
         if op.get("security") != [] and op["x-permission"] != "any":  # any: signed in
             assert op["x-permission"] in permissions, f"{method} {path}"
-    # Roles are nested: viewer < dispatcher < admin (ADR 0011).
+    # Staff roles are nested: viewer < dispatcher < admin (ADR 0011).
     assert set(table["viewer"]) < set(table["dispatcher"]) < set(table["admin"])
+    # Each list is in Permission order, as the server writes it.
+    for role, granted in table.items():
+        assert granted == [p for p in permissions if p in granted], role
 
 
-def test_alert_remove_belongs_to_dispatcher_and_admin_only() -> None:
+def test_visitor_is_viewer_plus_sandbox_writes_and_never_an_admin() -> None:
+    # ADR 0019: viewer plus the writes inside the own namespace, and sandbox:use.
+    table = SPEC["x-role-permissions"]
+    assert set(table["visitor"]) - set(table["viewer"]) == {
+        "command:send",
+        "mission:write",
+        "alert:ack",
+        "alert:remove",
+        "sandbox:use",
+    }
+    assert set(table["viewer"]) < set(table["visitor"])
+    assert not {"drone:admin", "user:admin", "audit:read"} & set(table["visitor"])
+    holders = {role for role, permissions in table.items() if "sandbox:use" in permissions}
+    assert holders == {"visitor"}
+
+
+def test_admins_can_never_assign_the_visitor_role() -> None:
+    schemas = SPEC["components"]["schemas"]
+    assert schemas["StaffRole"]["enum"] == [r for r in schemas["Role"]["enum"] if r != "visitor"]
+    for name in ("UserCreate", "UserUpdate"):
+        assert schemas[name]["properties"]["role"] == {"$ref": "#/components/schemas/StaffRole"}
+
+
+def test_alert_remove_belongs_to_dispatcher_admin_and_visitor() -> None:
     table = SPEC["x-role-permissions"]
     holders = {role for role, permissions in table.items() if "alert:remove" in permissions}
-    assert holders == {"dispatcher", "admin"}
+    assert holders == {"dispatcher", "admin", "visitor"}
     assert SPEC["paths"]["/alerts/{alert_id}"]["delete"]["x-permission"] == "alert:remove"
     assert SPEC["paths"]["/alerts/remove"]["post"]["x-permission"] == "alert:remove"
 

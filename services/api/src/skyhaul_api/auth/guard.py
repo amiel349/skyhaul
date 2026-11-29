@@ -2,35 +2,27 @@
 
 A route without ``@require`` or ``@public`` is refused. A protected route needs a valid
 bearer token whose user exists and is active; the role is read from the database row, so
-a role change or deactivation applies to the very next request.
+a role change or deactivation applies to the very next request. The principal, with a
+visitor's namespace, is built here once per request (``skyhaul_api.tenancy``).
 """
 
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
 
 from flask import Flask, current_app, g, request
-from skyhaul_fleet_core.models import Role, User
+from skyhaul_fleet_core.models import User
 
 from skyhaul_api.audit.service import record_now
 from skyhaul_api.auth.permissions import ANY_USER, PUBLIC, Permission, access_of, has_permission
 from skyhaul_api.auth.tokens import InvalidTokenError, verify_token
 from skyhaul_api.database import db
 from skyhaul_api.errors import ApiError
+from skyhaul_api.tenancy import Principal, principal_for
 
 log = logging.getLogger(__name__)
 
 BEARER = "Bearer "
-
-
-@dataclass(frozen=True)
-class Principal:
-    user: User
-
-    @property
-    def role(self) -> Role:
-        return self.user.role
 
 
 def principal() -> Principal:
@@ -52,7 +44,7 @@ def _guard() -> None:
     if access == PUBLIC:
         return
     user = _authenticate()
-    g.principal = Principal(user)
+    g.principal = principal_for(user)
     if access != ANY_USER and not has_permission(user.role, Permission(access)):
         _audit_denied(user, access)
         raise ApiError(403, "forbidden", "The role lacks the permission.")

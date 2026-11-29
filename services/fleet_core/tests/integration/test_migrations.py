@@ -10,6 +10,7 @@ from alembic.config import Config
 from skyhaul_fleet_core.missions import live_alerts
 from skyhaul_fleet_core.models import Alert
 from sqlalchemy import Engine, inspect, text
+from sqlalchemy.exc import IntegrityError, ProgrammingError
 from sqlalchemy.orm import Session
 
 pytestmark = pytest.mark.integration
@@ -90,3 +91,84 @@ def test_the_alert_removal_migration_keeps_existing_alerts_live(
         with engine.begin() as connection:
             connection.execute(text("DELETE FROM alerts WHERE drone_id = 'mig-d001'"))
             connection.execute(text("DELETE FROM drones WHERE id = 'mig-d001'"))
+
+
+NAMESPACED = ("drones", "missions", "alerts", "commands")
+
+
+def test_the_namespace_migration_backfills_from_the_drone_id_and_adds_the_visitor_role(
+    engine: Engine, alembic_cfg: Config
+) -> None:
+    command.downgrade(alembic_cfg, "0007")
+    user_id, mission_id = uuid.uuid4(), uuid.uuid4()
+    rows = {"user": user_id, "mission": mission_id, "alert": uuid.uuid4(), "cmd": uuid.uuid4()}
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO users (id, email, password_hash, role) "
+                "VALUES (:user, 'ns-mig@example.com', 'x', 'viewer')"
+            ),
+            rows,
+        )
+        connection.execute(
+            text(
+                "INSERT INTO drones (id, name, home_lat, home_lon) VALUES ('nsmig-d001', 'D', 0, 0)"
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO missions (id, drone_id, state, waypoints, correlation_id, created_by) "
+                "VALUES (:mission, 'nsmig-d001', 'PLANNED', '[]', :mission, :user)"
+            ),
+            rows,
+        )
+        connection.execute(
+            text(
+                "INSERT INTO alerts (id, drone_id, code, severity, message, source, raised_at) "
+                "VALUES (:alert, 'nsmig-d001', 'LOW_BATTERY', 'WARNING', 'm', 'DRONE', now())"
+            ),
+            rows,
+        )
+        connection.execute(
+            text(
+                "INSERT INTO commands (id, drone_id, type, payload, correlation_id, status, "
+                "requested_by) VALUES (:cmd, 'nsmig-d001', 'LAND', '{}', :cmd, 'SENT', :user)"
+            ),
+            rows,
+        )
+    command.upgrade(alembic_cfg, "head")
+    try:
+        with engine.connect() as connection:
+            for table in NAMESPACED:
+                column = "id" if table == "drones" else "drone_id"
+                namespaces = connection.scalars(
+                    text(f"SELECT namespace FROM {table} WHERE {column} = 'nsmig-d001'")  # noqa: S608
+                ).all()
+                assert namespaces == ["nsmig"], table
+            assert (
+                "visitor"
+                in connection.scalars(
+                    text("SELECT unnest(enum_range(NULL::user_role))::text")
+                ).all()
+            )
+        # Generated, so never written by code; and a namespace is at most 16 characters.
+        with pytest.raises(IntegrityError), engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO drones (id, name, home_lat, home_lon) "
+                    "VALUES ('abcdefghijklmnopq-d001', 'D', 0, 0)"
+                )
+            )
+        with pytest.raises(ProgrammingError), engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO drones (id, namespace, name, home_lat, home_lon) "
+                    "VALUES ('nsmig-d002', 'other', 'D', 0, 0)"
+                )
+            )
+    finally:
+        with engine.begin() as connection:
+            for table in ("commands", "alerts", "missions"):
+                connection.execute(text(f"DELETE FROM {table} WHERE drone_id = 'nsmig-d001'"))  # noqa: S608
+            connection.execute(text("DELETE FROM drones WHERE id = 'nsmig-d001'"))
+            connection.execute(text("DELETE FROM users WHERE id = :user"), rows)

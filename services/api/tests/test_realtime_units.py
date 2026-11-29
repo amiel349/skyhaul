@@ -15,14 +15,20 @@ from skyhaul_api.commands.publisher import Outcome
 from skyhaul_api.realtime.fanout import EventFanout
 from skyhaul_api.realtime.rooms import FLEET_ROOM, rooms_for, route
 from skyhaul_api.realtime.socket import SocketSession, stale_sids
+from skyhaul_api.tenancy import STAFF_ROLES
 from skyhaul_fleet_core.models import Command, CommandStatus, Role
 
 COMMAND_ROOMS = ("role:dispatcher", "role:admin")
 
 
-@pytest.mark.parametrize("role", list(Role))
-def test_every_role_joins_fleet_and_its_own_role_room_only(role: Role) -> None:
+@pytest.mark.parametrize("role", sorted(STAFF_ROLES))
+def test_every_staff_role_joins_fleet_and_its_own_role_room_only(role: Role) -> None:
     assert rooms_for(role) == [FLEET_ROOM, f"role:{role.value}"]
+
+
+def test_a_visitor_never_joins_the_fleet_room() -> None:
+    with pytest.raises(ValueError, match="staff"):
+        rooms_for(Role.VISITOR)
 
 
 @pytest.mark.parametrize(

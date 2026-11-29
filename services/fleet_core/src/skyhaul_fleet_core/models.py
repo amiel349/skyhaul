@@ -1,4 +1,8 @@
-"""All fleet tables (docs/architecture/m2-design.md, section 3). Single organization: no tenant.
+"""All fleet tables (docs/architecture/m2-design.md, section 3). Single organization.
+
+``drones``, ``missions``, ``alerts`` and ``commands`` carry a ``namespace`` (ADR 0019): the
+drone id prefix, computed by Postgres from ``drone_id``, so no code (and no request body)
+ever sets it. The API filters visitor queries by it in ``skyhaul_api.tenancy``.
 
 Enum values equal the OpenAPI contract enums of the same name. Changing a model needs a new
 Alembic revision; ``alembic check`` in CI fails on drift.
@@ -15,6 +19,7 @@ from skyhaul_contracts.topology import DRONE_ID_RE
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
+    Computed,
     DateTime,
     Enum,
     ForeignKey,
@@ -40,12 +45,17 @@ NAMING_CONVENTION = {
 }
 
 DRONE_ID_SQL_PATTERN = f"^{DRONE_ID_RE.pattern}$"
+# A simulator namespace (ADR 0009); drone ids are ``<namespace>-dNNN``.
+NAMESPACE_SQL_PATTERN = "^[a-z0-9]{1,16}$"
 
 
 class Role(StrEnum):
     ADMIN = "admin"
     DISPATCHER = "dispatcher"
     VIEWER = "viewer"
+    # A public-demo user scoped to their sandbox namespace (ADR 0019). Never assigned by an
+    # admin: the user schemas take the staff roles only.
+    VISITOR = "visitor"
 
 
 class CommandStatus(StrEnum):
@@ -98,6 +108,18 @@ def _created_at() -> Mapped[datetime]:
     return mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+def _namespace(drone_id_column: str) -> Mapped[str]:
+    """The drone id prefix, generated (stored) by Postgres: never written by code."""
+    return mapped_column(Computed(f"split_part({drone_id_column}, '-', 1)", persisted=True))
+
+
+def _namespace_rules(table: str) -> tuple[CheckConstraint, Index]:
+    return (
+        CheckConstraint(f"namespace ~ '{NAMESPACE_SQL_PATTERN}'", name="namespace"),
+        Index(f"ix_{table}_namespace", "namespace"),
+    )
+
+
 class Base(DeclarativeBase):
     metadata = MetaData(naming_convention=NAMING_CONVENTION)
     type_annotation_map: ClassVar[dict[Any, Any]] = {
@@ -123,9 +145,13 @@ class Drone(Base):
     """A registered drone. The id is global and never reused: delete is soft (``deleted_at``)."""
 
     __tablename__ = "drones"
-    __table_args__ = (CheckConstraint(f"id ~ '{DRONE_ID_SQL_PATTERN}'", name="drone_id"),)
+    __table_args__ = (
+        CheckConstraint(f"id ~ '{DRONE_ID_SQL_PATTERN}'", name="drone_id"),
+        *_namespace_rules("drones"),
+    )
 
     id: Mapped[str] = mapped_column(primary_key=True)
+    namespace: Mapped[str] = _namespace("id")
     name: Mapped[str]
     home_lat: Mapped[float]
     home_lon: Mapped[float]
@@ -145,10 +171,12 @@ class Mission(Base):
         ),
         Index("ix_missions_state_created_at", "state", text("created_at DESC")),
         UniqueConstraint("created_by", "idempotency_key"),
+        *_namespace_rules("missions"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     drone_id: Mapped[str] = mapped_column(ForeignKey("drones.id"))
+    namespace: Mapped[str] = _namespace("drone_id")
     state: Mapped[MissionState] = mapped_column(_enum(MissionState, "mission_state"))
     waypoints: Mapped[list[dict[str, Any]]] = mapped_column(JSONB())
     correlation_id: Mapped[uuid.UUID]
@@ -187,10 +215,12 @@ class Command(Base):
             "created_at",
             postgresql_where=text("status = 'PENDING'"),
         ),
+        *_namespace_rules("commands"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
     drone_id: Mapped[str] = mapped_column(ForeignKey("drones.id"))
+    namespace: Mapped[str] = _namespace("drone_id")
     mission_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("missions.id"))
     type: Mapped[str]
     payload: Mapped[dict[str, Any]]
@@ -231,10 +261,12 @@ class Alert(Base):
             text("id DESC"),
             postgresql_where=text("deleted_at IS NULL"),
         ),
+        *_namespace_rules("alerts"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     drone_id: Mapped[str] = mapped_column(ForeignKey("drones.id"))
+    namespace: Mapped[str] = _namespace("drone_id")
     code: Mapped[AlertCode] = mapped_column(_enum(AlertCode, "alert_code"))
     severity: Mapped[AlertSeverity] = mapped_column(_enum(AlertSeverity, "alert_severity"))
     message: Mapped[str]

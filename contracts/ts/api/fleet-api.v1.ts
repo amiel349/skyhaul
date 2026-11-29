@@ -509,8 +509,11 @@ export interface components {
          * @enum {string}
          */
         FleetAlertCode: "LOW_BATTERY" | "CRITICAL_BATTERY" | "GEOFENCE_BREACH" | "LINK_RESTORED" | "LINK_LOST";
-        /** @enum {string} */
-        Role: "admin" | "dispatcher" | "viewer";
+        /**
+         * @description admin, dispatcher and viewer are staff: they sign in with a password and see every namespace. visitor is a passwordless public-demo user scoped to the namespace of their own sandbox (ADR 0019). Not nested: visitor is viewer plus the write permissions inside the own namespace, without drone:admin, user:admin or audit:read.
+         * @enum {string}
+         */
+        Role: "admin" | "dispatcher" | "viewer" | "visitor";
         /**
          * @description PENDING: stored, not yet confirmed by the broker. SENT: broker-confirmed. ACKED/NACKED: the drone replied. TIMED_OUT: no reply within the command timeout (a later reply still wins and sets late=true). FAILED: never reached the broker.
          * @enum {string}
@@ -563,10 +566,10 @@ export interface components {
             /** Format: email */
             email: string;
             password: string;
-            role: components["schemas"]["Role"];
+            role: components["schemas"]["StaffRole"];
         };
         UserUpdate: {
-            role?: components["schemas"]["Role"];
+            role?: components["schemas"]["StaffRole"];
             is_active?: boolean;
         };
         DronePosition: {
@@ -813,7 +816,7 @@ export interface components {
          * @description A permission the server checks (x-permission on each operation). x-role-permissions at the top of this document maps each Role to its complete permission list (not inherited); the server's table must equal it (ADR 0011).
          * @enum {string}
          */
-        Permission: "fleet:read" | "mission:read" | "alert:read" | "command:send" | "mission:write" | "alert:ack" | "alert:remove" | "drone:admin" | "user:admin" | "audit:read";
+        Permission: "fleet:read" | "mission:read" | "alert:read" | "command:send" | "mission:write" | "alert:ack" | "alert:remove" | "drone:admin" | "user:admin" | "audit:read" | "sandbox:use";
         /** @description Which alerts a bulk removal matches. Every given field must match; an absent field matches any value. Same meaning as the GET /alerts query parameters of the same names. */
         AlertFilter: {
             drone_id?: components["schemas"]["DroneId"];
@@ -855,6 +858,11 @@ export interface components {
         AlertRemovedEvent: {
             ids: components["schemas"]["Uuid"][];
         };
+        /**
+         * @description The roles an admin can give through /users. visitor is never assigned: visitor users are created only by POST /auth/visitor (ADR 0019).
+         * @enum {string}
+         */
+        StaffRole: "admin" | "dispatcher" | "viewer";
     };
     responses: {
         /** @description Malformed request (bad JSON, bad query parameter, bad cursor). */
@@ -887,7 +895,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description The resource does not exist. */
+        /** @description The resource does not exist, or it belongs to another namespace (a visitor never learns that another sandbox's id exists, ADR 0019). */
         NotFound: {
             headers: {
                 "X-Request-ID": components["headers"]["RequestId"];

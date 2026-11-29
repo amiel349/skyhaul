@@ -22,6 +22,7 @@ from skyhaul_api.auth.tokens import TOKEN_TTL, issue_token
 from skyhaul_api.commands.routes import PUBLISHER_KEY
 from skyhaul_api.realtime import FANOUT_KEY, stop_realtime
 from skyhaul_api.realtime.socket import NAMESPACE
+from skyhaul_api.tenancy import STAFF_ROLES
 from skyhaul_fleet_core.keys import EVENTS_CHANNEL
 from skyhaul_fleet_core.models import Role, User
 from sqlalchemy import update
@@ -182,11 +183,19 @@ def test_a_disabled_user_cannot_connect(
     assert refusal(served.url, {"token": token(served, user)}) == "unauthorized"
 
 
+def test_a_visitor_cannot_connect_until_rooms_per_namespace_exist(
+    served: Served, make_user: Callable[[Role], User]
+) -> None:
+    # The fleet room carries every namespace (ADR 0019); #83 adds the visitor's own room.
+    visitor = make_user(Role.VISITOR)
+    assert refusal(served.url, {"token": token(served, visitor)}) == "unauthorized"
+
+
 def test_events_reach_rooms_by_role_and_commands_only_dispatchers_and_admins(
     served: Served, stack: Stack, make_user: Callable[[Role], User]
 ) -> None:
     listeners = {
-        role: listen(served.url, {"token": token(served, make_user(role))}) for role in Role
+        role: listen(served.url, {"token": token(served, make_user(role))}) for role in STAFF_ROLES
     }
     marker = f"m-{time.monotonic_ns()}"
     push_all(stack, marker)
