@@ -6,6 +6,7 @@ import area from "../../../contracts/geo/demo-area.v1.json";
 import { useFleetStore } from "../stores/fleet";
 import { useMapPickStore } from "../stores/mapPick";
 import { useSelectionStore } from "../stores/selection";
+import { token, useThemeStore } from "../theme/theme";
 import { fakeDb } from "../../tests/fake-db";
 import { droneEndpoints } from "../../tests/fake-endpoints";
 import { worker } from "../../tests/worker";
@@ -38,6 +39,40 @@ const fleetMap = () => page.getByRole("region", { name: "Fleet map" });
 const marker = (name: string) => page.getByText(name);
 
 const at = (lat: number, lon: number) => ({ lat, lon, altitude_m: 42, heading_deg: 0, ground_speed_mps: 5 });
+
+let seconds = 0;
+/** A `drone.state` event, newer than the one before it, that puts the drone at `lat`, `lon`. */
+const move = (id: string, lat: number, lon = 34.8) =>
+  droneStateEventFaketory.build({
+    drone_id: id,
+    state: liveStateFaketory.build({ position: at(lat, lon), ts: new Date(Date.UTC(2026, 0, 1, 1, 0, ++seconds)).toISOString() }),
+  });
+
+const trailPoints = (count: number) => expect.element(fleetMap()).toHaveAttribute("data-trail-points", String(count));
+const showTrails = () => page.getByRole("checkbox", { name: "Show trails" });
+const showAllHomes = () => page.getByRole("checkbox", { name: "Show all homes" });
+const home = (name: string) => page.getByRole("img", { name: `Home of ${name}` });
+
+// Lines are canvas pixels with no DOM, so they are read from Leaflet itself. Call before rendering.
+function watchLines() {
+  const added = vi.spyOn(L.Map.prototype, "addLayer");
+  const lines = (): L.Polyline[] => {
+    const found: L.Polyline[] = [];
+    (added.mock.contexts[0] as L.Map).eachLayer((layer) => {
+      if (layer instanceof L.Polyline) found.push(layer);
+    });
+    return found;
+  };
+  return {
+    trails: () => lines().filter((line) => !line.options.dashArray),
+    homeLines: () => lines().filter((line) => line.options.dashArray),
+  };
+}
+const ends = (line: L.Polyline) => (line.getLatLngs() as L.LatLng[]).map(({ lat, lng }) => [lat, lng]);
+const mapIsReady = async () => {
+  await vi.waitFor(() => expect(Number(fleetMap().element().getAttribute("data-zoom"))).toBeGreaterThan(0));
+  await settleCanvas();
+};
 
 describe("FleetMap", () => {
   it("draws a marker for each drone with a position, and none for one without", async () => {
@@ -420,5 +455,204 @@ describe("FleetMap", () => {
     fakeDb.drones.reset();
     await useFleetStore(pinia).loadAll();
     await expect.element(page.getByText("No live data yet")).not.toBeInTheDocument();
+  });
+
+  it("draws a thin see-through line in the drone's colour that grows as the drone moves", async () => {
+    const lines = watchLines();
+    const { pinia } = await renderMap(droneFaketory.build({ id: "d1" }), droneFaketory.build({ id: "d2", name: "Drone d2", state: null }));
+    const fleet = useFleetStore(pinia);
+    await trailPoints(0);
+
+    fleet.applyState(move("d1", 32.07));
+    fleet.applyState(move("d1", 32.071));
+
+    await trailPoints(2);
+    const [line] = lines.trails();
+    expect(lines.trails()).toHaveLength(1); // none for the drone with no position
+    expect(line!.options).toMatchObject({ color: token("--accent"), weight: 2, opacity: 0.45, interactive: false });
+    fleet.applyState(move("d1", 32.072));
+    await trailPoints(3);
+    expect(lines.trails()).toEqual([line]);
+    await settleCanvas();
+  });
+
+  it("highlights the trail of the selected drone", async () => {
+    const lines = watchLines();
+    const { pinia } = await renderMap(droneFaketory.build({ id: "d1" }), droneFaketory.build({ id: "d2" }));
+    const fleet = useFleetStore(pinia);
+    for (const lat of [32.07, 32.071]) {
+      fleet.applyState(move("d1", lat, 34.8));
+      fleet.applyState(move("d2", lat, 34.81));
+    }
+    await trailPoints(4);
+
+    useSelectionStore(pinia).select("d2");
+
+    await expect.poll(() => lines.trails().map((line) => line.options.weight).sort()).toEqual([2, 5]);
+    const selected = lines.trails().find((line) => line.options.weight === 5)!;
+    expect(ends(selected)[0]).toEqual([32.07, 34.81]);
+    expect(selected.options.opacity).toBe(0.95);
+    await settleCanvas();
+  });
+
+  it("hides and shows all trails with Show trails, which is on by default", async () => {
+    const lines = watchLines();
+    const { pinia } = await renderMap(droneFaketory.build({ id: "d1" }));
+    const fleet = useFleetStore(pinia);
+    fleet.applyState(move("d1", 32.07));
+    fleet.applyState(move("d1", 32.071));
+    await expect.element(showTrails()).toBeChecked();
+    await trailPoints(2);
+
+    await userEvent.click(showTrails());
+
+    await trailPoints(0);
+    expect(lines.trails()).toHaveLength(0);
+    fleet.applyState(move("d1", 32.072)); // still stored while hidden
+    await userEvent.click(showTrails());
+    await trailPoints(3);
+    expect(lines.trails()).toHaveLength(1);
+    await settleCanvas();
+  });
+
+  it("remembers the Show trails choice, and falls back to on for a bad stored value", async () => {
+    const first = await renderComponent(FleetMap);
+    await userEvent.click(showTrails());
+    await expect.poll(() => localStorage.getItem("skyhaul.show-trails")).toBe("off");
+    expect(localStorage.length).toBe(1);
+    await first.unmount();
+
+    const second = await renderComponent(FleetMap);
+    await expect.element(showTrails()).not.toBeChecked();
+    await second.unmount();
+
+    localStorage.setItem("skyhaul.show-trails", "{broken");
+    await renderComponent(FleetMap);
+    await expect.element(showTrails()).toBeChecked();
+  });
+
+  it("appends to the lines of 200 moving drones instead of redrawing them", async () => {
+    const lines = watchLines();
+    const ids = Array.from({ length: 200 }, (_, i) => `d${String(i).padStart(3, "0")}`);
+    const { pinia } = await renderMap(...ids.map((id) => droneFaketory.build({ id, name: id })));
+    const fleet = useFleetStore(pinia);
+    const tick = (lat: number) => ids.forEach((id, i) => fleet.applyState(move(id, lat, 34.75 + i * 0.0005)));
+    tick(32.07);
+    tick(32.071);
+    await trailPoints(400);
+    const before = lines.trails();
+    const append = vi.spyOn(L.Polyline.prototype, "addLatLng");
+    const replace = vi.spyOn(L.Polyline.prototype, "setLatLngs");
+
+    tick(32.072);
+
+    await trailPoints(600);
+    expect(append).toHaveBeenCalledTimes(200);
+    expect(replace).not.toHaveBeenCalled();
+    expect(lines.trails()).toEqual(before); // the same 200 line objects
+    expect(before).toHaveLength(200);
+    await settleCanvas();
+  });
+
+  it("shows the selected drone's home with a dashed line to it, and removes both on deselect", async () => {
+    const lines = watchLines();
+    const { pinia } = await renderMap(
+      droneFaketory.build({ id: "d1", home: { lat: 32.08, lon: 34.79 } }),
+      droneFaketory.build({ id: "d2", name: "Drone d2" }),
+    );
+    const selection = useSelectionStore(pinia);
+    await expect.element(fleetMap()).toHaveAttribute("data-marker-count", "2");
+    await expect.element(home("Drone d1")).not.toBeInTheDocument();
+
+    selection.select("d1");
+
+    await expect.element(home("Drone d1")).toBeInTheDocument();
+    await expect.element(home("Drone d2")).not.toBeInTheDocument();
+    expect(lines.homeLines().map(ends)).toEqual([
+      [
+        [32.0, 34.8],
+        [32.08, 34.79],
+      ],
+    ]);
+    useFleetStore(pinia).applyState(move("d1", 32.01));
+    await expect.poll(() => ends(lines.homeLines()[0]!)[0]).toEqual([32.01, 34.8]);
+    selection.select(null);
+    await expect.element(home("Drone d1")).not.toBeInTheDocument();
+    expect(lines.homeLines()).toHaveLength(0);
+    await settleCanvas();
+  });
+
+  it("shows every drone's home with Show all homes, off by default, and nothing for a drone with no home", async () => {
+    const { pinia } = await renderMap(droneFaketory.build({ id: "d1" }), droneFaketory.build({ id: "d2", name: "Drone d2", state: null }));
+    // Known only from an event, and the registry does not answer for it: no home.
+    useFleetStore(pinia).applyState(move("d9", 32.07));
+    await expect.element(fleetMap()).toHaveAttribute("data-marker-count", "2");
+    await expect.element(showAllHomes()).not.toBeChecked();
+    expect(page.getByRole("img").elements()).toHaveLength(0);
+
+    await userEvent.click(showAllHomes());
+
+    await expect.element(home("Drone d1")).toBeInTheDocument();
+    await expect.element(home("Drone d2")).toBeInTheDocument();
+    expect(page.getByRole("img").elements()).toHaveLength(2);
+    await userEvent.click(showAllHomes());
+    await expect.poll(() => page.getByRole("img").elements()).toHaveLength(0);
+    await settleCanvas();
+  });
+
+  it("names a home in a tooltip on hover, as text", async () => {
+    const hostile = "<b>Courier</b>";
+    await renderMap(droneFaketory.build({ id: "d1", name: hostile, home: area.center, state: null }));
+    await mapIsReady();
+    await userEvent.click(showAllHomes());
+    await expect.element(home(hostile)).toBeInTheDocument();
+    await settleCanvas();
+
+    await userEvent.hover(fleetMap()); // the middle of the map, where the home is
+
+    await expect.element(page.getByText(`Home of ${hostile}`, { exact: true })).toBeInTheDocument();
+    await settleCanvas();
+  });
+
+  it("gives a click on a drone to the drone, also where a home icon is under it", async () => {
+    const { pinia } = await renderMap(
+      droneFaketory.build({
+        id: "d1",
+        home: area.center,
+        state: liveStateFaketory.build({ position: at(area.center.lat, area.center.lon) }),
+      }),
+      // Its home is added later, at the same spot: it must still stay behind the first drone.
+      droneFaketory.build({ id: "d2", name: "Drone d2", home: area.center, state: null }),
+    );
+    await mapIsReady();
+    await userEvent.click(showAllHomes());
+    await expect.element(home("Drone d2")).toBeInTheDocument();
+    await settleCanvas();
+
+    await userEvent.click(fleetMap());
+
+    expect(useSelectionStore(pinia).selectedId).toBe("d1");
+    await settleCanvas();
+  });
+
+  it("recolours trails and homes when the theme changes", async () => {
+    const lines = watchLines();
+    const { pinia } = await renderMap(droneFaketory.build({ id: "d1" }));
+    const theme = useThemeStore(pinia);
+    theme.set("dark");
+    useSelectionStore(pinia).select("d1");
+    useFleetStore(pinia).applyState(move("d1", 32.07));
+    useFleetStore(pinia).applyState(move("d1", 32.071));
+    await trailPoints(2);
+    const dark = token("--accent");
+
+    theme.set("light");
+
+    const light = token("--accent");
+    expect(light).not.toBe(dark);
+    await expect.poll(() => lines.trails()[0]!.options.color).toBe(light);
+    expect(lines.homeLines()[0]!.options.color).toBe(light);
+    await expect.element(home("Drone d1")).toHaveStyle({ color: light });
+    await settleCanvas();
   });
 });

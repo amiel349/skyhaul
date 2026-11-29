@@ -95,6 +95,19 @@ button {
   border-color: var(--accent);
   font-weight: 600;
 }
+.leaflet-div-icon.home-icon {
+  background: none;
+  border: 0;
+}
+/* The house takes the drone's colour; the outline keeps it readable on either theme's tiles. */
+.home-icon svg {
+  display: block;
+  width: 18px;
+  height: 18px;
+  fill: currentColor;
+  stroke: var(--bg);
+  stroke-width: 1.5;
+}
 .leaflet-control-attribution {
   background: color-mix(in srgb, var(--panel) 85%, transparent) !important;
   color: var(--muted) !important;
