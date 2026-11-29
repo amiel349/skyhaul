@@ -49,6 +49,26 @@ describe("AlertList", () => {
     expect(gap).toBeLessThan(40); // beside the title, not pushed over to the filters
   });
 
+  it.each([
+    ["on one row", 1100],
+    ["after the row wraps", 360],
+  ])("lines the bulk remove button up with the filters %s", async (_, width) => {
+    fakeDb.alerts.add(alertFaketory.build({ id: A1 }));
+
+    const view = await render();
+    (view.container as HTMLElement).style.width = `${width}px`;
+
+    const bulk = page.getByRole("button", { name: "Remove 1 filtered alert" });
+    await expect.element(bulk).toBeInTheDocument();
+    const button = bulk.element().getBoundingClientRect();
+    const selects = page.getByRole("combobox").elements().map((select) => select.getBoundingClientRect());
+    for (const select of selects) expect(button.height).toBe(select.height);
+    // Level with the filters that share its row. On a row of its own there is nothing to compare with.
+    const sameRow = selects.filter((select) => select.top < button.bottom && select.bottom > button.top);
+    if (width > 1000) expect(sameRow).toHaveLength(3);
+    for (const select of sameRow) expect(button.bottom).toBe(select.bottom);
+  });
+
   it("shows the drone id for an alert whose drone is not in the fleet", async () => {
     fakeDb.alerts.add(alertFaketory.build({ id: A1, drone_id: "ghost-9" }));
 
