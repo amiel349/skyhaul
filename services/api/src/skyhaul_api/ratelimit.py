@@ -3,8 +3,9 @@
 sandbox for a visitor). Alert removal (ADR 0020): bulk 20/min per user (dry runs included),
 single 300/min per user. Visitor sessions (ADR 0019): 5/min and 30/day per ip; the daily cap
 answers ``visitor_daily_limit``. Sandboxes (ADR 0019): 5 starts/hour per user and
-``SANDBOX_DAILY_PER_IP``/day per ip (``sandbox_daily_limit``), mission writes 20/min per
-sandbox. With Redis down the limiter fails closed: the limited endpoint answers 503.
+``SANDBOX_DAILY_PER_IP``/day per ip (``sandbox_daily_limit``), mission writes 20/min and
+fault actions 6/min per sandbox. With Redis down the limiter fails closed: the limited
+endpoint answers 503.
 
 Every per-ip key comes from ``skyhaul_api.client_ip``. Keys carry a hash of the email, never
 the email itself.
@@ -62,6 +63,9 @@ SANDBOX_STARTS_PER_USER: Final = "5/hour"
 MISSION_WRITE_ENDPOINTS: Final = (*MISSION_COMMAND_ENDPOINTS, "missions.cancel_mission")
 SANDBOX_MISSION_WRITES: Final = "20/minute"
 MISSION_WRITE_SCOPE: Final = "missions"
+# Fault actions (ADR 0019): 6/min per sandbox, every attempt counted.
+SANDBOX_FAULT_ENDPOINT: Final = "sandbox.inject_sandbox_fault"
+SANDBOX_FAULTS: Final = "6/minute"
 STORAGE_TIMEOUT_S: Final = 2
 
 
@@ -96,6 +100,12 @@ def command_key() -> str:
 def mission_write_key() -> str:
     namespace = _sandbox_namespace()
     return user_key() if namespace is None else sandbox_limit_key(namespace, "missions")
+
+
+def fault_key() -> str:
+    """Per sandbox; a visitor without one is counted per user (and then gets a 404)."""
+    namespace = _sandbox_namespace()
+    return user_key() if namespace is None else sandbox_limit_key(namespace, "faults")
 
 
 def _not_in_sandbox() -> bool:
@@ -192,6 +202,9 @@ def init_rate_limits(app: Flask, redis_url: str) -> Limiter:
         on_breach=_sandbox_daily_limit,
     )(start)
     app.view_functions[SANDBOX_START_ENDPOINT] = start
+    fault: Any = app.view_functions[SANDBOX_FAULT_ENDPOINT]
+    fault = limiter.limit(SANDBOX_FAULTS, key_func=fault_key, exempt_when=_sandbox_off)(fault)
+    app.view_functions[SANDBOX_FAULT_ENDPOINT] = fault
     for endpoint, limit in ALERT_REMOVE_LIMITS.items():
         view = app.view_functions[endpoint]
         app.view_functions[endpoint] = limiter.limit(limit, key_func=user_key)(view)

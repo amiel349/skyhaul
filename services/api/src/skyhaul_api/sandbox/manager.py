@@ -1,5 +1,6 @@
-"""The sandbox manager (ADR 0019, m3b-sandboxes section 5): start, stop and restart a visitor's
-simulation. The only code that talks to the simulator (through ``control``).
+"""The sandbox manager (ADR 0019, m3b-sandboxes sections 5 and 6): start, stop and restart a
+visitor's simulation, and inject its fixed faults. The only code that talks to the simulator
+(through ``control``).
 
 Rules every path follows:
 
@@ -46,6 +47,7 @@ from skyhaul_fleet_core.models import (
     SandboxError,
     SandboxState,
 )
+from skyhaul_fleet_core.namespaces import namespace_of
 from skyhaul_fleet_core.transitions import SANDBOX_TRANSITIONS, allowed_from
 from sqlalchemy import ColumnElement, func, select, update
 from sqlalchemy.exc import IntegrityError
@@ -55,7 +57,7 @@ from skyhaul_api import tenancy
 from skyhaul_api.audit.service import record
 from skyhaul_api.errors import ApiError
 from skyhaul_api.sandbox import area as geo
-from skyhaul_api.sandbox.control import ControlClient, ControlError
+from skyhaul_api.sandbox.control import ControlClient, ControlError, FaultAction
 from skyhaul_api.sandbox.heartbeats import wait_for_heartbeats
 from skyhaul_api.sandbox.worker import SandboxWorker
 
@@ -87,6 +89,10 @@ def sandbox_active() -> ApiError:
 
 def sandbox_capacity() -> ApiError:
     return ApiError(503, "sandbox_capacity", "All sandboxes are in use; try again later.")
+
+
+def simulator_unavailable() -> ApiError:
+    return ApiError(503, "simulator_unavailable", "The simulator did not respond; try again.")
 
 
 def sandbox_json(sandbox: Sandbox, idle_s: int) -> dict[str, Any]:
@@ -219,6 +225,25 @@ class SandboxManager:
             session.commit()
         if moved is not None:
             self.push(moved)
+
+    def inject_fault(self, user_id: uuid.UUID, drone_id: str, action: FaultAction) -> None:
+        """A visitor's fault for one drone of their RUNNING sandbox (404 in any other state:
+        while it starts or stops there is nothing to break). The caller has already found the
+        drone in the visitor's scope; only the action's fixed body reaches the simulator.
+        503 when the simulator does not take it."""
+        with self._sessions() as session:
+            running = session.scalar(
+                select(Sandbox.namespace).where(
+                    Sandbox.user_id == user_id, Sandbox.state == S.RUNNING
+                )
+            )
+        if running is None or namespace_of(drone_id) != running:
+            raise tenancy.not_found(Drone)
+        try:
+            self._control.add_fault(drone_id, action)
+        except ControlError as exc:
+            log.warning("sandbox fault not injected: %s", exc, extra={"namespace": running})
+            raise simulator_unavailable() from None
 
     def push(self, sandbox: Sandbox) -> None:
         """``sandbox.updated`` to ``ns:<namespace>`` and ``all``, best effort."""

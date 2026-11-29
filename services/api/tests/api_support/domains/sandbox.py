@@ -15,3 +15,7 @@ class SandboxApi(ApiBase):
 
     def stop(self, **options: Any) -> TestResponse:
         return self._delete("/sandbox", **options)
+
+    def fault(self, body: dict[str, Any], **options: Any) -> TestResponse:
+        """``POST /sandbox/faults`` with ``{drone_id, action}`` (or any body, to test refusals)."""
+        return self._post("/sandbox/faults", json=body, **options)

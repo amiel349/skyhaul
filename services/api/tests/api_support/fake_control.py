@@ -1,7 +1,8 @@
 """A fake of the simulator control API for the sandbox manager (``ControlClient``).
 
 It keeps the drones of each namespace in memory, as the simulator does: ``spawn`` gives the
-next ``<ns>-dNNN``, ``reset`` removes them all. With ``heartbeats`` on (the default) a spawn
+next ``<ns>-dNNN``, ``reset`` removes them all, ``add_fault`` records the fixed body per drone
+(``faults``). With ``heartbeats`` on (the default) a spawn
 also plays the ingestor for the new drone's first HEARTBEAT: it writes ``drone:<id>`` and
 publishes ``drone.state``, so a start reaches RUNNING without RabbitMQ or a simulator.
 
@@ -18,7 +19,7 @@ from datetime import UTC, datetime
 from typing import Final
 
 import redis
-from skyhaul_api.sandbox.control import ControlError
+from skyhaul_api.sandbox.control import FAULT_BODIES, ControlError, FaultAction
 from skyhaul_contracts.message import format_ts
 from skyhaul_fleet_core.keys import EVENTS_CHANNEL, drone_state_key
 
@@ -33,6 +34,7 @@ class FakeControl:
         self.drones: dict[str, list[str]] = {}
         self.spawns: list[tuple[str, dict[str, float]]] = []
         self.resets: list[str] = []
+        self.faults: list[tuple[str, dict[str, object]]] = []
         self._counters: dict[str, int] = {}
         self._changed = threading.Condition()
         self._hold_at: int | None = None
@@ -70,6 +72,12 @@ class FakeControl:
         with self._changed:
             self.drones.pop(namespace, None)
             self._counters.pop(namespace, None)
+            self._changed.notify_all()
+
+    def add_fault(self, drone_id: str, action: FaultAction) -> None:
+        """Records the body the real client would send, as the simulator would get it."""
+        with self._changed:
+            self.faults.append((drone_id, dict(FAULT_BODIES[action])))
             self._changed.notify_all()
 
     # -- test controls -------------------------------------------------------------------

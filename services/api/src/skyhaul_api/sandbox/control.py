@@ -5,8 +5,9 @@ It is the only holder of ``SIM_CONTROL_TOKEN``: the token sits in a private attr
 forwarded elsewhere). Errors carry a fixed text with the operation and the HTTP status, never
 the simulator's body, the URL or the token. Every call has a 5 s timeout.
 
-Only two calls exist, and their bodies are built here from validated values: spawn one drone
-at a home inside the demo area, and reset a namespace.
+Only three calls exist, and their bodies are built here from validated values: spawn one
+drone at a home inside the demo area, reset a namespace, and inject one of the visitor's fixed
+faults (``FAULT_BODIES``: the action picks a body, nothing else of the request is sent).
 """
 
 from __future__ import annotations
@@ -14,15 +15,43 @@ from __future__ import annotations
 import json
 import logging
 import urllib.error
+import urllib.parse
 import urllib.request
+from enum import StrEnum
+from types import MappingProxyType
 from typing import Any, Final, Protocol
 
-from skyhaul_fleet_core.namespaces import SANDBOX_NAMESPACE_RE
+from skyhaul_contracts.topology import DRONE_ID_RE
+from skyhaul_fleet_core.namespaces import SANDBOX_NAMESPACE_RE, namespace_of
 
 log = logging.getLogger(__name__)
 
 TIMEOUT_S: Final = 5.0
 RESET_ATTEMPTS: Final = 3
+
+
+class FaultAction(StrEnum):
+    """The contract's ``SandboxFaultAction``."""
+
+    LINK_LOSS_30S = "LINK_LOSS_30S"
+    NACK_NEXT = "NACK_NEXT"
+    BATTERY_DRAIN = "BATTERY_DRAIN"
+
+
+# The simulator's ``FaultRequest`` for each action (services/drone_sim/openapi.yaml). Every
+# fault that can last carries a duration, so none stays on until cleared; NACK_NEXT ends
+# after one command. Read-only, so no caller can change what goes out.
+FAULT_BODIES: Final[MappingProxyType[FaultAction, MappingProxyType[str, object]]] = (
+    MappingProxyType(
+        {
+            FaultAction.LINK_LOSS_30S: MappingProxyType({"kind": "LINK_LOSS", "duration_s": 30}),
+            FaultAction.NACK_NEXT: MappingProxyType({"kind": "NACK_NEXT", "count": 1}),
+            FaultAction.BATTERY_DRAIN: MappingProxyType(
+                {"kind": "BATTERY_DRAIN", "factor": 20, "duration_s": 60}
+            ),
+        }
+    )
+)
 
 
 class ControlError(Exception):
@@ -36,6 +65,10 @@ class ControlClient(Protocol):
 
     def reset(self, namespace: str) -> None:
         """Remove everything of the namespace (idempotent; retried on 503)."""
+        ...
+
+    def add_fault(self, drone_id: str, action: FaultAction) -> None:
+        """Inject the action's fixed fault (``FAULT_BODIES``) into one sandbox drone."""
         ...
 
 
@@ -79,6 +112,10 @@ class HttpControlClient:
                 log.warning("simulator reset answered 503 (attempt %d)", attempt)
         raise ControlError("reset: still 503")
 
+    def add_fault(self, drone_id: str, action: FaultAction) -> None:
+        path = f"/drones/{urllib.parse.quote(_sandbox_drone(drone_id))}/faults"
+        self._call("fault", "POST", path, dict(FAULT_BODIES[FaultAction(action)]))
+
     def _call(self, operation: str, method: str, path: str, body: dict[str, Any]) -> Any:
         request = urllib.request.Request(  # noqa: S310 - the base URL is checked by config
             self._base_url + path,
@@ -107,3 +144,11 @@ def _namespace(namespace: str) -> str:
     if not SANDBOX_NAMESPACE_RE.fullmatch(namespace):
         raise ValueError("not a sandbox namespace")
     return namespace
+
+
+def _sandbox_drone(drone_id: str) -> str:
+    """Only drones of a sandbox namespace ever get a fault from here."""
+    if not DRONE_ID_RE.fullmatch(drone_id):
+        raise ValueError("not a drone id")
+    _namespace(namespace_of(drone_id))
+    return drone_id
