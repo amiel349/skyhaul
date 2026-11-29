@@ -7,11 +7,14 @@ worker each socket holds one of the worker's threads; WebSocket goes through
 
 - Connect: the token comes only from the Socket.IO ``auth`` payload. A ``token`` in the query
   string is refused (URLs get logged). The user must exist and be active; the server joins
-  the rooms from the user's role in the database. A visitor is refused until rooms per
-  namespace exist (ADR 0019): the ``fleet`` room carries every namespace. Refusals answer
-  ``connect_error`` with ``{"message": "unauthorized"}`` or ``{"message": "token_expired"}``.
+  the rooms from the database: staff join ``all`` and ``role:<role>``, a visitor joins
+  ``ns:<namespace>`` of their sandbox (ADR 0019). Refusals answer ``connect_error`` with
+  ``{"message": ...}``: ``unauthorized``, ``token_expired``, or ``sandbox_required`` for a
+  visitor without a sandbox.
 - No client event has a handler, so anything a client sends (a ``join`` included) is ignored.
 - The sweep thread disconnects sessions whose token expired or whose user was disabled.
+- ``SessionRegistry.sids_of`` finds a user's sockets, so a visitor whose sandbox changes
+  namespace can be disconnected and reconnect into the new room (#85).
 """
 
 from __future__ import annotations
@@ -33,9 +36,9 @@ from socketio.exceptions import ConnectionRefusedError as Refused
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from skyhaul_api import tenancy
 from skyhaul_api.auth.tokens import ExpiredTokenError, InvalidTokenError, verify_claims
 from skyhaul_api.realtime.rooms import rooms_for
-from skyhaul_api.tenancy import is_staff
 
 log = logging.getLogger(__name__)
 
@@ -43,6 +46,7 @@ NAMESPACE: Final = "/fleet"
 ASYNC_MODE: Final = "threading"
 UNAUTHORIZED: Final = "unauthorized"
 TOKEN_EXPIRED: Final = "token_expired"  # noqa: S105 - a refusal reason, not a secret
+SANDBOX_REQUIRED: Final = "sandbox_required"
 
 
 @dataclass(frozen=True)
@@ -69,6 +73,10 @@ class SessionRegistry:
     def snapshot(self) -> dict[str, SocketSession]:
         with self._lock:
             return dict(self._sessions)
+
+    def sids_of(self, user_id: uuid.UUID) -> list[str]:
+        with self._lock:
+            return [sid for sid, s in self._sessions.items() if s.user_id == user_id]
 
 
 def stale_sids(
@@ -105,12 +113,12 @@ def init_socketio(
             user = session.get(User, claims.user_id)
             if user is None or not user.is_active:
                 raise Refused(UNAUTHORIZED)
-            role = user.role
-        if not is_staff(role):
-            log.info("socket refused: visitor sockets need namespace rooms (#83)")
-            raise Refused(UNAUTHORIZED)
+            rooms = rooms_for(tenancy.principal_for(user))
+        if rooms is None:
+            log.info("socket refused: visitor without a sandbox")
+            raise Refused(SANDBOX_REQUIRED)
         sid: str = request.sid  # type: ignore[attr-defined]
-        for room in rooms_for(role):
+        for room in rooms:
             join_room(room, sid=sid, namespace=NAMESPACE)
         registry.add(sid, SocketSession(claims.user_id, claims.expires_at))
 
