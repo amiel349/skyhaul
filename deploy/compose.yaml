@@ -38,6 +38,8 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
+    # `sandbox` carries the demo simulator's broker traffic (profile demo); unused otherwise.
+    networks: [default, sandbox]
 
   redis:
     image: redis:7.4-alpine
@@ -141,6 +143,16 @@ services:
       RABBITMQ_PASSWORD: ${AMQP_API_PASSWORD:?run make env}
       # Local http: a Secure cookie would never be sent (ADR 0018).
       AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-false}
+      # Visitor sandboxes (ADR 0019): off unless SANDBOX_ENABLED=true, which needs the demo
+      # profile's simulator. With them off the API reads none of the settings below.
+      SANDBOX_ENABLED: ${SANDBOX_ENABLED:-false}
+      VISITOR_SESSION_TTL_S: ${VISITOR_SESSION_TTL_S:-7200}
+      SANDBOX_MAX_DRONES_TOTAL: ${SANDBOX_MAX_DRONES_TOTAL:-40}
+      SANDBOX_IDLE_S: ${SANDBOX_IDLE_S:-600}
+      SANDBOX_DAILY_PER_IP: ${SANDBOX_DAILY_PER_IP:-10}
+      SIM_CONTROL_URL: http://drone-sim-demo:8100
+      # The sandbox manager is its only reader; empty is refused once sandboxes are on.
+      SIM_CONTROL_TOKEN: ${SIM_CONTROL_TOKEN:-}
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
@@ -154,6 +166,8 @@ services:
     tmpfs: [/tmp, "/home/app/.gunicorn:uid=10001,gid=10001,mode=0700"]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    # `sandbox` reaches the demo simulator's control API (profile demo); unused otherwise.
+    networks: [default, sandbox]
 
   # One thread: RabbitMQ ingestor.telemetry -> Postgres telemetry + Redis drone:{id} (#27).
   # No published port. It may read ingestor.telemetry only and declares nothing.
@@ -216,6 +230,45 @@ services:
     tmpfs: [/tmp]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+
+  # Demo profile only (`docker compose --profile demo up` with SANDBOX_ENABLED=true): the
+  # simulator behind the visitor sandboxes (ADR 0019). It sits on the internal `sandbox`
+  # network alone with the API (its only control client) and RabbitMQ: no published port, no
+  # route out, and Postgres, Redis and the ingestor cannot reach it. Do not run it together
+  # with the test profile's drone-sim on the same broker.
+  drone-sim-demo:
+    profiles: ["demo"]
+    build:
+      context: ..
+      dockerfile: services/drone_sim/Dockerfile
+    environment:
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER:?run make env}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?run make env}
+      SIM_CONTROL_TOKEN: ${SIM_CONTROL_TOKEN:?run make env}
+      SIM_CONTROL_HOST: 0.0.0.0
+      # As in the test profile: every geofence covers the whole demo area.
+      SIM_GEOFENCE_RADIUS_M: "10000"
+    networks: [sandbox]
+    depends_on:
+      rabbitmq: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/healthz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+    stop_grace_period: 15s
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+networks:
+  # Internal: no gateway to the host or the internet. Only the demo simulator, the API and
+  # RabbitMQ are on it.
+  sandbox:
+    internal: true
 
 volumes:
   pgdata:
