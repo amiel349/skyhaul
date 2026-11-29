@@ -1,0 +1,6 @@
+{
+  "drone_id": "sbk3q7m2x4ab-d002",
+  "action": "BATTERY_DRAIN",
+  "factor": 100,
+  "duration_s": 600
+}

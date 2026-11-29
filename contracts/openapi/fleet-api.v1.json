@@ -1910,6 +1910,66 @@
           }
         ]
       }
+    },
+    "/sandbox/faults": {
+      "post": {
+        "operationId": "injectSandboxFault",
+        "tags": [
+          "sandbox"
+        ],
+        "summary": "Break one of your drones on purpose (fixed fault actions)",
+        "description": "The drone must belong to the caller's live sandbox, else 404. Each action is a fixed simulator fault chosen by the server; no value from the request reaches the simulator. The effect shows up as telemetry, alerts and NACKs. 422 for an unknown action. Rate limit 6/min per sandbox (rate_limited). Audited as sandbox.fault with the action only. 404 not_found when sandboxes are off. ADR 0019.",
+        "responses": {
+          "202": {
+            "description": "Accepted: the simulator took the fault",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SandboxFault"
+              }
+            }
+          }
+        },
+        "x-permission": "sandbox:use",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestIdHeader"
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -4069,6 +4129,32 @@
       "SandboxUpdatedEvent": {
         "description": "Socket.IO event sandbox.updated: the sandbox changed state (or its idle_expires_at moved). Rooms: ns:<namespace> and all. Best-effort like every push: after a (re)connect the client reads GET /sandbox (ADR 0014, ADR 0019).",
         "$ref": "#/components/schemas/Sandbox"
+      },
+      "SandboxFaultAction": {
+        "description": "LINK_LOSS_30S: the drone goes silent for 30 s (LINK_LOST, then cleared). NACK_NEXT: the drone refuses its next command. BATTERY_DRAIN: the battery drains 20 times faster for 60 s (LOW_BATTERY). The server maps each to one fixed simulator fault.",
+        "type": "string",
+        "enum": [
+          "LINK_LOSS_30S",
+          "NACK_NEXT",
+          "BATTERY_DRAIN"
+        ]
+      },
+      "SandboxFault": {
+        "description": "A fault for one drone of the caller's sandbox. No parameters: durations and factors are fixed by the action.",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "drone_id": {
+            "$ref": "#/components/schemas/DroneId"
+          },
+          "action": {
+            "$ref": "#/components/schemas/SandboxFaultAction"
+          }
+        },
+        "required": [
+          "drone_id",
+          "action"
+        ]
       }
     }
   },
