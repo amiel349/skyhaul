@@ -73,11 +73,11 @@ class Handled:
 
 def handle(msg: Message[BaseModel], received_at: datetime) -> Handled:
     """Stored types give a row, HEARTBEAT gives state and a heartbeat, ACK and NACK give a
-        reply, MISSION_STATUS a mission update and ALERT an alert row. BATTERY also gives a reading,
-    which may clear battery alerts.
+    reply, MISSION_STATUS a mission update and ALERT an alert row. BATTERY also gives a
+    reading, which may clear battery alerts.
 
-        Sandbox drones (``sb`` namespaces, ADR 0019) get no telemetry row: their state lives in
-        Redis only. Their replies, mission statuses and alerts are handled as for any drone."""
+    Sandbox drones (``sb`` namespaces, ADR 0019) get no telemetry row: their state lives in
+    Redis only. Their replies, mission statuses and alerts are handled as for any drone."""
     payload = msg.payload.model_dump(mode="json")
     stored = msg.type in STORED and not is_sandbox_drone(msg.drone_id)
     row = _row(msg, payload, received_at) if stored else None
