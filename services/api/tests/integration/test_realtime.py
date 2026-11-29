@@ -9,8 +9,9 @@ event after it and waits for the fence: the fan-out is one thread reading one ch
 order, and each socket delivers in order, so whatever was pushed before the fence and has
 not arrived with it never will.
 
-Visitors have no sandbox until #85, so their namespace is set through
-``tenancy.visitor_namespace``, as in the isolation walk.
+A visitor's namespace is the one of their live ``sandboxes`` row (``visitor_namespace``), so
+the tests write those rows. Restart and the connect race (#83) drive the real sandbox manager
+with a fake simulator.
 """
 
 from __future__ import annotations
@@ -27,20 +28,22 @@ from typing import Any
 import pytest
 import redis
 import socketio
+from api_support.skyhaul_client import SkyhaulClient
 from flask import Flask
-from skyhaul_api import create_app, tenancy
+from skyhaul_api import create_app
 from skyhaul_api.auth.tokens import TOKEN_TTL, issue_token
 from skyhaul_api.commands.routes import PUBLISHER_KEY
 from skyhaul_api.realtime import FANOUT_KEY, stop_realtime
-from skyhaul_api.realtime.socket import NAMESPACE
+from skyhaul_api.realtime.socket import NAMESPACE, SessionRegistry, SocketSession
+from skyhaul_api.sandbox import area as geo
 from skyhaul_api.tenancy import STAFF_ROLES
 from skyhaul_fleet_core.keys import EVENTS_CHANNEL
-from skyhaul_fleet_core.models import Role, User
-from sqlalchemy import update
+from skyhaul_fleet_core.models import Role, Sandbox, SandboxState, User
+from sqlalchemy import create_engine, insert, update
 from sqlalchemy.orm import Session
 from werkzeug.serving import BaseWSGIServer, make_server
 
-from .conftest import Stack
+from .conftest import Stack, switch_on_sandboxes
 
 pytestmark = pytest.mark.integration
 
@@ -80,11 +83,22 @@ def served(stack: Stack) -> Iterator[Served]:
 
 
 @pytest.fixture
-def sandboxes(monkeypatch: pytest.MonkeyPatch) -> dict[uuid.UUID, str]:
-    """Visitor id to namespace, read by the socket at connect (``visitor_namespace``)."""
-    namespaces: dict[uuid.UUID, str] = {}
-    monkeypatch.setattr(tenancy, "visitor_namespace", namespaces.get)
-    return namespaces
+def give_sandbox(db_session: Session) -> Callable[[User], str]:
+    """A RUNNING sandbox row for the visitor; returns its namespace."""
+
+    def give(user: User) -> str:
+        sandbox = Sandbox(
+            user_id=user.id,
+            namespace=geo.new_namespace(),
+            state=SandboxState.RUNNING,
+            drone_count=1,
+            options={"positions": [], "patrols": False},
+        )
+        db_session.add(sandbox)
+        db_session.commit()
+        return sandbox.namespace
+
+    return give
 
 
 @dataclass(eq=False)  # hashable by identity: fence() keys on listeners
@@ -224,10 +238,9 @@ def test_a_disabled_user_cannot_connect(
 
 
 def test_a_visitor_without_a_sandbox_is_refused_with_sandbox_required(
-    served: Served, make_user: Callable[[Role], User], sandboxes: dict[uuid.UUID, str]
+    served: Served, make_user: Callable[[Role], User]
 ) -> None:
     visitor = make_user(Role.VISITOR)
-    assert visitor.id not in sandboxes
     assert refusal(served.url, {"token": token(served, visitor)}) == "sandbox_required"
 
 
@@ -235,12 +248,10 @@ def test_a_visitor_gets_only_their_namespace_and_staff_get_every_namespace(
     served: Served,
     stack: Stack,
     make_user: Callable[[Role], User],
-    sandboxes: dict[uuid.UUID, str],
+    give_sandbox: Callable[[User], str],
 ) -> None:
-    suffix = uuid.uuid4().hex[:8]
-    ns_a, ns_b = f"sba{suffix}", f"sbb{suffix}"
     visitor_a, visitor_b = make_user(Role.VISITOR), make_user(Role.VISITOR)
-    sandboxes.update({visitor_a.id: ns_a, visitor_b.id: ns_b})
+    ns_a, ns_b = give_sandbox(visitor_a), give_sandbox(visitor_b)
     a = listen(served.url, {"token": token(served, visitor_a)})
     b = listen(served.url, {"token": token(served, visitor_b)})
     dispatcher = listen(served.url, {"token": token(served, make_user(Role.DISPATCHER))})
@@ -324,3 +335,79 @@ def test_the_sweep_disconnects_expired_tokens_and_disabled_users(
     # A reconnect authenticates again.
     assert refusal(served.url, {"token": token(served, disabled_user)}) == "unauthorized"
     steady.client.disconnect()
+
+
+def test_new_simulation_disconnects_the_visitors_socket_and_it_rejoins_the_new_room(
+    served: Served,
+    stack: Stack,
+    make_user: Callable[[Role], User],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The real disconnect (#83 helper, #85 caller): a restart ends the socket's room."""
+    visitor = make_user(Role.VISITOR)
+    with switch_on_sandboxes(served.app, stack, monkeypatch) as on:
+        api = SkyhaulClient(served.app, token=token(served, visitor))
+        old = api.sandbox.start({"drone_count": 1}).get_json()["namespace"]
+        on.settle()
+        first = listen(served.url, {"token": token(served, visitor)})
+
+        restarted = api.sandbox.start({"drone_count": 1})
+        assert restarted.status_code == 202
+        new = restarted.get_json()["namespace"]
+        assert first.disconnected.wait(DELIVERY_S), "the restart did not disconnect the socket"
+        on.settle()
+
+        second = listen(served.url, {"token": token(served, visitor)})
+        of_old, of_new = marker(), marker()
+        push_all(stack, old, of_old)
+        push_all(stack, new, of_new)
+        fence(stack, {second: new})
+        assert second.seen(of_new)
+        assert second.seen(of_old) == []
+        second.client.disconnect()
+
+
+def test_a_namespace_change_while_the_socket_connects_still_lands_it_in_the_new_room(
+    served: Served,
+    stack: Stack,
+    make_user: Callable[[Role], User],
+    give_sandbox: Callable[[User], str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The #83 race: the namespace changes after the connect read it, and the restart's
+    disconnect finds no registered socket yet. The re-check after registering fixes it."""
+    visitor = make_user(Role.VISITOR)
+    old, new = give_sandbox(visitor), geo.new_namespace()
+    engine = create_engine(stack.database_url)
+    real_add = SessionRegistry.add
+
+    def add_then_restart(self: SessionRegistry, sid: str, session: SocketSession) -> None:
+        real_add(self, sid, session)
+        if session.user_id == visitor.id and session.namespace == old:
+            with engine.begin() as connection:  # a New simulation commits right now
+                connection.execute(
+                    update(Sandbox)
+                    .where(Sandbox.namespace == old)
+                    .values(state=SandboxState.STOPPED)
+                )
+                connection.execute(
+                    insert(Sandbox).values(
+                        id=uuid.uuid4(),
+                        user_id=visitor.id,
+                        namespace=new,
+                        state=SandboxState.RUNNING,
+                        drone_count=1,
+                        options={},
+                    )
+                )
+
+    monkeypatch.setattr(SessionRegistry, "add", add_then_restart)
+    listener = listen(served.url, {"token": token(served, visitor)})
+    of_old, of_new = marker(), marker()
+    push_all(stack, old, of_old)
+    push_all(stack, new, of_new)
+    fence(stack, {listener: new})
+    assert sorted(listener.seen(of_new)) == sorted(ALL_EVENTS)
+    assert listener.seen(of_old) == []
+    listener.client.disconnect()
+    engine.dispose()

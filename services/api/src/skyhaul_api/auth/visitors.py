@@ -12,7 +12,7 @@ import uuid
 from datetime import datetime
 from typing import Final
 
-from skyhaul_fleet_core.models import RefreshToken, Role, User
+from skyhaul_fleet_core.models import LIVE_SANDBOX_STATES, RefreshToken, Role, Sandbox, User
 from sqlalchemy import ColumnElement, delete, exists, select
 from sqlalchemy.orm import Session
 
@@ -34,23 +34,28 @@ def create(session: Session) -> User:
 
 
 def prune(session: Session, now: datetime) -> int:
-    """Delete visitors with no live session family, and nothing else that still points at them
-    (missions, commands, alerts: the sandbox stop of #85 deletes those first). Their refresh
-    tokens go with the cascade; their audit entries stay, with ``actor_user_id`` cleared.
-    Returns the number of users deleted.
-
-    TODO(#85): also keep visitors that still have a non-terminal sandbox.
-    """
+    """Delete visitors with no live session family, no non-terminal sandbox, and nothing else
+    that still points at them (missions, commands, alerts: the sandbox stop deletes those
+    first). Their refresh tokens and ended sandboxes go with the cascade; their audit entries
+    stay, with ``actor_user_id`` cleared. Returns the number of users deleted. The sandbox
+    reaper runs it every pass."""
     result = session.execute(
         delete(User)
         .where(
             User.role == Role.VISITOR,
             ~_has_live_family(now),
+            ~_has_live_sandbox(),
             ~referenced_by_fleet_rows(User.id),
         )
         .execution_options(synchronize_session=False)
     )
     return int(getattr(result, "rowcount", 0))
+
+
+def _has_live_sandbox() -> ColumnElement[bool]:
+    return exists(
+        select(Sandbox.id).where(Sandbox.user_id == User.id, Sandbox.state.in_(LIVE_SANDBOX_STATES))
+    )
 
 
 def _has_live_family(now: datetime) -> ColumnElement[bool]:

@@ -3,7 +3,9 @@
 A route without ``@require`` or ``@public`` is refused. A protected route needs a valid
 bearer token whose user exists and is active; the role is read from the database row, so
 a role change or deactivation applies to the very next request. The principal, with a
-visitor's namespace, is built here once per request (``skyhaul_api.tenancy``).
+visitor's namespace, is built here once per request (``skyhaul_api.tenancy``), and a
+visitor's request counts as sandbox activity. A ``@sandbox_only`` route is 404 for everyone
+while sandboxes are off.
 """
 
 from __future__ import annotations
@@ -14,10 +16,19 @@ from flask import Flask, current_app, g, request
 from skyhaul_fleet_core.models import User
 
 from skyhaul_api.audit.service import record_now
-from skyhaul_api.auth.permissions import ANY_USER, PUBLIC, Permission, access_of, has_permission
+from skyhaul_api.auth.permissions import (
+    ANY_USER,
+    PUBLIC,
+    Permission,
+    access_of,
+    has_permission,
+    is_sandbox_only,
+)
 from skyhaul_api.auth.tokens import InvalidTokenError, verify_token
+from skyhaul_api.config import Config
 from skyhaul_api.database import db
 from skyhaul_api.errors import ApiError
+from skyhaul_api.sandbox import SANDBOX_KEY
 from skyhaul_api.tenancy import Principal, principal_for
 
 log = logging.getLogger(__name__)
@@ -37,17 +48,31 @@ def init_guard(app: Flask) -> None:
 def _guard() -> None:
     if request.endpoint is None:
         return  # no route matched: the 404 or 405 follows
-    access = access_of(current_app.view_functions.get(request.endpoint))
+    view = current_app.view_functions.get(request.endpoint)
+    if is_sandbox_only(view) and not _config().sandbox_enabled:
+        raise ApiError(404, "not_found", "The resource does not exist.")
+    access = access_of(view)
     if access is None:
         log.error("route %s has neither @require nor @public; refused", request.endpoint)
-        raise ApiError(403, "forbidden", "The route has no access rule.")
+        raise ApiError(403, "forbidden", "The role lacks the permission.")
     if access == PUBLIC:
         return
     user = _authenticate()
-    g.principal = principal_for(user)
+    current = principal_for(user)
+    g.principal = current
     if access != ANY_USER and not has_permission(user.role, Permission(access)):
         _audit_denied(user, access)
         raise ApiError(403, "forbidden", "The role lacks the permission.")
+    if current.namespace is not None:
+        _record_activity(user)
+
+
+def _record_activity(user: User) -> None:
+    """A visitor's authenticated request keeps their sandbox alive (ADR 0019). An open socket
+    does not count, so a forgotten tab expires."""
+    manager = current_app.extensions.get(SANDBOX_KEY)
+    if manager is not None and _config().sandbox_enabled:
+        manager.touch(user.id)
 
 
 def _authenticate() -> User:
@@ -75,8 +100,12 @@ def _audit_denied(user: User, permission: str) -> None:
 
 
 def _secret() -> str:
-    secret: str = current_app.extensions["skyhaul.config"].jwt_secret
-    return secret
+    return _config().jwt_secret
+
+
+def _config() -> Config:
+    config: Config = current_app.extensions["skyhaul.config"]
+    return config
 
 
 def _unauthorized() -> ApiError:

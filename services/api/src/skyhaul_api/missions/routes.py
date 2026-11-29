@@ -113,9 +113,12 @@ def create_mission() -> Response:
         if service.is_live_conflict(exc):
             raise service.mission_live() from None
         # A concurrent request with the same key won the insert.
-        existing = service.find_by_key(session, caller, key) if key else None
-        if existing is None:
+        if key is None or not service.is_key_conflict(exc):
             raise
+        existing = service.find_by_key(session, caller, key)
+        if existing is None:
+            # The key's mission is in a namespace the caller no longer sees: a reuse.
+            raise service.key_reused() from None
         return _dispatch(201, *service.replay(session, caller, existing, drone.id, waypoints))
     sent = service.launch(session, mission, user_id) if body["start"] else []
     return _dispatch(201, service.pushed(mission), sent)

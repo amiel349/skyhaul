@@ -13,6 +13,7 @@ from typing import Final
 from skyhaul_fleet_core.models import Role
 
 ACCESS_ATTR: Final = "_skyhaul_access"
+SANDBOX_ONLY_ATTR: Final = "_skyhaul_sandbox_only"
 PUBLIC: Final = "public"
 ANY_USER: Final = "any"
 
@@ -76,6 +77,17 @@ def public[F: Callable[..., object]](view: F) -> F:
     """No token needed."""
     setattr(view, ACCESS_ATTR, PUBLIC)
     return view
+
+
+def sandbox_only[F: Callable[..., object]](view: F) -> F:
+    """While sandboxes are off (``SANDBOX_ENABLED=false``) the guard answers 404 before any
+    authentication, so the route looks like an unknown path to every caller."""
+    setattr(view, SANDBOX_ONLY_ATTR, True)
+    return view
+
+
+def is_sandbox_only(view: Callable[..., object] | None) -> bool:
+    return getattr(view, SANDBOX_ONLY_ATTR, False) is True
 
 
 def access_of(view: Callable[..., object] | None) -> str | None:

@@ -95,8 +95,12 @@ def replay(existing: Command, message: Message[BaseModel]) -> Command:
         and existing.payload == stored_payload(message)
     )
     if not same:
-        raise ApiError(409, "idempotency_key_reused", "The key was used for another command.")
+        raise key_reused()
     return existing
+
+
+def key_reused() -> ApiError:
+    return ApiError(409, "idempotency_key_reused", "The key was used for another command.")
 
 
 def stored_payload(message: Message[BaseModel]) -> dict[str, Any]:

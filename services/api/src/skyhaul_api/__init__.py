@@ -27,6 +27,9 @@ from skyhaul_api.missions import routes as mission_routes
 from skyhaul_api.openapi import API_PREFIX, make_api
 from skyhaul_api.ratelimit import init_rate_limits
 from skyhaul_api.realtime import init_realtime
+from skyhaul_api.sandbox import init_sandboxes
+from skyhaul_api.sandbox import routes as sandbox_routes
+from skyhaul_api.sandbox.control import ControlClient
 from skyhaul_api.users import routes as user_routes
 
 # gunicorn stops (instead of respawning the worker forever) when a worker exits with 3.
@@ -35,12 +38,18 @@ BOOT_ERROR_EXIT_CODE = 3
 REDIS_TIMEOUT_S = 2
 
 
-def create_app(config: Config | None = None, publisher: CommandPublisher | None = None) -> Flask:
+def create_app(
+    config: Config | None = None,
+    publisher: CommandPublisher | None = None,
+    sandbox_control: ControlClient | None = None,
+) -> Flask:
     """The fleet API. Without ``config`` it reads the environment and exits on a bad setting.
 
     It does not connect at boot: with Postgres, Redis or RabbitMQ down it starts, and
     ``/readyz`` answers 503. The command publisher thread connects in the background, and the
-    Socket.IO fan-out and expiry sweep threads start (``skyhaul_api.realtime``).
+    Socket.IO fan-out and expiry sweep threads start (``skyhaul_api.realtime``). With
+    ``SANDBOX_ENABLED`` the sandbox manager's workers and reaper start too; ``sandbox_control``
+    replaces its simulator client (tests).
     """
     if config is None:
         config = _config_or_exit()
@@ -74,6 +83,14 @@ def create_app(config: Config | None = None, publisher: CommandPublisher | None 
     app.extensions[command_routes.CODEC_KEY] = Codec()
     health.register_readiness_check(app, "publisher", lambda: publisher.connected)
     init_realtime(app, config, app.extensions[SESSIONS_KEY])
+    if config.sandbox_enabled:
+        try:
+            init_sandboxes(
+                app, config, engine, app.extensions[SESSIONS_KEY], redis_client, sandbox_control
+            )
+        except SettingsError as exc:
+            print(f"skyhaul-api: configuration error: {exc}", file=sys.stderr)
+            raise SystemExit(BOOT_ERROR_EXIT_CODE) from None
     return app
 
 
@@ -96,6 +113,7 @@ def _create_routes_app() -> Flask:
         mission_routes.blp,
         alert_routes.blp,
         audit_routes.blp,
+        sandbox_routes.blp,
     ):
         api.register_blueprint(blueprint, url_prefix=API_PREFIX)
     # Probes call the unprefixed paths too (compose healthcheck, k8s). Not in the spec.

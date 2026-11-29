@@ -35,18 +35,30 @@ def issue_token(user_id: uuid.UUID, role: str, secret: str, now: datetime | None
     return issue_for({"sub": str(user_id), "role": role}, secret, now)
 
 
-def issue_for(claims: Mapping[str, Any], secret: str, now: datetime | None = None) -> str:
-    """An access token with ``claims`` (from ``sessions.access_claims``) plus the fixed ones."""
+def issue_for(
+    claims: Mapping[str, Any],
+    secret: str,
+    now: datetime | None = None,
+    not_after: datetime | None = None,
+) -> str:
+    """An access token with ``claims`` (from ``sessions.access_claims``) plus the fixed ones.
+    It expires ``TOKEN_TTL`` after ``now``, or at ``not_after`` (the end of its session
+    family) if that comes first."""
     issued = now or datetime.now(UTC)
     payload = {
         **claims,
         "iss": ISSUER,
         "aud": AUDIENCE,
         "iat": issued,
-        "exp": issued + TOKEN_TTL,
+        "exp": expiry(issued, not_after),
         "jti": str(uuid.uuid4()),
     }
     return jwt.encode(payload, secret, algorithm=ALGORITHM)
+
+
+def expiry(issued: datetime, not_after: datetime | None = None) -> datetime:
+    expires = issued + TOKEN_TTL
+    return expires if not_after is None else min(expires, not_after)
 
 
 def verify_token(token: str, secret: str) -> uuid.UUID:
