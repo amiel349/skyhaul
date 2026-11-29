@@ -255,3 +255,16 @@ def test_sandbox_never_exposes_its_owner_or_simulator_details() -> None:
         "error",
     }
     assert "enum" in SPEC["components"]["schemas"]["SandboxError"]  # codes, never free text
+
+
+def test_sandbox_faults_are_three_fixed_actions_with_no_simulator_values() -> None:
+    schemas = SPEC["components"]["schemas"]
+    assert schemas["SandboxFaultAction"]["enum"] == ["LINK_LOSS_30S", "NACK_NEXT", "BATTERY_DRAIN"]
+    fault = schemas["SandboxFault"]
+    # Nothing but the drone and the action: no duration, factor or count from the visitor.
+    assert set(fault["properties"]) == set(fault["required"]) == {"drone_id", "action"}
+    assert fault["additionalProperties"] is False
+    op = SPEC["paths"]["/sandbox/faults"]["post"]
+    assert op["x-permission"] == "sandbox:use"
+    assert {"202", "404", "422", "429"} <= set(op["responses"])
+    assert "content" not in op["responses"]["202"]

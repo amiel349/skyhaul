@@ -516,6 +516,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sandbox/faults": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Break one of your drones on purpose (fixed fault actions)
+         * @description The drone must belong to the caller's live sandbox, else 404. Each action is a fixed simulator fault chosen by the server; no value from the request reaches the simulator. The effect shows up as telemetry, alerts and NACKs. 422 for an unknown action. Rate limit 6/min per sandbox (rate_limited). Audited as sandbox.fault with the action only. 404 not_found when sandboxes are off. ADR 0019.
+         */
+        post: operations["injectSandboxFault"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -966,6 +986,16 @@ export interface components {
         };
         /** @description Socket.IO event sandbox.updated: the sandbox changed state (or its idle_expires_at moved). Rooms: ns:<namespace> and all. Best-effort like every push: after a (re)connect the client reads GET /sandbox (ADR 0014, ADR 0019). */
         SandboxUpdatedEvent: components["schemas"]["Sandbox"];
+        /**
+         * @description LINK_LOSS_30S: the drone goes silent for 30 s (LINK_LOST, then cleared). NACK_NEXT: the drone refuses its next command. BATTERY_DRAIN: the battery drains 20 times faster for 60 s (LOW_BATTERY). The server maps each to one fixed simulator fault.
+         * @enum {string}
+         */
+        SandboxFaultAction: "LINK_LOSS_30S" | "NACK_NEXT" | "BATTERY_DRAIN";
+        /** @description A fault for one drone of the caller's sandbox. No parameters: durations and factors are fixed by the action. */
+        SandboxFault: {
+            drone_id: components["schemas"]["DroneId"];
+            action: components["schemas"]["SandboxFaultAction"];
+        };
     };
     responses: {
         /** @description Malformed request (bad JSON, bad query parameter, bad cursor). */
@@ -2276,6 +2306,40 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    injectSandboxFault: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Accepted if it is a UUID, otherwise replaced by a generated one. Echoed in the response and in every log line. */
+                "X-Request-ID"?: components["parameters"]["RequestIdHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SandboxFault"];
+            };
+        };
+        responses: {
+            /** @description Accepted: the simulator took the fault */
+            202: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["Unprocessable"];
             429: components["responses"]["TooManyRequests"];
         };
     };
