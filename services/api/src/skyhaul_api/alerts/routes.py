@@ -220,7 +220,7 @@ def remove_alert(alert_id: uuid.UUID) -> Response:
         scoped_update(Alert, caller)
         .where(Alert.id == alert_id, Alert.deleted_at.is_(None))
         .values(deleted_at=func.now(), deleted_by=user_id)
-        .returning(Alert.drone_id, Alert.code)
+        .returning(Alert.drone_id, Alert.code, Alert.namespace)
         .execution_options(synchronize_session=False)
     ).first()
     if removed is None:
@@ -238,8 +238,22 @@ def remove_alert(alert_id: uuid.UUID) -> Response:
         data={"drone_id": removed.drone_id, "code": removed.code.value},
     )
     session.commit()
-    events.push(ALERT_REMOVED, {"ids": [str(alert_id)]})
+    push_removed([(alert_id, removed.namespace)])
     return Response(status=204)
+
+
+def removed_events(removed: list[tuple[uuid.UUID, str]]) -> list[dict[str, Any]]:
+    """One ``alert.removed`` payload per namespace, ids in the given order: the socket
+    fan-out routes the event by its ``namespace`` (ADR 0019, 0020)."""
+    by_namespace: dict[str, list[str]] = {}
+    for alert_id, namespace in removed:
+        by_namespace.setdefault(namespace, []).append(str(alert_id))
+    return [{"ids": ids, "namespace": ns} for ns, ids in by_namespace.items()]
+
+
+def push_removed(removed: list[tuple[uuid.UUID, str]]) -> None:
+    for data in removed_events(removed):
+        events.push(ALERT_REMOVED, data)
 
 
 def removal_candidates(caller: Principal, criteria: dict[str, Any]) -> Select[uuid.UUID]:
@@ -301,17 +315,19 @@ def remove_alerts() -> Response:
     if not ids:
         return jsonify(removed=0, capped=False)
     user_id = caller.user.id
-    session.execute(
+    removed = session.execute(
         scoped_update(Alert, caller)
         .where(Alert.id.in_(ids))
         .values(deleted_at=func.now(), deleted_by=user_id)
+        .returning(Alert.id, Alert.namespace)
         .execution_options(synchronize_session=False)
     )
+    namespaces: dict[uuid.UUID, str] = {row.id: row.namespace for row in removed}
     data: dict[str, Any] = {"count": len(ids), "capped": capped}
     data["filter"] = criteria or {"all": True}
     if not is_staff(caller.role):
         data["namespace"] = caller.namespace
     record(session, action="alert.remove_bulk", outcome="success", actor=user_id, data=data)
     session.commit()
-    events.push(ALERT_REMOVED, {"ids": [str(i) for i in ids]})
+    push_removed([(i, namespaces[i]) for i in ids if i in namespaces])
     return jsonify(removed=len(ids), capped=capped)

@@ -37,6 +37,9 @@ class EventFanout:
     def subscribed(self) -> bool:
         return self._subscribed.is_set()
 
+    def wait_subscribed(self, timeout_s: float) -> bool:
+        return self._subscribed.wait(timeout_s)
+
     def start(self) -> None:
         self._thread.start()
 
