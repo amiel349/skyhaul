@@ -1,52 +1,96 @@
-"""Socket.IO rooms (ADR 0014). The server picks every room; clients cannot name one.
+"""Socket.IO rooms (ADR 0014 as amended by ADR 0019). The server picks every room; clients
+cannot name one.
 
-A socket joins ``fleet`` and ``role:<role>``. The room of an event comes from the event name
-alone, never from its payload, so a payload field cannot redirect an emit.
+- Staff sockets join ``all`` plus ``role:<role>``. A visitor socket joins ``ns:<namespace>``
+  of their sandbox and nothing else.
+- Every event name has a rule in ``EVENT_ROOMS``. The rule names the payload field the
+  namespace comes from (``drone_id``, whose prefix is the namespace, or an explicit
+  ``namespace``), and the staff rooms that also get it. Payloads come from the ingestor and
+  the API over Redis, never from a client, so the field is trusted server data; it is still
+  validated, and an event whose namespace cannot be derived is dropped and logged, never
+  broadcast.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import re
+from dataclasses import dataclass
 from typing import Any, Final
 
+from skyhaul_contracts.topology import DRONE_ID_RE
 from skyhaul_fleet_core.commands import COMMAND_UPDATED
-from skyhaul_fleet_core.models import Role
+from skyhaul_fleet_core.missions import ALERT_REMOVED
+from skyhaul_fleet_core.models import NAMESPACE_SQL_PATTERN, Role
 
-from skyhaul_api.tenancy import is_staff
+from skyhaul_api.tenancy import Principal, is_staff
 
 log = logging.getLogger(__name__)
 
-FLEET_ROOM: Final = "fleet"
+ALL_ROOM: Final = "all"
+NAMESPACE_RE: Final = re.compile(NAMESPACE_SQL_PATTERN)
 
 
 def role_room(role: Role) -> str:
     return f"role:{role.value}"
 
 
-def rooms_for(role: Role) -> list[str]:
-    """The rooms a socket of this staff role joins at connect. ``fleet`` carries every
-    namespace, so a visitor never joins it: the socket refuses visitors until rooms per
-    namespace exist (ADR 0019, #83)."""
-    if not is_staff(role):
-        raise ValueError("only staff roles join the fleet room")
-    return [FLEET_ROOM, role_room(role)]
+def namespace_room(namespace: str) -> str:
+    return f"ns:{namespace}"
 
 
-EVENT_ROOMS: Final[dict[str, tuple[str, ...]]] = {
-    "drone.state": (FLEET_ROOM,),
-    "mission.updated": (FLEET_ROOM,),
-    "alert.raised": (FLEET_ROOM,),
-    "alert.updated": (FLEET_ROOM,),
-    "alert.removed": (FLEET_ROOM,),
-    # Only roles that may send commands see their replies.
-    COMMAND_UPDATED: (role_room(Role.DISPATCHER), role_room(Role.ADMIN)),
+def rooms_for(principal: Principal) -> list[str] | None:
+    """The rooms a socket joins at connect, or ``None`` for a visitor without a sandbox (the
+    socket refuses them). The branch is on the role, never on ``namespace is None``."""
+    if is_staff(principal.role):
+        return [ALL_ROOM, role_room(principal.role)]
+    if principal.namespace is None:
+        return None
+    return [namespace_room(principal.namespace)]
+
+
+@dataclass(frozen=True)
+class RoomRule:
+    """``field`` of the payload gives the namespace; ``staff`` rooms get the event too."""
+
+    field: str
+    staff: tuple[str, ...] = (ALL_ROOM,)
+
+
+BY_DRONE: Final = RoomRule("drone_id")
+EVENT_ROOMS: Final[dict[str, RoomRule]] = {
+    "drone.state": BY_DRONE,
+    "mission.updated": BY_DRONE,
+    "alert.raised": BY_DRONE,
+    "alert.updated": BY_DRONE,
+    # Carries no drone; the API sends one event per namespace with the field set.
+    ALERT_REMOVED: RoomRule("namespace"),
+    # Of the staff, only roles that may send commands see their replies.
+    COMMAND_UPDATED: RoomRule("drone_id", (role_room(Role.DISPATCHER), role_room(Role.ADMIN))),
 }
+
+
+def drone_namespace(drone_id: str) -> str | None:
+    """The namespace of a drone id (the part before the first ``-``), or ``None``."""
+    if not DRONE_ID_RE.fullmatch(drone_id):
+        return None
+    namespace = drone_id.split("-", 1)[0]
+    return namespace if NAMESPACE_RE.fullmatch(namespace) else None
+
+
+def event_namespace(rule: RoomRule, data: dict[str, Any]) -> str | None:
+    value = data.get(rule.field)
+    if not isinstance(value, str):
+        return None
+    if rule.field == "drone_id":
+        return drone_namespace(value)
+    return value if NAMESPACE_RE.fullmatch(value) else None
 
 
 def route(raw: bytes | str) -> tuple[str, dict[str, Any], tuple[str, ...]] | None:
     """``(event, data, rooms)`` for a ``{"event", "data"}`` message from Redis, or ``None``
-    (logged) for anything malformed or an unknown event name."""
+    (logged) for anything malformed, an unknown event name or an event without a room."""
     try:
         message = json.loads(raw)
     except (ValueError, UnicodeDecodeError):
@@ -56,8 +100,12 @@ def route(raw: bytes | str) -> tuple[str, dict[str, Any], tuple[str, ...]] | Non
         log.warning("dropped an event without exactly event and data")
         return None
     event, data = message["event"], message["data"]
-    rooms = EVENT_ROOMS.get(event) if isinstance(event, str) else None
-    if rooms is None or not isinstance(data, dict):
+    rule = EVENT_ROOMS.get(event) if isinstance(event, str) else None
+    if rule is None or not isinstance(data, dict):
         log.warning("dropped an unknown or malformed event")
         return None
-    return event, data, rooms
+    namespace = event_namespace(rule, data)
+    if namespace is None:
+        log.warning("dropped an event without a namespace", extra={"event": event})
+        return None
+    return event, data, (namespace_room(namespace), *rule.staff)

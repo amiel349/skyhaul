@@ -1,10 +1,12 @@
-"""Unit tests of the realtime rules (#29): role-to-room mapping, event-to-room routing (from
-the event name only), the sweep's stale-session rule, and the API's own command status
-changes pushed as ``command.updated``."""
+"""Unit tests of the realtime rules (#29, #83): the rooms a socket joins, the room of every
+event (from its name and the namespace in its trusted payload), events without a room
+dropped, the sweep's stale-session rule, and the API's own command status changes pushed as
+``command.updated``."""
 
 from __future__ import annotations
 
 import json
+import logging
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -12,45 +14,59 @@ from typing import Any
 import pytest
 from skyhaul_api.commands import service
 from skyhaul_api.commands.publisher import Outcome
+from skyhaul_api.openapi import SPEC_OPTIONS
 from skyhaul_api.realtime.fanout import EventFanout
-from skyhaul_api.realtime.rooms import FLEET_ROOM, rooms_for, route
-from skyhaul_api.realtime.socket import SocketSession, stale_sids
-from skyhaul_api.tenancy import STAFF_ROLES
-from skyhaul_fleet_core.models import Command, CommandStatus, Role
+from skyhaul_api.realtime.rooms import ALL_ROOM, EVENT_ROOMS, rooms_for, route
+from skyhaul_api.realtime.socket import SessionRegistry, SocketSession, stale_sids
+from skyhaul_api.tenancy import STAFF_ROLES, Principal
+from skyhaul_fleet_core.models import Command, CommandStatus, Role, User
 
 COMMAND_ROOMS = ("role:dispatcher", "role:admin")
 
 
+def principal(role: Role, namespace: str | None = None) -> Principal:
+    return Principal(User(id=uuid.uuid4(), role=role), namespace)
+
+
 @pytest.mark.parametrize("role", sorted(STAFF_ROLES))
-def test_every_staff_role_joins_fleet_and_its_own_role_room_only(role: Role) -> None:
-    assert rooms_for(role) == [FLEET_ROOM, f"role:{role.value}"]
+def test_every_staff_role_joins_all_and_its_own_role_room_only(role: Role) -> None:
+    assert rooms_for(principal(role)) == [ALL_ROOM, f"role:{role.value}"]
 
 
-def test_a_visitor_never_joins_the_fleet_room() -> None:
-    with pytest.raises(ValueError, match="staff"):
-        rooms_for(Role.VISITOR)
+def test_a_visitor_joins_only_their_namespace_room_and_without_one_is_refused() -> None:
+    assert rooms_for(principal(Role.VISITOR, "sba")) == ["ns:sba"]
+    assert rooms_for(principal(Role.VISITOR)) is None
+
+
+def test_every_socket_event_the_api_declares_has_a_room_rule(contract: dict[str, Any]) -> None:
+    # A new server event (in openapi.py and the contract) fails here until it has a rule.
+    declared = set(SPEC_OPTIONS["x-socketio"]["server_events"])
+    assert declared == set(contract["x-socketio"]["server_events"])
+    assert set(EVENT_ROOMS) == declared
 
 
 @pytest.mark.parametrize(
-    ("event", "rooms"),
+    ("event", "data", "rooms"),
     [
-        ("drone.state", (FLEET_ROOM,)),
-        ("alert.raised", (FLEET_ROOM,)),
-        ("alert.updated", (FLEET_ROOM,)),
-        ("alert.removed", (FLEET_ROOM,)),
-        ("mission.updated", (FLEET_ROOM,)),
-        ("command.updated", COMMAND_ROOMS),
+        ("drone.state", {"drone_id": "sba-d001"}, ("ns:sba", ALL_ROOM)),
+        ("alert.raised", {"drone_id": "sba-d001"}, ("ns:sba", ALL_ROOM)),
+        ("alert.updated", {"drone_id": "u-d002"}, ("ns:u", ALL_ROOM)),
+        ("mission.updated", {"drone_id": "sba-d001"}, ("ns:sba", ALL_ROOM)),
+        ("alert.removed", {"ids": ["x"], "namespace": "sba"}, ("ns:sba", ALL_ROOM)),
+        ("command.updated", {"drone_id": "sba-d001"}, ("ns:sba", *COMMAND_ROOMS)),
     ],
 )
-def test_the_room_comes_from_the_event_name(event: str, rooms: tuple[str, ...]) -> None:
-    raw = json.dumps({"event": event, "data": {"room": "fleet", "to": "role:viewer"}})
-    assert route(raw) == (event, {"room": "fleet", "to": "role:viewer"}, rooms)
+def test_the_room_comes_from_the_event_name_and_the_namespace_of_its_drone(
+    event: str, data: dict[str, Any], rooms: tuple[str, ...]
+) -> None:
+    payload = {**data, "room": "ns:other", "to": "role:viewer"}  # never read
+    assert route(json.dumps({"event": event, "data": payload})) == (event, payload, rooms)
 
 
 def test_no_viewer_room_ever_gets_command_updated() -> None:
-    routed = route(json.dumps({"event": "command.updated", "data": {}}))
+    routed = route(json.dumps({"event": "command.updated", "data": {"drone_id": "u-d001"}}))
     assert routed is not None
-    assert not set(rooms_for(Role.VIEWER)) & set(routed[2])
+    assert not set(rooms_for(principal(Role.VIEWER)) or []) & set(routed[2])
 
 
 @pytest.mark.parametrize(
@@ -59,18 +75,33 @@ def test_no_viewer_room_ever_gets_command_updated() -> None:
         b"\xff",
         "not json",
         json.dumps(["event", "data"]),
-        json.dumps({"event": "join", "data": {}}),
+        json.dumps({"event": "join", "data": {"drone_id": "u-d001"}}),
         json.dumps({"event": "drone.state"}),
         json.dumps({"event": "drone.state", "data": [], "room": "role:admin"}),
         json.dumps({"event": "drone.state", "data": "text"}),
         json.dumps({"event": 1, "data": {}}),
+        # No room can be derived: never broadcast.
+        json.dumps({"event": "drone.state", "data": {}}),
+        json.dumps({"event": "drone.state", "data": {"drone_id": 7}}),
+        json.dumps({"event": "drone.state", "data": {"drone_id": "Sba-d001"}}),
+        json.dumps({"event": "drone.state", "data": {"drone_id": "-d001"}}),
+        json.dumps({"event": "drone.state", "data": {"drone_id": f"{'a' * 17}-d001"}}),
+        json.dumps({"event": "command.updated", "data": {"namespace": "sba"}}),
+        json.dumps({"event": "alert.removed", "data": {"ids": ["x"]}}),
+        json.dumps({"event": "alert.removed", "data": {"ids": ["x"], "drone_id": "sba-d001"}}),
+        json.dumps({"event": "alert.removed", "data": {"ids": ["x"], "namespace": "sba-d001"}}),
+        json.dumps({"event": "alert.removed", "data": {"ids": ["x"], "namespace": None}}),
     ],
 )
-def test_malformed_or_unknown_events_are_dropped(raw: Any) -> None:
+def test_malformed_unknown_or_roomless_events_are_dropped_and_logged(
+    raw: Any, caplog: pytest.LogCaptureFixture
+) -> None:
     emitted: list[Any] = []
     fanout = EventFanout("redis://127.0.0.1:1/0", lambda *args: emitted.append(args))
-    assert fanout.handle(raw) is False
+    with caplog.at_level(logging.WARNING, logger="skyhaul_api.realtime.rooms"):
+        assert fanout.handle(raw) is False
     assert emitted == []
+    assert [r.message for r in caplog.records if r.message.startswith("dropped")]
 
 
 def test_the_sweep_picks_expired_and_inactive_sessions() -> None:
@@ -82,6 +113,15 @@ def test_the_sweep_picks_expired_and_inactive_sessions() -> None:
         "disabled": SocketSession(disabled, now + timedelta(minutes=5)),
     }
     assert sorted(stale_sids(sessions, {active}, now)) == ["disabled", "expired"]
+
+
+def test_the_registry_finds_every_socket_of_one_user() -> None:
+    registry, later = SessionRegistry(), datetime.now(UTC) + timedelta(minutes=5)
+    visitor, other = uuid.uuid4(), uuid.uuid4()
+    registry.add("a", SocketSession(visitor, later))
+    registry.add("b", SocketSession(other, later))
+    registry.add("c", SocketSession(visitor, later))
+    assert sorted(registry.sids_of(visitor)) == ["a", "c"]
 
 
 class FakeSession:

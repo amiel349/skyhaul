@@ -77,6 +77,10 @@ def add_alerts(db_session: Session, drone_id: str, specs: list[tuple[str, bool]]
     return [str(row.id) for row in rows]
 
 
+def namespace_of(drone_id: str) -> str:
+    return drone_id.split("-", 1)[0]
+
+
 def listed_alert_ids(actor: Actor, query: dict[str, str]) -> list[str]:
     response = actor.client.alert.list(query=query)
     assert response.status_code == 200, response.get_json()
@@ -122,7 +126,7 @@ def test_a_removed_alert_is_gone_for_everyone_and_a_repeat_is_the_same_204_witho
     (entry,) = audit(db_session, dispatcher, "alert.remove")
     assert (entry.target_type, entry.target_id, entry.outcome) == ("alert", alert_id, "success")
     assert without_request_id(entry.data) == {"drone_id": drone, "code": "LOW_BATTERY"}
-    assert pushed == [("alert.removed", {"ids": [alert_id]})]
+    assert pushed == [("alert.removed", {"ids": [alert_id], "namespace": namespace_of(drone)})]
 
 
 def test_bulk_removal_takes_only_alerts_matching_every_field_and_audits_count_and_filter(
@@ -149,7 +153,9 @@ def test_bulk_removal_takes_only_alerts_matching_every_field_and_audits_count_an
     assert entry.target_id is None
     assert without_request_id(entry.data) == {"count": 2, "capped": False, "filter": criteria}
     assert MESSAGE not in json.dumps(entry.data)
-    assert pushed == [("alert.removed", {"ids": [newest, oldest]})]
+    assert pushed == [
+        ("alert.removed", {"ids": [newest, oldest], "namespace": namespace_of(drone)})
+    ]
 
     # Nothing left to match: removed 0, and no second audit entry or event.
     again = admin.client.alert.remove_bulk({"filter": criteria})
@@ -196,7 +202,7 @@ def test_bulk_removal_caps_results_at_the_newest_500_alerts(
         "capped": True,
     }
     assert listed_alert_ids(dispatcher, {"drone_id": drone}) == [ids[-1]]
-    assert pushed == [("alert.removed", {"ids": ids[:BULK_CAP]})]
+    assert pushed == [("alert.removed", {"ids": ids[:BULK_CAP], "namespace": namespace_of(drone)})]
 
 
 def test_the_list_filters_by_severity_with_open_drone_and_a_cursor_taken_before_a_removal(
@@ -250,7 +256,8 @@ def test_two_removals_of_one_alert_at_once_write_one_audit_entry_and_send_one_ev
     make_drone: Callable[[], str],
     pushed: Pushed,
 ) -> None:
-    (alert_id,) = add_alerts(db_session, make_drone(), [("WARNING", False)])
+    drone = make_drone()
+    (alert_id,) = add_alerts(db_session, drone, [("WARNING", False)])
     statuses: list[int] = []
 
     def remove() -> None:
@@ -271,4 +278,4 @@ def test_two_removals_of_one_alert_at_once_write_one_audit_entry_and_send_one_ev
 
     assert statuses == [204, 204]
     assert len(audit(db_session, dispatcher, "alert.remove")) == 1
-    assert pushed == [("alert.removed", {"ids": [alert_id]})]
+    assert pushed == [("alert.removed", {"ids": [alert_id], "namespace": namespace_of(drone)})]

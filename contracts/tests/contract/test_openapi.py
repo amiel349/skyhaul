@@ -105,6 +105,15 @@ def test_socket_events_are_named_component_schemas() -> None:
     assert SPEC["x-socketio"]["client_events"] == {}
 
 
+def test_namespace_is_the_drone_id_prefix_and_alert_removed_may_carry_it() -> None:
+    # Namespace = DroneId up to the first '-' (ADR 0019), the simulator's namespace rule.
+    schemas = SPEC["components"]["schemas"]
+    assert schemas["Namespace"]["pattern"] == "^[a-z0-9]{1,16}$"
+    event = schemas["AlertRemovedEvent"]
+    assert event["properties"]["namespace"]["$ref"] == "#/components/schemas/Namespace"
+    assert event["required"] == ["ids"]  # additive: old clients and fakes stay valid
+
+
 def _operations() -> Iterator[tuple[str, str, dict[str, Any]]]:
     for path, item in SPEC["paths"].items():
         for method, op in item.items():

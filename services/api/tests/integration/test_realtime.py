@@ -1,13 +1,24 @@
-"""Socket.IO ``/fleet`` against a served API app, real Postgres and Redis (#29): auth refusal,
-server-assigned role rooms, client events ignored, the expiry sweep, and role-scoped events
-from the Redis ``events`` channel. The clients are real python-socketio clients over
-WebSocket."""
+"""Socket.IO ``/fleet`` against a served API app, real Postgres and Redis (#29, #83): auth
+refusal, server-assigned rooms (``all`` and ``role:<role>`` for staff, ``ns:<namespace>`` for
+a visitor), client events ignored, the expiry sweep, and events from the Redis ``events``
+channel reaching only their rooms. The clients are real python-socketio clients over
+WebSocket.
+
+Nothing here sleeps or polls. To prove that an event did not arrive, a test pushes a fence
+event after it and waits for the fence: the fan-out is one thread reading one channel in
+order, and each socket delivers in order, so whatever was pushed before the fence and has
+not arrived with it never will.
+
+Visitors have no sandbox until #85, so their namespace is set through
+``tenancy.visitor_namespace``, as in the isolation walk.
+"""
 
 from __future__ import annotations
 
 import json
 import threading
 import time
+import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -17,7 +28,7 @@ import pytest
 import redis
 import socketio
 from flask import Flask
-from skyhaul_api import create_app
+from skyhaul_api import create_app, tenancy
 from skyhaul_api.auth.tokens import TOKEN_TTL, issue_token
 from skyhaul_api.commands.routes import PUBLISHER_KEY
 from skyhaul_api.realtime import FANOUT_KEY, stop_realtime
@@ -34,7 +45,8 @@ from .conftest import Stack
 pytestmark = pytest.mark.integration
 
 SWEEP_S = 1
-DELIVERY_S = 2.0
+DELIVERY_S = 5.0
+STAFF_NS = "rt"
 ALL_EVENTS = (
     "drone.state",
     "alert.raised",
@@ -43,6 +55,7 @@ ALL_EVENTS = (
     "mission.updated",
     "command.updated",
 )
+FLEET_EVENTS = set(ALL_EVENTS) - {"command.updated"}
 
 
 @dataclass
@@ -59,31 +72,56 @@ def served(stack: Stack) -> Iterator[Served]:
     server: BaseWSGIServer = make_server("127.0.0.1", 0, app, threaded=True)
     thread = threading.Thread(target=server.serve_forever, name="test-server", daemon=True)
     thread.start()
-    wait_for(lambda: app.extensions[FANOUT_KEY].subscribed, "the fan-out subscription")
+    assert app.extensions[FANOUT_KEY].wait_subscribed(10), "the fan-out never subscribed"
     yield Served(app, f"http://127.0.0.1:{server.server_port}", config.jwt_secret)
     server.shutdown()
     stop_realtime(app)
     app.extensions[PUBLISHER_KEY].stop()
 
 
-@dataclass
+@pytest.fixture
+def sandboxes(monkeypatch: pytest.MonkeyPatch) -> dict[uuid.UUID, str]:
+    """Visitor id to namespace, read by the socket at connect (``visitor_namespace``)."""
+    namespaces: dict[uuid.UUID, str] = {}
+    monkeypatch.setattr(tenancy, "visitor_namespace", namespaces.get)
+    return namespaces
+
+
+@dataclass(eq=False)  # hashable by identity: fence() keys on listeners
 class Listener:
     client: socketio.Client
     received: list[tuple[str, Any]] = field(default_factory=list)
     disconnected: threading.Event = field(default_factory=threading.Event)
+    arrived: threading.Condition = field(default_factory=threading.Condition)
+
+    def record(self, event: str, data: Any) -> None:
+        with self.arrived:
+            self.received.append((event, data))
+            self.arrived.notify_all()
+
+    def wait_marker(self, marker: str) -> None:
+        with self.arrived:
+            if not self.arrived.wait_for(lambda: bool(self._seen(marker)), DELIVERY_S):
+                raise AssertionError(f"timed out waiting for {marker}")
+
+    def seen(self, marker: str) -> list[str]:
+        """Names of the events carrying ``marker``, in arrival order."""
+        with self.arrived:
+            return self._seen(marker)
 
     def names(self) -> set[str]:
-        return {name for name, _ in self.received}
+        with self.arrived:
+            return {name for name, _ in self.received}
+
+    def _seen(self, marker: str) -> list[str]:
+        return [n for n, d in self.received if isinstance(d, dict) and d.get("marker") == marker]
 
 
 def listen(url: str, auth: Any, query: str = "") -> Listener:
     """A connected client recording every server event. Raises on a refused connect."""
     client = socketio.Client(reconnection=False)
     listener = Listener(client)
-
-    @client.on("*", namespace=NAMESPACE)
-    def any_event(event: str, data: Any) -> None:
-        listener.received.append((event, data))
+    client.on("*", listener.record, namespace=NAMESPACE)
 
     @client.on("disconnect", namespace=NAMESPACE)
     def on_disconnect(*_: Any) -> None:
@@ -121,30 +159,32 @@ def push(stack: Stack, event: str, data: dict[str, Any]) -> None:
     client.close()
 
 
-def wait_for(check: Callable[[], bool], what: str, timeout_s: float = 10.0) -> None:
-    deadline = time.monotonic() + timeout_s
-    while not check():
-        if time.monotonic() > deadline:
-            raise AssertionError(f"timed out waiting for {what}")
-        time.sleep(0.05)
+def event_data(event: str, namespace: str, marker: str) -> dict[str, Any]:
+    """A payload the fan-out can route: ``alert.removed`` names its namespace, the rest a
+    drone of it."""
+    where = (
+        {"namespace": namespace} if event == "alert.removed" else {"drone_id": f"{namespace}-d001"}
+    )
+    return {"marker": marker, "event": event, **where}
 
 
-def push_all(stack: Stack, marker: str) -> None:
+def push_all(stack: Stack, namespace: str, marker: str) -> None:
     for event in ALL_EVENTS:
-        push(stack, event, {"marker": marker, "event": event})
+        push(stack, event, event_data(event, namespace, marker))
 
 
-def wait_marker(listeners: list[Listener], marker: str, count: Callable[[Listener], int]) -> None:
-    deadline = time.monotonic() + DELIVERY_S
-    while time.monotonic() < deadline:
-        if all(len(seen(x, marker)) == count(x) for x in listeners):
-            break
-        time.sleep(0.05)
-    time.sleep(0.2)  # anything that should not arrive gets its chance to
+def fence(stack: Stack, listeners: dict[Listener, str]) -> None:
+    """Push one ``drone.state`` per namespace and wait until each listener got theirs: every
+    event pushed earlier has then arrived or never will."""
+    marker = f"fence-{time.monotonic_ns()}"
+    for namespace in set(listeners.values()):
+        push(stack, "drone.state", event_data("drone.state", namespace, marker))
+    for listener in listeners:
+        listener.wait_marker(marker)
 
 
-def seen(listener: Listener, marker: str) -> list[str]:
-    return [name for name, data in listener.received if data.get("marker") == marker]
+def marker() -> str:
+    return f"m-{time.monotonic_ns()}"
 
 
 @pytest.mark.parametrize(
@@ -183,12 +223,45 @@ def test_a_disabled_user_cannot_connect(
     assert refusal(served.url, {"token": token(served, user)}) == "unauthorized"
 
 
-def test_a_visitor_cannot_connect_until_rooms_per_namespace_exist(
-    served: Served, make_user: Callable[[Role], User]
+def test_a_visitor_without_a_sandbox_is_refused_with_sandbox_required(
+    served: Served, make_user: Callable[[Role], User], sandboxes: dict[uuid.UUID, str]
 ) -> None:
-    # The fleet room carries every namespace (ADR 0019); #83 adds the visitor's own room.
     visitor = make_user(Role.VISITOR)
-    assert refusal(served.url, {"token": token(served, visitor)}) == "unauthorized"
+    assert visitor.id not in sandboxes
+    assert refusal(served.url, {"token": token(served, visitor)}) == "sandbox_required"
+
+
+def test_a_visitor_gets_only_their_namespace_and_staff_get_every_namespace(
+    served: Served,
+    stack: Stack,
+    make_user: Callable[[Role], User],
+    sandboxes: dict[uuid.UUID, str],
+) -> None:
+    suffix = uuid.uuid4().hex[:8]
+    ns_a, ns_b = f"sba{suffix}", f"sbb{suffix}"
+    visitor_a, visitor_b = make_user(Role.VISITOR), make_user(Role.VISITOR)
+    sandboxes.update({visitor_a.id: ns_a, visitor_b.id: ns_b})
+    a = listen(served.url, {"token": token(served, visitor_a)})
+    b = listen(served.url, {"token": token(served, visitor_b)})
+    dispatcher = listen(served.url, {"token": token(served, make_user(Role.DISPATCHER))})
+    viewer = listen(served.url, {"token": token(served, make_user(Role.VIEWER))})
+    of_a, of_b = marker(), marker()
+
+    push_all(stack, ns_a, of_a)
+    push_all(stack, ns_b, of_b)
+    fence(stack, {a: ns_a, b: ns_b, dispatcher: STAFF_NS, viewer: STAFF_NS})
+
+    # Each visitor: every event of their own namespace (command replies too), nothing else.
+    assert sorted(a.seen(of_a)) == sorted(ALL_EVENTS)
+    assert a.seen(of_b) == []
+    assert sorted(b.seen(of_b)) == sorted(ALL_EVENTS)
+    assert b.seen(of_a) == []
+    # Staff as before: both namespaces, command replies to dispatchers only.
+    for seen_marker in (of_a, of_b):
+        assert sorted(dispatcher.seen(seen_marker)) == sorted(ALL_EVENTS)
+        assert set(viewer.seen(seen_marker)) == FLEET_EVENTS
+    for listener in (a, b, dispatcher, viewer):
+        listener.client.disconnect()
 
 
 def test_events_reach_rooms_by_role_and_commands_only_dispatchers_and_admins(
@@ -197,26 +270,16 @@ def test_events_reach_rooms_by_role_and_commands_only_dispatchers_and_admins(
     listeners = {
         role: listen(served.url, {"token": token(served, make_user(role))}) for role in STAFF_ROLES
     }
-    marker = f"m-{time.monotonic_ns()}"
-    push_all(stack, marker)
+    sent = marker()
+    push_all(stack, STAFF_NS, sent)
+    fence(stack, dict.fromkeys(listeners.values(), STAFF_NS))
 
-    def expected(listener: Listener) -> int:
-        return 5 if listener is listeners[Role.VIEWER] else 6
-
-    wait_marker(list(listeners.values()), marker, expected)
-    fleet_events = {
-        "drone.state",
-        "alert.raised",
-        "alert.updated",
-        "alert.removed",
-        "mission.updated",
-    }
-    assert set(seen(listeners[Role.VIEWER], marker)) == fleet_events
-    assert set(seen(listeners[Role.DISPATCHER], marker)) == {*fleet_events, "command.updated"}
-    assert set(seen(listeners[Role.ADMIN], marker)) == {*fleet_events, "command.updated"}
+    assert set(listeners[Role.VIEWER].seen(sent)) == FLEET_EVENTS
+    assert sorted(listeners[Role.DISPATCHER].seen(sent)) == sorted(ALL_EVENTS)
+    assert sorted(listeners[Role.ADMIN].seen(sent)) == sorted(ALL_EVENTS)
     # The payload is passed through as is (the REST shape the producer wrote).
     first = next(d for n, d in listeners[Role.VIEWER].received if n == "alert.raised")
-    assert first == {"marker": marker, "event": "alert.raised"}
+    assert first == event_data("alert.raised", STAFF_NS, sent)
     for listener in listeners.values():
         listener.client.disconnect()
 
@@ -225,17 +288,18 @@ def test_client_events_are_ignored_and_a_viewer_cannot_join_the_command_rooms(
     served: Served, stack: Stack, make_user: Callable[[Role], User]
 ) -> None:
     viewer = listen(served.url, {"token": token(served, make_user(Role.VIEWER))})
-    for room in ("role:dispatcher", "role:admin"):
+    for room in ("role:dispatcher", "role:admin", "ns:sbother"):
         viewer.client.emit("join", {"room": room}, namespace=NAMESPACE)
         viewer.client.emit("join_room", room, namespace=NAMESPACE)
         viewer.client.emit("enter_room", room, namespace=NAMESPACE)
     viewer.client.emit("command.updated", {"forged": True}, namespace=NAMESPACE)
     # A payload naming a room does not redirect the emit either.
-    marker = f"j-{time.monotonic_ns()}"
-    push(stack, "command.updated", {"marker": marker, "room": "fleet", "to": "fleet"})
-    push(stack, "drone.state", {"marker": marker})
-    wait_marker([viewer], marker, lambda _: 1)
-    assert seen(viewer, marker) == ["drone.state"]
+    sent = marker()
+    command = {**event_data("command.updated", STAFF_NS, sent), "room": "all", "to": "all"}
+    push(stack, "command.updated", command)
+    push(stack, "drone.state", event_data("drone.state", STAFF_NS, sent))
+    fence(stack, {viewer: STAFF_NS})
+    assert viewer.seen(sent) == ["drone.state"]
     assert "command.updated" not in viewer.names()
     assert viewer.client.connected  # the server ignored the events, it did not crash
     viewer.client.disconnect()
