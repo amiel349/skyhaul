@@ -20,7 +20,18 @@ from typing import Any, Final, overload
 
 from skyhaul_fleet_core.missions import live_alerts
 from skyhaul_fleet_core.models import Alert, Command, Drone, Mission, Role, User
-from sqlalchemy import Select, Table, Update, false, select, update
+from sqlalchemy import (
+    ColumnElement,
+    Select,
+    SQLColumnExpression,
+    Table,
+    Update,
+    exists,
+    false,
+    or_,
+    select,
+    update,
+)
 from sqlalchemy.orm import Session
 
 from skyhaul_api.errors import ApiError
@@ -113,6 +124,21 @@ def get_scoped_or_404[M: (Drone, Mission, Alert, Command)](
     if row is None:
         raise not_found(model)
     return row
+
+
+def referenced_by_fleet_rows(user_id: SQLColumnExpression[uuid.UUID]) -> ColumnElement[bool]:
+    """True while a mission, command or alert of any namespace points at this user. Not a
+    principal's view: pruning visitors (``auth.visitors.prune``) uses it to leave alone a
+    user the foreign keys still need. Nothing of these rows is read or returned."""
+    return or_(
+        exists(select(Mission.id).where(Mission.created_by == user_id)),
+        exists(select(Command.id).where(Command.requested_by == user_id)),
+        exists(
+            select(Alert.id).where(
+                or_(Alert.acknowledged_by == user_id, Alert.deleted_by == user_id)
+            )
+        ),
+    )
 
 
 def not_found(model: type[Any]) -> ApiError:

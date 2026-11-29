@@ -1,4 +1,8 @@
-"""``/users``: list, create, change role or active flag. Admin only (``user:admin``)."""
+"""``/users``: list, create, change role or active flag. Admin only (``user:admin``).
+
+Staff users only (ADR 0019): visitors of the public demo are never listed, and a visitor's id
+is 404 here, so no admin can promote or reactivate one.
+"""
 
 from __future__ import annotations
 
@@ -40,6 +44,10 @@ USER_ADMIN = {"x-permission": Permission.USER_ADMIN.value}
 @blp.doc(
     operationId="listUsers",
     summary="List users",
+    description=(
+        "Staff users only (admin, dispatcher, viewer). Visitor users of the public demo are "
+        "short-lived and never listed (ADR 0019)."
+    ),
     parameters=[REQUEST_ID_PARAMETER, "Limit", "Cursor"],
     responses=error_doc(*PROTECTED_ERRORS),
     **USER_ADMIN,
@@ -50,7 +58,7 @@ def list_users() -> Response:
     limit, cursor = page_args()
     page = paginate(
         db(),
-        select(User),
+        select(User).where(User.role != Role.VISITOR),
         ts_column=User.created_at,
         id_column=User.id,
         id_type=uuid.UUID,
@@ -103,6 +111,9 @@ def create_user() -> Response:
 @blp.doc(
     operationId="updateUser",
     summary="Change a user's role or active flag",
+    description=(
+        "Staff users only: a visitor user's id is 404. The role must be a StaffRole (ADR 0019)."
+    ),
     parameters=[REQUEST_ID_PARAMETER],
     requestBody=json_body("UserUpdate"),
     responses=error_doc(*PROTECTED_ERRORS, *BODY_ERRORS, 404, 409),
@@ -113,7 +124,7 @@ def create_user() -> Response:
 def update_user(user_id: uuid.UUID) -> Response:
     session = db()
     user = session.get(User, user_id)
-    if user is None:
+    if user is None or user.role is Role.VISITOR:
         raise ApiError(404, "not_found", "The user does not exist.")
     body = load_body(UserUpdateSchema())
     if _removes_an_admin(user, body) and not _other_active_admins(session, user):

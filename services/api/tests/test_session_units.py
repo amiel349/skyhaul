@@ -1,5 +1,5 @@
-"""Session refresh without a database (#75): token generation, hashing, ``refresh_ttl`` and
-the cookie flags."""
+"""Session refresh without a database (#75): token generation, hashing, ``refresh_ttl`` (with
+the visitor lifetime of #84) and the cookie flags."""
 
 from __future__ import annotations
 
@@ -25,9 +25,20 @@ def test_tokens_are_43_base64url_characters_unique_and_stored_as_sha256() -> Non
     assert len(digest(token)) == 32
 
 
-def test_refresh_ttl_is_the_configured_lifetime_for_every_role() -> None:
-    config = Config("db", "redis", "x" * 32, "mq", "user", "pw", refresh_token_ttl_s=3600)
-    assert {refresh_ttl(role, config) for role in Role} == {timedelta(hours=1)}
+def test_refresh_ttl_is_the_staff_lifetime_and_the_visitor_session_ttl_for_visitors() -> None:
+    config = Config(
+        "db",
+        "redis",
+        "x" * 32,
+        "mq",
+        "user",
+        "pw",
+        refresh_token_ttl_s=3600,
+        visitor_session_ttl_s=600,
+    )
+    staff = {refresh_ttl(role, config) for role in Role if role is not Role.VISITOR}
+    assert staff == {timedelta(hours=1)}
+    assert refresh_ttl(Role.VISITOR, config) == timedelta(minutes=10)
 
 
 @pytest.mark.parametrize("secure", [True, False])

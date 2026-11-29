@@ -1,7 +1,12 @@
-"""``POST /auth/login``, ``/auth/refresh``, ``/auth/logout`` and ``GET /auth/me``.
+"""``POST /auth/login``, ``/auth/visitor``, ``/auth/refresh``, ``/auth/logout`` and
+``GET /auth/me``.
 
-A wrong password, an unknown email and an inactive user get the same 401 body. An unknown
-email still runs a dummy hash verify. Every attempt is audited, without the password.
+A wrong password, an unknown email, a visitor's address and an inactive user get the same 401
+body. An unknown email and a visitor's address still run a dummy hash verify, so they also
+take the same time. Every attempt is audited, without the password.
+
+``POST /auth/visitor`` (ADR 0019) is 404 unless ``SANDBOX_ENABLED``; it creates a passwordless
+visitor user and starts a session as login does.
 
 Refresh and logout are public: the refresh cookie plus the X-CSRF-Token header authenticate
 them (ADR 0018). Every refused refresh is one 401 ``session_invalid``; the audit row keeps the
@@ -15,11 +20,12 @@ from typing import Any, Final
 
 from flask import Response, current_app, jsonify, request
 from flask_smorest import Blueprint
-from skyhaul_fleet_core.models import User
+from skyhaul_fleet_core.models import Role, User
 from sqlalchemy import select
+from werkzeug.exceptions import UnsupportedMediaType
 
 from skyhaul_api.audit.service import record
-from skyhaul_api.auth import sessions
+from skyhaul_api.auth import sessions, visitors
 from skyhaul_api.auth.cookies import (
     CSRF_HEADER,
     REFRESH_COOKIE,
@@ -41,7 +47,7 @@ from skyhaul_api.openapi import (
     json_body,
     schema_ref,
 )
-from skyhaul_api.users.schemas import LoginSchema, user_json
+from skyhaul_api.users.schemas import LoginSchema, VisitorSessionSchema, user_json
 from skyhaul_api.validation import load_body
 
 blp = Blueprint("auth", __name__)
@@ -76,10 +82,12 @@ def login() -> Response:
     body = load_body(LoginSchema())
     session = db()
     user = session.scalar(select(User).where(User.email == body["email"]))
-    if user is None:
+    stored_hash = None if user is None or user.role is Role.VISITOR else user.password_hash
+    if user is None or stored_hash is None:
+        # A visitor never signs in with a password: same work, same answer as an unknown email.
         verify_dummy(body["password"])
-        reason = "unknown_email"
-    elif not verify_password(user.password_hash, body["password"]):
+        reason = "unknown_email" if user is None else "visitor"
+    elif not verify_password(stored_hash, body["password"]):
         reason = "wrong_password"
     elif not user.is_active:
         reason = "inactive"
@@ -88,7 +96,7 @@ def login() -> Response:
 
     actor = user.id if user else None
     target = str(user.id) if user else None
-    if user is None or reason:
+    if user is None or stored_hash is None or reason:
         record(
             session,
             action="auth.login",
@@ -101,12 +109,10 @@ def login() -> Response:
         session.commit()
         raise ApiError(401, "invalid_credentials", "The email or password is wrong.")
 
-    if needs_rehash(user.password_hash):
+    if needs_rehash(stored_hash):
         user.password_hash = hash_password(body["password"])
     now = datetime.now(UTC)
-    presented = request.cookies.get(REFRESH_COOKIE)
-    if presented:
-        sessions.revoke_presented(session, presented, now)
+    _revoke_presented_cookie(session, now)
     issued = sessions.start(session, user, now, _config())
     record(
         session,
@@ -118,6 +124,52 @@ def login() -> Response:
     )
     session.commit()
     return _session_response(issued, now)
+
+
+@blp.route("/auth/visitor", methods=["POST"])
+@blp.doc(
+    operationId="startVisitorSession",
+    summary="Start a passwordless visitor session for the public demo",
+    description=(
+        "Public. Creates a visitor user (role visitor, no password) and starts a session family "
+        "as login does: a refresh cookie sent with the request is revoked first, and the "
+        "session lasts at most VISITOR_SESSION_TTL_S (2 hours, absolute). The body must be the "
+        "JSON object {}, so a cross-site form cannot start a session. The visitor has no "
+        "sandbox yet; the client starts one with POST /sandbox. Rate limits per client ip: "
+        "5/min (rate_limited) and 30/day (visitor_daily_limit). 404 not_found when sandboxes "
+        "are off (SANDBOX_ENABLED=false). ADR 0018, ADR 0019."
+    ),
+    security=[],
+    parameters=[REQUEST_ID_PARAMETER, "RefreshCookie"],
+    requestBody=json_body("VisitorSessionRequest"),
+    responses=error_doc(400, 404, *BODY_ERRORS, 429),
+)
+@blp.response(201, schema_ref("LoginResponse"), description="Created", headers=COOKIE_HEADERS)
+@public
+def start_visitor_session() -> Response:
+    if not _config().sandbox_enabled:
+        raise ApiError(404, "not_found", "The resource does not exist.")
+    if not request.is_json:
+        # A body is required, so no body at all is refused like a form post.
+        raise UnsupportedMediaType()
+    load_body(VisitorSessionSchema())
+    session = db()
+    now = datetime.now(UTC)
+    _revoke_presented_cookie(session, now)
+    user = visitors.create(session)
+    issued = sessions.start(session, user, now, _config())
+    record(
+        session,
+        action="auth.visitor",
+        outcome="success",
+        actor=user.id,
+        target_type="user",
+        target_id=str(user.id),
+    )
+    session.commit()
+    response = _session_response(issued, now)
+    response.status_code = 201
+    return response
 
 
 @blp.route("/auth/refresh", methods=["POST"])
@@ -236,6 +288,13 @@ def me() -> Response:
 def _config() -> Config:
     config: Config = current_app.extensions["skyhaul.config"]
     return config
+
+
+def _revoke_presented_cookie(session: Any, now: datetime) -> None:
+    """A refresh cookie sent along with a new session ends its family (no session fixation)."""
+    presented = request.cookies.get(REFRESH_COOKIE)
+    if presented:
+        sessions.revoke_presented(session, presented, now)
 
 
 def _session_response(issued: sessions.Issued, now: datetime) -> Response:

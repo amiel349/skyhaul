@@ -8,9 +8,9 @@ neither counts nor touches B's alerts, and no response that mentions B at all. A
 operation without an entry, or an entry without an operation, fails the walk.
 
 The walk runs twice: as A (who must still see their own rows) and as a visitor without a
-sandbox (who must see nothing). Until the sandbox manager (#85) exists, visitors are rows
-made here, with tokens minted directly and namespaces set through
-``tenancy.visitor_namespace``.
+sandbox (who must see nothing). Sandboxes are on for the walk, so ``POST /auth/visitor`` is
+called for real. Until the sandbox manager (#85) exists, A and B are rows made here, with
+tokens minted directly and namespaces set through ``tenancy.visitor_namespace``.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from __future__ import annotations
 import secrets
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -26,9 +26,9 @@ import pytest
 from api_support.skyhaul_client import Actor, SkyhaulClient
 from flask import Flask
 from skyhaul_api import tenancy
-from skyhaul_api.auth.passwords import hash_password
 from skyhaul_api.auth.sessions import access_claims
 from skyhaul_api.auth.tokens import issue_for
+from skyhaul_api.auth.visitors import visitor_email
 from skyhaul_fleet_core.models import (
     Alert,
     AlertCode,
@@ -129,6 +129,15 @@ def _login_as_other(w: World) -> None:
     _quiet(w, w.me.client.auth.login(w.other.user.email, secrets.token_urlsafe(12)))
 
 
+def _start_visitor_session(w: World) -> None:
+    """A new visitor of their own: neither the caller nor B, and nothing of B in the body."""
+    response = _seen(w, w.me.client.auth.start_visitor())
+    assert response.status_code == 201
+    user = response.get_json()["user"]
+    assert user["role"] == "visitor"
+    assert user["id"] not in {str(w.me.user.id), str(w.other.user.id)}
+
+
 def _me(w: World) -> None:
     response = _seen(w, w.me.client.auth.me())
     assert response.get_json()["id"] == str(w.me.user.id)
@@ -171,6 +180,7 @@ WALK: dict[tuple[str, str], Check] = {
     ("POST", "/auth/login"): _login_as_other,
     ("POST", "/auth/refresh"): lambda w: _quiet(w, w.me.client.auth.refresh()),
     ("POST", "/auth/logout"): lambda w: _quiet(w, w.me.client.auth.logout()),
+    ("POST", "/auth/visitor"): _start_visitor_session,
     ("GET", "/auth/me"): _me,
     ("GET", "/healthz"): lambda w: _quiet(w, w.me.client.health.liveness(versioned=True)),
     ("GET", "/readyz"): lambda w: _quiet(w, w.me.client.health.readiness(versioned=True)),
@@ -292,16 +302,16 @@ def _seed(session: Session, user: User, namespace: str) -> dict[str, str]:
 def visitor(
     api_app: Flask, db_session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> Callable[[bool], Tenant]:
-    """A visitor in a namespace of their own with one of each resource, or with none."""
+    """A visitor in a namespace of their own with one of each resource, or with none.
+    Sandboxes are on while it is in use."""
     namespaces: dict[uuid.UUID, str] = {}
     monkeypatch.setattr(tenancy, "visitor_namespace", namespaces.get)
-    secret = api_app.extensions["skyhaul.config"].jwt_secret
+    config = api_app.extensions["skyhaul.config"]
+    monkeypatch.setitem(api_app.extensions, "skyhaul.config", replace(config, sandbox_enabled=True))
+    secret = config.jwt_secret
 
     def make(with_sandbox: bool) -> Tenant:
-        # A hash of a password nobody knows: visitors never log in (#84 makes it nullable).
-        unknown = hash_password(secrets.token_urlsafe(16))
-        email = f"visitor-{uuid.uuid4()}@visitor.invalid"
-        user = User(email=email, password_hash=unknown, role=Role.VISITOR)
+        user = User(email=visitor_email(), password_hash=None, role=Role.VISITOR)
         db_session.add(user)
         db_session.commit()
         client = SkyhaulClient(api_app, token=issue_for(access_claims(user), secret))
