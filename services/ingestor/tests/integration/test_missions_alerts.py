@@ -32,7 +32,7 @@ from skyhaul_fleet_core.models import (
 )
 from skyhaul_ingestor import store
 from skyhaul_ingestor.watchdog import CommandSweeper
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, select, update
 from sqlalchemy.orm import Session
 
 from .conftest import Stack, StartIngestor, wait_until
@@ -192,3 +192,29 @@ def test_silence_raises_one_link_lost_and_the_next_heartbeat_clears_it(
     wait_until(lambda: not open_alerts(drone_id), what="LINK_LOST cleared")
     wait_until(lambda: link() == "UP", what="link UP")
     assert open_alerts(quiet) == []
+
+
+def test_a_removed_link_lost_is_cleared_unpushed_and_the_next_outage_raises_a_new_one(
+    stack: Stack, engine: Engine, drone_id: str, register: Callable[[str], None]
+) -> None:
+    register(drone_id)
+    sessions = make_session_factory(make_engine(stack.ingestor_url, pool_size=1))
+    with sessions.begin() as session:
+        removed = store.raise_link_lost(session, drone_id, datetime.now(UTC))
+        assert removed is not None
+    with Session(engine) as session, session.begin():  # what DELETE /alerts/{id} does
+        session.execute(
+            update(Alert).where(Alert.id == removed.id).values(deleted_at=datetime.now(UTC))
+        )
+
+    with sessions.begin() as session:
+        # A restarted watchdog still knows the drone is lost, so it can clear it.
+        assert drone_id in store.open_link_lost(session)
+        assert store.clear_link_lost(session, drone_id, datetime.now(UTC)) == []
+    with Session(engine) as session:
+        row = session.get_one(Alert, removed.id)
+        assert (row.cleared_at is not None, row.deleted_at is not None) == (True, True)
+    with sessions.begin() as session:
+        again = store.raise_link_lost(session, drone_id, datetime.now(UTC))
+    assert again is not None
+    assert again.id != removed.id

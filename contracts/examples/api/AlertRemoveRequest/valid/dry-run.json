@@ -1,0 +1,6 @@
+{
+  "filter": {
+    "severity": "WARNING"
+  },
+  "dry_run": true
+}

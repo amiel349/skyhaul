@@ -217,7 +217,20 @@ class Alert(Base):
             unique=True,
             postgresql_where=text("source = 'DERIVED' AND cleared_at IS NULL"),
         ),
-        Index("ix_alerts_cleared_at_raised_at", "cleared_at", text("raised_at DESC")),
+        # Lists and bulk removal read live rows only (ADR 0020).
+        Index(
+            "ix_alerts_live_cleared_at_raised_at",
+            "cleared_at",
+            text("raised_at DESC"),
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+        Index(
+            "ix_alerts_live_drone_id_raised_at",
+            "drone_id",
+            text("raised_at DESC"),
+            text("id DESC"),
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
@@ -232,6 +245,9 @@ class Alert(Base):
     acknowledged_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
     acknowledged_at: Mapped[datetime | None]
     cleared_at: Mapped[datetime | None]
+    # Removal is shared and soft: a removed row is never returned or pushed (ADR 0020).
+    deleted_at: Mapped[datetime | None]
+    deleted_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
 
 
 class Telemetry(Base):

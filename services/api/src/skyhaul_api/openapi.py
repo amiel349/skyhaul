@@ -21,6 +21,8 @@ from typing import Any, Final
 from flask import Flask
 from flask_smorest import Api
 
+from skyhaul_api.auth.permissions import role_permission_table
+
 API_PREFIX: Final = "/api/v1"
 OPENAPI_VERSION: Final = "3.1.0"
 
@@ -63,9 +65,12 @@ SPEC_OPTIONS: Final[dict[str, Any]] = {
             "mission.updated": _schema("MissionUpdatedEvent"),
             "alert.raised": _schema("AlertRaisedEvent"),
             "alert.updated": _schema("AlertUpdatedEvent"),
+            "alert.removed": _schema("AlertRemovedEvent"),
         },
         "client_events": {},
     },
+    # The server's role table, so make openapi-check proves the contract's equals it.
+    "x-role-permissions": role_permission_table(),
 }
 
 # Building blocks for route docs.

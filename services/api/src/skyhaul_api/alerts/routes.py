@@ -1,16 +1,30 @@
-"""Alerts: drone ALERT messages and the derived LINK_LOST, listed newest first, and their
-acknowledgement (who and when; idempotent)."""
+"""Alerts: drone ALERT messages and the derived LINK_LOST, listed newest first, their
+acknowledgement (who and when; idempotent) and their removal for everyone (soft, ADR 0020).
+
+Every read goes through ``live_alerts()``, so a removed alert is never listed, acked or
+counted. Only the removal routes look at removed rows.
+"""
 
 from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
+from typing import Any, Final
 
 from flask import Response, jsonify, request
 from flask_smorest import Blueprint
-from skyhaul_fleet_core.missions import ALERT_UPDATED, alert_json
-from skyhaul_fleet_core.models import Alert
-from sqlalchemy import select
+from marshmallow import (
+    RAISE,
+    Schema,
+    ValidationError,
+    fields,
+    validate,
+    validates_schema,
+)
+from skyhaul_contracts.topology import DRONE_ID_RE
+from skyhaul_fleet_core.missions import ALERT_REMOVED, ALERT_UPDATED, alert_json, live_alerts
+from skyhaul_fleet_core.models import Alert, AlertSeverity
+from sqlalchemy import Select, func, select, update
 
 from skyhaul_api import events
 from skyhaul_api.audit.service import record
@@ -19,26 +33,98 @@ from skyhaul_api.auth.permissions import Permission, require
 from skyhaul_api.database import db
 from skyhaul_api.errors import ApiError
 from skyhaul_api.openapi import (
+    BODY_ERRORS,
     PROTECTED_ERRORS,
     REQUEST_ID_HEADERS,
     REQUEST_ID_PARAMETER,
     error_doc,
+    json_body,
     schema_ref,
 )
 from skyhaul_api.pagination import paginate
-from skyhaul_api.validation import bool_arg, page_args
+from skyhaul_api.validation import bool_arg, load_body, page_args
 
 blp = Blueprint("alerts", __name__)
 
 ALERT_READ = {"x-permission": Permission.ALERT_READ.value}
 ALERT_ACK = {"x-permission": Permission.ALERT_ACK.value}
+ALERT_REMOVE = {"x-permission": Permission.ALERT_REMOVE.value}
+
+BULK_CAP: Final = 500
+SEVERITIES: Final = [s.value for s in AlertSeverity]
+
+
+class AlertFilterSchema(Schema):
+    """The contract's ``AlertFilter``: the ``GET /alerts`` filters, as a body."""
+
+    class Meta:
+        unknown = RAISE
+
+    drone_id = fields.String(
+        validate=validate.Regexp(rf"^{DRONE_ID_RE.pattern}\Z", error="Not a drone id.")
+    )
+    severity = fields.String(validate=validate.OneOf(SEVERITIES))
+    open = fields.Boolean(truthy={True}, falsy={False})
+
+
+class AlertRemoveSchema(Schema):
+    """The contract's ``AlertRemoveRequest``."""
+
+    class Meta:
+        unknown = RAISE
+
+    filter = fields.Nested(AlertFilterSchema, required=True)
+    all = fields.Boolean(truthy={True}, falsy=set())  # const true
+    dry_run = fields.Boolean(truthy={True}, falsy={False}, load_default=False)
+    expected = fields.Integer(strict=True, validate=validate.Range(min=0, max=BULK_CAP))
+
+    @validates_schema
+    def _all_means_an_empty_filter(self, data: dict[str, Any], **_kwargs: Any) -> None:
+        if data.get("all") and data["filter"]:
+            raise ValidationError("all: true needs an empty filter.", "all")
+        if not data.get("all") and not data["filter"]:
+            raise ValidationError("An empty filter needs all: true.", "filter")
+
+
+def filtered[T](
+    statement: Select[T],
+    *,
+    drone_id: str | None = None,
+    severity: str | None = None,
+    open: bool | None = None,  # the contract's field name
+) -> Select[T]:
+    """``statement`` narrowed by every given filter (ANDed); an absent one matches anything."""
+    if open is not None:
+        statement = statement.where(
+            Alert.cleared_at.is_(None) if open else Alert.cleared_at.is_not(None)
+        )
+    if drone_id is not None:
+        statement = statement.where(Alert.drone_id == drone_id)
+    if severity is not None:
+        statement = statement.where(Alert.severity == AlertSeverity(severity))
+    return statement
+
+
+def severity_arg() -> str | None:
+    raw = request.args.get("severity")
+    if raw is not None and raw not in SEVERITIES:
+        raise ApiError(400, "bad_request", f"severity must be one of {', '.join(SEVERITIES)}.")
+    return raw
 
 
 @blp.route("/alerts", methods=["GET"])
 @blp.doc(
     operationId="listAlerts",
     summary="List alerts, newest first",
-    parameters=[REQUEST_ID_PARAMETER, "OpenQuery", "DroneIdQuery", "Limit", "Cursor"],
+    description="Removed alerts are never listed (ADR 0020).",
+    parameters=[
+        REQUEST_ID_PARAMETER,
+        "OpenQuery",
+        "DroneIdQuery",
+        "AlertSeverityQuery",
+        "Limit",
+        "Cursor",
+    ],
     responses=error_doc(*PROTECTED_ERRORS),
     **ALERT_READ,
 )
@@ -46,14 +132,12 @@ ALERT_ACK = {"x-permission": Permission.ALERT_ACK.value}
 @require(Permission.ALERT_READ)
 def list_alerts() -> Response:
     limit, cursor = page_args()
-    statement = select(Alert)
-    is_open = bool_arg("open")
-    if is_open is not None:
-        cleared = Alert.cleared_at.is_(None) if is_open else Alert.cleared_at.is_not(None)
-        statement = statement.where(cleared)
-    drone_id = request.args.get("drone_id")
-    if drone_id is not None:
-        statement = statement.where(Alert.drone_id == drone_id)
+    statement = filtered(
+        live_alerts(),
+        drone_id=request.args.get("drone_id"),
+        severity=severity_arg(),
+        open=bool_arg("open"),
+    )
     page = paginate(
         db(),
         statement,
@@ -70,6 +154,7 @@ def list_alerts() -> Response:
 @blp.doc(
     operationId="ackAlert",
     summary="Acknowledge an alert (idempotent)",
+    description="A removed alert is 404 (ADR 0020).",
     parameters=[REQUEST_ID_PARAMETER],
     responses=error_doc(*PROTECTED_ERRORS, 404),
     **ALERT_ACK,
@@ -78,7 +163,7 @@ def list_alerts() -> Response:
 @require(Permission.ALERT_ACK)
 def ack_alert(alert_id: uuid.UUID) -> Response:
     session = db()
-    alert = session.get(Alert, alert_id, with_for_update=True)
+    alert = session.scalar(live_alerts().where(Alert.id == alert_id).with_for_update())
     if alert is None:
         raise ApiError(404, "not_found", "The alert does not exist.")
     if alert.acknowledged_at is None:
@@ -97,3 +182,124 @@ def ack_alert(alert_id: uuid.UUID) -> Response:
         session.commit()
         events.push(ALERT_UPDATED, alert_json(alert))
     return jsonify(alert_json(alert))
+
+
+@blp.route("/alerts/<uuid:alert_id>", methods=["DELETE"])
+@blp.doc(
+    operationId="removeAlert",
+    summary="Remove an alert for everyone (soft delete; idempotent)",
+    description=(
+        "The alert is never returned again and alert.removed is sent once. Removing an alert "
+        "that is already removed is the same 204, with no second audit entry or event. 404 "
+        "means no alert with this id ever existed (ADR 0020)."
+    ),
+    parameters=[REQUEST_ID_PARAMETER],
+    responses=error_doc(*PROTECTED_ERRORS, 404),
+    **ALERT_REMOVE,
+)
+@blp.response(204, description="Removed, or already removed")
+@require(Permission.ALERT_REMOVE)
+def remove_alert(alert_id: uuid.UUID) -> Response:
+    session = db()
+    user_id = principal().user.id
+    # The row lock and READ COMMITTED's re-check give the row to exactly one caller: only
+    # that caller writes the audit entry and sends the event.
+    removed = session.execute(
+        update(Alert)
+        .where(Alert.id == alert_id, Alert.deleted_at.is_(None))
+        .values(deleted_at=func.now(), deleted_by=user_id)
+        .returning(Alert.drone_id, Alert.code)
+        .execution_options(synchronize_session=False)
+    ).first()
+    if removed is None:
+        if session.scalar(select(Alert.id).where(Alert.id == alert_id)) is None:
+            raise ApiError(404, "not_found", "The alert does not exist.")
+        return Response(status=204)
+    record(
+        session,
+        action="alert.remove",
+        outcome="success",
+        actor=user_id,
+        target_type="alert",
+        target_id=str(alert_id),
+        data={"drone_id": removed.drone_id, "code": removed.code.value},
+    )
+    session.commit()
+    events.push(ALERT_REMOVED, {"ids": [str(alert_id)]})
+    return Response(status=204)
+
+
+def removal_candidates(criteria: dict[str, Any]) -> Select[uuid.UUID]:
+    """Ids of the live alerts matching ``criteria``, newest first (the list order), one more
+    than the cap so ``capped_ids`` can tell whether more matched."""
+    return (
+        filtered(live_alerts().with_only_columns(Alert.id), **criteria)
+        .order_by(Alert.raised_at.desc(), Alert.id.desc())
+        .limit(BULK_CAP + 1)
+    )
+
+
+def capped_ids(ids: list[uuid.UUID]) -> tuple[list[uuid.UUID], bool]:
+    """The first ``BULK_CAP`` of ``ids`` (selected with one extra), and whether more matched."""
+    return ids[:BULK_CAP], len(ids) > BULK_CAP
+
+
+@blp.route("/alerts/remove", methods=["POST"])
+@blp.doc(
+    operationId="removeAlerts",
+    summary="Remove every alert matching a filter, at most 500 per call, or count them (dry_run)",
+    description=(
+        "Rate limit: 20 calls per minute per user, dry runs included. One audit entry "
+        "(alert.remove_bulk) and one alert.removed event per call that removed at least one "
+        "alert (ADR 0020)."
+    ),
+    parameters=[REQUEST_ID_PARAMETER],
+    requestBody=json_body("AlertRemoveRequest"),
+    responses=error_doc(*PROTECTED_ERRORS, *BODY_ERRORS, 409),
+    **ALERT_REMOVE,
+)
+@blp.response(
+    200,
+    {"oneOf": [schema_ref("AlertRemoveResult"), schema_ref("AlertRemovePreview")]},
+    description="AlertRemoveResult, or AlertRemovePreview when dry_run is true",
+    headers=REQUEST_ID_HEADERS,
+)
+@require(Permission.ALERT_REMOVE)
+def remove_alerts() -> Response:
+    body = load_body(AlertRemoveSchema())
+    criteria: dict[str, Any] = body["filter"]
+    session = db()
+    candidates = removal_candidates(criteria)
+    if body["dry_run"]:
+        matched, capped = capped_ids(list(session.scalars(candidates)))
+        return jsonify(matched=len(matched), capped=capped)
+
+    # Locked, so an alert inserted or changed after this select is never removed here.
+    ids, capped = capped_ids(list(session.scalars(candidates.with_for_update())))
+    expected = body.get("expected")
+    if expected is not None and len(ids) != expected:
+        session.rollback()
+        raise ApiError(
+            409,
+            "alerts_changed",
+            "The matching alerts changed since the removal was confirmed. Nothing was removed.",
+        )
+    if not ids:
+        return jsonify(removed=0, capped=False)
+    user_id = principal().user.id
+    session.execute(
+        update(Alert)
+        .where(Alert.id.in_(ids))
+        .values(deleted_at=func.now(), deleted_by=user_id)
+        .execution_options(synchronize_session=False)
+    )
+    record(
+        session,
+        action="alert.remove_bulk",
+        outcome="success",
+        actor=user_id,
+        data={"count": len(ids), "capped": capped, "filter": criteria or {"all": True}},
+    )
+    session.commit()
+    events.push(ALERT_REMOVED, {"ids": [str(i) for i in ids]})
+    return jsonify(removed=len(ids), capped=capped)

@@ -1,6 +1,6 @@
 # 0020 · Alert removal
 
-Status: proposed · 2026-11-29
+Status: accepted · 2026-11-29
 
 Amends [ADR 0011](0011-auth-and-roles.md) (new permission `alert:remove`) and [ADR 0014](0014-realtime-push.md) (new event `alert.removed`). Implementation plan: [`docs/architecture/alert-removal.md`](../architecture/alert-removal.md). Issues #68 (contract), #69 (API), #70 (UI).
 

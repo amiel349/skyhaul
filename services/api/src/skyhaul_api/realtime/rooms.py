@@ -32,6 +32,7 @@ EVENT_ROOMS: Final[dict[str, tuple[str, ...]]] = {
     "mission.updated": (FLEET_ROOM,),
     "alert.raised": (FLEET_ROOM,),
     "alert.updated": (FLEET_ROOM,),
+    "alert.removed": (FLEET_ROOM,),
     # Only roles that may send commands see their replies.
     COMMAND_UPDATED: (role_room(Role.DISPATCHER), role_room(Role.ADMIN)),
 }

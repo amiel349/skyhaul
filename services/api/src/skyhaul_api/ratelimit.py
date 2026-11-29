@@ -1,5 +1,6 @@
 """Rate limits with Flask-Limiter on Redis. Login (ADR 0011): 5/min per (ip, email) and
-20/min per ip. Refresh and logout: 30/min per ip each. Commands: 30/min per user. With
+20/min per ip. Refresh and logout: 30/min per ip each. Commands: 30/min per user. Alert
+removal (ADR 0020): bulk 20/min per user (dry runs included), single 300/min per user. With
 Redis down the limiter fails closed: the limited endpoint answers 503.
 
 Keys carry a hash of the email, never the email itself.
@@ -37,6 +38,11 @@ MISSION_COMMAND_ENDPOINTS: Final = (
 )
 COMMANDS_PER_USER: Final = "30/minute"
 COMMAND_SCOPE: Final = "commands"
+# Alert removal (ADR 0020). Separate endpoints, separate counters.
+ALERT_REMOVE_LIMITS: Final = {
+    "alerts.remove_alerts": "20/minute",
+    "alerts.remove_alert": "300/minute",
+}
 STORAGE_TIMEOUT_S: Final = 2
 
 
@@ -89,6 +95,9 @@ def init_rate_limits(app: Flask, redis_url: str) -> Limiter:
     for endpoint in (COMMAND_ENDPOINT, *MISSION_COMMAND_ENDPOINTS):
         view = app.view_functions[endpoint]
         app.view_functions[endpoint] = commands(view)
+    for endpoint, limit in ALERT_REMOVE_LIMITS.items():
+        view = app.view_functions[endpoint]
+        app.view_functions[endpoint] = limiter.limit(limit, key_func=user_key)(view)
     app.register_error_handler(StorageError, _storage_down)
     app.register_error_handler(RedisError, _storage_down)
     return limiter

@@ -34,7 +34,14 @@ pytestmark = pytest.mark.integration
 
 SWEEP_S = 1
 DELIVERY_S = 2.0
-ALL_EVENTS = ("drone.state", "alert.raised", "alert.updated", "mission.updated", "command.updated")
+ALL_EVENTS = (
+    "drone.state",
+    "alert.raised",
+    "alert.updated",
+    "alert.removed",
+    "mission.updated",
+    "command.updated",
+)
 
 
 @dataclass
@@ -185,10 +192,16 @@ def test_events_reach_rooms_by_role_and_commands_only_dispatchers_and_admins(
     push_all(stack, marker)
 
     def expected(listener: Listener) -> int:
-        return 4 if listener is listeners[Role.VIEWER] else 5
+        return 5 if listener is listeners[Role.VIEWER] else 6
 
     wait_marker(list(listeners.values()), marker, expected)
-    fleet_events = {"drone.state", "alert.raised", "alert.updated", "mission.updated"}
+    fleet_events = {
+        "drone.state",
+        "alert.raised",
+        "alert.updated",
+        "alert.removed",
+        "mission.updated",
+    }
     assert set(seen(listeners[Role.VIEWER], marker)) == fleet_events
     assert set(seen(listeners[Role.DISPATCHER], marker)) == {*fleet_events, "command.updated"}
     assert set(seen(listeners[Role.ADMIN], marker)) == {*fleet_events, "command.updated"}

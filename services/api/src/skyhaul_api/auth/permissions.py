@@ -24,13 +24,19 @@ class Permission(StrEnum):
     COMMAND_SEND = "command:send"
     MISSION_WRITE = "mission:write"
     ALERT_ACK = "alert:ack"
+    ALERT_REMOVE = "alert:remove"
     DRONE_ADMIN = "drone:admin"
     USER_ADMIN = "user:admin"
     AUDIT_READ = "audit:read"
 
 
 _VIEWER = frozenset({Permission.FLEET_READ, Permission.MISSION_READ, Permission.ALERT_READ})
-_DISPATCHER = _VIEWER | {Permission.COMMAND_SEND, Permission.MISSION_WRITE, Permission.ALERT_ACK}
+_DISPATCHER = _VIEWER | {
+    Permission.COMMAND_SEND,
+    Permission.MISSION_WRITE,
+    Permission.ALERT_ACK,
+    Permission.ALERT_REMOVE,
+}
 _ADMIN = _DISPATCHER | {Permission.DRONE_ADMIN, Permission.USER_ADMIN, Permission.AUDIT_READ}
 
 ROLE_PERMISSIONS: Final[dict[Role, frozenset[Permission]]] = {
@@ -38,6 +44,13 @@ ROLE_PERMISSIONS: Final[dict[Role, frozenset[Permission]]] = {
     Role.DISPATCHER: _DISPATCHER,
     Role.ADMIN: _ADMIN,
 }
+
+
+def role_permission_table() -> dict[str, list[str]]:
+    """The contract's ``x-role-permissions``: each role's full list, in ``Permission`` order."""
+    return {
+        role.value: [p.value for p in Permission if p in ROLE_PERMISSIONS[role]] for role in Role
+    }
 
 
 def has_permission(role: Role, permission: Permission) -> bool:

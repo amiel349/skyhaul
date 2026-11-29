@@ -1331,6 +1331,9 @@
             "$ref": "#/components/parameters/DroneIdQuery"
           },
           {
+            "$ref": "#/components/parameters/AlertSeverityQuery"
+          },
+          {
             "$ref": "#/components/parameters/Limit"
           },
           {
@@ -1366,7 +1369,8 @@
             "$ref": "#/components/responses/TooManyRequests"
           }
         },
-        "x-permission": "alert:read"
+        "x-permission": "alert:read",
+        "description": "Removed alerts are never listed (ADR 0020)."
       }
     },
     "/alerts/{alert_id}/ack": {
@@ -1414,6 +1418,122 @@
           }
         },
         "x-permission": "alert:ack",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestIdHeader"
+          }
+        ],
+        "description": "A removed alert is 404 (ADR 0020)."
+      }
+    },
+    "/alerts/{alert_id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AlertId"
+        }
+      ],
+      "delete": {
+        "operationId": "removeAlert",
+        "tags": [
+          "alerts"
+        ],
+        "summary": "Remove an alert for everyone (soft delete; idempotent)",
+        "description": "The alert is never returned again and alert.removed is sent once. Removing an alert that is already removed is the same 204, with no second audit entry or event. 404 means no alert with this id ever existed (ADR 0020).",
+        "responses": {
+          "204": {
+            "description": "Removed, or already removed"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "x-permission": "alert:remove",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestIdHeader"
+          }
+        ]
+      }
+    },
+    "/alerts/remove": {
+      "post": {
+        "operationId": "removeAlerts",
+        "tags": [
+          "alerts"
+        ],
+        "summary": "Remove every alert matching a filter, at most 500 per call, or count them (dry_run)",
+        "description": "Rate limit: 20 calls per minute per user, dry runs included. One audit entry (alert.remove_bulk) and one alert.removed event per call that removed at least one alert (ADR 0020).",
+        "responses": {
+          "200": {
+            "description": "AlertRemoveResult, or AlertRemovePreview when dry_run is true",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AlertRemoveResult"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AlertRemovePreview"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlertRemoveRequest"
+              }
+            }
+          }
+        },
+        "x-permission": "alert:remove",
         "parameters": [
           {
             "$ref": "#/components/parameters/RequestIdHeader"
@@ -1741,6 +1861,15 @@
           "type": "string",
           "maxLength": 64
         }
+      },
+      "AlertSeverityQuery": {
+        "name": "severity",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "$ref": "#/components/schemas/AlertSeverity"
+        },
+        "description": "Only alerts of this severity. Any other value is a 400."
       }
     },
     "responses": {
@@ -1805,7 +1934,7 @@
         }
       },
       "Conflict": {
-        "description": "Live mission exists, drone id taken, or illegal state transition.",
+        "description": "Live mission exists, drone id taken, illegal state transition, or the alerts matching a bulk removal changed since it was confirmed (alerts_changed).",
         "headers": {
           "X-Request-ID": {
             "$ref": "#/components/headers/RequestId"
@@ -3396,6 +3525,158 @@
           "user",
           "csrf_token"
         ]
+      },
+      "Permission": {
+        "description": "A permission the server checks (x-permission on each operation). x-role-permissions at the top of this document maps each Role to its complete permission list (not inherited); the server's table must equal it (ADR 0011).",
+        "type": "string",
+        "enum": [
+          "fleet:read",
+          "mission:read",
+          "alert:read",
+          "command:send",
+          "mission:write",
+          "alert:ack",
+          "alert:remove",
+          "drone:admin",
+          "user:admin",
+          "audit:read"
+        ]
+      },
+      "AlertFilter": {
+        "description": "Which alerts a bulk removal matches. Every given field must match; an absent field matches any value. Same meaning as the GET /alerts query parameters of the same names.",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "drone_id": {
+            "$ref": "#/components/schemas/DroneId"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/AlertSeverity"
+          },
+          "open": {
+            "type": "boolean",
+            "description": "true: only alerts not cleared; false: only cleared ones."
+          }
+        }
+      },
+      "AlertRemoveRequest": {
+        "description": "Remove the alerts that match filter, newest first (raised_at, then id, descending, as GET /alerts lists them), at most 500 per call. An empty filter matches every alert and needs all: true; all: true needs an empty filter.",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "filter": {
+            "$ref": "#/components/schemas/AlertFilter"
+          },
+          "all": {
+            "const": true,
+            "description": "Confirms that an empty filter means every alert."
+          },
+          "dry_run": {
+            "type": "boolean",
+            "default": false,
+            "description": "true: count the matches (AlertRemovePreview) and change nothing: no removal, no audit entry, no event."
+          },
+          "expected": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 500,
+            "description": "The matched count the user confirmed (from a dry run). If the matches, capped at 500, are not exactly this many when the call runs, nothing is removed and the answer is 409 alerts_changed. Ignored when dry_run is true."
+          }
+        },
+        "required": [
+          "filter"
+        ],
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "filter": {
+                  "maxProperties": 0
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "all"
+              ]
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "all"
+              ]
+            },
+            "then": {
+              "properties": {
+                "filter": {
+                  "maxProperties": 0
+                }
+              }
+            }
+          }
+        ]
+      },
+      "AlertRemoveResult": {
+        "description": "A bulk removal that ran. removed is 0 when nothing matched (then no audit entry and no event).",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "removed": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 500,
+            "description": "Alerts removed by this call."
+          },
+          "capped": {
+            "type": "boolean",
+            "description": "true: more than 500 matched, so matching alerts remain; call again to remove the next ones."
+          }
+        },
+        "required": [
+          "removed",
+          "capped"
+        ]
+      },
+      "AlertRemovePreview": {
+        "description": "A dry run: nothing changed.",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "matched": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 500,
+            "description": "Alerts the same call without dry_run would remove now (at most 500)."
+          },
+          "capped": {
+            "type": "boolean",
+            "description": "true: more than 500 match; one call removes only the newest 500."
+          }
+        },
+        "required": [
+          "matched",
+          "capped"
+        ]
+      },
+      "AlertRemovedEvent": {
+        "description": "Socket.IO event alert.removed: these alerts were removed and are never shown again. One id for a single removal, up to 500 for a bulk one; sent once per removal that changed something. Room: fleet (every signed-in role; all hold alert:read).",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "minItems": 1,
+            "maxItems": 500,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "ids"
+        ]
       }
     }
   },
@@ -3422,8 +3703,39 @@
       },
       "alert.updated": {
         "$ref": "#/components/schemas/AlertUpdatedEvent"
+      },
+      "alert.removed": {
+        "$ref": "#/components/schemas/AlertRemovedEvent"
       }
     },
     "client_events": {}
+  },
+  "x-role-permissions": {
+    "admin": [
+      "fleet:read",
+      "mission:read",
+      "alert:read",
+      "command:send",
+      "mission:write",
+      "alert:ack",
+      "alert:remove",
+      "drone:admin",
+      "user:admin",
+      "audit:read"
+    ],
+    "dispatcher": [
+      "fleet:read",
+      "mission:read",
+      "alert:read",
+      "command:send",
+      "mission:write",
+      "alert:ack",
+      "alert:remove"
+    ],
+    "viewer": [
+      "fleet:read",
+      "mission:read",
+      "alert:read"
+    ]
   }
 }

@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import uuid
+
 import pytest
 from alembic import command
 from alembic.config import Config
+from skyhaul_fleet_core.missions import live_alerts
+from skyhaul_fleet_core.models import Alert
 from sqlalchemy import Engine, inspect, text
+from sqlalchemy.orm import Session
 
 pytestmark = pytest.mark.integration
 
@@ -59,3 +64,29 @@ def test_downgrade_upgrade_and_repeat_upgrade_succeed_without_drift(
     assert _schema(engine) == at_head
 
     command.check(alembic_cfg)  # raises if the models and the migrations differ
+
+
+def test_the_alert_removal_migration_keeps_existing_alerts_live(
+    engine: Engine, alembic_cfg: Config
+) -> None:
+    command.downgrade(alembic_cfg, "0006")
+    alert_id = uuid.uuid4()
+    with engine.begin() as connection:
+        connection.execute(
+            text("INSERT INTO drones (id, name, home_lat, home_lon) VALUES ('mig-d001', 'D', 0, 0)")
+        )
+        connection.execute(
+            text(
+                "INSERT INTO alerts (id, drone_id, code, severity, message, source, raised_at) "
+                "VALUES (:id, 'mig-d001', 'LOW_BATTERY', 'WARNING', 'm', 'DRONE', now())"
+            ),
+            {"id": alert_id},
+        )
+    command.upgrade(alembic_cfg, "head")
+    try:
+        with Session(engine) as session:
+            assert session.scalars(live_alerts().where(Alert.id == alert_id)).one().id == alert_id
+    finally:
+        with engine.begin() as connection:
+            connection.execute(text("DELETE FROM alerts WHERE drone_id = 'mig-d001'"))
+            connection.execute(text("DELETE FROM drones WHERE id = 'mig-d001'"))
