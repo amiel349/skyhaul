@@ -8,8 +8,21 @@ import { useMapPickStore } from "../stores/mapPick";
 import { useSelectionStore } from "../stores/selection";
 import { useThemeStore } from "../theme/theme";
 import AppButton from "./AppButton.vue";
+import { createHomeLayer } from "./homeLayer";
 import { markerLook } from "./markerStyle";
 import { DEFAULT_ATTRIBUTION, tileUrlFor } from "./tiles";
+import { createTrailLayer } from "./trailLayer";
+
+/** A UI preference and nothing else: "off" hides the trails, any other value means on. */
+const SHOW_TRAILS_KEY = "skyhaul.show-trails";
+
+function readShowTrails(): boolean {
+  try {
+    return localStorage.getItem(SHOW_TRAILS_KEY) !== "off";
+  } catch {
+    return true; // storage may be blocked
+  }
+}
 
 function tileUrl(): string | undefined {
   return tileUrlFor(theme.resolved, import.meta.env.MODE, import.meta.env.VITE_TILE_URL);
@@ -21,6 +34,9 @@ const mapPick = useMapPickStore();
 const theme = useThemeStore();
 const container = ref<HTMLElement | null>(null);
 const markerCount = ref(0);
+const trailPointCount = ref(0);
+const showTrails = ref(readShowTrails());
+const showAllHomes = ref(false);
 const center = ref({ ...area.center });
 const zoom = ref(0);
 // Drones are registered but none has reported a position: the map is empty for a reason worth saying.
@@ -35,6 +51,8 @@ let tiles: L.TileLayer | null = null;
 let sizeObserver: ResizeObserver | null = null;
 const markers = new Map<string, L.CircleMarker>();
 let targetMarker: L.CircleMarker | null = null;
+let trailLayer: ReturnType<typeof createTrailLayer> | null = null;
+let homeLayer: ReturnType<typeof createHomeLayer> | null = null;
 /**
  * The map opens on the demo area and keeps fitting it while its box settles (fonts, saved panel
  * sizes, the window) until the dispatcher takes over: a drag, a zoom, a click or Follow. Fitting only
@@ -142,6 +160,29 @@ function sync(force = false): void {
     }
   }
   markerCount.value = markers.size;
+  syncOverlays();
+}
+
+function syncOverlays(): void {
+  trailPointCount.value = trailLayer?.sync(fleet.list, fleet.trails, selection.selectedId, showTrails.value) ?? 0;
+  homeLayer?.sync(fleet.list, selection.selectedId, showAllHomes.value);
+}
+
+/**
+ * Trails and homes get panes under the overlay pane, where the drone markers are drawn: they are
+ * always below the drones, and the drones' canvas on top takes every pointer event.
+ */
+function createOverlayLayers(target: L.Map): void {
+  const pane = (name: string, zIndex: number): void => {
+    const element = target.createPane(name);
+    element.style.zIndex = String(zIndex);
+    element.style.pointerEvents = "none";
+  };
+  pane("trails", 390);
+  pane("homes", 395);
+  const lineRenderer = L.canvas({ pane: "trails" });
+  trailLayer = createTrailLayer(target, lineRenderer);
+  homeLayer = createHomeLayer(target, { iconPane: "homes", lineRenderer });
 }
 
 /** The GoTo target marker: drawn while the store holds a target, with its position as data attributes. */
@@ -204,6 +245,7 @@ onMounted(() => {
     L.control.attribution({ prefix: false }).addAttribution(attribution).addTo(map);
   }
   applyTiles();
+  createOverlayLayers(map);
   // Leaflet fires `click` only for a real click: after a drag it does not, so a drag never picks.
   map.on("click", (event: L.LeafletMouseEvent) => {
     if (mapPick.active) mapPick.pick(event.latlng.lat, event.latlng.lng);
@@ -235,6 +277,15 @@ watch(() => fleet.list, () => sync(), { flush: "post" });
 watch(() => selection.selectedId, () => sync(), { flush: "post" });
 watch(() => selection.follow, () => sync(), { flush: "post" }); // turning Follow on centres at once
 watch(() => mapPick.target, () => syncTarget(), { flush: "post" });
+watch(showAllHomes, () => syncOverlays(), { flush: "post" });
+watch(showTrails, (on) => {
+  try {
+    localStorage.setItem(SHOW_TRAILS_KEY, on ? "on" : "off");
+  } catch {
+    // Not saved; the choice still applies for this visit.
+  }
+  syncOverlays();
+}, { flush: "post" });
 watch(() => mapPick.active, (on) => {
   if (on) window.addEventListener("keydown", onEscape);
   else window.removeEventListener("keydown", onEscape);
@@ -253,6 +304,8 @@ watch(
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onEscape);
   targetMarker = null;
+  trailLayer = null;
+  homeLayer = null;
   sizeObserver?.disconnect();
   sizeObserver = null;
   map?.remove();
@@ -269,9 +322,27 @@ onBeforeUnmount(() => {
     class="wrap"
     aria-labelledby="map-heading"
   >
-    <h2 id="map-heading">
-      Live map
-    </h2>
+    <header class="head">
+      <h2 id="map-heading">
+        Live map
+      </h2>
+      <label class="toggle">
+        <input
+          v-model="showTrails"
+          type="checkbox"
+          data-testid="map-show-trails"
+        >
+        Show trails
+      </label>
+      <label class="toggle">
+        <input
+          v-model="showAllHomes"
+          type="checkbox"
+          data-testid="map-show-homes"
+        >
+        Show all homes
+      </label>
+    </header>
     <div class="stage">
       <div
         ref="container"
@@ -281,6 +352,7 @@ onBeforeUnmount(() => {
         aria-label="Fleet map"
         data-testid="fleet-map"
         :data-marker-count="markerCount"
+        :data-trail-points="trailPointCount"
         :data-center-lat="center.lat.toFixed(5)"
         :data-center-lon="center.lon.toFixed(5)"
         :data-zoom="zoom"
@@ -338,15 +410,32 @@ onBeforeUnmount(() => {
   border-radius: 8px;
   overflow: hidden;
 }
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+}
 h2 {
-  margin: 0;
-  padding: 11px 14px;
+  margin: 0 auto 0 0;
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--muted);
-  border-bottom: 1px solid var(--line);
+}
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.toggle input {
+  margin: 0;
+  accent-color: var(--accent);
 }
 .stage {
   position: relative;

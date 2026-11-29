@@ -4,6 +4,7 @@ import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fake } from "../../tests/fake-socket";
 import { listDrones, loginOk, server, url } from "../../tests/node-server";
+import type { DroneLiveState } from "../api/types";
 import { useAuthStore } from "./auth";
 import { useConnectionStore } from "./connection";
 import { useFleetStore } from "./fleet";
@@ -97,5 +98,73 @@ describe("fleet store", () => {
     expect(auth.token).toBeNull();
     expect(auth.notice).toBe("expired");
     expect(fake.open).toBe(false);
+  });
+});
+
+describe("fleet store trails", () => {
+  let seconds = 0;
+  /** A `drone.state` event, newer than the one before it, at `lat`. */
+  const moved = (id: string, lat: number, over: Partial<DroneLiveState> = {}) =>
+    droneStateEventFaketory.build({
+      drone_id: id,
+      state: liveStateFaketory.build({
+        position: { lat, lon: 34.8, altitude_m: 20, heading_deg: 0, ground_speed_mps: 5 },
+        ts: new Date(Date.UTC(2026, 0, 1, 1, 0, ++seconds)).toISOString(),
+        ...over,
+      }),
+    });
+  const lats = (fleet: ReturnType<typeof useFleetStore>, id: string) => fleet.trails.get(id)?.points.map((p) => p.lat);
+
+  function knownDrone() {
+    const fleet = useFleetStore();
+    fleet.drones.set("d1", { id: "d1", name: "One", state: null });
+    return fleet;
+  }
+
+  it("keeps the last 100 positions of a drone", () => {
+    const fleet = knownDrone();
+
+    for (let i = 0; i < 105; i++) fleet.applyState(moved("d1", 32 + i * 0.001));
+
+    expect(lats(fleet, "d1")).toHaveLength(100);
+    expect(lats(fleet, "d1")![0]).toBeCloseTo(32.005, 6);
+    expect(lats(fleet, "d1")![99]).toBeCloseTo(32.104, 6);
+  });
+
+  it("skips a position less than about 5 m from the last stored one", () => {
+    const fleet = knownDrone();
+
+    fleet.applyState(moved("d1", 32));
+    fleet.applyState(moved("d1", 32.00003)); // about 3 m
+    fleet.applyState(moved("d1", 32.00006)); // about 7 m from the stored point
+
+    expect(lats(fleet, "d1")).toEqual([32, 32.00006]);
+  });
+
+  it("keeps the trail of a LOST or LANDED drone", () => {
+    const fleet = knownDrone();
+    fleet.applyState(moved("d1", 32));
+    fleet.applyState(moved("d1", 32.001));
+
+    fleet.applyState(moved("d1", 32.001, { link: "LOST" }));
+    fleet.applyState(moved("d1", 32.001, { flight_state: "LANDED", position: null }));
+
+    expect(lats(fleet, "d1")).toEqual([32, 32.001]);
+  });
+
+  it("clears the trail of a removed drone, and every trail on logout", async () => {
+    const auth = await signedIn();
+    server.use(listDrones([droneFaketory.build({ id: "d1" }), droneFaketory.build({ id: "d2" })]));
+    const fleet = useFleetStore();
+    await fleet.loadAll();
+    fleet.applyState(moved("d1", 32.001));
+    fleet.applyState(moved("d2", 32.002));
+
+    server.use(listDrones([droneFaketory.build({ id: "d1" })]));
+    await fleet.loadAll();
+    expect([...fleet.trails.keys()]).toEqual(["d1"]);
+
+    auth.logout();
+    expect(fleet.trails.size).toBe(0);
   });
 });
