@@ -31,6 +31,16 @@ FINAL_COMMAND_STATUSES: Final = frozenset(
 )
 
 
+class MissionState(StrEnum):
+    PLANNED = "PLANNED"
+    DISPATCHING = "DISPATCHING"
+    ACTIVE = "ACTIVE"
+    COMPLETED = "COMPLETED"
+    ABORTED = "ABORTED"
+    FAILED = "FAILED"
+    CANCELLED = "CANCELLED"
+
+
 class ApiModel(BaseModel):
     # A validation error must not quote the response: a login response holds a token.
     model_config = ConfigDict(frozen=True, extra="ignore", hide_input_in_errors=True)
@@ -75,6 +85,28 @@ class Command(ApiModel):
     nack_reason: str | None
     correlation_id: str
     requested_by: str
+
+
+class Waypoint(ApiModel):
+    lat: float
+    lon: float
+    altitude_m: float
+
+
+class Mission(ApiModel):
+    id: str
+    drone_id: str
+    state: MissionState
+    waypoints: tuple[Waypoint, ...]
+    progress_pct: float | None
+    failure_reason: str | None
+    created_by: str
+
+
+class MissionDispatch(ApiModel):
+    """What creating or changing a mission answers with."""
+
+    mission: Mission
 
 
 class Alert(ApiModel):

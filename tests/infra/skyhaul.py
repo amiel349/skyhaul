@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from tests.infra.actor import Actor, ActorBrowser
 from tests.infra.actors import Actors
-from tests.infra.api.client import SkyhaulApi
+from tests.infra.api.client import Account, SkyhaulApi
 from tests.infra.api.models import StaffRole
 from tests.infra.db.postgres_db import PostgresDb
 from tests.infra.db.redis_db import RedisDb
@@ -75,9 +75,14 @@ class Skyhaul:
         actors."""
         return Actor(self._actors.new(role), self._browser, shared_as=None)
 
+    def as_user(self, account: Account) -> Actor:
+        """A separate session of this test's on a user the suite owns (``suite_actors``), in
+        a browser context of its own. Signing it out ends only this session."""
+        return Actor(account, self._browser, shared_as=None)
+
     def signed_out_ui(self) -> ActorUi:
         """A tab with no session that records no evidence: the only place a test may type a
-        password. Take the user from ``new_actor``."""
+        password. Take the user from ``new_actor`` or ``suite_actors``."""
         return self._browser.signed_out()
 
     def _shared_actor(self, role: StaffRole) -> Actor:

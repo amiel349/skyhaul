@@ -91,7 +91,7 @@ class SharedActors:
 
 
 class Actors:
-    """The actors of one test."""
+    """The actors of one test, or the users one suite owns (``suite_actors``)."""
 
     def __init__(self, shared: SharedActors, factory: ActorFactory) -> None:
         self._shared = shared

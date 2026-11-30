@@ -199,3 +199,39 @@ def test_a_quarantine_id_still_matches_a_grouped_suite_test(suite: Project) -> N
     )
 
     suite.run("-n", "2", "--dist", "loadgroup").assert_outcomes(passed=3, skipped=1)
+
+
+_USER_SUITE = """
+import os
+import pytest
+from stack_journal import journal
+
+class TestUsers:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def clerk(cls, suite_actors):
+        journal("setup")
+        return "clerk"
+
+    def test_one(self, clerk): journal(f"worker {os.environ['PYTEST_XDIST_WORKER']}")
+    def test_two(self, clerk): journal(f"worker {os.environ['PYTEST_XDIST_WORKER']}")
+    def test_three(self, clerk): journal(f"worker {os.environ['PYTEST_XDIST_WORKER']}")
+    def test_four(self, clerk): journal(f"worker {os.environ['PYTEST_XDIST_WORKER']}")
+"""
+
+_FAKE_USERS = """
+@pytest.fixture(scope="class")
+def suite_actors():
+    return None
+"""
+
+
+def test_a_suite_with_its_own_users_stays_on_one_worker(suite: Project) -> None:
+    suite.write("tests/api/conftest.py", _FAKE_STACK + _FAKE_USERS)
+    suite.write("tests/api/test_suite.py", _USER_SUITE)
+
+    suite.run("-n", "4", "--dist", "loadgroup").assert_outcomes(passed=4)
+
+    lines = _journal(suite)
+    assert [line[0] for line in lines].count("setup") == 1
+    assert len({line[1] for line in lines if line[0] == "worker"}) == 1

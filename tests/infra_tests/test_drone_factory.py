@@ -63,3 +63,31 @@ def test_launch_waits_for_the_slow_operation_timeout_unless_told_otherwise(
         _factory(api, clock).launch(timeout=override)
 
     assert clock.now == pytest.approx(waited)
+
+
+def _live_factory(*spawned: str) -> tuple[DroneFactory, Mock]:
+    """A factory whose simulator spawns ``spawned`` in turn; every drone is live at once."""
+    api = Mock()
+    api.get.side_effect = lambda drone_id: _drone(drone_id, "LANDED")
+    simulator = Mock()
+    simulator.spawn.side_effect = list(spawned)
+    waiter = Waiter(timeout=1, redact=str)
+    factory = DroneFactory(Namespace("e1"), api, Mock(), simulator, waiter, launch_timeout=30)
+    return factory, api
+
+
+def test_a_reserve_registers_all_its_drones_before_it_waits_for_any() -> None:
+    factory, api = _live_factory("e1-d001", "e1-d002")
+
+    factory.reserve(2)
+
+    assert [c[0] for c in api.method_calls] == ["register", "register", "get", "get"]
+
+
+def test_a_reserve_gives_each_drone_once_and_then_launches_a_new_one() -> None:
+    factory, _ = _live_factory("e1-d001", "e1-d002", "e1-d003")
+    reserve = factory.reserve(2)
+
+    taken = [reserve.take().id for _ in range(3)]
+
+    assert taken == ["e1-d001", "e1-d002", "e1-d003"]

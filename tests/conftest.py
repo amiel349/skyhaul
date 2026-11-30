@@ -6,6 +6,7 @@ Tests and their suites use only these:
 - ``skyhaul`` (per test): the facade.
 - ``skyhaul_api`` and ``skyhaul_db`` (per worker): for class, module and function setup.
 - ``suite_drones`` (per class): drones in the class's own namespace.
+- ``suite_actors`` (per class): users the class owns.
 
 Everything else is wiring. Scope follows cost; "session" means one per xdist worker.
 """
@@ -131,6 +132,15 @@ def actors(shared_actors: SharedActors, actor_factory: ActorFactory) -> Iterator
     of_this_test = Actors(shared_actors, actor_factory)
     yield of_this_test
     of_this_test.retire_new()
+
+
+@pytest.fixture(scope="class")
+def suite_actors(shared_actors: SharedActors, actor_factory: ActorFactory) -> Iterator[Actors]:
+    """Users a class shares: ``suite_actors.new(role)``, retired when the class is done.
+    A test signs in as one with ``skyhaul.as_user`` and never changes the user."""
+    of_this_class = Actors(shared_actors, actor_factory)
+    yield of_this_class
+    of_this_class.retire_new()
 
 
 @pytest.fixture(scope="session")

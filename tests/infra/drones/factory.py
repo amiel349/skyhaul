@@ -60,15 +60,13 @@ class DroneFactory:
         The ingestor drops the telemetry of unregistered drones and remembers that for a few
         seconds, so the first state is slow: the default timeout is the slow-operation one.
         """
-        where = home or demo_center()
-        drone_id = self._simulator.spawn(where)
-        self._api.register(drone_id, name or f"E2E {drone_id}", where)
-        return self._waiter.wait_until(
-            lambda: self._api.get(drone_id),
-            lambda drone: drone.state is not None and drone.state.flight_state == LANDED,
-            description=f"the first telemetry of {drone_id} ({LANDED})",
-            timeout=self._launch_timeout if timeout is None else timeout,
-        )
+        return self._wait_until_live(self._spawn(name, home), timeout)
+
+    def reserve(self, size: int) -> DroneReserve:
+        """``size`` launched drones for the tests of a suite that change their drone: each
+        takes one of its own. They are launched together, so the slow first telemetry is
+        waited for once."""
+        return DroneReserve(self, self._launch_together(size))
 
     def take_off(self, drone: Drone, *, altitude_m: float = CRUISE_ALTITUDE_M) -> None:
         """Arm a landed drone and take it off, returning once it hovers."""
@@ -89,6 +87,25 @@ class DroneFactory:
         )
         return raised[0]
 
+    def _launch_together(self, count: int) -> list[Drone]:
+        spawned = [self._spawn(None, None) for _ in range(count)]
+        return [self._wait_until_live(drone_id, None) for drone_id in spawned]
+
+    def _spawn(self, name: str | None, home: GeoPoint | None) -> str:
+        """Spawned in the simulator and registered; its telemetry may not be in yet."""
+        where = home or demo_center()
+        drone_id = self._simulator.spawn(where)
+        self._api.register(drone_id, name or f"E2E {drone_id}", where)
+        return drone_id
+
+    def _wait_until_live(self, drone_id: str, timeout: float | None) -> Drone:
+        return self._waiter.wait_until(
+            lambda: self._api.get(drone_id),
+            lambda drone: drone.state is not None and drone.state.flight_state == LANDED,
+            description=f"the first telemetry of {drone_id} ({LANDED})",
+            timeout=self._launch_timeout if timeout is None else timeout,
+        )
+
     def _wait_for_state(self, drone_id: str, flight_state: str) -> None:
         self._waiter.wait_until(
             lambda: self._api.get(drone_id),
@@ -96,3 +113,22 @@ class DroneFactory:
             description=f"{drone_id} to be {flight_state}",
             timeout=self._launch_timeout,
         )
+
+
+class DroneReserve:
+    """Launched, landed drones of a suite, each given out once. So no test sees what another
+    did to its drone, in any order. A rerun takes a fresh one too: when the reserve is
+    empty, another is launched."""
+
+    def __init__(self, drones: DroneFactory, ready: list[Drone]) -> None:
+        self._drones = drones
+        self._ready = ready
+
+    def take(self) -> Drone:
+        """A drone nobody has used."""
+        return self._ready.pop(0) if self._ready else self._drones.launch()
+
+    def lose_link(self, drone: Drone) -> Alert:
+        """As ``DroneFactory.lose_link``, for a drone of this reserve: it lives in the
+        suite's namespace, which the test's own simulator access does not reach."""
+        return self._drones.lose_link(drone)
