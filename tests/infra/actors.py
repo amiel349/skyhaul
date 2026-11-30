@@ -24,7 +24,7 @@ from collections.abc import Callable, Iterable
 from tests.infra.api.client import Account, ApiSessions, Credentials
 from tests.infra.api.domains.users import UsersApi
 from tests.infra.api.models import StaffRole
-from tests.infra.evidence.redaction import Redactor
+from tests.infra.artifacts.redaction import Redactor
 
 
 def _new_password() -> str:

@@ -15,8 +15,8 @@ from typing import Any, Final, Protocol
 
 import httpx
 
-from tests.infra.evidence.framework_log import FrameworkLog
-from tests.infra.evidence.redaction import Secret
+from tests.infra.artifacts.framework_log import FrameworkLog
+from tests.infra.artifacts.redaction import Secret
 
 CORRELATION_HEADER: Final = "X-Request-ID"
 """The API takes it as the request id and stamps it on the commands the request sends."""

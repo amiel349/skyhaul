@@ -34,11 +34,13 @@ The dependencies live in the `e2e` uv group, so `make test` and the unit CI job 
 | Suite | Proves |
 |---|---|
 | `ui/test_session.py` | sign-in through the form, reload, sign-out that the server enforces |
-| `ui/test_live_fleet.py` | a drone appears on the open page, is drawn on a later one, and its marker moves on the map |
-| `ui/test_commands.py` | arm, take off and go-to from the form, ACKED in the log and on the server |
-| `ui/test_alerts.py` | link loss raises an alert; acknowledge; removal seen live by a colleague |
-| `ui/test_missions.py` | plan and launch to ACTIVE; flown to COMPLETED; abort with return home to ABORTED and landed at home |
-| `api/` | smoke: registered drones and commands across the deployed stack |
+| `ui/test_live_fleet.py` | a drone appears on the open page and is drawn on a later one; (real) its marker moves on the map |
+| `ui/test_commands.py` | go-to reaches the drone and is ACKED; a refusal is shown NACKED with its reason; (real) arm and take off |
+| `ui/test_alerts.py` | a raised alert is acknowledged; removal seen live by a colleague; a recovered battery clears its alert; (real) link loss |
+| `ui/test_missions.py` | plan and launch reaches the drone and becomes ACTIVE; (real) flown to COMPLETED; abort with return home to landed at home |
+| `api/` | smoke: registered drones and commands across the deployed stack; ACKED, NACKED and TIMED_OUT heard on the live events |
+
+Most tests play the drone themselves with a fake drone. Those marked `real_sim` (marked "real" above) need the simulator: `make e2e ARGS="-m real_sim"`.
 
 ## Debugging a browser test
 
@@ -49,6 +51,6 @@ PWDEBUG=1 E2E_TIMEOUT_MULTIPLIER=40 make e2e HEADED=1 WORKERS=1 ARGS="-k mission
 uv run --group e2e playwright show-trace <trace.zip>          # after a failure
 ```
 
-A failed test leaves, for each tab it used, a trace, a video and a screenshot, plus the browser log, in the Allure report and in `e2e-results/evidence/main/<test>/attempt-N/` (cleared by the next `make e2e`). A passing test leaves nothing. All of it is scrubbed of tokens, cookies and passwords; if that cannot be shown for an artifact, a `... withheld` note replaces it and says why. The `signed_out_ui()` tab has only the browser log. Do not pass pytest-playwright's `--tracing`, `--video` or `--screenshot`: they are refused because they do not scrub. `HEADED=1` changes nothing about what is recorded.
+A failed test leaves, for each tab it used, a trace, a video and a screenshot, plus the browser log, in the Allure report and in `e2e-results/artifacts/main/<test>/attempt-N/` (cleared by the next `make e2e`). A passing test leaves nothing. All of it is scrubbed of tokens, cookies and passwords; if that cannot be shown for an artifact, a `... withheld` note replaces it and says why. The `signed_out_ui()` tab has only the browser log. Do not pass pytest-playwright's `--tracing`, `--video` or `--screenshot`: they are refused because they do not scrub. `HEADED=1` changes nothing about what is recorded.
 
 A test that is flaky or must not run goes into [`quarantine.yaml`](quarantine.yaml) by hand, with a reason and a link. Only a person takes it out again.

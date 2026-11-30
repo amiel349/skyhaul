@@ -1,4 +1,4 @@
-"""The live fleet, as telemetry from the real simulator reaches an open page."""
+"""The live fleet, as telemetry reaches an open page."""
 
 from __future__ import annotations
 
@@ -6,11 +6,10 @@ import pytest
 from playwright.sync_api import expect
 
 from tests.infra.api.models import GeoPoint
-from tests.infra.drones.factory import DroneFactory, DroneReserve
 from tests.infra.skyhaul import Skyhaul
 
 NORTH_DEGREES = 0.004
-"""About 450 m: inside the geofence, and far enough that the drone is still flying while
+"""About 450 m: inside the geofence, and far enough that a real drone is still flying while
 the test looks at it."""
 CRUISE_MPS = 20
 """Fast, so the marker covers visible ground soon."""
@@ -20,35 +19,35 @@ area."""
 
 
 class TestLiveFleet:
-    @pytest.fixture(scope="class")
-    @classmethod
-    def reserve(cls, suite_drones: DroneFactory) -> DroneReserve:
-        return suite_drones.reserve(2)
-
-    def test_drone_launched_while_the_page_is_open_appears_in_the_fleet(
+    def test_drone_that_comes_online_while_the_page_is_open_appears_in_the_fleet(
         self, skyhaul: Skyhaul
     ) -> None:
         fleet_page = skyhaul.ui.fleet.open()
 
-        courier = skyhaul.drones.launch()  # not from the reserve: its arrival is the test
+        courier = skyhaul.drones.fake(battery_pct=64)
 
         row = fleet_page.fleet_list.row(courier.id)
         expect(row.locators.flight_state).to_have_text("LANDED")
+        expect(row.locators.battery).to_have_text("64%")
 
-    def test_page_opened_while_a_drone_flies_draws_it_on_the_map(
-        self, skyhaul: Skyhaul, reserve: DroneReserve
-    ) -> None:
-        courier = reserve.take()
-        skyhaul.drones.take_off(courier)
+    def test_page_opened_while_a_drone_flies_draws_it_on_the_map(self, skyhaul: Skyhaul) -> None:
+        courier = skyhaul.drones.fake()
+        position = GeoPoint(lat=courier.home.lat + NORTH_DEGREES, lon=courier.home.lon)
+        courier.fly_to(position)
+        skyhaul.drones.wait_until_away_from_home(courier.drone, 100)  # stored, then open
 
         fleet_page = skyhaul.ui.fleet.open()
 
         expect(fleet_page.map.locators.marker(courier.id)).to_be_visible()
+        assert fleet_page.map.position_of(courier.id).lat == pytest.approx(position.lat)
 
+
+@pytest.mark.real_sim
+class TestRealFlight:
     def test_drone_marker_moves_north_on_the_open_map_after_a_go_to_north(
-        self, skyhaul: Skyhaul, reserve: DroneReserve
+        self, skyhaul: Skyhaul
     ) -> None:
-        courier = reserve.take()
+        courier = skyhaul.drones.launch()
         fleet_page = skyhaul.ui.fleet.open()
         fleet_page.fleet_list.row(courier.id).select()  # shows its home: the fixed reference
         # A landed drone reports no position, so it gets its marker once it flies.

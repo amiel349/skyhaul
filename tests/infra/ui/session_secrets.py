@@ -1,4 +1,4 @@
-"""What a browser context must tell the evidence layer: the credentials it receives, so they
+"""What a browser context must tell the artifacts layer: the credentials it receives, so they
 can be removed, and whether a password was typed, so nothing recorded of it is kept."""
 
 from __future__ import annotations
@@ -9,7 +9,7 @@ from playwright.sync_api import BrowserContext, Page, Response
 from playwright.sync_api import Error as PlaywrightError
 
 from tests.infra.api.session_probe import KeptSession
-from tests.infra.evidence.redaction import Redactor, Secret
+from tests.infra.artifacts.redaction import Redactor, Secret
 
 CREDENTIAL_PATHS: Final = ("/api/v1/auth/login", "/api/v1/auth/refresh", "/api/v1/auth/visitor")
 TOKEN_FIELDS: Final = ("access_token", "csrf_token")

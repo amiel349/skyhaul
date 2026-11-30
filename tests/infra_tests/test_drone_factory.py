@@ -4,7 +4,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from tests.infra.api.models import Drone, DroneState, GeoPoint
+from tests.infra.api.models import Alert, Drone, DroneState, GeoPoint
 from tests.infra.drones.factory import DroneFactory
 from tests.infra.namespace import Namespace, demo_center
 from tests.infra.waiting import Waiter, WaitTimeout
@@ -30,7 +30,9 @@ def _factory(api: Mock, clock: FakeClock) -> DroneFactory:
     simulator = Mock()
     simulator.spawn.return_value = "e1-d001"
     waiter = Waiter(timeout=1, redact=str, clock=clock, pause=clock.pause)
-    return DroneFactory(Namespace("e1"), api, Mock(), simulator, waiter, launch_timeout=30)
+    return DroneFactory(
+        Namespace("e1"), api, Mock(), simulator, waiter, fakes=Mock(), launch_timeout=30
+    )
 
 
 def test_register_uses_the_factorys_namespace() -> None:
@@ -72,7 +74,9 @@ def _live_factory(*spawned: str) -> tuple[DroneFactory, Mock]:
     simulator = Mock()
     simulator.spawn.side_effect = list(spawned)
     waiter = Waiter(timeout=1, redact=str)
-    factory = DroneFactory(Namespace("e1"), api, Mock(), simulator, waiter, launch_timeout=30)
+    factory = DroneFactory(
+        Namespace("e1"), api, Mock(), simulator, waiter, fakes=Mock(), launch_timeout=30
+    )
     return factory, api
 
 
@@ -91,3 +95,52 @@ def test_a_reserve_gives_each_drone_once_and_then_launches_a_new_one() -> None:
     taken = [reserve.take().id for _ in range(3)]
 
     assert taken == ["e1-d001", "e1-d002", "e1-d003"]
+
+
+def _fake_factory(api: Mock, alerts: Mock, fakes: Mock) -> DroneFactory:
+    clock = FakeClock()
+    waiter = Waiter(timeout=1, redact=str, clock=clock, pause=clock.pause)
+    return DroneFactory(
+        Namespace("e1"), api, alerts, Mock(), waiter, fakes=fakes, launch_timeout=30
+    )
+
+
+def test_a_fake_drone_is_registered_before_it_talks_and_returned_once_the_api_shows_it() -> None:
+    api, fakes = Mock(), Mock()
+    order: list[str] = []
+
+    def recorded(step: str, result: object) -> object:
+        order.append(step)
+        return result
+
+    api.register.side_effect = lambda *_: recorded("register", _drone("e1-d901", None))
+    fakes.power_on.side_effect = lambda *_: recorded("power on", Mock(id="e1-d901"))
+    not_yet = _drone("e1-d901", "LANDED")  # landed, but the battery has not arrived
+    state = DroneState(flight_state="LANDED", armed=False, battery_pct=40)
+    api.get.side_effect = [not_yet, not_yet.model_copy(update={"state": state})]
+
+    _fake_factory(api, Mock(), fakes).fake(battery_pct=40)
+
+    # Telemetry of an unregistered drone would be dropped, and remembered for a while.
+    assert order == ["register", "power on"]
+    assert api.get.call_count == 2
+
+
+def test_raising_an_alert_returns_the_new_one_not_an_earlier_one_of_the_same_code() -> None:
+    def alert(alert_id: str) -> Alert:
+        return Alert(
+            id=alert_id,
+            drone_id="e1-d901",
+            code="LOW_BATTERY",
+            severity="WARNING",
+            acknowledged_by=None,
+            cleared_at=None,
+        )
+
+    alerts, drone = Mock(), Mock(id="e1-d901")
+    alerts.list.side_effect = [(alert("old"),), (alert("old"),), (alert("new"), alert("old"))]
+
+    raised = _fake_factory(Mock(), alerts, Mock()).raise_alert(drone, "LOW_BATTERY")
+
+    drone.raise_alert.assert_called_once_with("LOW_BATTERY")
+    assert raised.id == "new"

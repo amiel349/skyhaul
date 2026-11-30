@@ -110,7 +110,7 @@ module = ["allure_commons", "allure_commons.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-module = ["tests.infra.evidence.allure_redaction"]
+module = ["tests.infra.artifacts.allure_redaction"]
 disallow_subclassing_any = false
 disallow_untyped_decorators = false
 disallow_untyped_calls = false

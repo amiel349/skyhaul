@@ -1,7 +1,7 @@
 """The browser talks to the web UI's origin and nothing else.
 
 The map asks a public tile service for its background. A test run must not depend on it, send
-it anything, or fill the evidence with its failures, so every other origin is answered
+it anything, or fill the artifacts with its failures, so every other origin is answered
 locally: images with one transparent pixel, anything else with an empty response."""
 
 from __future__ import annotations

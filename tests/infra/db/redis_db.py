@@ -9,8 +9,8 @@ import redis
 from skyhaul_fleet_core.keys import drone_state_key
 from skyhaul_fleet_core.live_state import read_live_state
 
-from tests.infra.evidence.framework_log import FrameworkLog
-from tests.infra.evidence.redaction import Secret
+from tests.infra.artifacts.framework_log import FrameworkLog
+from tests.infra.artifacts.redaction import Secret
 
 
 class RedisDb:

@@ -91,13 +91,13 @@ e2e-up: ## Start the isolated E2E stack beside the dev stack (FRESH=1 empties it
 
 e2e: ## Run the E2E suite, 4 workers (FRESH=1: new stack first; E2E_RETRIES=1: up to 3 attempts)
 	$(if $(E2E_FRESH),$(E2E_STACK) fresh && $(E2E_STACK) up)
-	rm -rf e2e-results/evidence/main
-	$(E2E_STACK) run -- $(E2E_PYTEST) --skyhaul-set=main --skyhaul-evidence=e2e-results/evidence/main \
+	rm -rf e2e-results/artifacts/main
+	$(E2E_STACK) run -- $(E2E_PYTEST) --skyhaul-set=main --skyhaul-artifacts=e2e-results/artifacts/main \
 		--skyhaul-results=e2e-results/main.json --alluredir=allure-results/main --clean-alluredir
 
 e2e-flaky: ## Run only the tests quarantined as flaky
-	rm -rf e2e-results/evidence/flaky
-	$(E2E_STACK) run -- $(E2E_PYTEST) --skyhaul-set=flaky --skyhaul-evidence=e2e-results/evidence/flaky \
+	rm -rf e2e-results/artifacts/flaky
+	$(E2E_STACK) run -- $(E2E_PYTEST) --skyhaul-set=flaky --skyhaul-artifacts=e2e-results/artifacts/flaky \
 		--skyhaul-results=e2e-results/flaky.json --alluredir=allure-results/flaky --clean-alluredir
 
 e2e-down: ## Stop the E2E stack (FRESH=1 also deletes its database and secrets)
