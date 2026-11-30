@@ -4,6 +4,7 @@ and what is closed when. No browser runs."""
 from __future__ import annotations
 
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, Mock
 
@@ -12,6 +13,7 @@ import pytest
 from tests.infra.actors import Actors
 from tests.infra.api.client import Account, Credentials
 from tests.infra.api.models import StaffRole, User
+from tests.infra.evidence.browser_evidence import BrowserEvidence
 from tests.infra.evidence.redaction import Redactor, Secret
 from tests.infra.skyhaul import Skyhaul
 from tests.infra.timeouts import Timeouts
@@ -107,7 +109,7 @@ def redactor() -> Redactor:
 
 @pytest.fixture
 def factory(host: BrowserHost, redactor: Redactor) -> SessionFactory:
-    return SessionFactory(host.browser, WEB, Timeouts(), redactor)
+    return SessionFactory(host.browser, WEB, Timeouts(), redactor, Path("videos"))
 
 
 @pytest.fixture
@@ -115,6 +117,10 @@ def roles(factory: SessionFactory) -> Iterator[RoleSessions]:
     sessions = RoleSessions(factory)
     yield sessions
     sessions.close()
+
+
+def _scope(roles: RoleSessions, factory: SessionFactory) -> BrowserScope:
+    return BrowserScope(roles, factory, Mock(spec=BrowserEvidence))
 
 
 def _skyhaul(scope: BrowserScope) -> Skyhaul:
@@ -139,7 +145,7 @@ def _contexts(playwright: FakePlaywright) -> list[MagicMock]:
 def test_a_test_that_only_calls_the_api_starts_no_browser(
     playwright: FakePlaywright, roles: RoleSessions, factory: SessionFactory
 ) -> None:
-    scope = BrowserScope(roles, factory)
+    scope = _scope(roles, factory)
     skyhaul = _skyhaul(scope)
 
     for actor in (skyhaul.admin, skyhaul.dispatcher, skyhaul.new_actor(StaffRole.VIEWER)):
@@ -177,7 +183,7 @@ def test_a_shared_actor_signs_in_once_per_worker_and_gets_a_new_tab_in_each_test
     playwright: FakePlaywright, roles: RoleSessions, factory: SessionFactory
 ) -> None:
     for _ in range(3):
-        scope = BrowserScope(roles, factory)
+        scope = _scope(roles, factory)
         skyhaul = _skyhaul(scope)
         assert skyhaul.viewer.ui is skyhaul.viewer.ui  # one tab per actor and test
         scope.close(failed=False)
@@ -222,7 +228,7 @@ def test_a_refused_sign_in_closes_the_context_and_names_only_the_status(
 def test_two_actors_have_their_own_contexts_and_tabs_at_the_same_time(
     playwright: FakePlaywright, roles: RoleSessions, factory: SessionFactory
 ) -> None:
-    scope = BrowserScope(roles, factory)
+    scope = _scope(roles, factory)
     skyhaul = _skyhaul(scope)
 
     assert skyhaul.ui is skyhaul.admin.ui
@@ -235,7 +241,7 @@ def test_two_actors_have_their_own_contexts_and_tabs_at_the_same_time(
 def test_a_new_actors_context_is_closed_with_the_test_and_shared_ones_stay_signed_in(
     playwright: FakePlaywright, roles: RoleSessions, factory: SessionFactory
 ) -> None:
-    scope = BrowserScope(roles, factory)
+    scope = _scope(roles, factory)
     skyhaul = _skyhaul(scope)
     _ = skyhaul.viewer.ui, skyhaul.new_actor(StaffRole.VIEWER).ui, skyhaul.signed_out_ui()
     shared, separate, signed_out = _contexts(playwright)
@@ -254,7 +260,7 @@ def test_a_failed_test_replaces_its_shared_context_so_the_next_one_starts_clean(
     playwright: FakePlaywright, roles: RoleSessions, factory: SessionFactory
 ) -> None:
     for failed in (True, False):
-        scope = BrowserScope(roles, factory)
+        scope = _scope(roles, factory)
         _ = _skyhaul(scope).viewer.ui
         scope.close(failed=failed)
 
@@ -266,7 +272,7 @@ def test_a_failed_test_replaces_its_shared_context_so_the_next_one_starts_clean(
 def test_every_tab_is_closed_even_if_one_fails_to(
     playwright: FakePlaywright, roles: RoleSessions, factory: SessionFactory
 ) -> None:
-    scope = BrowserScope(roles, factory)
+    scope = _scope(roles, factory)
     skyhaul = _skyhaul(scope)
     _ = skyhaul.new_actor(StaffRole.VIEWER).ui, skyhaul.new_actor(StaffRole.VIEWER).ui
     first, second = _contexts(playwright)
@@ -289,7 +295,7 @@ def test_a_new_tab_starts_with_empty_origin_storage(
 def test_a_password_can_be_typed_only_where_nothing_is_recorded(
     roles: RoleSessions, factory: SessionFactory
 ) -> None:
-    scope = BrowserScope(roles, factory)
+    scope = _scope(roles, factory)
     skyhaul = _skyhaul(scope)
     clerk = skyhaul.new_actor(StaffRole.VIEWER)
 

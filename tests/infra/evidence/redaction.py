@@ -12,9 +12,12 @@ Two defences, used together:
 
 from __future__ import annotations
 
+import base64
 import json
 import re
+from collections.abc import Iterator
 from typing import Final
+from urllib.parse import quote, quote_plus
 
 PLACEHOLDER: Final = "[REDACTED]"
 MIN_LITERAL_LENGTH: Final = 6
@@ -68,16 +71,42 @@ class Secret:
         return "Secret(****)"
 
 
+def spellings(plain: str) -> Iterator[str]:
+    """How a value can appear in evidence: as it is, escaped (JSON, repr), URL or form
+    encoded, and inside base64 data."""
+    yield plain
+    yield json.dumps(plain)[1:-1]
+    yield repr(plain)[1:-1]
+    yield quote(plain, safe="")
+    yield quote_plus(plain)
+    raw = plain.encode()
+    # Inside longer base64 data the value starts at any of three offsets. The characters
+    # that also depend on its neighbours are cut off; what is left depends on it alone.
+    for offset, first in enumerate((0, 2, 3)):
+        end = (offset + len(raw)) * 8 // 6
+        for encode in (base64.b64encode, base64.urlsafe_b64encode):
+            yield encode(bytes(offset) + raw).decode()[first:end]
+
+
 class Redactor:
     def __init__(self) -> None:
         self._literals: set[str] = set()
+        self._longest_first: tuple[str, ...] | None = ()
 
     def register(self, *values: str | Secret) -> None:
-        """Remove these values from all later output, in plain, JSON and repr spellings."""
+        """Remove these values from all later output, however they are spelled."""
         for value in values:
             plain = value.reveal() if isinstance(value, Secret) else value
-            if len(plain) >= MIN_LITERAL_LENGTH:
-                self._literals.update((plain, json.dumps(plain)[1:-1], repr(plain)[1:-1]))
+            if len(plain) >= MIN_LITERAL_LENGTH and plain not in self._literals:
+                self._literals.update(s for s in spellings(plain) if len(s) >= MIN_LITERAL_LENGTH)
+                self._longest_first = None
+
+    @property
+    def literals(self) -> tuple[str, ...]:
+        """Every spelling of every registered value, longest first."""
+        if self._longest_first is None:
+            self._longest_first = tuple(sorted(self._literals, key=len, reverse=True))
+        return self._longest_first
 
     def secret(self, value: str) -> Secret:
         """A new secret, registered at birth (a token, a generated password)."""
@@ -86,7 +115,7 @@ class Redactor:
 
     def redact(self, text: str) -> str:
         # Longest first, so a value that contains another one is removed whole.
-        for literal in sorted(self._literals, key=len, reverse=True):
+        for literal in self.literals:
             text = text.replace(literal, PLACEHOLDER)
         for pattern, replacement in _PATTERNS:
             text = pattern.sub(replacement, text)

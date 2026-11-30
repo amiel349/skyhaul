@@ -14,7 +14,10 @@ from __future__ import annotations
 
 import os
 import secrets
+import shutil
+import tempfile
 from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -29,6 +32,9 @@ from tests.infra.api.transport import ApiError, HttpTransport, StaticToken, Tran
 from tests.infra.db.postgres_db import PostgresDb, read_only_connector
 from tests.infra.db.redis_db import RedisDb
 from tests.infra.drones.factory import DroneFactory
+from tests.infra.evidence.artifacts import TestArtifacts, safe_name
+from tests.infra.evidence.browser_evidence import BrowserEvidence
+from tests.infra.evidence.browser_log import BrowserLog
 from tests.infra.evidence.framework_log import FrameworkLog
 from tests.infra.evidence.outcome import has_failed
 from tests.infra.evidence.redaction import Redactor
@@ -231,10 +237,21 @@ def browser_host(
 
 
 @pytest.fixture(scope="session")
+def evidence_workspace() -> Iterator[Path]:
+    """A private folder for recordings that have not been scrubbed or checked. Nothing in it
+    is published, and it is deleted with the worker's session."""
+    folder = Path(tempfile.mkdtemp(prefix="skyhaul-e2e-unchecked-"))
+    yield folder
+    shutil.rmtree(folder, ignore_errors=True)
+
+
+@pytest.fixture(scope="session")
 def session_factory(
-    browser_host: BrowserHost, settings: Settings, redactor: Redactor
+    browser_host: BrowserHost, settings: Settings, redactor: Redactor, evidence_workspace: Path
 ) -> SessionFactory:
-    return SessionFactory(browser_host.browser, settings.web_url, settings.timeouts, redactor)
+    return SessionFactory(
+        browser_host.browser, settings.web_url, settings.timeouts, redactor, evidence_workspace
+    )
 
 
 @pytest.fixture(scope="session")
@@ -245,16 +262,37 @@ def role_sessions(session_factory: SessionFactory) -> Iterator[RoleSessions]:
 
 
 @pytest.fixture
+def browser_evidence(
+    pytestconfig: pytest.Config,
+    request: pytest.FixtureRequest,
+    redactor: Redactor,
+    framework_log: FrameworkLog,
+    evidence_workspace: Path,
+) -> BrowserEvidence:
+    folder: Path | None = pytestconfig.getoption("--skyhaul-evidence")
+    if folder is not None:
+        # One folder per attempt: a rerun must not overwrite why the first one failed.
+        attempt = getattr(request.node, "execution_count", 1)
+        folder = folder / safe_name(request.node.nodeid) / f"attempt-{attempt}"
+    artifacts = TestArtifacts(
+        redactor, pytestconfig.stash[plugins.EVIDENCE].approved, folder, evidence_workspace
+    )
+    browser_log = BrowserLog(redactor, framework_log)
+    return BrowserEvidence(request.node.nodeid, artifacts, browser_log, evidence_workspace)
+
+
+@pytest.fixture
 def browser_scope(
     role_sessions: RoleSessions,
     session_factory: SessionFactory,
+    browser_evidence: BrowserEvidence,
     request: pytest.FixtureRequest,
     # Not used here. Asking for them sets them up first, so they are torn down after the
     # tabs: a page never watches its own drones or user being removed.
     actors: Actors,
     namespace: Namespace,
 ) -> Iterator[BrowserScope]:
-    scope = BrowserScope(role_sessions, session_factory)
+    scope = BrowserScope(role_sessions, session_factory, browser_evidence)
     yield scope
     scope.close(failed=has_failed(request.node))
 

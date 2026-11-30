@@ -15,16 +15,19 @@ import allure_commons
 import attr
 from allure_commons.logger import AllureFileLogger
 
+from tests.infra.evidence.artifacts import ApprovedBinaries
 from tests.infra.evidence.redaction import Redactor
 
 WITHHELD = b"Attachment withheld: it is not text, and there is no scrubber for its type.\n"
-"""Fail closed. A browser trace or a video needs its own scrubber before it can be attached."""
+"""Fail closed. A binary passes only if ``artifacts.py`` checked and approved those exact
+bytes (a scrubbed trace, a screenshot, a video)."""
 
 
 class RedactingFileLogger(AllureFileLogger):
-    def __init__(self, report_dir: str, redactor: Redactor) -> None:
+    def __init__(self, report_dir: str, redactor: Redactor, approved: ApprovedBinaries) -> None:
         super().__init__(report_dir)
         self._redactor = redactor
+        self._approved = approved
 
     @allure_commons.hookimpl
     def report_result(self, result: Any) -> None:
@@ -49,6 +52,8 @@ class RedactingFileLogger(AllureFileLogger):
 
     def _scrubbed_body(self, body: str | bytes) -> str | bytes:
         if isinstance(body, bytes):
+            if body in self._approved:
+                return body
             try:
                 body = body.decode("utf-8")
             except UnicodeDecodeError:
@@ -69,7 +74,9 @@ class RedactingFileLogger(AllureFileLogger):
         return value
 
 
-def install_allure_redaction(report_dir: str, redactor: Redactor) -> Callable[[], None]:
+def install_allure_redaction(
+    report_dir: str, redactor: Redactor, approved: ApprovedBinaries
+) -> Callable[[], None]:
     """Put the redacting writer in place of Allure's file logger, and return the function
     that puts the original back. Run it before Allure's own cleanup, which looks its writer
     up. Raises if there is nothing to replace, so an Allure upgrade cannot silently turn
@@ -82,7 +89,7 @@ def install_allure_redaction(report_dir: str, redactor: Redactor) -> Callable[[]
         )
     original = writers[0]
     name = manager.get_name(original)
-    replacement = RedactingFileLogger(report_dir, redactor)
+    replacement = RedactingFileLogger(report_dir, redactor, approved)
     manager.unregister(original)
     manager.register(replacement, name=name)
 

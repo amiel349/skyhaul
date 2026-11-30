@@ -14,21 +14,24 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
 from typing import Final
 
 from playwright.sync_api import Browser, BrowserContext, Page, Request, ViewportSize
 from playwright.sync_api import Error as PlaywrightError
 
 from tests.infra.api.client import Credentials
-from tests.infra.api.models import LoginResult, StaffRole
+from tests.infra.api.models import StaffRole
 from tests.infra.evidence.redaction import Redactor
 from tests.infra.timeouts import Timeouts
 from tests.infra.ui.network import stay_on_origin
+from tests.infra.ui.session_secrets import BrowserSecrets, PasswordSentinel
 
 LOGIN_PATH: Final = "/api/v1/auth/login"
 AUTH_PATH: Final = "/api/v1/auth/"
 VIEWPORT: Final[ViewportSize] = {"width": 1440, "height": 900}
 """Wide enough for the three-column desktop layout."""
+VIDEO_SIZE: Final[ViewportSize] = {"width": 960, "height": 600}
 
 FRESH_STORAGE_SCRIPT: Final = """
 (() => {
@@ -101,11 +104,25 @@ class Tab:
 
 
 class BrowserSession:
-    def __init__(self, context: BrowserContext, *, recorded: bool, timeouts: Timeouts) -> None:
+    def __init__(
+        self,
+        context: BrowserContext,
+        *,
+        recorded: bool,
+        timeouts: Timeouts,
+        secrets: BrowserSecrets,
+        sentinel: PasswordSentinel,
+    ) -> None:
         self.context = context
         self.recorded = recorded
         """False where passwords are typed: no trace, video or screenshot is ever made."""
+        self.sentinel = sentinel
+        self._secrets = secrets
         self._timeouts = timeouts
+
+    def register_cookies(self) -> None:
+        """Make the cookies the context holds now known to the redactor."""
+        self._secrets.register_cookies(self.context)
 
     def new_tab(self) -> Tab:
         page = self.context.new_page()
@@ -130,19 +147,21 @@ class SessionFactory:
         web_url: str,
         timeouts: Timeouts,
         redactor: Redactor,
+        video_dir: Path,
     ) -> None:
         """``browser`` is asked only when a context is made, so building the factory starts
-        nothing."""
+        nothing. ``video_dir`` is a private folder: videos in it are unchecked."""
         self._browser = browser
         self._web_url = web_url
         self._timeouts = timeouts
-        self._redactor = redactor
+        self._secrets = BrowserSecrets(redactor)
+        self._video_dir = video_dir
 
     def signed_in(self, credentials: Credentials) -> BrowserSession:
         """A recorded context with a session of its own."""
         session = self._open(recorded=True)
         try:
-            self._sign_in(session.context, credentials)
+            self._sign_in(session, credentials)
         except Exception:
             session.close()
             raise
@@ -158,17 +177,28 @@ class SessionFactory:
             viewport=VIEWPORT,
             reduced_motion="reduce",
             service_workers="block",
+            record_video_dir=self._video_dir if recorded else None,
+            record_video_size=VIDEO_SIZE if recorded else None,
         )
+        sentinel = PasswordSentinel()
+        sentinel.install(context)
+        self._secrets.watch(context)
         context.set_default_timeout(self._timeouts.ui_expect * 1000)
         context.set_default_navigation_timeout(self._timeouts.slow_operation * 1000)
         stay_on_origin(context, self._web_url)
-        return BrowserSession(context, recorded=recorded, timeouts=self._timeouts)
+        return BrowserSession(
+            context,
+            recorded=recorded,
+            timeouts=self._timeouts,
+            secrets=self._secrets,
+            sentinel=sentinel,
+        )
 
-    def _sign_in(self, context: BrowserContext, credentials: Credentials) -> None:
+    def _sign_in(self, session: BrowserSession, credentials: Credentials) -> None:
         """Through the context's own request client, which shares its cookie jar. It happens
         before any recording starts, so the password is in no trace."""
         try:
-            response = context.request.post(
+            response = session.context.request.post(
                 LOGIN_PATH,
                 data={"email": credentials.email, "password": credentials.password.reveal()},
                 timeout=self._timeouts.http * 1000,
@@ -178,9 +208,8 @@ class SessionFactory:
             raise SignInError(f"the browser's sign-in failed: {type(exc).__name__}") from None
         if response.status != 200:
             raise SignInError(f"the browser's sign-in was refused with {response.status}")
-        result = LoginResult.model_validate(response.json())
-        self._redactor.register(result.access_token.get_secret_value())
-        self._redactor.register(*(c.get("value", "") for c in context.cookies()))
+        self._secrets.register_body(response.json())
+        session.register_cookies()
 
 
 class RoleSessions:
