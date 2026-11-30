@@ -17,11 +17,15 @@ The new design keeps what was sound in the earlier work (a facade, page objects,
 3. **Allure for the report.** Steps, attachments and history in one page. Rejected: pytest-html, which is lighter but has no history or steps.
 4. **Start over rather than finish the earlier branch.** The earlier work is small and built around the scheduler. Useful pieces, such as its event buffer, are copied in.
 
+5. **The E2E stack is isolated from the dev stack.** Its own Compose project (`skyhaul-e2e`), volumes, networks, API image, ports on 127.0.0.1 and generated `.env.e2e`. `tools/e2e_stack.py` fixes the project name, runs Compose with a clean environment and refuses a config that is not isolated. A run owns its stack; `FRESH=1` deletes only the E2E volumes first. A test that needs an empty system is marked `skyhaul_empty_system` and runs in its own job on a new stack (added with the first such test). Rejected: sharing the dev stack, where a test run could change dev data and a reset could delete it.
+6. **Retries are recorded, quarantine is manual.** Up to 3 attempts per E2E test in CI, off by default locally (`E2E_RETRIES=1`), never for the framework's unit tests. A fail-then-pass is reported as flaky in the summary and a JSON results file. `tests/quarantine.yaml` (validated; a stale id fails the run) marks tests `skyhaul_flaky` or `skyhaul_skip`; the main run skips both and `make e2e-flaky` runs the flaky set. Only a person removes an entry: no code removes or downgrades one, so a lucky green run cannot bring a flaky test back. Rejected: automatic un-quarantine.
+7. **Three kinds of waiting, one table of timeouts.** Playwright `expect` for the UI, blocking on notification for pushed events, and `Waiter.wait_until` for polled state. All timeouts are one frozen `Timeouts` object with one multiplier.
+
 Consequences of the framework shape, all in the design note: one browser per worker, one signed-in context per role per worker, a new page per test, a fresh namespace per test, pytest-xdist inside one stack and CI shards outside, evidence (trace, video, logs) kept on failure only.
 
 ## Consequences
 
-- Three settings and one compose override are the only product changes. Risk: the override is the one place the E2E stack differs from production; the limits are covered elsewhere on purpose.
+- Three settings are the only product changes; the compose override is test infrastructure. Risk: the override is the one place the E2E stack differs from production; the limits are covered elsewhere on purpose.
 - `tests/` has its own dependency group (`e2e`) and stays out of `make test` and the unit CI job. `make e2e` runs it against a running stack.
 - A test that fails and then passes on a rerun is reported as flaky, never as a plain pass.
 - Issues #100 to #103 are closed with a link to the design note.
