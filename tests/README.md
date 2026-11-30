@@ -69,7 +69,8 @@ def test_dispatcher_sends_a_command_from_the_form_and_sees_it_acked(skyhaul: Sky
 
 ```sh
 make e2e HEADED=1 SLOWMO=300 WORKERS=1 ARGS="-k command"      # watch it
-PWDEBUG=1 make e2e HEADED=1 WORKERS=1 ARGS="-k command"       # step through with the Inspector
+# step through with the Inspector; the multiplier keeps the test timeout from cutting you off
+PWDEBUG=1 E2E_TIMEOUT_MULTIPLIER=40 make e2e HEADED=1 WORKERS=1 ARGS="-k command"
 uv run --group e2e playwright show-trace <trace.zip>          # after a failure
 ```
 
