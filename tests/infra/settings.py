@@ -17,6 +17,7 @@ from tests.infra.timeouts import Timeouts
 
 REQUIRED: Final = (
     "E2E_API_URL",
+    "E2E_WEB_URL",
     "E2E_ADMIN_EMAIL",
     "E2E_ADMIN_PASSWORD",
     "E2E_DATABASE_URL",
@@ -33,6 +34,8 @@ class SettingsError(Exception):
 @dataclass(frozen=True)
 class Settings:
     api_url: str
+    web_url: str
+    """The web UI. It proxies the API, so the browser sees one origin."""
     sim_url: str
     admin_email: str
     admin_password: Secret = field(repr=False)
@@ -55,6 +58,7 @@ class Settings:
             raise SettingsError(str(exc)) from None
         return cls(
             api_url=_http_url(env, "E2E_API_URL"),
+            web_url=_http_url(env, "E2E_WEB_URL"),
             sim_url=_http_url(env, "E2E_SIM_URL"),
             admin_email=env["E2E_ADMIN_EMAIL"].strip(),
             admin_password=Secret(env["E2E_ADMIN_PASSWORD"]),

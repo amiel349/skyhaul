@@ -24,10 +24,13 @@ updates:
     cooldown: { default-days: 7 }
 
   - package-ecosystem: docker
-    directories: ["/services/*"]
+    directories: ["/services/*", "/deploy/web"]
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
     ignore:
       # Python version is a deliberate choice (.python-version, ADR 0001); only take patch images
       - dependency-name: python
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      # Node follows web/.nvmrc; only take updates within that major.
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
