@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { safeNext } from "../auth/safeNext";
 import { useAuthStore } from "../stores/auth";
+import { sandboxesEnabled } from "../stores/sandbox";
 
 const auth = useAuthStore();
 const route = useRoute();
@@ -13,6 +14,37 @@ const password = ref("");
 const busy = ref(false);
 const error = ref<string | null>(null);
 const missing = ref(false);
+
+/** "Try the demo" shows only where the server has sandboxes on. Opening this page creates nothing. */
+const demo = ref(false);
+const demoBusy = ref(false);
+const demoError = ref<string | null>(null);
+onMounted(async () => {
+  demo.value = auth.isVisitor || (await sandboxesEnabled());
+});
+
+async function tryDemo(): Promise<void> {
+  demoError.value = null;
+  if (!auth.isVisitor) {
+    demoBusy.value = true;
+    const result = await auth.startVisitor();
+    demoBusy.value = false;
+    if (result === "daily_limit") {
+      await router.push({ name: "demo-limit" });
+      return;
+    }
+    if (result === "off") {
+      demo.value = false;
+      return;
+    }
+    if (result !== "ok") {
+      demoError.value =
+        result === "rate_limited" ? "Too many tries. Wait a minute and try again." : "Could not start the demo";
+      return;
+    }
+  }
+  await router.replace({ name: "fleet" });
+}
 
 const expired = computed(() => auth.notice === "expired");
 // Both inputs are described by the message that is showing, so a screen reader reads it with the field.
@@ -50,6 +82,13 @@ async function submit(): Promise<void> {
       data-testid="login-expired"
     >
       Session expired. Sign in again.
+    </p>
+    <p
+      v-else-if="auth.notice === 'demo_rate_limited' || auth.notice === 'demo_failed'"
+      role="status"
+      data-testid="login-demo-notice"
+    >
+      {{ auth.notice === "demo_failed" ? "Could not start the demo." : "Too many demo visits. Wait a minute." }}
     </p>
     <p
       v-else-if="auth.notice === 'unreachable'"
@@ -105,6 +144,27 @@ async function submit(): Promise<void> {
         Sign in
       </button>
     </form>
+    <section
+      v-if="demo"
+      class="demo"
+    >
+      <p>No account? Try a simulated fleet of your own.</p>
+      <button
+        type="button"
+        :disabled="demoBusy"
+        data-testid="login-try-demo"
+        @click="void tryDemo()"
+      >
+        Try the demo
+      </button>
+      <p
+        v-if="demoError"
+        role="alert"
+        data-testid="login-demo-error"
+      >
+        {{ demoError }}
+      </p>
+    </section>
   </main>
 </template>
 
@@ -131,6 +191,19 @@ button[type="submit"] {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--on-accent);
+  cursor: pointer;
+}
+.demo {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 1.5rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+.demo p {
+  margin: 0;
+}
+.demo button {
   cursor: pointer;
 }
 button:disabled {

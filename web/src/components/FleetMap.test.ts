@@ -262,6 +262,44 @@ describe("FleetMap", () => {
     await settleCanvas();
   });
 
+  it("places numbered start points for a new simulation, by click or at the map centre, until all are placed", async () => {
+    const { pinia } = await renderMap();
+    await mapIsReady();
+    const pick = useMapPickStore(pinia);
+
+    pick.startPlacing(2);
+    await expect.element(page.getByText(/Click the map to place drone 1 of 2/)).toBeInTheDocument();
+    await userEvent.click(page.getByRole("button", { name: "Place at map centre" }));
+    await expect.element(page.getByText(/Click the map to place drone 2 of 2/)).toBeInTheDocument();
+    await userEvent.click(fleetMap(), { position: { x: 300, y: 150 } });
+
+    await expect.element(page.getByText(/Click the map to place/)).not.toBeInTheDocument();
+    await expect.element(page.getByText("1", { exact: true })).toBeInTheDocument();
+    await expect.element(page.getByText("2", { exact: true })).toBeInTheDocument();
+    expect(pick.positions).toHaveLength(2);
+    expect(pick.positions[0]?.lat).toBeCloseTo(area.center.lat, 2);
+    expect(pick.picked).toBeNull();
+    await settleCanvas();
+  });
+
+  it("refuses a start point outside the demo area, and Escape ends placing on a map opened for it", async () => {
+    const { pinia } = await renderComponent(FleetMap).then((view) => {
+      view.container.style.cssText = "display: grid; grid-template-rows: 1fr; width: 600px; height: 400px";
+      return view;
+    });
+    await mapIsReady();
+    const pick = useMapPickStore(pinia);
+    pick.startPlacing(2);
+
+    pick.pick(area.bounds.lat_max + 1, area.center.lon);
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Pick a point inside the demo area");
+    await userEvent.keyboard("{Escape}");
+
+    await expect.element(page.getByText(/Click the map to place/)).not.toBeInTheDocument();
+    expect(pick.positions).toEqual([]);
+    await settleCanvas();
+  });
+
   it("accepts a click outside the demo area and warns about it", async () => {
     const { pinia } = await renderMap();
     const pick = useMapPickStore(pinia);

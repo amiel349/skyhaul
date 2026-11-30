@@ -1,7 +1,11 @@
-import { alertFaketory, droneFaketory } from "../../tests/faketories";
+import { alertFaketory, droneFaketory, sandboxFaketory, userFaketory } from "../../tests/faketories";
 import { page, userEvent } from "vitest/browser";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { User } from "../api/types";
+import { ROLE_PERMISSIONS } from "../auth/permissions";
+import { useAuthStore } from "../stores/auth";
 import { useFleetStore } from "../stores/fleet";
+import { useMapPickStore } from "../stores/mapPick";
 import { useSelectionStore } from "../stores/selection";
 import { fake } from "../../tests/fake-socket";
 import { renderComponent } from "../../tests/render";
@@ -20,6 +24,37 @@ async function renderView(route = "/") {
   const view = await renderComponent(FleetView, { route, user: { role: "dispatcher" } });
   return { pinia: view.pinia, view, router: view.router };
 }
+
+async function renderViewAs(role: User["role"], route = "/") {
+  return renderComponent(FleetView, { route, user: { role } });
+}
+
+const NS = sandboxFaketory.namespace(0);
+const button = (name: string | RegExp) => page.getByRole("button", { name, exact: typeof name === "string" });
+
+const ALL_ROLES = Object.keys(ROLE_PERMISSIONS) as User["role"][];
+const OPERATORS: User["role"][] = ["admin", "dispatcher", "visitor"];
+const SANDBOX_OWNERS: User["role"][] = ["admin", "visitor"];
+
+/** Every control of the page that changes something, and who is shown it (issue 44). */
+const CONTROLS = [
+  { name: "Command form", find: () => page.getByRole("form", { name: "Send a command" }), roles: OPERATORS },
+  { name: "Send", find: () => button("Send"), roles: OPERATORS },
+  { name: "Pick on map", find: () => button("Pick on map"), roles: OPERATORS },
+  { name: "Command log", find: () => page.getByRole("region", { name: "Command log" }), roles: OPERATORS },
+  { name: "Acknowledge an alert", find: () => button(/^Acknowledge /), roles: OPERATORS },
+  { name: "Remove an alert", find: () => button(/^Remove LOW_BATTERY /), roles: OPERATORS },
+  { name: "Remove filtered alerts", find: () => button(/^Remove \d+ filtered/), roles: OPERATORS },
+  { name: "New simulation", find: () => button("New simulation"), roles: SANDBOX_OWNERS },
+  { name: "Stop the simulation", find: () => button("Stop"), roles: SANDBOX_OWNERS },
+  // There are no admin screens yet, for anyone.
+  { name: "Admin menu", find: () => page.getByRole("link", { name: /admin|users|audit/i }), roles: [] },
+];
+
+/** The buttons that only change what this user sees (and what GOTO needs: Pick on map is above). */
+const VIEW_ONLY_BUTTONS = [/^Account menu for /, /^Open drone /, /Drone one/, /^Zoom (in|out)$/];
+
+const nameOf = (element: Element) => (element.getAttribute("aria-label") ?? element.textContent ?? "").trim();
 
 const bar = (name: string) => page.getByRole("separator", { name });
 const focus = (name: string) => (bar(name).element() as HTMLElement).focus();
@@ -123,5 +158,88 @@ describe("FleetView", () => {
     target.remove();
 
     await expect.element(handle).toHaveAttribute("aria-valuenow", "370");
+  });
+
+  it.each(ALL_ROLES)("shows a %s exactly the controls the role may use", async (role) => {
+    // GOTO shows Pick on map: the drone is hovering, so the form can open on a command it can take.
+    const id = `${NS}-d001`;
+    fakeDb.drones.add(droneFaketory.build({ id, name: "Drone one" }));
+    fakeDb.alerts.add(alertFaketory.build({ id: "00000000-0000-4000-8000-0000000000a1", drone_id: id }));
+    fakeDb.sandbox.enable(sandboxFaketory.build({ drone_count: 1 }));
+    const { pinia } = await renderViewAs(role, `/drones/${id}`);
+    await expect.element(page.getByRole("heading", { name: "Live map" })).toBeInTheDocument();
+    await expect.element(page.getByText("LOW_BATTERY", { exact: true })).toBeInTheDocument();
+    await expect.poll(() => useSelectionStore(pinia).selectedId).toBe(id);
+    const picker = page.getByRole("combobox", { name: "Command" });
+    if (OPERATORS.includes(role)) await userEvent.selectOptions(picker, "GOTO");
+
+    for (const control of CONTROLS) {
+      if (control.roles.includes(role)) await expect.element(control.find(), { message: control.name }).toBeInTheDocument();
+      else await expect.element(control.find(), { message: control.name }).not.toBeInTheDocument();
+    }
+    // A new button has to be added to the table above (or, if it changes nothing, to the view-only list).
+    const listed = CONTROLS.flatMap((control) => control.find().elements());
+    const unlisted = page
+      .getByRole("button")
+      .elements()
+      .filter((element) => !listed.includes(element) && !VIEW_ONLY_BUTTONS.some((known) => known.test(nameOf(element))));
+    expect(unlisted.map(nameOf)).toEqual([]);
+  });
+
+  it("gives a visitor the starting screen until their drones fly, then the fleet", async () => {
+    fakeDb.sandbox.enable();
+    await renderViewAs("visitor");
+    await expect.element(page.getByRole("heading", { name: "Starting your simulation" })).toBeInTheDocument();
+    await expect.element(page.getByRole("heading", { name: "Live map" })).not.toBeInTheDocument();
+    await expect.poll(() => fakeDb.sandbox.current?.state).toBe("STARTING");
+    fakeDb.drones.add(droneFaketory.build({ id: `${sandboxFaketory.namespace(1)}-d001`, name: "Sandbox drone 1" }));
+
+    fake.handlers?.onSandboxUpdated(fakeDb.sandbox.move({ state: "RUNNING" }));
+
+    await expect.element(page.getByRole("heading", { name: "Live map" })).toBeInTheDocument();
+    await expect.element(button(/Sandbox drone 1/).first()).toBeInTheDocument();
+    expect(fakeDb.sandbox.starts).toEqual([{ drone_count: 5, patrols: true }]);
+  });
+
+  it("replaces the visitor's fleet with the stopped screen when the run ends, and keeps the map to pick on", async () => {
+    fakeDb.sandbox.enable(sandboxFaketory.build({ drone_count: 1 }));
+    const { pinia } = await renderViewAs("visitor");
+    await expect.element(page.getByRole("heading", { name: "Live map" })).toBeInTheDocument();
+
+    fake.handlers?.onSandboxUpdated(fakeDb.sandbox.move({ state: "STOPPED" }));
+    await expect.element(page.getByRole("heading", { name: "Simulation stopped" })).toBeInTheDocument();
+    await expect.element(page.getByRole("heading", { name: "Live map" })).not.toBeInTheDocument();
+    await userEvent.click(button("New simulation"));
+    await userEvent.click(page.getByRole("radio", { name: "Pick on the map" }));
+    await userEvent.click(button("Place on the map"));
+
+    await expect.element(page.getByText(/Click the map to place drone 1 of 5/)).toBeInTheDocument();
+    await expect.element(button("Place at map centre")).toHaveFocus();
+    useMapPickStore(pinia).cancel();
+    await expect.element(page.getByRole("dialog", { name: "New simulation" })).toBeInTheDocument();
+    await expect.element(page.getByRole("heading", { name: "Simulation stopped" })).toBeInTheDocument();
+  });
+
+  it("shows an admin their simulation beside the normal fleet, and never starts one", async () => {
+    fakeDb.sandbox.enable();
+    fakeDb.drones.add(droneFaketory.build({ id: "fleet-d001", name: "Courier" }));
+
+    await renderViewAs("admin");
+
+    await expect.element(page.getByRole("group", { name: "Your simulation" })).toBeInTheDocument();
+    await expect.element(page.getByRole("heading", { name: "Live map" })).toBeInTheDocument();
+    await expect.element(button(/Courier/).first()).toBeInTheDocument();
+    expect(fakeDb.sandbox.starts).toEqual([]);
+  });
+
+  it("reads the fleet again when another account takes over the page", async () => {
+    fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Courier" }));
+    const { pinia } = await renderViewAs("dispatcher");
+    await expect.element(button(/Courier/).first()).toBeInTheDocument();
+    fakeDb.sessions.start(userFaketory.build({ id: "00000000-0000-4000-8000-000000000002", role: "viewer" }));
+
+    await useAuthStore(pinia).refresh();
+
+    await expect.element(button(/Courier/).first()).toBeInTheDocument();
   });
 });

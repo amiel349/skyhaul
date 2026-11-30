@@ -31,8 +31,8 @@ describe("UserMenu", () => {
     await userEvent.click(avatar());
 
     await expect.element(avatar()).toHaveAttribute("aria-expanded", "true");
-    await expect.element(page.getByText("a@skyhaul.dev", { exact: true })).toBeInTheDocument();
-    await expect.element(page.getByText("admin", { exact: true })).toBeInTheDocument();
+    await expect.element(menu().getByText("a@skyhaul.dev", { exact: true })).toBeInTheDocument();
+    await expect.element(menu().getByText("admin", { exact: true })).toBeInTheDocument();
   });
 
   it("closes with Escape and puts the focus back on the avatar", async () => {
@@ -81,5 +81,28 @@ describe("UserMenu", () => {
     await expect.poll(() => auth.token).toBeNull();
     expect(fakeDb.sessions.logoutRequests).toHaveLength(1);
     await expect.element(menu()).not.toBeInTheDocument();
+  });
+
+  it("shows the email and role beside the avatar, with no admin entry in the menu", async () => {
+    await renderMenu();
+
+    await expect.element(page.getByText("a@skyhaul.dev", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("admin", { exact: true })).toBeVisible();
+    await userEvent.click(avatar());
+    await expect.element(page.getByRole("menuitem", { name: /admin|users|audit|staff/i })).not.toBeInTheDocument();
+  });
+
+  it("calls a visitor a demo visitor and leads to the staff sign-in page", async () => {
+    fakeDb.sessions.start(userFaketory.build({ role: "visitor" }));
+    const { router } = await renderComponent(UserMenu, {
+      route: "/",
+      user: { role: "visitor", email: "visitor-1@visitor.invalid" },
+    });
+    await userEvent.click(page.getByRole("button", { name: "Account menu for Demo visitor" }));
+    await expect.element(page.getByText(/visitor\.invalid/)).not.toBeInTheDocument();
+
+    await userEvent.click(page.getByRole("menuitem", { name: "Staff sign in" }));
+
+    await expect.poll(() => router.currentRoute.value.name).toBe("login");
   });
 });

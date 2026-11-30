@@ -67,4 +67,33 @@ describe("LoginView", () => {
 
     await expect.element(page.getByRole("status")).toHaveTextContent("Session expired. Sign in again.");
   });
+
+  it("offers no demo while sandboxes are off", async () => {
+    await renderLogin();
+
+    await expect.element(submitButton()).toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "Try the demo" })).not.toBeInTheDocument();
+  });
+
+  it("creates no visitor by itself, and Try the demo makes one and opens the fleet", async () => {
+    fakeDb.sandbox.enable();
+    const { pinia, router } = await renderLogin();
+    await expect.element(page.getByRole("button", { name: "Try the demo" })).toBeInTheDocument();
+    expect(fakeDb.sandbox.visitorRequests).toEqual([]);
+
+    await userEvent.click(page.getByRole("button", { name: "Try the demo" }));
+
+    await expect.poll(() => router.currentRoute.value.name).toBe("fleet");
+    expect(useAuthStore(pinia).user?.role).toBe("visitor");
+  });
+
+  it("goes to the daily-limit page when the demo has no visits left", async () => {
+    fakeDb.sandbox.enable();
+    worker.use(authEndpoints.visitorRefused(429, "visitor_daily_limit"));
+    const { router } = await renderLogin();
+
+    await userEvent.click(page.getByRole("button", { name: "Try the demo" }));
+
+    await expect.poll(() => router.currentRoute.value.name).toBe("demo-limit");
+  });
 });
