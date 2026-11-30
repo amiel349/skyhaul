@@ -60,7 +60,7 @@ class TestMissions:
         )
         fleet_page = dispatcher.ui.fleet.open()
         fleet_page.show_missions()
-        fleet_page.missions.open_mission(mission.id)
+        fleet_page.missions.row(mission.id).open()
 
         fleet_page.missions.detail.abort_and_return_home()
 

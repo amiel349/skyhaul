@@ -14,6 +14,9 @@ from tests.infra_tests.conftest import REPOSITORY
 UI = REPOSITORY / "tests/infra/ui"
 BUILDERS = frozenset({"locator", "frame_locator", "filter", "and_", "or_", "nth"})
 PICKS = frozenset({"first", "last"})
+ACTIONS = frozenset(
+    {"check", "click", "dblclick", "fill", "hover", "press", "select_option", "tap", "uncheck"}
+)
 SUFFIX = "Locators"
 ROOTED_FOLDERS = ("panels", "widgets")
 """Their objects are given a root Locator: they never see the Page."""
@@ -31,6 +34,8 @@ def locator_problems(source: str, *, rooted: bool) -> list[str]:
             name = node.func.attr
             if not inside and (name.startswith("get_by_") or name in BUILDERS):
                 problems.append(f"line {node.lineno}: {name}() outside a {SUFFIX} class")
+            if name in ACTIONS and _is_raw_row(node.func.value):
+                problems.append(f"line {node.lineno}: {name}() on a row locator: use a row object")
         if isinstance(node, ast.Attribute):
             if not inside and node.attr in PICKS:
                 problems.append(f"line {node.lineno}: .{node.attr} outside a {SUFFIX} class")
@@ -44,6 +49,16 @@ def locator_problems(source: str, *, rooted: bool) -> list[str]:
 
     visit(ast.parse(source), False)
     return problems
+
+
+def _is_raw_row(node: ast.expr) -> bool:
+    """``<x>.locators.row(...)`` or ``<x>.locators.<thing>_row(...)``: a row's locator, which
+    only its row object acts on. One kept in a variable first is for the reviewer."""
+    if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+        return False
+    factory, owner = node.func.attr, node.func.value
+    named_row = factory == "row" or factory.endswith("_row")
+    return named_row and isinstance(owner, ast.Attribute) and owner.attr == "locators"
 
 
 def _not_locators(node: ast.ClassDef) -> list[str]:
@@ -89,6 +104,8 @@ def test_the_check_finds_the_files() -> None:
         "def test_x(ui):\n    ui.root.get_by_test_id('x').click()",
         "class PanelLocators:\n    def name(self) -> str:\n        return 'x'",
         "class PanelLocators:\n    def click(self):\n        pass",
+        "class Panel:\n    def open(self, i):\n        self.locators.row(i).click()",
+        "def test_x(page_object):\n    page_object.locators.alert_row('a').click()",
     ],
 )
 def test_the_check_refuses_locators_in_the_wrong_place(source: str) -> None:
@@ -117,6 +134,8 @@ def test_the_check_allows_a_locators_class_and_the_actions_that_use_it() -> None
         "class Panel:\n"
         "    def __init__(self, root):\n        self.locators = PanelLocators(root)\n"
         "    def act(self):\n        self.locators.latest.click()\n"
+        "    def row(self, i):\n        return Row(self.locators.row(i))\n"
+        "    def choose(self, label):\n        self.locators.button(label).click()\n"
     )
 
     assert locator_problems(source, rooted=True) == []

@@ -7,6 +7,24 @@ from tests.infra.ui.panels.mission_planner import MissionPlanner
 from tests.infra.ui.widgets.confirm_dialog import ConfirmDialog
 
 
+class MissionRowLocators:
+    def __init__(self, root: Locator) -> None:
+        self._root = root
+
+    @property
+    def root(self) -> Locator:
+        return self._root
+
+
+class MissionRow:
+    def __init__(self, root: Locator) -> None:
+        self.locators = MissionRowLocators(root)
+
+    def open(self) -> None:
+        """Turns the panel from the list to this mission."""
+        self.locators.root.click()
+
+
 class MissionsPanelLocators:
     def __init__(self, root: Locator) -> None:
         self._root = root
@@ -32,6 +50,6 @@ class MissionsPanel:
         self.planner = MissionPlanner(self.locators.planner)
         self.detail = MissionDetail(self.locators.detail, abort_dialog=abort_dialog)
 
-    def open_mission(self, mission_id: str) -> None:
-        """From the list. The list has other tests' missions too: ask for your own by id."""
-        self.locators.row(mission_id).click()
+    def row(self, mission_id: str) -> MissionRow:
+        """In the list. It has other tests' missions too: ask for your own by id."""
+        return MissionRow(self.locators.row(mission_id))
