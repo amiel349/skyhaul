@@ -52,6 +52,18 @@ function openPage(role: User["role"] = "visitor") {
 const [OLD, NEW] = [sandboxFaketory.namespace(0), sandboxFaketory.namespace(1)];
 
 describe("sandbox store", () => {
+  it("follows the server's idle expiry forward, and an older push cannot move it back", async () => {
+    const [early, late] = ["2026-01-01T12:10:00.000Z", "2026-01-01T12:15:00.000Z"];
+    fakeDb.sandbox.enable(sandboxFaketory.build({ idle_expires_at: early }));
+    const { sandbox } = openPage();
+    await sandbox.init();
+
+    sandbox.applyEvent(fakeDb.sandbox.move({ idle_expires_at: late }));
+    sandbox.applyEvent(fakeDb.sandbox.move({ idle_expires_at: early }));
+
+    expect(sandbox.sandbox?.idle_expires_at).toBe(late);
+  });
+
   it("starts 5 patrolling drones for a visitor who never had a run, until sandbox.updated says RUNNING", async () => {
     fakeDb.sandbox.enable();
     const { sandbox } = openPage();

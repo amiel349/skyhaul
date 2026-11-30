@@ -4,7 +4,7 @@
 import { defineStore } from "pinia";
 import { computed, ref, watch } from "vue";
 import { anonymousApi, api } from "../api/client";
-import type { Sandbox, SandboxStart, SandboxState } from "../api/types";
+import type { Sandbox, SandboxFaultAction, SandboxStart, SandboxState } from "../api/types";
 import { reconnectFleetSocket } from "../realtime/socket";
 import { useAlertsStore } from "./alerts";
 import { useAuthStore } from "./auth";
@@ -35,6 +35,29 @@ export interface Problem {
 /** What a visitor sees instead of the fleet. */
 export type ScreenKind = "starting" | "stopping" | "stopped" | "failed" | ProblemKind;
 export type ActionResult = { ok: true } | { ok: false; message: string };
+export type FaultResult = { ok: boolean; message: string };
+
+const FAULT_DONE: Record<SandboxFaultAction, string> = {
+  LINK_LOSS_30S: "Link dropped for 30 s. A LINK_LOST alert follows in a few seconds.",
+  NACK_NEXT: "The drone will refuse its next command.",
+  BATTERY_DRAIN: "The battery drains 20 times faster for 60 s. A drone on the ground does not drain.",
+};
+
+function faultFailure(status: number, retryAfterS: number): string {
+  if (status === 429) {
+    return `Too many faults. Try again ${retryAfterS > 0 ? `in ${Math.ceil(retryAfterS)} s` : "in a minute"}.`;
+  }
+  if (status === 404) return "This drone is not in a running simulation any more.";
+  if (status === 503) return "The simulator did not take it. Try again.";
+  if (status === 403) return "Not allowed";
+  return "Could not break the drone";
+}
+
+/** An answer or a push from before the latest activity must not move the idle expiry back. */
+function withLatestExpiry(known: Sandbox, next: Sandbox): Sandbox {
+  const [before, after] = [known.idle_expires_at, next.idle_expires_at];
+  return before && after && Date.parse(after) < Date.parse(before) ? { ...next, idle_expires_at: before } : next;
+}
 
 /**
  * Whether this server has sandboxes on, asked without a session and without creating anything:
@@ -121,7 +144,7 @@ export const useSandboxStore = defineStore("sandbox", () => {
       }
     }
     const changed = !sameRun || current?.state !== next.state;
-    sandbox.value = next;
+    sandbox.value = current && sameRun ? withLatestExpiry(current, next) : next;
     if (live.value) problem.value = null;
     else stopping.value = false;
     if (isOver(next.state)) dropData(next.namespace);
@@ -227,6 +250,19 @@ export const useSandboxStore = defineStore("sandbox", () => {
     return { ok: false, message };
   }
 
+  /** Break one of our drones on purpose; the effect arrives as telemetry, alerts and NACKs. */
+  async function injectFault(droneId: string, action: SandboxFaultAction): Promise<FaultResult> {
+    try {
+      const { response } = await api.POST("/sandbox/faults", { body: { drone_id: droneId, action } });
+      if (response.ok) return { ok: true, message: FAULT_DONE[action] };
+      // 404: the run may be over and we missed the push.
+      if (response.status === 404) void refresh();
+      return { ok: false, message: faultFailure(response.status, Number(response.headers.get("Retry-After"))) };
+    } catch {
+      return { ok: false, message: "Could not reach the server" };
+    }
+  }
+
   /**
    * Called when the fleet page opens. Always reads GET /sandbox first, so a reload never starts a
    * second run; only a visitor who never had one gets one started for them.
@@ -298,6 +334,7 @@ export const useSandboxStore = defineStore("sandbox", () => {
     refresh,
     start,
     stop,
+    injectFault,
     init,
     retry,
     leave,

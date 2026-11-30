@@ -1,4 +1,5 @@
 import createClient, { type Middleware } from "openapi-fetch";
+import { noteServerDate } from "./serverClock";
 import type { paths } from "./types";
 
 // The API client does not import the stores (they import it): the auth store registers
@@ -42,6 +43,7 @@ const authMiddleware: Middleware = {
     return request;
   },
   async onResponse({ id, response }) {
+    noteServerDate(response);
     const sent = inflight.get(id);
     inflight.delete(id);
     if (response.status === 403 && sent) hooks.onForbidden();

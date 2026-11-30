@@ -1,7 +1,7 @@
 // Fake endpoints for the sandbox: GET, POST and DELETE /sandbox over the fake sandbox table.
 import { http, HttpResponse } from "msw";
 import type { ApiError, SandboxStart } from "../../src/api/types";
-import { apiUrl, type Ok } from "../api";
+import { apiUrl, type Body, type Ok } from "../api";
 import { fakeDb } from "../fake-db";
 
 export const errorBody = (error: string): ApiError => ({
@@ -50,7 +50,26 @@ export const sandboxEndpoints = {
         { status: 202 },
       );
     }),
+    http.post(apiUrl("/sandbox/faults"), async ({ request }) => {
+      const refused = guard(request);
+      if (refused) return refused;
+      const body = (await request.json()) as Body<"/sandbox/faults", "post">;
+      fakeDb.sandbox.faults.push(body);
+      const { current } = fakeDb.sandbox;
+      if (current?.state !== "RUNNING" || !current.drone_ids.includes(body.drone_id)) return refuse(404, "not_found");
+      return new HttpResponse(null, { status: 202 });
+    }),
   ],
+  /** Override: every POST /sandbox/faults is refused. */
+  faultRefused(status: number, error: string, options: { retryAfter?: number } = {}) {
+    return http.post(apiUrl("/sandbox/faults"), () =>
+      refuse(
+        status,
+        error,
+        options.retryAfter === undefined ? undefined : { "Retry-After": String(options.retryAfter) },
+      ),
+    );
+  },
   /** Override: every POST /sandbox is refused. Records the request like the happy path. */
   startRefused(status: number, error: string, options: { retryAfter?: number } = {}) {
     return http.post(apiUrl("/sandbox"), async ({ request }) => {

@@ -9,6 +9,7 @@ export type Sandbox = components["schemas"]["Sandbox"];
 export type SandboxState = components["schemas"]["SandboxState"];
 export type SandboxStart = components["schemas"]["SandboxStart"];
 export type SandboxUpdatedEvent = components["schemas"]["SandboxUpdatedEvent"];
+export type SandboxFaultAction = components["schemas"]["SandboxFaultAction"];
 export type User = components["schemas"]["User"];
 export type SocketConnectError = components["schemas"]["SocketConnectError"];
 export type Command = components["schemas"]["Command"];
