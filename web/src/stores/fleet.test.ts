@@ -121,14 +121,14 @@ describe("fleet store trails", () => {
     return fleet;
   }
 
-  it("keeps the last 100 positions of a drone", () => {
+  it("keeps the last 300 positions of a drone", () => {
     const fleet = knownDrone();
 
-    for (let i = 0; i < 105; i++) fleet.applyState(moved("d1", 32 + i * 0.001));
+    for (let i = 0; i < 305; i++) fleet.applyState(moved("d1", 32 + i * 0.001));
 
-    expect(lats(fleet, "d1")).toHaveLength(100);
+    expect(lats(fleet, "d1")).toHaveLength(300);
     expect(lats(fleet, "d1")![0]).toBeCloseTo(32.005, 6);
-    expect(lats(fleet, "d1")![99]).toBeCloseTo(32.104, 6);
+    expect(lats(fleet, "d1")![299]).toBeCloseTo(32.304, 6);
   });
 
   it("skips a position less than about 5 m from the last stored one", () => {

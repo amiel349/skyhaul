@@ -46,7 +46,7 @@ export function createTrailLayer(map: L.Map, renderer: L.Renderer) {
       seen.add(drone.id);
       const selected = drone.id === selectedId;
       const color = markerLook(drone).path.fillColor ?? "";
-      const options: L.PolylineOptions = { color, weight: selected ? 5 : 2, opacity: selected ? 0.95 : 0.45 };
+      const options: L.PolylineOptions = { color, weight: selected ? 5 : 3, opacity: selected ? 0.95 : 0.7 };
       const style = `${color}|${selected}`;
       let entry = drawn.get(drone.id);
       // Another trail object means the old one was cleared: start the line again.

@@ -522,7 +522,7 @@ describe("FleetMap", () => {
     await trailPoints(2);
     const [line] = lines.trails();
     expect(lines.trails()).toHaveLength(1); // none for the drone with no position
-    expect(line!.options).toMatchObject({ color: token("--accent"), weight: 2, opacity: 0.45, interactive: false });
+    expect(line!.options).toMatchObject({ color: token("--accent"), weight: 3, opacity: 0.7, interactive: false });
     fleet.applyState(move("d1", 32.072));
     await trailPoints(3);
     expect(lines.trails()).toEqual([line]);
@@ -541,7 +541,7 @@ describe("FleetMap", () => {
 
     useSelectionStore(pinia).select("d2");
 
-    await expect.poll(() => lines.trails().map((line) => line.options.weight).sort()).toEqual([2, 5]);
+    await expect.poll(() => lines.trails().map((line) => line.options.weight).sort()).toEqual([3, 5]);
     const selected = lines.trails().find((line) => line.options.weight === 5)!;
     expect(ends(selected)[0]).toEqual([32.07, 34.81]);
     expect(selected.options.opacity).toBe(0.95);
