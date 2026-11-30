@@ -1,31 +1,122 @@
 # Skyhaul
 
-A drone delivery operations platform, built to show three things end to end:
+[![CI](https://github.com/amiel349/skyhaul/actions/workflows/ci.yml/badge.svg)](https://github.com/amiel349/skyhaul/actions/workflows/ci.yml)
 
-- **Test automation infrastructure**: a layered test pyramid, a fault-injecting drone simulator, parallel isolated E2E runs with pytest + Playwright, and artifacts (trace, video, logs) on every failure.
-- **AI from the first commit**: an MCP server for the simulator, a Claude-powered dispatcher copilot with evals, and an agent that triages failed tests.
-- **A full-stack product**: Flask services, PostgreSQL, RabbitMQ, Redis, and a Vue 3 + TypeScript dispatcher UI with a live map.
+A drone delivery operations platform: dispatchers watch a live fleet, send commands, plan missions and handle alerts. The drones are a separate system behind a message contract, so a multithreaded simulator plays their part and can inject faults.
 
-> Status: **M0 · Foundations**. The architecture is designed; services arrive milestone by milestone.
+It is built to show three things end to end:
+
+- **Test automation infrastructure** (the centrepiece): a layered test pyramid and an end-to-end framework in Python with Playwright and pytest.
+- **A full-stack product**: Flask services, PostgreSQL, RabbitMQ, Redis, and a Vue 3 + TypeScript UI with a live map.
+- **AI-driven development**: agents, skills and rules in the repo, with a human approving every merge. AI product features come next.
+
+![Live fleet over Tel Aviv, with the selected drone's telemetry and command form](docs/images/live-fleet.jpg)
+
+## Progress
+
+| Milestone | Scope | Status |
+|---|---|---|
+| M0 | Foundations: repo, tooling, CI, security guardrails, agent team | Done |
+| M1 | Message contracts and the drone simulator, with an MCP server | Done |
+| M2 | Fleet backend: API, ingestor, PostgreSQL, Redis, realtime | Done |
+| M3 | Dispatcher UI: live map, commands, missions, alerts, sessions | Done |
+| M3b | Visitor demo: a private simulation per visitor, fault buttons, idle expiry | Done, runs locally |
+| M4 | End-to-end test framework | **In progress** |
+| M5 | AI copilot ("SkyhaulAI") with evals | Planned |
+| M6 | AI test intelligence: failure triage | Planned |
+| M7 | Public demo deployment | Planned |
+
+**M4 so far:** an isolated test stack, clients and fixtures, the Playwright layer, a fake drone and a live event listener, the first suites, retries and test quarantine. Still to come: running the suite in CI with reports, and the weekly flaky-test job.
+
+## What you can do in the app
+
+- Watch drones move on a live map, with fading trails (all, the selected drone only, or none) and home points.
+- Send commands (arm, take off, go to, return home, land); commands the drone is sure to refuse are disabled with the reason.
+- Plan a mission by clicking the map, launch it, follow its progress and abort it.
+- Handle alerts: acknowledge, remove one or many, send a drone home from a low-battery alert.
+- As a demo visitor, get a private simulation with no sign-up, and break things: drop a link, reject a command, drain a battery.
+
+| A lost link raises an alert | Missions with live progress |
+|---|---|
+| ![A drone with a lost link and the alert it raised](docs/images/link-lost.jpg) | ![The missions panel beside the live map](docs/images/missions.jpg) |
+
+## Testing
+
+Every check sits at the lowest layer that can prove it.
+
+| Layer | What it proves | Tool | Tests* |
+|---|---|---|---:|
+| Python unit and contract | Rules, message contracts, concurrency in the simulator | pytest | 1,061 |
+| Integration | Real RabbitMQ, PostgreSQL and Redis | pytest, Testcontainers | 178 |
+| Web unit | Stores and logic | Vitest | 119 |
+| Web components | One test file per component, in a real browser | Vitest browser mode | 254 |
+| Test infrastructure | The E2E framework's own code | pytest | 412 |
+| End to end | Critical and happy flows on the whole stack | pytest, Playwright | 23 |
+
+\* As of 30 November 2026. CI runs the first four layers today; the last two run locally until the CI step of M4.
+
+**What the end-to-end framework does**
+
+- **Isolated stack:** its own Compose project, ports, database and generated secrets, so it cannot touch development data.
+- **Simple tests:** one injected `skyhaul` object with signed-in actors (`skyhaul.dispatcher.api`, `skyhaul.dispatcher.ui`), built by composition. Pages, panels and widgets each keep their locators in a separate class.
+- **Parallel and isolated:** each test owns its drones in a namespace of its own.
+- **Fast and exact data:** a fake drone publishes contract-valid telemetry and answers commands as a test scripts it (accept, refuse, delay or silence), through the real broker, ingestor and API. A few `real_sim` tests prove real flight with the simulator.
+- **Live events:** tests wait for the server's Socket.IO events on their own drones instead of polling.
+- **Safe artifacts:** on failure it keeps a trace, video, screenshot and logs. Traces and logs are scrubbed of secrets and checked; what cannot be proven clean is not attached.
+- **Honest about flakiness:** a test that passes only on retry is reported as flaky; quarantined tests come back only after a person investigates.
+
+```python
+courier = skyhaul.drones.fake()
+alerts = skyhaul.dispatcher.ui.fleet.open().alerts
+alerts.filter_by_drone(courier.id)
+alert = skyhaul.drones.raise_alert(courier, "GEOFENCE_BREACH")
+row = alerts.row(alert.id)
+row.acknowledge()
+expect(row.locators.acknowledged_note).to_be_visible()
+```
+
+### Run the end-to-end tests
+
+```sh
+make e2e-setup    # once, and after a Playwright update: install the browser
+make e2e-up       # start the isolated stack (web UI on http://127.0.0.1:28080); run again after changing web/ or services/
+make e2e          # API and browser tests on 4 workers
+make e2e-down     # stop it
+```
+
+| Option | Effect |
+|---|---|
+| `WORKERS=8` | Number of parallel workers |
+| `ARGS="-k mission"` | Run some tests only |
+| `HEADED=1 SLOWMO=300 WORKERS=1` | Watch the browser |
+| `ARGS="-m real_sim"` | Only the tests that fly the real simulator |
+| `E2E_RETRIES=1` | Up to 3 attempts per test; a fail-then-pass is reported as flaky |
+| `FRESH=1` | Delete the E2E database and secrets first |
+
+`make e2e-flaky` runs only the quarantined flaky tests, and `make test-infra` tests the framework itself. The E2E stack can run beside the development stack, but running one at a time uses less of your machine. Guide: [`tests/README.md`](tests/README.md). Design: [`docs/architecture/m4-e2e.md`](docs/architecture/m4-e2e.md) and [ADR 0021](docs/adr/0021-e2e-framework.md).
 
 ## Architecture
 
+Dashed lines are planned.
+
 ```mermaid
 flowchart LR
-  UI[Dispatcher UI<br/>Vue 3 + TS] -- REST / WS --> API[Fleet API<br/>Flask]
-  UI -- chat --> COP[Copilot<br/>Claude tool use]
-  COP -- tools --> API
+  UI[Dispatcher UI<br/>Vue 3 + TS] -- REST / Socket.IO --> API[Fleet API<br/>Flask]
   API -- commands --> MQ[(RabbitMQ)]
-  MQ -- commands --> SIM[Drone simulator<br/>3 threads]
+  MQ -- commands --> SIM[Drone simulator<br/>multithreaded]
   SIM -- telemetry --> MQ
   MQ -- telemetry --> ING[Telemetry ingestor]
   ING --> PG[(PostgreSQL)]
-  ING -- pub --> RD[(Redis)]
-  RD -- sub --> API
+  ING --> RD[(Redis)]
+  RD -- pub/sub --> API
   API --> PG
-  PW[Playwright runner] -. drives .-> UI
-  PW -. control API .-> SIM
-  MCP[MCP server] -. control API .-> SIM
+  API -- control API --> SIM
+  PW[E2E tests<br/>pytest + Playwright] --> UI
+  PW --> API
+  PW -- faults --> SIM
+  MCP[MCP server] -- control API --> SIM
+  UI -.-> COP[AI copilot]
+  COP -.-> API
 ```
 
 ## Quick start
@@ -41,6 +132,38 @@ make check   # lint, types, tests, secret scan
 
 `make up` runs two one-shots before the API and the ingestor start: `migrate` (Alembic, as the schema owner `skyhaul_owner`) and `broker-init` (creates the broker users `skyhaul_api` and `skyhaul_ingestor` and declares the whole RabbitMQ topology). Every service then connects with its own least-privilege Postgres role and broker user (ADR 0013). The API serves REST on `127.0.0.1:8000/api/v1` and Socket.IO namespace `/fleet` on the same port; clients pass the access token as `auth: {token}`.
 
+## Run the app locally
+
+```sh
+make setup   # once: Python and web dependencies
+make env     # once: .env with generated secrets
+make up      # API, ingestor, Postgres, RabbitMQ, Redis
+make sim     # drone simulator
+make seed    # 3 drones over Tel Aviv, sent on patrol missions
+make web     # the UI on http://localhost:5173; keeps running, use its own terminal
+make down    # stop the stack (your data is kept)
+```
+
+**To get a login,** add your own local admin to the git-ignored `.env.dev` before `make up` (local use only; with no password set, no admin is created):
+
+```sh
+DEV_ADMIN_EMAIL=admin@skyhaul.dev
+DEV_ADMIN_PASSWORD=choose-a-local-password
+```
+
+The map's area is set in `contracts/geo/demo-area.v1.json`.
+
+**The visitor demo** is off by default. To try it locally, add these two lines to the git-ignored `.env.dev`, then run `make up` and `make sim`:
+
+```sh
+SANDBOX_ENABLED=true
+SANDBOX_SIM_URL=http://drone-sim:8100
+```
+
+Open the UI in a private window to arrive as a visitor; staff sign in at `/login`. Do not run the demo simulator profile at the same time as `make sim`.
+
+`make up` first runs two one-shot jobs: database migrations and the RabbitMQ setup. Every service then connects with its own least-privilege database role and broker user (ADR 0013).
+
 **Upgrading a stack from before M2 realtime (#29):** existing stacks need `make down -v` once, that is `docker compose down -v` (run it as `make down-volumes`: plain `make down -v` is make's own version flag). The Postgres roles come from an init script that runs only on a fresh volume, and `.env` needs the new keys (`DB_OWNER_PASSWORD`, `DB_API_PASSWORD`, `DB_INGESTOR_PASSWORD`, `AMQP_API_PASSWORD`, `AMQP_INGESTOR_PASSWORD`). Once:
 
 ```sh
@@ -48,19 +171,6 @@ make down-volumes     # docker compose down -v: drops the local database volume 
 rm .env && make env   # new secrets for every key; or add the new keys to .env with your own random values
 make up
 ```
-
-## Run the UI locally
-
-```sh
-make setup   # once: Python and web dependencies
-make env     # once: .env with generated secrets
-make up      # API, ingestor, Postgres, RabbitMQ, Redis
-make sim     # drone simulator (test profile)
-make seed    # 3 drones at random positions in the Tel Aviv area: registered, spawned and sent on patrol missions (they fly circles)
-make web     # the UI on http://localhost:5173 (same as cd web && pnpm dev); keeps running, use its own terminal
-```
-
-`make seed` also starts the drones on patrol missions, so the markers move for several minutes. Run it again for another patrol. The map opens on the Tel Aviv area; to use another area, edit `contracts/geo/demo-area.v1.json` (the seed script and the map both read it). The dev server proxies `/api` and `/socket.io` to `SKYHAUL_API_URL` (default `http://127.0.0.1:8000`), so the API needs no CORS. A page reload means signing in again: the access token lives in memory only.
 
 ## Use the simulator from Claude Code
 
@@ -77,34 +187,10 @@ The repo's `.mcp.json` registers the `skyhaul-sim` MCP server (`services/mcp_sim
 
 Tools: `spawn_drones`, `list_drones`, `get_drone`, `inject_fault`, `clear_faults`, `reset_namespace` (control API), and `send_command`, `read_telemetry` (RabbitMQ, through the Codec, like a ground station). See ADR 0007.
 
-## End-to-end tests
-
-pytest and Playwright against an isolated copy of the whole stack, web UI included (its own Compose project, ports and secrets, so it runs beside `make up`):
-
-```sh
-make e2e-setup   # once: the pinned Chromium
-make e2e-up      # start the E2E stack; the web UI is on http://127.0.0.1:28080
-make e2e         # API and browser tests on 4 workers
-```
-
-A failed browser test leaves a trace, a video and a screenshot with tokens, cookies and passwords removed. How to write and debug tests: [`tests/README.md`](tests/README.md). Design: [`docs/architecture/m4-e2e.md`](docs/architecture/m4-e2e.md).
-
-## Roadmap
-
-| Milestone | Scope |
-|---|---|
-| M0 | Foundations: repo, tooling, CI, security guardrails, agent team |
-| M1 | Message contracts and the drone simulator, with an MCP server |
-| M2 | Fleet backend: Flask API, ingestor, PostgreSQL, Redis, realtime |
-| M3 | Dispatcher UI |
-| M4 | Automation infrastructure |
-| M5 | AI copilot with evals |
-| M6 | AI test intelligence: failure triage |
-| M7 | Demo deploy and write-up |
 
 ## How it's built
 
-Development uses a team of Claude Code subagents defined in [`.claude/agents/`](.claude/agents): product, architect, backend, frontend, automation, QA and security. Each owns one area of the repo. A human approves every issue and merges every PR. See [`CLAUDE.md`](CLAUDE.md) for the workflow and [`docs/adr/`](docs/adr) for design decisions.
+Development uses a team of Claude Code subagents defined in [`.claude/agents/`](.claude/agents) (product, architect, backend, frontend, automation, QA and security) and project skills in [`.claude/skills/`](.claude/skills), such as the rules for [end-to-end tests](.claude/skills/e2e-tests/SKILL.md), [component tests](.claude/skills/web-component-tests/SKILL.md) and [choosing a test layer](.claude/skills/choosing-tests/SKILL.md). A human approves the work and merges every PR. See [`CLAUDE.md`](CLAUDE.md) for the workflow and [`docs/adr/`](docs/adr) for design decisions.
 
 ## License
 
