@@ -2,7 +2,7 @@
 
 A drone delivery operations platform, built to show three things end to end:
 
-- **Test automation infrastructure**: a layered test pyramid, a fault-injecting drone simulator, parallel isolated E2E runs with pytest + Playwright, and evidence on every failure.
+- **Test automation infrastructure**: a layered test pyramid, a fault-injecting drone simulator, parallel isolated E2E runs with pytest + Playwright, and artifacts (trace, video, logs) on every failure.
 - **AI from the first commit**: an MCP server for the simulator, a Claude-powered dispatcher copilot with evals, and an agent that triages failed tests.
 - **A full-stack product**: Flask services, PostgreSQL, RabbitMQ, Redis, and a Vue 3 + TypeScript dispatcher UI with a live map.
 
@@ -76,6 +76,18 @@ The repo's `.mcp.json` registers the `skyhaul-sim` MCP server (`services/mcp_sim
 4. Try: *"Spawn 5 drones in dev. ARM dev-d001, take it off to 20 m, send it with GOTO to 32.001, 34.8 at 20 m, then read its POSITION telemetry for 10 seconds."*
 
 Tools: `spawn_drones`, `list_drones`, `get_drone`, `inject_fault`, `clear_faults`, `reset_namespace` (control API), and `send_command`, `read_telemetry` (RabbitMQ, through the Codec, like a ground station). See ADR 0007.
+
+## End-to-end tests
+
+pytest and Playwright against an isolated copy of the whole stack, web UI included (its own Compose project, ports and secrets, so it runs beside `make up`):
+
+```sh
+make e2e-setup   # once: the pinned Chromium
+make e2e-up      # start the E2E stack; the web UI is on http://127.0.0.1:28080
+make e2e         # API and browser tests on 4 workers
+```
+
+A failed browser test leaves a trace, a video and a screenshot with tokens, cookies and passwords removed. How to write and debug tests: [`tests/README.md`](tests/README.md). Design: [`docs/architecture/m4-e2e.md`](docs/architecture/m4-e2e.md).
 
 ## Roadmap
 

@@ -1,21 +1,56 @@
 # End-to-end tests
 
-Playwright and pytest against a running stack. Design: [`docs/architecture/m4-e2e.md`](../docs/architecture/m4-e2e.md), decisions: [ADR 0021](../docs/adr/0021-e2e-framework.md).
+pytest and Playwright against a running stack: API tests in `api/`, browser tests in `ui/`. Design: [`docs/architecture/m4-e2e.md`](../docs/architecture/m4-e2e.md), decisions: [ADR 0021](../docs/adr/0021-e2e-framework.md).
 
 ```sh
-make e2e-up   # start the stack with raised auth limits (deploy/compose.e2e.yaml) and the simulator
-make e2e      # uv run --group e2e pytest tests -n 4; stops with a message if the stack is not up
+make e2e-setup           # once, and after a Playwright update: install the pinned Chromium
+make e2e-up              # start the isolated E2E stack; safe beside `make up`
+make e2e                 # the suite on 4 workers (WORKERS=N to change)
+make e2e E2E_RETRIES=1   # up to 3 attempts per test, as CI will; a fail-then-pass is "flaky"
+make e2e FRESH=1         # delete the E2E database and secrets first, then start and run
+make e2e-flaky           # only the tests quarantined as flaky
+make e2e-down            # stop the E2E stack (FRESH=1 also deletes its data)
+make test-infra          # unit tests of the framework itself: no stack, no browser
 ```
 
-The dependencies live in the `e2e` uv group, so `make test` and the unit CI job do not install a browser stack and never collect `tests/`. Install the browser once with `uv run --group e2e playwright install chromium`.
+The E2E stack is the Compose project `skyhaul-e2e` with its own ports (web UI on http://127.0.0.1:28080, API on http://127.0.0.1:28000), volumes and generated `.env.e2e`. It never touches the dev stack. Results go to `e2e-results/`, Allure data to `allure-results/`. `make e2e-up` rebuilds the images, so run it again after a change in `web/` or `services/`.
 
-This folder is a skeleton: the framework arrives in the next pull requests (build plan in the design note).
+The dependencies live in the `e2e` uv group, so `make test` and the unit CI job never collect `tests/`.
 
+## Writing tests
+
+**Read the [`e2e-tests` skill](../.claude/skills/e2e-tests/SKILL.md) first.** It is the single source: a full example suite, templates, naming, fixtures, actors, isolation, waiting, locators, debugging and the review checklist. Its five rules:
+
+1. Every page, panel, widget and row holds a `...Locators` class by composition, defined above it; only locators classes build locators, and the others hold only actions and flows.
+2. A panel gets a root `Locator`, never the `Page`; the page injects widgets that lie over it, such as a confirm dialog.
+3. Every test under `api/` and `ui/` is in a test class with no base class.
+4. A suite's setup is expensive, so group related tests that share it; a single-test suite is fine when nothing is worth sharing. Each test passes alone and in any order.
+5. E2E covers happy paths and critical flows only, never component-level checks.
+
+`make test-infra` enforces rules 1 to 3.
+
+## Suites
+
+| Suite | Proves |
+|---|---|
+| `ui/test_session.py` | sign-in through the form, reload, sign-out that the server enforces |
+| `ui/test_live_fleet.py` | a drone appears on the open page and is drawn on a later one; (real) its marker moves on the map |
+| `ui/test_commands.py` | go-to reaches the drone and is ACKED; a refusal is shown NACKED with its reason; (real) arm and take off |
+| `ui/test_alerts.py` | a raised alert is acknowledged; removal seen live by a colleague; a recovered battery clears its alert; (real) link loss |
+| `ui/test_missions.py` | plan and launch reaches the drone and becomes ACTIVE; (real) flown to COMPLETED; abort with return home to landed at home |
+| `api/` | smoke: registered drones and commands across the deployed stack; ACKED, NACKED and TIMED_OUT heard on the live events |
+
+Most tests play the drone themselves with a fake drone. Those marked `real_sim` (marked "real" above) need the simulator: `make e2e ARGS="-m real_sim"`.
+
+## Debugging a browser test
+
+```sh
+make e2e HEADED=1 SLOWMO=300 WORKERS=1 ARGS="-k mission"      # watch it
+# step through with the Inspector; the multiplier keeps the test timeout from cutting you off
+PWDEBUG=1 E2E_TIMEOUT_MULTIPLIER=40 make e2e HEADED=1 WORKERS=1 ARGS="-k mission"
+uv run --group e2e playwright show-trace <trace.zip>          # after a failure
 ```
-tests/
-  conftest.py       # settings, browser, contexts, page, skyhaul, evidence hooks
-  infra/            # settings, facade, api clients, db (Postgres, Redis), drones, sim, events, ui, evidence
-  api/              # API end-to-end tests (no browser)
-  ui/               # browser tests
-  infra_tests/      # unit tests of the test infrastructure itself (fakes, no stack)
-```
+
+A failed test leaves, for each tab it used, a trace, a video and a screenshot, plus the browser log, in the Allure report and in `e2e-results/artifacts/main/<test>/attempt-N/` (cleared by the next `make e2e`). A passing test leaves nothing. All of it is scrubbed of tokens, cookies and passwords; if that cannot be shown for an artifact, a `... withheld` note replaces it and says why. The `signed_out_ui()` tab has only the browser log. Do not pass pytest-playwright's `--tracing`, `--video` or `--screenshot`: they are refused because they do not scrub. `HEADED=1` changes nothing about what is recorded.
+
+A test that is flaky or must not run goes into [`quarantine.yaml`](quarantine.yaml) by hand, with a reason and a link. Only a person takes it out again.

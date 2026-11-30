@@ -1,0 +1,355 @@
+#!/usr/bin/env python3
+"""The isolated E2E stack: start it, stop it, reset it, and run a command against it.
+
+    e2e_stack.py up       generate .env.e2e if missing, check isolation, start, create the
+                          admin and the fake drones' broker user
+    e2e_stack.py down     remove the containers and networks (the database stays)
+    e2e_stack.py fresh    remove the containers, the E2E volumes and .env.e2e
+    e2e_stack.py check    print what the resolved config publishes and creates (no secrets)
+    e2e_stack.py run -- CMD...   run CMD with the E2E_* settings of the running stack
+
+Safety rules, each covered by tests/infra_tests/test_e2e_stack.py:
+
+- The compose project is the constant ``skyhaul-e2e``, passed with ``-p``, which beats both the
+  ``name:`` in the compose files and COMPOSE_PROJECT_NAME. No argument, environment variable or
+  make variable can change it, so a destructive command cannot be aimed at the dev project.
+- Compose runs with a clean environment. A shell that exports the dev ``.env`` (direnv) would
+  otherwise override ``--env-file`` and leak dev secrets and settings into this stack.
+- Before anything starts, the resolved config must publish only the E2E ports, on 127.0.0.1,
+  every volume and network must belong to this project, and an image it builds under a name of
+  its own must be an E2E one.
+
+Runs with the system python3 (standard library only). It never prints a secret.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
+from typing import Any, Final
+from urllib.parse import quote
+
+ROOT: Final = Path(__file__).resolve().parent.parent
+
+PROJECT: Final = "skyhaul-e2e"
+DEV_IMAGE: Final = "skyhaul-api:local"
+IMAGE_PREFIX: Final = f"{PROJECT}-"
+ENV_FILE: Final = ".env.e2e"
+ENV_TEMPLATE: Final = "deploy/e2e.env.example"
+COMPOSE_FILES: Final = ("deploy/compose.yaml", "deploy/compose.e2e.yaml")
+
+# Host ports of deploy/compose.e2e.yaml. The dev stack's ports are listed only to be refused.
+API_PORT: Final = 28000
+POSTGRES_PORT: Final = 25432
+RABBITMQ_PORT: Final = 25672
+REDIS_PORT: Final = 26379
+SIM_PORT: Final = 28100
+WEB_PORT: Final = 28080
+E2E_PORTS: Final = frozenset(
+    {API_PORT, POSTGRES_PORT, RABBITMQ_PORT, REDIS_PORT, SIM_PORT, WEB_PORT}
+)
+DEV_PORTS: Final = frozenset({8000, 5432, 5672, 15672, 6379, 8100, 5173})
+
+BROKER_PASSWORD_KEY: Final = "E2E_AMQP_DRONE_PASSWORD"  # noqa: S105 - a variable name
+DRONE_USER: Final = "skyhaul_e2e_drone"
+"""The broker user of the framework's fake drones (``tests/infra/drones/broker.py``)."""
+DRONE_PERMISSIONS: Final = (
+    # configure: only queues of its own.
+    r"^e2e\.drone\..*$",
+    # write: its own queues (to bind them) and telemetry. Not fleet.cmd, so it cannot send a
+    # command; not the default exchange, so it cannot put one straight into any queue.
+    r"^(e2e\.drone\..*|fleet\.telemetry)$",
+    # read: its own queues, and fleet.cmd as the source of their bindings. Not the
+    # simulator's or the ingestor's queue, so it cannot take their messages.
+    r"^(e2e\.drone\..*|fleet\.cmd)$",
+)
+
+# What docker itself needs from the caller's environment. Nothing else reaches compose.
+PASSTHROUGH: Final = (
+    "PATH",
+    "HOME",
+    "USER",
+    "TMPDIR",
+    "DOCKER_HOST",
+    "DOCKER_CONTEXT",
+    "DOCKER_CONFIG",
+    "DOCKER_CERT_PATH",
+    "DOCKER_TLS_VERIFY",
+    "XDG_RUNTIME_DIR",
+    "XDG_CONFIG_HOME",
+)
+USAGE: Final = "usage: e2e_stack.py up|down|fresh|check|run -- COMMAND..."
+
+Runner = Callable[..., "subprocess.CompletedProcess[str]"]
+
+
+class StackError(Exception):
+    """A refusal or failure with a message for the person running make. Never holds a value."""
+
+
+def clean_environment(env: Mapping[str, str]) -> dict[str, str]:
+    return {name: env[name] for name in PASSTHROUGH if name in env}
+
+
+def compose_command(*args: str) -> list[str]:
+    """A compose command against the E2E config files."""
+    files = [part for path in COMPOSE_FILES for part in ("-f", path)]
+    base = ["docker", "compose", "-p", PROJECT, "--env-file", ENV_FILE]
+    return [*base, *files, "--profile", "test", *args]
+
+
+def project_command(*args: str) -> list[str]:
+    """A compose command that finds the project's resources by name alone. Used to destroy: it
+    works without .env.e2e and cannot reach anything outside the project."""
+    return ["docker", "compose", "-p", PROJECT, *args]
+
+
+def isolation_problems(config: Mapping[str, Any]) -> list[str]:
+    """Why a resolved compose config (``config --format json``) must not be started."""
+    problems: list[str] = []
+    if config.get("name") != PROJECT:
+        problems.append(f"the project is {config.get('name')!r}, not {PROJECT!r}")
+    for name, service in config.get("services", {}).items():
+        for port in service.get("ports", []):
+            published = int(port.get("published") or 0)
+            if port.get("host_ip") != "127.0.0.1":
+                problems.append(f"{name} publishes {published} beyond 127.0.0.1")
+            if published in DEV_PORTS or published not in E2E_PORTS:
+                problems.append(f"{name} publishes {published}, which is not an E2E port")
+        if service.get("image") == DEV_IMAGE:
+            problems.append(f"{name} uses the dev image {DEV_IMAGE}")
+        elif "build" in service and not str(service.get("image", IMAGE_PREFIX)).startswith(
+            IMAGE_PREFIX
+        ):
+            # Building under another name would replace that image with this checkout's code.
+            problems.append(f"{name} builds the image {service['image']}, not an E2E one")
+        if "container_name" in service:
+            problems.append(f"{name} has a fixed container_name")
+    for kind in ("volumes", "networks"):
+        for key, resource in (config.get(kind) or {}).items():
+            owned = str(resource.get("name", "")).startswith(f"{PROJECT}_")
+            if resource.get("external") or not owned:
+                problems.append(f"{kind[:-1]} {key} does not belong to {PROJECT}")
+    return problems
+
+
+def isolation_summary(config: Mapping[str, Any]) -> str:
+    """The isolation-relevant part of a resolved config. Holds no environment values."""
+    lines = [f"project: {config.get('name')}"]
+    for name, service in sorted(config.get("services", {}).items()):
+        for port in service.get("ports", []):
+            host = f"{port.get('host_ip')}:{port.get('published')}"
+            lines.append(f"port: {name} {host} -> {port.get('target')}")
+    for kind in ("volumes", "networks"):
+        names = sorted(str(r.get("name")) for r in (config.get(kind) or {}).values())
+        lines.append(f"{kind}: {', '.join(names)}")
+    images = sorted({s["image"] for s in config.get("services", {}).values() if "image" in s})
+    lines.append(f"named images: {', '.join(images)}")
+    return "\n".join(lines)
+
+
+def parse_env_file(text: str) -> dict[str, str]:
+    """``KEY=VALUE`` lines of a generated env file. Never evaluated by a shell."""
+    values: dict[str, str] = {}
+    for line in text.splitlines():
+        name, separator, value = line.partition("=")
+        if separator and not name.lstrip().startswith("#"):
+            values[name.strip()] = value.strip()
+    return values
+
+
+def e2e_environment(values: Mapping[str, str]) -> dict[str, str]:
+    """The E2E_* variables that ``tests/infra/settings.py`` reads, for the local E2E stack."""
+    try:
+        database = values["POSTGRES_DB"]
+        db_password = quote(values["DB_API_PASSWORD"], safe="")
+        redis_password = quote(values["REDIS_PASSWORD"], safe="")
+        broker_password = quote(values[BROKER_PASSWORD_KEY], safe="")
+        return {
+            "E2E_API_URL": f"http://127.0.0.1:{API_PORT}",
+            "E2E_WEB_URL": f"http://127.0.0.1:{WEB_PORT}",
+            "E2E_ADMIN_EMAIL": values["E2E_ADMIN_EMAIL"],
+            "E2E_ADMIN_PASSWORD": values["E2E_ADMIN_PASSWORD"],
+            # The API's own role: it has no DELETE or TRUNCATE on any table, and the tests
+            # open its sessions read-only on top.
+            "E2E_DATABASE_URL": (
+                f"postgresql://skyhaul_api:{db_password}@127.0.0.1:{POSTGRES_PORT}/{database}"
+            ),
+            "E2E_REDIS_URL": f"redis://:{redis_password}@127.0.0.1:{REDIS_PORT}/0",
+            "E2E_SIM_URL": f"http://127.0.0.1:{SIM_PORT}",
+            "E2E_SIM_CONTROL_TOKEN": values["SIM_CONTROL_TOKEN"],
+            # %2F: the default virtual host, "/".
+            "E2E_AMQP_URL": (
+                f"amqp://{DRONE_USER}:{broker_password}@127.0.0.1:{RABBITMQ_PORT}/%2F"
+            ),
+        }
+    except KeyError as exc:
+        raise _missing(exc.args[0]) from None
+
+
+def _rabbitmqctl(*args: str) -> list[str]:
+    return compose_command("exec", "-T", "rabbitmq", "rabbitmqctl", *args)
+
+
+def _missing(name: str) -> StackError:
+    return StackError(f"{ENV_FILE} has no {name}; run 'make e2e-up FRESH=1' to generate it again")
+
+
+class Stack:
+    def __init__(
+        self,
+        root: Path = ROOT,
+        runner: Runner = subprocess.run,
+        env: Mapping[str, str] | None = None,
+    ) -> None:
+        self._root = root
+        self._runner = runner
+        self._env = clean_environment(os.environ if env is None else env)
+
+    @property
+    def env_file(self) -> Path:
+        return self._root / ENV_FILE
+
+    def up(self) -> None:
+        self._ensure_env_file()
+        self.verify()
+        self._run(compose_command("up", "-d", "--build", "--wait"))
+        # A run, not part of `up --wait`: --wait treats a one-shot that exited as a failure.
+        self._run(compose_command("--profile", "e2e-admin", "run", "--rm", "e2e-admin"))
+        self.ensure_drone_user()
+        print(
+            f"The E2E stack is up: project {PROJECT}, web UI on http://127.0.0.1:{WEB_PORT}, "
+            f"API on http://127.0.0.1:{API_PORT}."
+        )
+
+    def ensure_drone_user(self) -> None:
+        """Create the fake drones' broker user, or give it the current password. RabbitMQ
+        keeps nothing between restarts, so every ``up`` does this. The password goes over
+        standard input: never on a command line, where other processes and the message of a
+        failed command would show it."""
+        password = self._env_value(BROKER_PASSWORD_KEY)
+        listed = self._run(
+            _rabbitmqctl("--quiet", "list_users", "--formatter", "json"), capture=True
+        )
+        exists = any(user.get("user") == DRONE_USER for user in json.loads(listed.stdout))
+        action = "change_password" if exists else "add_user"
+        self._run(_rabbitmqctl(action, DRONE_USER), stdin=f"{password}\n", capture=True)
+        self._run(
+            _rabbitmqctl("set_permissions", "-p", "/", DRONE_USER, *DRONE_PERMISSIONS),
+            capture=True,
+        )
+
+    def down(self) -> None:
+        self._run(project_command("down", "--remove-orphans"))
+
+    def fresh(self) -> None:
+        """Delete the E2E database and its secrets; the next ``up`` generates new ones."""
+        self._run(project_command("down", "--volumes", "--remove-orphans"))
+        self.env_file.unlink(missing_ok=True)
+
+    def verify(self) -> dict[str, Any]:
+        """The resolved config, refused unless isolated. It holds the secrets: it is parsed in
+        memory and never printed."""
+        command = compose_command("--profile", "e2e-admin", "config", "--format", "json")
+        config: dict[str, Any] = json.loads(self._run(command, capture=True).stdout)
+        problems = isolation_problems(config)
+        if problems:
+            raise StackError("the E2E stack is not isolated: " + "; ".join(problems))
+        return config
+
+    def settings(self) -> dict[str, str]:
+        self.require_env_file()
+        return e2e_environment(parse_env_file(self.env_file.read_text()))
+
+    def _env_value(self, name: str) -> str:
+        value = parse_env_file(self.env_file.read_text()).get(name)
+        if not value:
+            raise _missing(name)
+        return value
+
+    def require_env_file(self) -> None:
+        if not self.env_file.exists():
+            raise StackError(f"no {ENV_FILE}: run 'make e2e-up' first")
+
+    def _ensure_env_file(self) -> None:
+        if self.env_file.exists():
+            return
+        if self._volume_exists():
+            raise StackError(
+                f"the E2E database exists but {ENV_FILE} does not, so its passwords are unknown "
+                "(was the stack started from another checkout?). Run 'make e2e-up FRESH=1'."
+            )
+        self._run(["bash", "scripts/gen-env.sh", ENV_FILE, ENV_TEMPLATE])
+
+    def _volume_exists(self) -> bool:
+        label = f"label=com.docker.compose.project={PROJECT}"
+        done = self._run(["docker", "volume", "ls", "--quiet", "--filter", label], capture=True)
+        return bool(done.stdout.strip())
+
+    def _run(
+        self, command: Sequence[str], *, capture: bool = False, stdin: str | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        done = self._runner(
+            list(command),
+            cwd=self._root,
+            env=self._env,
+            text=True,
+            capture_output=capture,
+            input=stdin,
+            check=False,
+        )
+        if done.returncode != 0:
+            # Only the words of the command: no argument ever holds a secret.
+            raise StackError(f"command failed ({done.returncode}): {' '.join(command)}")
+        return done
+
+
+def require_ready(*urls: str) -> None:
+    for url in urls:
+        try:
+            with urllib.request.urlopen(url, timeout=5):  # noqa: S310 - local URL
+                pass
+        except (urllib.error.URLError, OSError):
+            raise StackError(
+                f"the E2E stack is not up: no answer from {url}. Run 'make e2e-up' first."
+            ) from None
+
+
+def main(argv: Sequence[str]) -> int:
+    action, rest = (argv[0], list(argv[1:])) if argv else ("", [])
+    stack = Stack()
+    actions: dict[str, Callable[[], None]] = {
+        "up": stack.up,
+        "down": stack.down,
+        "fresh": stack.fresh,
+        "check": lambda: _check(stack),
+    }
+    try:
+        if action == "run" and rest[:1] == ["--"] and len(rest) > 1:
+            settings = stack.settings()
+            require_ready(f"{settings['E2E_API_URL']}/readyz", settings["E2E_WEB_URL"])
+            # The stack's settings win over anything the shell exported.
+            os.execvpe(rest[1], rest[1:], {**os.environ, **settings})  # noqa: S606
+        if action not in actions or rest:
+            print(USAGE, file=sys.stderr)
+            return 2
+        actions[action]()
+    except StackError as exc:
+        print(f"e2e-stack: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _check(stack: Stack) -> None:
+    stack.require_env_file()
+    print(isolation_summary(stack.verify()))
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

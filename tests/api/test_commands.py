@@ -1,0 +1,90 @@
+"""Commands across the deployed stack: API, broker, drone, ingestor, the stores and the
+live events."""
+
+from __future__ import annotations
+
+import pytest
+
+from tests.infra.api.client import SkyhaulApi
+from tests.infra.api.models import Command, CommandStatus
+from tests.infra.drones.factory import DroneFactory
+from tests.infra.drones.replies import Nack, NoReply
+from tests.infra.skyhaul import Databases, Skyhaul
+
+
+class TestCommands:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def sent(cls, suite_drones: DroneFactory, skyhaul_api: SkyhaulApi) -> Command:
+        """ARM to a drone that nobody simulates, so what is stored is everything the stack
+        does on its own. Its status moves on (TIMED_OUT) while the class runs: the tests
+        read what does not change."""
+        return skyhaul_api.drones.send(suite_drones.register().id, "ARM")
+
+    def test_sent_command_is_broker_confirmed_and_stored_under_its_sender(
+        self, skyhaul: Skyhaul, sent: Command
+    ) -> None:
+        row = skyhaul.db.postgres.command(sent.id)
+
+        assert sent.status is CommandStatus.SENT  # the answer waits for the broker's confirm
+        assert row is not None
+        assert (row.requested_by, row.correlation_id) == (
+            skyhaul.admin.user.id,
+            sent.correlation_id,
+        )
+
+    def test_sent_command_is_audited_under_the_id_of_its_request(
+        self, skyhaul: Skyhaul, skyhaul_db: Databases, sent: Command
+    ) -> None:
+        (audit,) = skyhaul_db.postgres.command_audit(sent.id)
+
+        assert (audit.action, audit.outcome) == ("command.send", "success")
+        assert audit.actor_user_id == skyhaul.admin.user.id
+        # One id links the HTTP request, the command message and the audit entry.
+        assert audit.request_id == sent.correlation_id
+
+
+class TestCommandOutcomes:
+    """How a command ends, as its sender hears it on the live events."""
+
+    def test_command_the_drone_accepts_is_pushed_to_its_sender_as_acked(
+        self, skyhaul: Skyhaul
+    ) -> None:
+        courier = skyhaul.drones.fake()
+        dispatcher = skyhaul.dispatcher
+        events = skyhaul.events.listen(dispatcher, courier)
+
+        sent = dispatcher.api.drones.send(courier.id, "ARM")
+
+        assert events.wait_for_command_end(sent).status is CommandStatus.ACKED
+        assert courier.wait_for_command("ARM").correlation_id == sent.correlation_id
+        assert dispatcher.api.commands.get(sent.id).status is CommandStatus.ACKED
+
+    def test_command_the_drone_refuses_is_pushed_to_its_sender_as_nacked_with_the_reason(
+        self, skyhaul: Skyhaul
+    ) -> None:
+        courier = skyhaul.drones.fake()
+        courier.on_command("ARM", reply=Nack("INVALID_STATE"))
+        dispatcher = skyhaul.dispatcher
+        events = skyhaul.events.listen(dispatcher, courier)
+
+        sent = dispatcher.api.drones.send(courier.id, "ARM")
+
+        pushed = events.wait_for_command_end(sent)
+        assert (pushed.status, pushed.nack_reason) == (CommandStatus.NACKED, "INVALID_STATE")
+        stored = dispatcher.api.commands.get(sent.id)
+        assert (stored.status, stored.nack_reason) == (CommandStatus.NACKED, "INVALID_STATE")
+
+    def test_command_the_drone_never_answers_is_pushed_to_its_sender_as_timed_out(
+        self, skyhaul: Skyhaul
+    ) -> None:
+        courier = skyhaul.drones.fake()
+        courier.on_command("ARM", reply=NoReply())
+        dispatcher = skyhaul.dispatcher
+        events = skyhaul.events.listen(dispatcher, courier)
+
+        sent = dispatcher.api.drones.send(courier.id, "ARM")
+
+        courier.wait_for_command("ARM")  # it arrived: the silence is the drone's
+        assert events.wait_for_command_end(sent).status is CommandStatus.TIMED_OUT
+        assert dispatcher.api.commands.get(sent.id).status is CommandStatus.TIMED_OUT

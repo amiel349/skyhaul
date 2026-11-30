@@ -1,9 +1,102 @@
-# E2E overlay (ADR 0021): `make e2e-up` layers it over compose.yaml. It raises the auth rate
-# limits, because every test worker signs in and refreshes from one address. The limits
-# themselves stay covered by the API integration tests. Never use it for dev or the demo.
+# E2E overlay (ADR 0021): layered over compose.yaml by tools/e2e_stack.py (`make e2e-up`), never
+# by hand. It gives the E2E stack its own project (so its own containers, volumes and networks),
+# its own images and its own host ports, all on 127.0.0.1, so it runs beside the dev stack and
+# cannot touch dev data. tools/e2e_stack.py refuses to start if the resolved config differs.
+#
+# It also raises the auth rate limits, because every test worker signs in from one address. The
+# limits themselves stay covered by the API integration tests. Never use it for dev or the demo.
+# `ports: !override` replaces the base list (a plain list would be appended). Compose 2.24+.
+name: skyhaul-e2e
+
 services:
+  postgres:
+    ports: !override
+      - "127.0.0.1:25432:5432"
+
+  # RabbitMQ and Redis keep nothing between restarts. tmpfs over the images' VOLUME paths also
+  # means no anonymous volume is ever created, so nothing is left behind.
+  rabbitmq:
+    ports: !override
+      - "127.0.0.1:25672:5672"
+    tmpfs: [/var/lib/rabbitmq]
+
+  redis:
+    ports: !override
+      - "127.0.0.1:26379:6379"
+    tmpfs: [/data]
+
+  # compose.yaml names this image skyhaul-api:local; building under that name would replace
+  # the image of the dev stack with this checkout's code.
+  migrate:
+    image: skyhaul-e2e-api:local
+  broker-init:
+    image: skyhaul-e2e-api:local
+  dev-admin:
+    image: skyhaul-e2e-api:local
+
   api:
+    image: skyhaul-e2e-api:local
     environment:
       LOGIN_LIMIT_PER_IP_EMAIL: "1000"
       LOGIN_LIMIT_PER_IP: "1000"
       SESSION_LIMIT_PER_IP: "1000"
+    ports: !override
+      - "127.0.0.1:28000:8000"
+
+  # A command nobody answers becomes TIMED_OUT after 3 s here (10 s everywhere else), so
+  # the suite proves that outcome without a long wait. A reply takes well under a second.
+  ingestor:
+    environment:
+      COMMAND_TIMEOUT_S: "3"
+
+  drone-sim:
+    ports: !override
+      - "127.0.0.1:28100:8100"
+
+  # The web UI, built and served as it would be in production: static files, with /api and
+  # /socket.io proxied to the API on the same origin. Only this stack has it: dev uses the Vite
+  # server (`make web`). The browser tests open it.
+  web:
+    image: skyhaul-e2e-web:local
+    build:
+      context: ..
+      dockerfile: deploy/web/Dockerfile
+    ports:
+      - "127.0.0.1:28080:8080"
+    # nginx resolves `api` once, at start: restart it when the API container is replaced.
+    depends_on:
+      api: { condition: service_healthy, restart: true }
+    read_only: true
+    # nginx's pid file and temporary files.
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  # One-shot, run by tools/e2e_stack.py after the stack is up: creates (or syncs) the admin the
+  # test fixtures start from. `ensure-admin` is idempotent, so a second `make e2e-up` is fine.
+  # It is allowed here for the same reason as in dev: a local, throwaway database.
+  e2e-admin:
+    profiles: [e2e-admin]
+    image: skyhaul-e2e-api:local
+    command: ["flask", "--app", "skyhaul_api:create_app()", "skyhaul", "ensure-admin"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://skyhaul_api:${DB_API_PASSWORD:?run make e2e-up}@postgres:5432/${POSTGRES_DB:?run make e2e-up}
+      REDIS_URL: redis://:${REDIS_PASSWORD:?run make e2e-up}@redis:6379/0
+      JWT_SECRET: ${JWT_SECRET:?run make e2e-up}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: skyhaul_api
+      RABBITMQ_PASSWORD: ${AMQP_API_PASSWORD:?run make e2e-up}
+      SKYHAUL_DEV_ADMIN: "1"
+      DEV_ADMIN_EMAIL: ${E2E_ADMIN_EMAIL:?run make e2e-up}
+      DEV_ADMIN_PASSWORD: ${E2E_ADMIN_PASSWORD:?run make e2e-up}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      broker-init: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    restart: "no"
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]

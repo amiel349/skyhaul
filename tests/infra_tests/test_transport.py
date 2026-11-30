@@ -1,0 +1,111 @@
+"""The HTTP layer against a fake server: what it sends, what it logs, what it raises."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+
+import httpx
+import pytest
+
+from tests.infra.api.client import ApiSessions, Credentials
+from tests.infra.api.transport import ApiError, HttpTransport, StaticToken, TransportError
+from tests.infra.artifacts.framework_log import FrameworkLog
+from tests.infra.artifacts.redaction import Redactor, Secret
+
+Handler = Callable[[httpx.Request], httpx.Response]
+
+
+def _canary(kind: str) -> str:
+    return "".join(["Canary", kind, "Zq81vK"])
+
+
+@pytest.fixture
+def redactor() -> Redactor:
+    return Redactor()
+
+
+@pytest.fixture
+def log(redactor: Redactor) -> FrameworkLog:
+    return FrameworkLog(redactor)
+
+
+def _client(handler: Handler) -> httpx.Client:
+    return httpx.Client(base_url="http://stack.test", transport=httpx.MockTransport(handler))
+
+
+def test_each_request_is_authenticated_correlated_and_logged_without_secrets(
+    log: FrameworkLog,
+) -> None:
+    seen: list[httpx.Request] = []
+
+    def server(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        cookie = f"skyhaul_refresh={_canary('Cookie')}"
+        return httpx.Response(200, json={"ok": True}, headers={"Set-Cookie": cookie})
+
+    with _client(server) as client:
+        token = StaticToken(Secret(_canary("Token")))
+        transport = HttpTransport(client, log, token=token)
+        body = {"password": Secret(_canary("Password"))}
+        transport.request("POST", "/one", expect=200, body=body)
+        transport.request("GET", "/two", expect=200)
+
+    first, second = seen
+    assert first.headers["Authorization"] == f"Bearer {_canary('Token')}"
+    assert json.loads(first.content) == {"password": _canary("Password")}
+    assert first.headers["X-Request-ID"] != second.headers["X-Request-ID"]
+    assert "cookie" not in second.headers  # nothing carries over between requests
+    lines = [json.loads(line) for line in log.text().splitlines()]
+    assert [line["correlation_id"] for line in lines] == [r.headers["X-Request-ID"] for r in seen]
+    assert (lines[0]["method"], lines[0]["status"]) == ("POST", 200)
+    assert "Canary" not in log.text()
+    assert "uthorization" not in log.text()
+
+
+def test_an_unexpected_status_names_the_error_and_the_correlation_id(log: FrameworkLog) -> None:
+    def server(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(409, json={"error": "drone_id_taken", "detail": "Taken."})
+
+    with _client(server) as client, pytest.raises(ApiError) as raised:
+        HttpTransport(client, log).request("POST", "/drones", expect=201, body={})
+
+    assert (raised.value.status, raised.value.code) == (409, "drone_id_taken")
+    assert raised.value.correlation_id in str(raised.value)
+
+
+def test_a_network_failure_drops_the_library_frames_that_hold_secrets(log: FrameworkLog) -> None:
+    def server(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectTimeout("timed out", request=request)
+
+    with _client(server) as client, pytest.raises(TransportError) as raised:
+        HttpTransport(client, log).request("GET", "/x", expect=200)
+
+    assert raised.value.__suppress_context__
+    assert "ConnectTimeout" in str(raised.value)
+    assert '"error": "ConnectTimeout"' in log.text()
+
+
+def test_one_sign_in_serves_every_request_and_the_token_is_registered(
+    log: FrameworkLog, redactor: Redactor
+) -> None:
+    paths: list[str] = []
+
+    def server(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        if request.url.path == "/api/v1/auth/login":
+            user = {"id": "u1", "email": "a@example.com", "role": "admin", "is_active": True}
+            return httpx.Response(
+                200, json={"access_token": _canary("Session"), "expires_in": 900, "user": user}
+            )
+        return httpx.Response(204)
+
+    with _client(server) as client:
+        credentials = Credentials("a@example.com", Secret(_canary("Login")))
+        api = ApiSessions(client, log, redactor).sign_in(credentials).api
+        api.drones.remove("a-d1")
+        api.drones.remove("a-d2")
+
+    assert paths.count("/api/v1/auth/login") == 1
+    assert redactor.redact(f"leak {_canary('Session')}") != f"leak {_canary('Session')}"
+    assert "Canary" not in log.text() + repr(credentials)
