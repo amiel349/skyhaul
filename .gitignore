@@ -33,6 +33,7 @@ test-results/
 playwright-report/
 allure-results/
 allure-report/
+e2e-results/
 traces/
 
 # OS / editors

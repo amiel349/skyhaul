@@ -1,0 +1,142 @@
+"""HTTP for every client: authentication, timeouts, a correlation id per request and a
+redacted log line per call.
+
+The log has the method, path, status, duration, error code and correlation id. It never has
+headers, cookies, tokens or bodies.
+"""
+
+from __future__ import annotations
+
+import time
+import uuid
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import Any, Final, Protocol
+
+import httpx
+
+from tests.infra.evidence.framework_log import FrameworkLog
+from tests.infra.evidence.redaction import Secret
+
+CORRELATION_HEADER: Final = "X-Request-ID"
+"""The API takes it as the request id and stamps it on the commands the request sends."""
+
+
+class TransportError(Exception):
+    """The request got no usable answer."""
+
+
+class ApiError(Exception):
+    """The answer had another status than the caller expected."""
+
+    def __init__(
+        self, method: str, path: str, status: int, code: str, detail: str, correlation_id: str
+    ) -> None:
+        super().__init__(
+            f"{method} {path} -> {status} {code}: {detail} (correlation_id={correlation_id})"
+        )
+        self.status = status
+        self.code = code
+        self.correlation_id = correlation_id
+
+
+class TokenSource(Protocol):
+    def bearer(self) -> Secret: ...
+
+
+@dataclass(frozen=True)
+class StaticToken:
+    """A fixed bearer token (the simulator control API)."""
+
+    token: Secret
+
+    def bearer(self) -> Secret:
+        return self.token
+
+
+def _new_correlation_id() -> str:
+    return str(uuid.uuid4())
+
+
+class HttpTransport:
+    def __init__(
+        self,
+        client: httpx.Client,
+        log: FrameworkLog,
+        *,
+        token: TokenSource | None = None,
+        new_correlation_id: Callable[[], str] = _new_correlation_id,
+    ) -> None:
+        """``client`` carries the base URL and the timeout."""
+        self._client = client
+        self._log = log
+        self._token = token
+        self._new_correlation_id = new_correlation_id
+
+    def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        expect: int,
+        body: Mapping[str, object] | None = None,
+    ) -> Any:
+        """The decoded JSON answer (None when empty). Raises ``ApiError`` for any status other
+        than ``expect``. Secrets in ``body`` stay wrapped until the moment of sending."""
+        correlation_id = self._new_correlation_id()
+        headers = {CORRELATION_HEADER: correlation_id}
+        if self._token is not None:
+            headers["Authorization"] = f"Bearer {self._token.bearer().reveal()}"
+        started = time.monotonic()
+        try:
+            response = self._client.request(
+                method,
+                path,
+                headers=headers,
+                json=None if body is None else _revealed(body),
+            )
+        except httpx.HTTPError as exc:
+            failure = type(exc).__name__
+            self._record(method, path, correlation_id, started, error=failure)
+            # `from None`: httpx's frames hold the headers and the body.
+            raise TransportError(
+                f"{method} {path} failed: {failure} (correlation_id={correlation_id})"
+            ) from None
+        finally:
+            # Sessions are bearer tokens only; no cookie may carry over to the next request.
+            self._client.cookies.clear()
+        answer = _decode(response)
+        failed = response.status_code != expect
+        code = str(answer.get("error", "")) if failed and isinstance(answer, dict) else ""
+        self._record(
+            method, path, correlation_id, started, status=response.status_code, error=code or None
+        )
+        if failed:
+            detail = str(answer.get("detail", "")) if isinstance(answer, dict) else ""
+            raise ApiError(method, path, response.status_code, code, detail, correlation_id)
+        return answer
+
+    def _record(
+        self, method: str, path: str, correlation_id: str, started: float, **result: object
+    ) -> None:
+        self._log.record(
+            "http",
+            method=method,
+            url=str(self._client.base_url.join(path)),
+            correlation_id=correlation_id,
+            duration_ms=round((time.monotonic() - started) * 1000, 1),
+            **result,
+        )
+
+
+def _revealed(body: Mapping[str, object]) -> dict[str, object]:
+    return {k: v.reveal() if isinstance(v, Secret) else v for k, v in body.items()}
+
+
+def _decode(response: httpx.Response) -> Any:
+    if not response.content:
+        return None
+    try:
+        return response.json()
+    except ValueError:
+        return None
