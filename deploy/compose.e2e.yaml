@@ -1,0 +1,9 @@
+# E2E overlay (ADR 0021): `make e2e-up` layers it over compose.yaml. It raises the auth rate
+# limits, because every test worker signs in and refreshes from one address. The limits
+# themselves stay covered by the API integration tests. Never use it for dev or the demo.
+services:
+  api:
+    environment:
+      LOGIN_LIMIT_PER_IP_EMAIL: "1000"
+      LOGIN_LIMIT_PER_IP: "1000"
+      SESSION_LIMIT_PER_IP: "1000"

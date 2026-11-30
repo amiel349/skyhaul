@@ -39,6 +39,11 @@ class Config:
     sim_control_url: str = ""
     # Held only by the sandbox manager's control client; never logged.
     sim_control_token: str = field(default="", repr=False)
+    # Auth rate limits, requests per minute (ADR 0011, 0018). Today's values; only the E2E
+    # stack raises them (ADR 0021), because its workers share one address.
+    login_limit_per_ip_email: int = 5
+    login_limit_per_ip: int = 20
+    session_limit_per_ip: int = 30
     # Not environment settings: tests shorten them.
     sandbox_reaper_s: float = 30.0
     sandbox_heartbeat_timeout_s: float = 15.0
@@ -60,8 +65,19 @@ def load_config() -> Config:
         refresh_grace_s=optional_int("REFRESH_GRACE_S", 10),
         auth_cookie_secure=optional_bool("AUTH_COOKIE_SECURE", default=True),
         visitor_session_ttl_s=optional_int("VISITOR_SESSION_TTL_S", 7200),
+        login_limit_per_ip_email=_limit("LOGIN_LIMIT_PER_IP_EMAIL", 5),
+        login_limit_per_ip=_limit("LOGIN_LIMIT_PER_IP", 20),
+        session_limit_per_ip=_limit("SESSION_LIMIT_PER_IP", 30),
         **_sandbox_settings(),
     )
+
+
+def _limit(name: str, default: int) -> int:
+    """A per-minute request limit: a positive integer."""
+    value = optional_int(name, default)
+    if value < 1:
+        raise SettingsError(f"{name} must be at least 1")
+    return value
 
 
 def _sandbox_settings() -> dict[str, Any]:

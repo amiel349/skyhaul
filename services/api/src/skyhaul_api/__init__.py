@@ -64,7 +64,7 @@ def create_app(
     app.extensions[SESSIONS_KEY] = make_session_factory(engine)
     app.extensions["skyhaul.redis"] = redis_client
     app.extensions["skyhaul.config"] = config
-    init_rate_limits(app, config.redis_url)
+    init_rate_limits(app, config)
 
     health.register_readiness_check(app, "db", health.database_check(engine))
     health.register_readiness_check(app, "redis", health.redis_check(redis_client))

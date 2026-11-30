@@ -88,7 +88,8 @@ describe("NewSimulationDialog", () => {
         ],
       },
     ]);
-    expect(mapPick.positions).toEqual([]);
+    // The fake records the request on arrival; the dialog clears the points only once the reply is back.
+    await expect.poll(() => mapPick.positions).toEqual([]);
   });
 
   it("stays open and says why when the server refuses while a run goes on", async () => {
