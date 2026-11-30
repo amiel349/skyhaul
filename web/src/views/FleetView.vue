@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import AlertList from "../components/AlertList.vue";
 import ConnectionBadge from "../components/ConnectionBadge.vue";
@@ -7,10 +7,14 @@ import DronePanel from "../components/DronePanel.vue";
 import FleetList from "../components/FleetList.vue";
 import FleetMap from "../components/FleetMap.vue";
 import PanelSplitter from "../components/PanelSplitter.vue";
+import SandboxChip from "../components/SandboxChip.vue";
+import SandboxScreen from "../components/SandboxScreen.vue";
 import UserMenu from "../components/UserMenu.vue";
 import { useResizable } from "../layout/useResizable";
 import { useAuthStore } from "../stores/auth";
 import { useFleetStore } from "../stores/fleet";
+import { useMapPickStore } from "../stores/mapPick";
+import { useSandboxStore } from "../stores/sandbox";
 import { useSelectionStore } from "../stores/selection";
 
 const auth = useAuthStore();
@@ -19,6 +23,12 @@ const selection = useSelectionStore();
 const route = useRoute();
 const router = useRouter();
 const { sizes, limits, set, reset } = useResizable();
+const sandbox = useSandboxStore();
+const mapPick = useMapPickStore();
+
+// A visitor's fleet is their simulation: without a running one, a screen takes its place. Not while
+// start points are being picked, which needs the map. Staff always see the fleet.
+const showScreen = computed(() => auth.isVisitor && sandbox.screen !== null && !mapPick.placing);
 
 // The URL and the selection follow each other: /drones/:id selects, selecting updates the URL.
 const routeId = () => (typeof route.params.id === "string" ? route.params.id : null);
@@ -44,8 +54,31 @@ onMounted(() => {
   fleet.startRealtime();
 });
 
-// Leaving the page (logout already did it too) must not keep a socket open.
-onBeforeUnmount(() => auth.token && fleet.stopRealtime());
+// Another account can take over this page (a refresh after signing in elsewhere in this browser): the
+// stores are emptied then, so the fleet is read again.
+watch(
+  () => auth.user?.id,
+  (id, before) => {
+    if (id && before) void fleet.loadAll();
+  },
+);
+
+// Visitors and admins have a simulation of their own. Also runs when the user or the role changes.
+watch(
+  () => [auth.user?.id, auth.can("sandbox:use")] as const,
+  ([, allowed]) => {
+    if (allowed) void sandbox.init();
+  },
+  { immediate: true },
+);
+
+// Leaving the page (logout already did it too) must not keep a socket open, a poll running or pick mode on.
+onBeforeUnmount(() => {
+  if (!auth.token) return;
+  sandbox.leave();
+  mapPick.clearPositions();
+  fleet.stopRealtime();
+});
 </script>
 
 <template>
@@ -56,10 +89,12 @@ onBeforeUnmount(() => auth.token && fleet.stopRealtime());
       </div>
       <ConnectionBadge />
       <div class="spacer" />
+      <SandboxChip />
       <UserMenu />
     </header>
+    <SandboxScreen v-if="showScreen" />
     <p
-      v-if="fleet.loaded.failed"
+      v-else-if="fleet.loaded.failed"
       role="alert"
       class="msg"
       data-testid="fleet-error"
@@ -75,6 +110,7 @@ onBeforeUnmount(() => auth.token && fleet.stopRealtime());
       No drones yet
     </p>
     <main
+      v-if="!showScreen"
       class="grid"
       :style="{ '--fleet-w': sizes.fleet + 'px', '--panel-w': sizes.panel + 'px', '--map-h': sizes.map + 'px' }"
     >

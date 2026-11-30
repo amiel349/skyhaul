@@ -1,17 +1,20 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { useRouter } from "vue-router";
 import { useAuthStore } from "../stores/auth";
 import { useThemeStore } from "../theme/theme";
 import { avatarColor, initialsOf } from "./avatar";
 
 const auth = useAuthStore();
 const theme = useThemeStore();
+const router = useRouter();
 const open = ref(false);
 const root = ref<HTMLElement | null>(null);
 const button = ref<HTMLButtonElement | null>(null);
 const menu = ref<HTMLElement | null>(null);
 
-const email = computed(() => auth.user?.email ?? "");
+// A visitor's address is made up by the server: it says nothing to the person.
+const email = computed(() => (auth.isVisitor ? "Demo visitor" : (auth.user?.email ?? "")));
 const initials = computed(() => initialsOf(email.value));
 const color = computed(() => avatarColor(email.value));
 function items(): HTMLElement[] {
@@ -64,6 +67,11 @@ function toggleTheme(): void {
   theme.set(isDark.value ? "light" : "dark"); // the menu stays open so the change can be seen
 }
 
+function staffSignIn(): void {
+  close(false);
+  void router.push({ name: "login" });
+}
+
 function logout(): void {
   close(false);
   void auth.signOut();
@@ -77,6 +85,14 @@ function logout(): void {
     @keydown="onKeydown"
     @focusout="onFocusOut"
   >
+    <!-- Who is signed in, as what (issue 44). The menu repeats it, so a narrow screen can drop it. -->
+    <span
+      class="identity"
+      data-testid="user-identity"
+    >
+      <span class="identity-name">{{ email }}</span>
+      <span class="role">{{ auth.user?.role }}</span>
+    </span>
     <button
       ref="button"
       type="button"
@@ -127,6 +143,21 @@ function logout(): void {
         </button>
       </div>
       <button
+        v-if="auth.isVisitor"
+        type="button"
+        role="menuitem"
+        class="item"
+        data-testid="user-menu-staff-sign-in"
+        tabindex="-1"
+        @click="staffSignIn"
+      >
+        <span
+          class="mark"
+          aria-hidden="true"
+        />
+        Staff sign in
+      </button>
+      <button
         type="button"
         role="menuitem"
         class="item"
@@ -147,6 +178,28 @@ function logout(): void {
 <style scoped>
 .user-menu {
   position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.identity {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  max-width: 240px;
+  font-size: 12px;
+  line-height: 1.3;
+}
+.identity-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 700px) {
+  .identity {
+    display: none;
+  }
 }
 .avatar {
   width: 34px;

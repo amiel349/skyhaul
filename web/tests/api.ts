@@ -2,10 +2,10 @@
 // contract change breaks `pnpm typecheck` in every fake that no longer matches.
 import type { paths } from "../src/api/types";
 
-type Method = "get" | "post";
+type Method = "get" | "post" | "delete";
 
-/** The JSON body of the success response of `method` on `path` (200 unless `S` says 202). */
-export type Ok<P extends keyof paths, M extends Method, S extends 200 | 202 = 200> = paths[P][M] extends {
+/** The JSON body of the success response of `method` on `path` (200 unless `S` says otherwise). */
+export type Ok<P extends keyof paths, M extends Method, S extends 200 | 201 | 202 = 200> = paths[P][M] extends {
   responses: { [K in S]: { content: { "application/json": infer B } } };
 }
   ? B

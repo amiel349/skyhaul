@@ -1,0 +1,306 @@
+// The caller's own simulation (ADR 0019): what it is, starting and stopping it, and following it
+// through STARTING, RUNNING, STOPPING, STOPPED and FAILED. `sandbox.updated` pushes the changes;
+// GET /sandbox is the source of truth, read after a (re)connect and polled while a change is due.
+import { defineStore } from "pinia";
+import { computed, ref, watch } from "vue";
+import { anonymousApi, api } from "../api/client";
+import type { Sandbox, SandboxStart, SandboxState } from "../api/types";
+import { reconnectFleetSocket } from "../realtime/socket";
+import { useAlertsStore } from "./alerts";
+import { useAuthStore } from "./auth";
+import { useCommandsStore } from "./commands";
+import { useConnectionStore } from "./connection";
+import { useFleetStore } from "./fleet";
+
+/** What the demo starts by itself. Patrols are on so that a visitor sees the drones move. */
+export const DEFAULT_START: Readonly<SandboxStart> = { drone_count: 5, patrols: true };
+
+/** While STARTING or STOPPING: how often to ask, without and with a socket (a push can get lost). */
+const POLL_OFFLINE_MS = 2000;
+const POLL_LIVE_MS = 10_000;
+
+/** A run only moves forward; a late or repeated answer cannot take it back. */
+const RANK: Record<SandboxState, number> = { STARTING: 0, RUNNING: 1, STOPPING: 2, STOPPED: 3, FAILED: 3 };
+
+const isJoinable = (state: SandboxState): boolean => state === "STARTING" || state === "RUNNING";
+const isOver = (state: SandboxState): boolean => state === "STOPPED" || state === "FAILED";
+
+export type ProblemKind = "busy" | "daily_limit" | "error";
+export interface Problem {
+  kind: ProblemKind;
+  message: string;
+  /** What failed, so "Try again" repeats the right thing. */
+  during: "load" | "start";
+}
+/** What a visitor sees instead of the fleet. */
+export type ScreenKind = "starting" | "stopping" | "stopped" | "failed" | ProblemKind;
+export type ActionResult = { ok: true } | { ok: false; message: string };
+
+/**
+ * Whether this server has sandboxes on, asked without a session and without creating anything:
+ * every /sandbox route answers 404 to everyone while they are off, and 401 to a stranger when on.
+ */
+export async function sandboxesEnabled(): Promise<boolean> {
+  try {
+    const { response } = await anonymousApi.GET("/sandbox");
+    return response.status === 401;
+  } catch {
+    return false;
+  }
+}
+
+function startProblem(status: number, code: string | undefined, retryAfterS: number): Problem {
+  const problem = (kind: ProblemKind, message: string): Problem => ({ kind, message, during: "start" });
+  if (code === "sandbox_capacity") {
+    return problem("busy", "All demo simulators are busy right now. Try again in a few minutes.");
+  }
+  if (code === "sandbox_daily_limit") {
+    return problem("daily_limit", "Your network has used all of today's simulations. Come back tomorrow.");
+  }
+  if (status === 429) {
+    const wait = retryAfterS > 0 ? ` in ${Math.ceil(retryAfterS / 60)} min` : " later";
+    return problem("error", `Too many new simulations. Try again${wait}.`);
+  }
+  if (status === 409) return problem("error", "A simulation is already starting or stopping. Wait for it to finish.");
+  if (status === 403) return problem("error", "Not allowed");
+  return problem("error", "Could not start the simulation");
+}
+
+export const useSandboxStore = defineStore("sandbox", () => {
+  const sandbox = ref<Sandbox | null>(null);
+  /** Sandboxes are on for this server (known after init). */
+  const available = ref(false);
+  /** The first answer about our sandbox has arrived. */
+  const ready = ref(false);
+  const starting = ref(false);
+  const stopping = ref(false);
+  const problem = ref<Problem | null>(null);
+
+  const live = computed(() => sandbox.value !== null && !isOver(sandbox.value.state));
+  /** There is a run that a socket can join. */
+  const joinable = computed(() => sandbox.value !== null && isJoinable(sandbox.value.state));
+
+  const screen = computed<ScreenKind | null>(() => {
+    if (starting.value) return "starting";
+    if (problem.value && !live.value) return problem.value.kind;
+    const current = sandbox.value;
+    if (!current) return ready.value ? "stopped" : "starting";
+    if (current.state === "RUNNING") return null;
+    return current.state.toLowerCase() as Lowercase<Exclude<SandboxState, "RUNNING">>;
+  });
+
+  /** Bumped by reset(): an answer that was in flight at sign-out is dropped. */
+  let epoch = 0;
+  /** Runs that a newer one replaced; their late events and answers are ignored. */
+  const replaced = new Set<string>();
+  let lastStart: SandboxStart | null = null;
+  let initing: Promise<void> | null = null;
+  /** The page that shows the sandbox is open; nothing is polled without it. */
+  let watching = false;
+  let pollTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function dropData(namespace: string): void {
+    useFleetStore().purgeNamespace(namespace);
+    useAlertsStore().purgeNamespace(namespace);
+    useCommandsStore().purgeNamespace(namespace);
+  }
+
+  /** Take in a state of a run, from an answer of the API or from a push. */
+  function adopt(next: Sandbox, source: "rest" | "push"): void {
+    const current = sandbox.value;
+    const sameRun = current?.namespace === next.namespace;
+    if (current && sameRun) {
+      if (RANK[next.state] < RANK[current.state]) return;
+    } else {
+      if (replaced.has(next.namespace)) return;
+      if (current) {
+        // A pushed end of a run we never saw says nothing about ours.
+        if (source === "push" && !isJoinable(next.state)) return;
+        replaced.add(current.namespace);
+        dropData(current.namespace);
+      }
+    }
+    const changed = !sameRun || current?.state !== next.state;
+    sandbox.value = next;
+    if (live.value) problem.value = null;
+    else stopping.value = false;
+    if (isOver(next.state)) dropData(next.namespace);
+
+    // A visitor's socket sits in the room of one run (the server moves an admin's by itself).
+    const offline = useConnectionStore().status !== "live";
+    const needsRoom = (!sameRun && (current !== null || offline)) || (changed && next.state === "RUNNING" && offline);
+    if (useAuthStore().isVisitor && isJoinable(next.state) && needsRoom) reconnectFleetSocket();
+    if (changed && next.state === "RUNNING") {
+      void useFleetStore().loadAll();
+      void useAlertsStore().refetch();
+    }
+    schedulePoll();
+  }
+
+  function applyEvent(event: Sandbox): void {
+    if (!useAuthStore().can("sandbox:use")) return;
+    available.value = true;
+    adopt(event, "push");
+  }
+
+  /** Read GET /sandbox. "none": we never started one, or sandboxes are off (both 404). */
+  async function refresh(): Promise<"ok" | "none" | "error"> {
+    const started = epoch;
+    try {
+      const { data, response } = await api.GET("/sandbox");
+      if (started !== epoch) return "error";
+      if (data) {
+        available.value = true;
+        if (problem.value?.during === "load") problem.value = null;
+        adopt(data, "rest");
+        return "ok";
+      }
+      return response.status === 404 ? "none" : "error";
+    } catch {
+      return "error";
+    }
+  }
+
+  function schedulePoll(): void {
+    clearTimeout(pollTimer);
+    const state = sandbox.value?.state;
+    // Never while RUNNING: a request is activity, and a forgotten tab must be able to expire.
+    if (!watching || (state !== "STARTING" && state !== "STOPPING")) return;
+    const delay = useConnectionStore().status === "live" ? POLL_LIVE_MS : POLL_OFFLINE_MS;
+    pollTimer = setTimeout(() => void refresh().then(schedulePoll), delay);
+  }
+
+  watch(() => useConnectionStore().status === "live", schedulePoll);
+
+  /** Start a new simulation; the current one, if any, ends. Without options, the last ones asked for. */
+  async function start(options: SandboxStart = lastStart ?? DEFAULT_START): Promise<ActionResult> {
+    if (starting.value) return { ok: false, message: "A simulation is already starting" };
+    const started = epoch;
+    lastStart = options;
+    problem.value = null;
+    starting.value = true;
+    let failure: Problem;
+    try {
+      const { data, error, response } = await api.POST("/sandbox", { body: options });
+      if (started !== epoch) return { ok: true };
+      if (data) {
+        available.value = true;
+        adopt(data, "rest");
+        starting.value = false;
+        return { ok: true };
+      }
+      failure = startProblem(response.status, error?.error, Number(response.headers.get("Retry-After")));
+    } catch {
+      failure = { kind: "error", message: "Could not reach the server", during: "start" };
+    }
+    // The server may have ended the old run before refusing, or another tab holds one: read what is true.
+    await refresh();
+    if (started !== epoch) return { ok: true };
+    if (!live.value) problem.value = failure;
+    starting.value = false;
+    return { ok: false, message: failure.message };
+  }
+
+  /** The row stays until the server says STOPPED (sandbox.updated or a poll). */
+  async function stop(): Promise<ActionResult> {
+    const started = epoch;
+    stopping.value = true;
+    let message = "Could not stop the simulation";
+    try {
+      const { data, response } = await api.DELETE("/sandbox");
+      if (started !== epoch) return { ok: true };
+      if (data) {
+        adopt(data, "rest");
+        stopping.value = false;
+        return { ok: true };
+      }
+      if (response.status === 204) {
+        await refresh();
+        stopping.value = false;
+        return { ok: true };
+      }
+      if (response.status === 403) message = "Not allowed";
+    } catch {
+      message = "Could not reach the server";
+    }
+    stopping.value = false;
+    return { ok: false, message };
+  }
+
+  /**
+   * Called when the fleet page opens. Always reads GET /sandbox first, so a reload never starts a
+   * second run; only a visitor who never had one gets one started for them.
+   */
+  function init(): Promise<void> {
+    watching = true;
+    schedulePoll();
+    initing ??= (async () => {
+      const started = epoch;
+      const auth = useAuthStore();
+      if (problem.value?.during === "load") problem.value = null;
+      const found = await refresh();
+      if (started !== epoch) return;
+      ready.value = true;
+      if (found === "none" && auth.isVisitor) {
+        available.value = true;
+        await start(DEFAULT_START);
+      } else if (found === "none") {
+        const enabled = await sandboxesEnabled();
+        if (started === epoch) available.value = enabled;
+      } else if (found === "error" && !sandbox.value) {
+        problem.value = { kind: "error", message: "Could not reach your simulation", during: "load" };
+      }
+    })().finally(() => {
+      initing = null;
+    });
+    return initing;
+  }
+
+  /** "Try again" and "Start again". */
+  async function retry(): Promise<void> {
+    if (problem.value?.during === "load") {
+      ready.value = false;
+      await init();
+    } else {
+      await start();
+    }
+  }
+
+  function leave(): void {
+    watching = false;
+    clearTimeout(pollTimer);
+  }
+
+  function reset(): void {
+    epoch += 1;
+    leave();
+    initing = null;
+    lastStart = null;
+    replaced.clear();
+    sandbox.value = null;
+    available.value = false;
+    ready.value = false;
+    starting.value = false;
+    stopping.value = false;
+    problem.value = null;
+  }
+
+  return {
+    sandbox,
+    available,
+    starting,
+    stopping,
+    problem,
+    live,
+    joinable,
+    screen,
+    applyEvent,
+    refresh,
+    start,
+    stop,
+    init,
+    retry,
+    leave,
+    reset,
+  };
+});

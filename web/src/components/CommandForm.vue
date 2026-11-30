@@ -79,7 +79,7 @@ watch([type, () => props.droneId], () => {
   for (const key of Object.keys(values)) delete values[key as FieldName];
   fieldErrors.value = {};
   error.value = null;
-  mapPick.reset(); // another command or drone: no pick mode and no target marker
+  mapPick.resetTarget(); // another command or drone: no pick mode and no target marker
 });
 
 // A click on the map fills the two fields (6 decimals); a longitude past 180 stays and fails the range check on send.
@@ -101,7 +101,7 @@ watch(
   () => mapPick.setTarget(type.value === "GOTO" ? parsePoint(values) : null),
 );
 
-onBeforeUnmount(() => mapPick.reset());
+onBeforeUnmount(() => mapPick.resetTarget());
 
 function show(message: string): void {
   error.value = message;
@@ -217,8 +217,8 @@ async function submit(): Promise<void> {
         <AppButton
           size="sm"
           class="pick"
-          :variant="mapPick.active ? 'primary' : 'secondary'"
-          :aria-pressed="mapPick.active ? 'true' : 'false'"
+          :variant="mapPick.active && !mapPick.placing ? 'primary' : 'secondary'"
+          :aria-pressed="mapPick.active && !mapPick.placing ? 'true' : 'false'"
           data-testid="command-pick-on-map"
           @click="mapPick.toggle()"
         >

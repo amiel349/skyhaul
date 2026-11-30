@@ -17,6 +17,8 @@ describe("fleet socket", () => {
       onAlertRaised: vi.fn(),
       onAlertUpdated: vi.fn(),
       onAlertRemoved: vi.fn(),
+      onSandboxUpdated: vi.fn(),
+      onSandboxRequired: vi.fn(),
       onAuthError: vi.fn(),
     });
 
@@ -43,6 +45,8 @@ describe("fleet socket", () => {
       onAlertRaised: vi.fn(),
       onAlertUpdated: vi.fn(),
       onAlertRemoved: vi.fn(),
+      onSandboxUpdated: vi.fn(),
+      onSandboxRequired: vi.fn(),
       onAuthError: vi.fn(),
     });
 
@@ -63,11 +67,42 @@ describe("fleet socket", () => {
       onAlertRaised,
       onAlertUpdated,
       onAlertRemoved,
+      onSandboxUpdated: vi.fn(),
+      onSandboxRequired: vi.fn(),
       onAuthError: vi.fn(),
     });
 
     expect(on).toHaveBeenCalledWith("alert.raised", onAlertRaised);
     expect(on).toHaveBeenCalledWith("alert.updated", onAlertUpdated);
     expect(on).toHaveBeenCalledWith("alert.removed", onAlertRemoved);
+  });
+
+  it("passes sandbox.updated on, and treats sandbox_required as a missing sandbox, not a bad session", () => {
+    const on = vi.fn();
+    const disconnect = vi.fn();
+    io.mockReturnValueOnce({ on, disconnect, removeAllListeners: vi.fn() });
+    const onSandboxUpdated = vi.fn();
+    const onSandboxRequired = vi.fn();
+    const onAuthError = vi.fn();
+    openFleetSocket(() => "tok-1", {
+      onConnect: vi.fn(),
+      onDisconnect: vi.fn(),
+      onDroneState: vi.fn(),
+      onCommandUpdated: vi.fn(),
+      onAlertRaised: vi.fn(),
+      onAlertUpdated: vi.fn(),
+      onAlertRemoved: vi.fn(),
+      onSandboxUpdated,
+      onSandboxRequired,
+      onAuthError,
+    });
+    const connectError = on.mock.calls.find(([name]) => name === "connect_error")?.[1] as (error: Error) => void;
+
+    connectError(new Error("sandbox_required"));
+
+    expect(on).toHaveBeenCalledWith("sandbox.updated", onSandboxUpdated);
+    expect(onSandboxRequired).toHaveBeenCalled();
+    expect(onAuthError).not.toHaveBeenCalled();
+    expect(disconnect).not.toHaveBeenCalled();
   });
 });

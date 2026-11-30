@@ -7,13 +7,15 @@ const props = withDefaults(
     open: boolean;
     title: string;
     confirmLabel?: string;
+    /** "danger" (the default) for what cannot be undone. */
+    confirmVariant?: "primary" | "danger";
     /** Nothing to confirm (yet); Cancel still works. */
     confirmDisabled?: boolean;
     /** The confirmed action is running: no second confirm, and no cancel that would not cancel it. */
     busy?: boolean;
     testid?: string;
   }>(),
-  { confirmLabel: "Confirm", confirmDisabled: false, busy: false, testid: "confirm-dialog" },
+  { confirmLabel: "Confirm", confirmVariant: "danger", confirmDisabled: false, busy: false, testid: "confirm-dialog" },
 );
 const emit = defineEmits<{ confirm: []; cancel: [] }>();
 
@@ -102,7 +104,7 @@ function onClick(event: MouseEvent): void {
           Cancel
         </AppButton>
         <AppButton
-          variant="danger"
+          :variant="confirmVariant"
           :loading="busy"
           :disabled="confirmDisabled"
           :data-testid="`${testid}-confirm`"

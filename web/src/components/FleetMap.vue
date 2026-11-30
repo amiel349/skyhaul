@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import area from "../../../contracts/geo/demo-area.v1.json";
 import { useFleetStore } from "../stores/fleet";
 import { useMapPickStore } from "../stores/mapPick";
 import { useSelectionStore } from "../stores/selection";
-import { useThemeStore } from "../theme/theme";
+import { token, useThemeStore } from "../theme/theme";
 import AppButton from "./AppButton.vue";
 import { createHomeLayer } from "./homeLayer";
 import { markerLook } from "./markerStyle";
@@ -45,12 +45,14 @@ const noLiveData = computed(
 );
 const devHint = import.meta.env.DEV;
 const tileUrlAttr = computed(() => tileUrl() ?? "");
+const tools = ref<HTMLElement | null>(null);
 
 let map: L.Map | null = null;
 let tiles: L.TileLayer | null = null;
 let sizeObserver: ResizeObserver | null = null;
 const markers = new Map<string, L.CircleMarker>();
 let targetMarker: L.CircleMarker | null = null;
+let placementLayer: L.LayerGroup | null = null;
 let trailLayer: ReturnType<typeof createTrailLayer> | null = null;
 let homeLayer: ReturnType<typeof createHomeLayer> | null = null;
 /**
@@ -216,6 +218,54 @@ function syncTarget(): void {
   targetMarker.bindTooltip(label, { permanent: true, direction: "top", offset: [0, -8], className: "drone-tag" });
 }
 
+/**
+ * The start points of a new simulation, numbered in drone order, and while placing them the outline of
+ * the demo area, which they must be inside.
+ */
+function syncPlacement(): void {
+  if (!map) return;
+  placementLayer ??= L.layerGroup().addTo(map);
+  placementLayer.clearLayers();
+  if (mapPick.placing) {
+    L.rectangle(
+      [
+        [area.bounds.lat_min, area.bounds.lon_min],
+        [area.bounds.lat_max, area.bounds.lon_max],
+      ],
+      { color: token("--accent"), weight: 1, dashArray: "6 6", fill: false, interactive: false },
+    ).addTo(placementLayer);
+  }
+  mapPick.positions.forEach((point, index) => {
+    const label = document.createElement("span");
+    label.textContent = String(index + 1);
+    label.dataset.testid = `map-position-label-${index + 1}`;
+    label.dataset.lat = String(point.lat);
+    label.dataset.lon = String(point.lon);
+    L.circleMarker([point.lat, point.lon], {
+      radius: 6,
+      color: "#ffffff",
+      weight: 2,
+      fillColor: token("--accent"),
+      fillOpacity: 1,
+      interactive: false,
+    })
+      .bindTooltip(label, { permanent: true, direction: "top", offset: [0, -8], className: "drone-tag" })
+      .addTo(placementLayer as L.LayerGroup);
+  });
+}
+
+/** The keyboard way to place a point: pan the map with the arrow keys, then take its centre. */
+function placeAtCentre(): void {
+  const at = map?.getCenter();
+  if (at) mapPick.pick(at.lat, at.lng);
+}
+
+/** The dialog stepped aside for the map: put the keyboard on the pick controls. */
+async function focusPlacement(): Promise<void> {
+  await nextTick();
+  tools.value?.querySelector("button")?.focus();
+}
+
 function onEscape(event: KeyboardEvent): void {
   if (event.key === "Escape") mapPick.cancel();
 }
@@ -251,6 +301,10 @@ onMounted(() => {
     if (mapPick.active) mapPick.pick(event.latlng.lat, event.latlng.lng);
   });
   syncTarget();
+  syncPlacement();
+  // The map may be opened for placing (from a screen with no fleet).
+  if (mapPick.active) window.addEventListener("keydown", onEscape);
+  if (mapPick.placing) void focusPlacement();
   // Dragging the map by hand is the dispatcher taking over: Follow turns off.
   map.on("dragstart", () => selection.setFollow(false));
   map.on("move", () => {
@@ -277,6 +331,10 @@ watch(() => fleet.list, () => sync(), { flush: "post" });
 watch(() => selection.selectedId, () => sync(), { flush: "post" });
 watch(() => selection.follow, () => sync(), { flush: "post" }); // turning Follow on centres at once
 watch(() => mapPick.target, () => syncTarget(), { flush: "post" });
+watch(() => [mapPick.positions, mapPick.placing] as const, () => syncPlacement(), { flush: "post" });
+watch(() => mapPick.placing, (on) => {
+  if (on) void focusPlacement();
+}, { flush: "post" });
 watch(showAllHomes, () => syncOverlays(), { flush: "post" });
 watch(showTrails, (on) => {
   try {
@@ -297,6 +355,7 @@ watch(
   () => {
     applyTiles();
     sync(true);
+    syncPlacement();
   },
   { flush: "post" },
 );
@@ -304,6 +363,7 @@ watch(
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onEscape);
   targetMarker = null;
+  placementLayer = null;
   trailLayer = null;
   homeLayer = null;
   sizeObserver?.disconnect();
@@ -358,9 +418,42 @@ onBeforeUnmount(() => {
         :data-zoom="zoom"
         :data-tile-url="tileUrlAttr"
       />
-      <div class="tools">
+      <div
+        ref="tools"
+        class="tools"
+      >
         <p
-          v-if="mapPick.active"
+          v-if="mapPick.placing"
+          class="banner"
+          role="status"
+          data-testid="map-place-banner"
+        >
+          <span>Click the map to place drone {{ mapPick.positions.length + 1 }} of {{ mapPick.wanted }}. Esc cancels.</span>
+          <AppButton
+            size="sm"
+            data-testid="map-place-centre"
+            @click="placeAtCentre"
+          >
+            Place at map centre
+          </AppButton>
+          <AppButton
+            size="sm"
+            data-testid="map-place-cancel"
+            @click="mapPick.cancel()"
+          >
+            Cancel
+          </AppButton>
+        </p>
+        <p
+          v-if="mapPick.placing && mapPick.refused"
+          class="banner warn"
+          role="alert"
+          data-testid="map-place-refused"
+        >
+          Pick a point inside the demo area
+        </p>
+        <p
+          v-else-if="mapPick.active && !mapPick.placing"
           class="banner"
           role="status"
           data-testid="map-pick-banner"
@@ -456,6 +549,8 @@ h2 {
   left: 50%;
   transform: translateX(-50%);
   z-index: 1100;
+  /* One line where there is room: without it the box is at most half the map wide (it starts at 50%). */
+  width: max-content;
   max-width: calc(100% - 24px);
   display: flex;
   flex-direction: column;
@@ -466,8 +561,10 @@ h2 {
 .banner {
   margin: 0;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  justify-content: center;
+  gap: 6px 10px;
   padding: 6px 10px;
   font-size: 12px;
   color: var(--ink);

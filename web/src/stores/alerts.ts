@@ -10,6 +10,8 @@ import type {
   components,
 } from "../api/types";
 
+import { namespaceOf, retiredNamespaces } from "./namespace";
+
 export type SeverityFilter = AlertSeverity | "ALL";
 
 export type AckResult =
@@ -91,6 +93,7 @@ export const useAlertsStore = defineStore("alerts", () => {
    * bring one back (ids are never reused, ADR 0020).
    */
   const tombstones = new Set<string>();
+  const retired = retiredNamespaces();
   /** Bumped by reset(): an answer that was in flight at sign-out is dropped. */
   let epoch = 0;
 
@@ -109,7 +112,7 @@ export const useAlertsStore = defineStore("alerts", () => {
 
   /** Insert or merge by id. An older state, or a duplicate, changes nothing. */
   function applyUpdate(incoming: Alert): void {
-    if (tombstones.has(incoming.id)) return;
+    if (tombstones.has(incoming.id) || retired.holds(incoming.drone_id)) return;
     const known = byId.get(incoming.id);
     if (!known) {
       byId.set(incoming.id, incoming);
@@ -127,6 +130,13 @@ export const useAlertsStore = defineStore("alerts", () => {
       ackError.delete(id);
       removeError.delete(id);
     }
+  }
+
+  /** A sandbox run is over or was replaced: its alerts are gone. */
+  function purgeNamespace(namespace: string): void {
+    retired.retire(namespace);
+    applyRemoved([...byId.values()].filter((a) => namespaceOf(a.drone_id) === namespace).map((a) => a.id));
+    if (namespaceOf(filter.droneId) === namespace) filter.droneId = "";
   }
 
   async function fetchPage(query: AlertFilter): Promise<AlertPage | null> {
@@ -293,6 +303,7 @@ export const useAlertsStore = defineStore("alerts", () => {
   function reset(): void {
     epoch += 1;
     tombstones.clear();
+    retired.clear();
     removeError.clear();
     removing.clear();
     byId.clear();
@@ -318,6 +329,7 @@ export const useAlertsStore = defineStore("alerts", () => {
     visibleUnread,
     applyUpdate,
     applyRemoved,
+    purgeNamespace,
     load,
     refetch,
     setFilter,

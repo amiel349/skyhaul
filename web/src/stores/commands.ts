@@ -3,6 +3,7 @@ import { shallowReactive } from "vue";
 import { api } from "../api/client";
 import type { ApiError, Command, CommandStatus, DirectCommandType } from "../api/types";
 import type { Payload } from "../commands/payload";
+import { namespaceOf, retiredNamespaces } from "./namespace";
 
 export type SendResult =
   | { ok: true; command: Command }
@@ -37,6 +38,7 @@ export const useCommandsStore = defineStore("commands", () => {
   const loadError = shallowReactive(new Map<string, string>());
   /** Bumped by reset(): an answer that was in flight at sign-out is dropped. */
   let epoch = 0;
+  const retired = retiredNamespaces();
   /** The send attempt that has not been answered for good yet; a retry of it reuses the key. */
   let attempt: { fingerprint: string; key: string } | null = null;
 
@@ -44,6 +46,7 @@ export const useCommandsStore = defineStore("commands", () => {
 
   /** Insert or merge by id. An older status, or a duplicate, changes nothing. */
   function applyUpdate(incoming: Command): void {
+    if (retired.holds(incoming.drone_id)) return;
     const rows = forDrone(incoming.drone_id);
     const known = rows.find((row) => row.id === incoming.id);
     if (known) {
@@ -56,6 +59,14 @@ export const useCommandsStore = defineStore("commands", () => {
       return;
     }
     byDrone.set(incoming.drone_id, [...rows, incoming].sort(newestFirst));
+  }
+
+  /** A sandbox run is over or was replaced: its commands are gone. */
+  function purgeNamespace(namespace: string): void {
+    retired.retire(namespace);
+    for (const rows of [byDrone, loadError]) {
+      for (const id of [...rows.keys()]) if (namespaceOf(id) === namespace) rows.delete(id);
+    }
   }
 
   async function load(droneId: string): Promise<void> {
@@ -94,6 +105,10 @@ export const useCommandsStore = defineStore("commands", () => {
       }
       const body = error as ApiError | undefined;
       const detail = body?.detail ?? "Could not send the command";
+      if (response.status === 403) {
+        attempt = null;
+        return { ok: false, kind: "rejected", message: "Not allowed" };
+      }
       if (response.status === 422) {
         attempt = null;
         return { ok: false, kind: "validation", message: detail, fields: body?.fields };
@@ -117,10 +132,11 @@ export const useCommandsStore = defineStore("commands", () => {
 
   function reset(): void {
     epoch += 1;
+    retired.clear();
     byDrone.clear();
     loadError.clear();
     attempt = null;
   }
 
-  return { byDrone, loadError, forDrone, applyUpdate, load, send, reset };
+  return { byDrone, loadError, forDrone, applyUpdate, purgeNamespace, load, send, reset };
 });

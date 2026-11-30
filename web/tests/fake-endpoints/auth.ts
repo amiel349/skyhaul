@@ -1,7 +1,17 @@
-// Fake endpoints for auth: POST /auth/login, /auth/refresh and /auth/logout, over the fake user and session tables.
+// Fake endpoints for auth: POST /auth/login, /auth/refresh, /auth/logout and /auth/visitor and GET /auth/me,
+// over the fake user and session tables.
 import { http, HttpResponse } from "msw";
 import { apiUrl, type Body, type Ok } from "../api";
 import { fakeDb } from "../fake-db";
+import { userFaketory } from "../faketories";
+import { errorBody } from "./sandbox";
+
+/** The user POST /auth/visitor creates. */
+export const VISITOR = {
+  id: "00000000-0000-4000-8000-00000000000f",
+  email: "visitor-00000000-0000-4000-8000-00000000000f@visitor.invalid",
+  role: "visitor",
+} as const;
 
 export const authEndpoints = {
   /** Registered once for every test by the browser setup. */
@@ -40,7 +50,31 @@ export const authEndpoints = {
       fakeDb.sessions.end();
       return new HttpResponse(null, { status: 204 });
     }),
+    // 404 while sandboxes are off.
+    http.post(apiUrl("/auth/visitor"), async ({ request }) => {
+      fakeDb.sandbox.visitorRequests.push({ body: await request.text(), contentType: request.headers.get("Content-Type") });
+      if (!fakeDb.sandbox.enabled) return HttpResponse.json(errorBody("not_found"), { status: 404 });
+      const user = userFaketory.build(VISITOR);
+      fakeDb.sessions.start(user);
+      return HttpResponse.json<Ok<"/auth/visitor", "post", 201>>(
+        { access_token: "tok-1", token_type: "Bearer", expires_in: 900, user, csrf_token: fakeDb.sessions.csrf },
+        { status: 201 },
+      );
+    }),
+    // The user of the fake session; without one the fake does not know who asks.
+    http.get(apiUrl("/auth/me"), () => {
+      const { user } = fakeDb.sessions;
+      if (!user) return HttpResponse.json(errorBody("not_found"), { status: 404 });
+      return HttpResponse.json<Ok<"/auth/me", "get">>(user);
+    }),
   ],
+  /** Override: POST /auth/visitor is refused. */
+  visitorRefused(status: number, error: string) {
+    return http.post(apiUrl("/auth/visitor"), async ({ request }) => {
+      fakeDb.sandbox.visitorRequests.push({ body: await request.text(), contentType: request.headers.get("Content-Type") });
+      return HttpResponse.json(errorBody(error), { status });
+    });
+  },
   /** Override: every login answers `status` (429 takes a Retry-After in seconds). Use with `worker.use(...)`. */
   respondWith(status: number, options: { retryAfter?: number } = {}) {
     const headers = options.retryAfter === undefined ? undefined : { "Retry-After": String(options.retryAfter) };
