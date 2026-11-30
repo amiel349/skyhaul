@@ -52,6 +52,8 @@ e2e = [
     "pytest-split>=0.10",
     "pytest-xdist>=3.8",
     "python-socketio[client]>=5.14",
+    "psycopg[binary]>=3.3.8",
+    "redis>=8.1.0",
 ]
 
 [tool.ruff]

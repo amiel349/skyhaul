@@ -34,13 +34,13 @@ The last line checks the server through the API, so a UI that only hides rows ca
 
 ## 2. Layers
 
-Each layer only knows the one below it. Every class receives what it needs in its constructor and fixtures do the wiring. Only `Settings` reads the environment, so any piece can be replaced by a fake in the framework's own unit tests.
+Each layer only knows the one below it. Every class receives what it needs in its constructor and fixtures do the wiring. Only `Settings` reads the environment, so any piece can be replaced by a fake in the test infrastructure's own unit tests.
 
 | Layer | Contents |
 |---|---|
 | Tests | `tests/ui/test_alerts.py`, `tests/api/test_commands.py`, ... |
-| Facade | `Skyhaul` with `.ui`, `.api`, `.drones`, `.sim`, `.events` |
-| Services | UI pages, `SkyhaulApi` (domain clients), `DroneFactory` and `FakeDrone`, `SimulatorControl` |
+| Facade | `Skyhaul` with `.ui`, `.api`, `.drones`, `.sim`, `.events`, `.db` |
+| Services | UI pages, `SkyhaulApi` (domain clients), `DroneFactory` and `FakeDrone`, `SimulatorControl`, `PostgresDb` and `RedisDb` |
 | Parts | Components, `HttpTransport` (httpx, auth, logging), `BrokerChannel` (pika and the Codec), `EventListener` (Socket.IO waits) |
 | Config | `Settings` from the environment once per session, injected by fixtures, never imported |
 
@@ -80,7 +80,7 @@ The API limits sign-ins to 5 a minute per user and 20 a minute per address, and 
 
 ## 4. Fixtures
 
-Fixtures build the object graph and tests never construct framework classes. Scope follows cost: expensive things live long, anything a test can change lives for one test.
+Fixtures build the object graph and tests never construct infrastructure classes. Scope follows cost: expensive things live long, anything a test can change lives for one test.
 
 | Fixture | Scope | Gives |
 |---|---|---|
@@ -120,7 +120,16 @@ The most reliable way to put the system in a state is to use the entrances produ
 | `FakeDrone` | Publishes contract-valid telemetry through `skyhaul_contracts.Codec` and answers commands with an ACK or NACK you choose. Sets position, battery and flight state at once and raises any alert. | Most UI tests: alerts, battery, command results, positions, trails. Exact and instant. |
 | Real simulator | Spawned drones with real flight, battery drain and injected faults through its control API. | A small `@pytest.mark.real_sim` set: the live map smoke test, missions, visitor sandboxes, one journey per fault. |
 
-Everything still flows through the real ingestor, database, Redis and Socket.IO, so a `FakeDrone` test is still end to end. Only the drone is replaced, and it is a separate system behind the message contract anyway. Direct database writes are not used: they would skip the code under test and fight parallel workers.
+Everything still flows through the real ingestor, database, Redis and Socket.IO, so a `FakeDrone` test is still end to end. Only the drone is replaced, and it is a separate system behind the message contract anyway. Database writes are not a way to set tests up: they would skip the code under test and fight parallel workers.
+
+### Database access: `infra/db`
+
+`PostgresDb` (`postgres_db.py`) and `RedisDb` (`redis_db.py`) are injected like every other client and reached as `skyhaul.db.postgres` and `skyhaul.db.redis`. They expose named queries (for example "the audit entry for this alert" or "the live state of this drone"), never raw SQL in a test.
+
+- **Read to verify** what the API does not show: audit rows, soft deletes, telemetry rows, Redis live state and keys left behind after a sandbox stops.
+- **Write only** where nothing else can create the state (for example ageing a row to test expiry), only on rows of the test's own namespace, and with a comment saying why.
+- **Never clear tables or flush Redis**: other workers are using them.
+- Connection settings come from `Settings` (`E2E_DATABASE_URL`, `E2E_REDIS_URL`) with no defaults; passwords are never logged.
 
 ```python
 drone = skyhaul.drones.fake(name="Courier 1", battery=55, at=TEL_AVIV.center)
@@ -159,10 +168,11 @@ Allure shows steps, attachments and history in one page. CI credentials are gene
 ```
 tests/
   conftest.py               # settings, browser, contexts, page, skyhaul, evidence hooks
-  framework/
+  infra/
     settings.py             # Settings dataclass from env
     skyhaul.py              # the facade
     api/                    # HttpTransport + domain clients (alerts, drones, commands, missions, users, sandbox)
+    db/                     # PostgresDb, RedisDb (named queries, injected)
     drones/                 # FakeDrone, DroneFactory, BrokerChannel
     sim/                    # SimulatorControl
     events/                 # Socket.IO EventListener with timed waits
@@ -172,7 +182,7 @@ tests/
     evidence/               # trace, video, logs, Allure attachments
   api/                      # API end-to-end tests (no browser)
   ui/                       # browser tests
-  framework_tests/          # unit tests of the framework itself (fakes, no stack)
+  infra_tests/              # unit tests of the test infrastructure itself (fakes, no stack)
 ```
 
 `make e2e-up` starts the stack with `deploy/compose.e2e.yaml` and the simulator. `make e2e` checks the API answers, then runs `uv run --group e2e pytest tests -n 4`. The suite stays out of `make test` (the pytest `testpaths` do not include `tests/`), and its dependencies live in the separate `e2e` uv group.

@@ -2447,11 +2447,13 @@ e2e = [
     { name = "allure-pytest" },
     { name = "httpx" },
     { name = "playwright" },
+    { name = "psycopg", extra = ["binary"] },
     { name = "pytest-playwright" },
     { name = "pytest-rerunfailures" },
     { name = "pytest-split" },
     { name = "pytest-xdist" },
     { name = "python-socketio", extra = ["client"] },
+    { name = "redis" },
 ]
 
 [package.metadata]
@@ -2482,11 +2484,13 @@ e2e = [
     { name = "allure-pytest", specifier = ">=2.15" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "playwright", specifier = ">=1.55" },
+    { name = "psycopg", extras = ["binary"], specifier = ">=3.3.8" },
     { name = "pytest-playwright", specifier = ">=0.7" },
     { name = "pytest-rerunfailures", specifier = ">=16.0" },
     { name = "pytest-split", specifier = ">=0.10" },
     { name = "pytest-xdist", specifier = ">=3.8" },
     { name = "python-socketio", extras = ["client"], specifier = ">=5.14" },
+    { name = "redis", specifier = ">=8.1.0" },
 ]
 
 [[package]]

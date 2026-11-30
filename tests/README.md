@@ -14,8 +14,8 @@ This folder is a skeleton: the framework arrives in the next pull requests (buil
 ```
 tests/
   conftest.py       # settings, browser, contexts, page, skyhaul, evidence hooks
-  framework/        # settings, facade, api clients, drones, sim, events, ui, evidence
+  infra/            # settings, facade, api clients, db (Postgres, Redis), drones, sim, events, ui, evidence
   api/              # API end-to-end tests (no browser)
   ui/               # browser tests
-  framework_tests/  # unit tests of the framework itself (fakes, no stack)
+  infra_tests/      # unit tests of the test infrastructure itself (fakes, no stack)
 ```
