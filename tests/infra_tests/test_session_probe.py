@@ -11,8 +11,8 @@ import pytest
 from tests.infra.api.client import ApiSessions
 from tests.infra.api.session_probe import KeptSession
 from tests.infra.api.transport import ApiError
-from tests.infra.evidence.framework_log import FrameworkLog
-from tests.infra.evidence.redaction import PLACEHOLDER, Redactor, Secret
+from tests.infra.artifacts.framework_log import FrameworkLog
+from tests.infra.artifacts.redaction import PLACEHOLDER, Redactor, Secret
 from tests.infra.ui.session_secrets import BrowserSecrets, NoSessionError
 
 

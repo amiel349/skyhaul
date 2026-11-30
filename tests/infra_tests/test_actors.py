@@ -14,8 +14,8 @@ from tests.infra.actors import ActorFactory, Actors, SharedActors
 from tests.infra.api.client import Account, ApiSessions, Credentials
 from tests.infra.api.models import StaffRole
 from tests.infra.api.transport import ApiError
-from tests.infra.evidence.framework_log import FrameworkLog
-from tests.infra.evidence.redaction import Redactor, Secret
+from tests.infra.artifacts.framework_log import FrameworkLog
+from tests.infra.artifacts.redaction import Redactor, Secret
 from tests.infra.skyhaul import Skyhaul
 
 LIFETIME_S = 900
@@ -126,6 +126,7 @@ def _skyhaul(actors: Actors) -> Skyhaul:
         waiter=Mock(),
         sessions=Mock(),
         missions=Mock(),
+        events=Mock(),
     )
 
 

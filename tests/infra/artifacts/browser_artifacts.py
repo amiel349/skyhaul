@@ -17,8 +17,8 @@ from pathlib import Path
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Page
 
-from tests.infra.evidence.artifacts import TestArtifacts
-from tests.infra.evidence.browser_log import BrowserLog
+from tests.infra.artifacts.browser_log import BrowserLog
+from tests.infra.artifacts.publishing import TestArtifacts
 from tests.infra.ui.sessions import BrowserSession
 
 TYPED_INTO_REASON = (
@@ -85,7 +85,7 @@ class TabRecording:
         if keep and not self._no_password_typed:
             self._artifacts.withhold(f"{self._tab} trace, video and screenshot", TYPED_INTO_REASON)
         if failures:
-            raise ExceptionGroup(f"evidence of the {self._tab} tab was not collected", failures)
+            raise ExceptionGroup(f"artifacts of the {self._tab} tab were not collected", failures)
 
     def _finish_trace(self, publish: bool) -> None:
         if not self._tracing:
@@ -120,7 +120,7 @@ class TabRecording:
             self._artifacts.picture(f"{self._tab} screenshot", self._screenshot, "png")
 
 
-class BrowserEvidence:
+class BrowserArtifacts:
     """The recordings of one test's tabs."""
 
     def __init__(

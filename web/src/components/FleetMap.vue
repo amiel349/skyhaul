@@ -8,20 +8,27 @@ import { useMapPickStore } from "../stores/mapPick";
 import { useSelectionStore } from "../stores/selection";
 import { token, useThemeStore } from "../theme/theme";
 import AppButton from "./AppButton.vue";
+import AppSelect from "./AppSelect.vue";
 import { createHomeLayer } from "./homeLayer";
 import { createRouteLayer } from "./routeLayer";
 import { markerLook } from "./markerStyle";
 import { DEFAULT_ATTRIBUTION, tileUrlFor } from "./tiles";
-import { createTrailLayer } from "./trailLayer";
+import { createTrailLayer, type TrailMode } from "./trailLayer";
 
-/** A UI preference and nothing else: "off" hides the trails, any other value means on. */
-const SHOW_TRAILS_KEY = "skyhaul.show-trails";
+/** A UI preference and nothing else. "on" and any unknown value (older versions) mean all. */
+const TRAILS_KEY = "skyhaul.show-trails";
+const TRAIL_OPTIONS = [
+  { value: "all", label: "All trails" },
+  { value: "selected", label: "Selected drone's trail" },
+  { value: "off", label: "No trails" },
+];
 
-function readShowTrails(): boolean {
+function readTrailMode(): TrailMode {
   try {
-    return localStorage.getItem(SHOW_TRAILS_KEY) !== "off";
+    const stored = localStorage.getItem(TRAILS_KEY);
+    return stored === "off" || stored === "selected" ? stored : "all";
   } catch {
-    return true; // storage may be blocked
+    return "all"; // storage blocked: the choice lasts for this page only
   }
 }
 
@@ -36,7 +43,7 @@ const theme = useThemeStore();
 const container = ref<HTMLElement | null>(null);
 const markerCount = ref(0);
 const trailPointCount = ref(0);
-const showTrails = ref(readShowTrails());
+const trailMode = ref<TrailMode>(readTrailMode());
 const showAllHomes = ref(false);
 const center = ref({ ...area.center });
 const zoom = ref(0);
@@ -168,7 +175,7 @@ function sync(force = false): void {
 }
 
 function syncOverlays(): void {
-  trailPointCount.value = trailLayer?.sync(fleet.list, fleet.trails, selection.selectedId, showTrails.value) ?? 0;
+  trailPointCount.value = trailLayer?.sync(fleet.list, fleet.trails, selection.selectedId, trailMode.value) ?? 0;
   homeLayer?.sync(fleet.list, selection.selectedId, showAllHomes.value);
 }
 
@@ -346,9 +353,9 @@ watch(() => mapPick.placing, (on) => {
   if (on) void focusPlacement();
 }, { flush: "post" });
 watch(showAllHomes, () => syncOverlays(), { flush: "post" });
-watch(showTrails, (on) => {
+watch(trailMode, (mode) => {
   try {
-    localStorage.setItem(SHOW_TRAILS_KEY, on ? "on" : "off");
+    localStorage.setItem(TRAILS_KEY, mode);
   } catch {
     // Not saved; the choice still applies for this visit.
   }
@@ -398,14 +405,15 @@ onBeforeUnmount(() => {
       <h2 id="map-heading">
         Live map
       </h2>
-      <label class="toggle">
-        <input
-          v-model="showTrails"
-          type="checkbox"
-          data-testid="map-show-trails"
-        >
-        Show trails
-      </label>
+      <AppSelect
+        class="trail-mode"
+        label="Trails"
+        hide-label
+        :model-value="trailMode"
+        :options="TRAIL_OPTIONS"
+        data-testid="map-trail-mode"
+        @update:model-value="trailMode = $event as TrailMode"
+      />
       <label class="toggle">
         <input
           v-model="showAllHomes"
@@ -563,6 +571,9 @@ h2 {
 .toggle input {
   margin: 0;
   accent-color: var(--accent);
+}
+.trail-mode {
+  min-width: 190px;
 }
 .stage {
   position: relative;

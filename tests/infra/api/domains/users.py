@@ -1,6 +1,6 @@
 from tests.infra.api.base import ApiBase
 from tests.infra.api.models import StaffRole, User
-from tests.infra.evidence.redaction import Secret
+from tests.infra.artifacts.redaction import Secret
 
 
 class UsersApi(ApiBase):

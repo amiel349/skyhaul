@@ -12,12 +12,12 @@ from unittest.mock import MagicMock
 import pytest
 from playwright.sync_api import Error as PlaywrightError
 
-from tests.infra.evidence.allure_redaction import WITHHELD, RedactingFileLogger
-from tests.infra.evidence.artifacts import ApprovedBinaries, TestArtifacts, safe_name
-from tests.infra.evidence.browser_evidence import BrowserEvidence
-from tests.infra.evidence.browser_log import BrowserLog
-from tests.infra.evidence.framework_log import FrameworkLog
-from tests.infra.evidence.redaction import PLACEHOLDER, Redactor
+from tests.infra.artifacts.allure_redaction import WITHHELD, RedactingFileLogger
+from tests.infra.artifacts.browser_artifacts import BrowserArtifacts
+from tests.infra.artifacts.browser_log import BrowserLog
+from tests.infra.artifacts.framework_log import FrameworkLog
+from tests.infra.artifacts.publishing import ApprovedBinaries, TestArtifacts, safe_name
+from tests.infra.artifacts.redaction import PLACEHOLDER, Redactor
 from tests.infra.ui.session_secrets import BrowserSecrets, PasswordSentinel
 from tests.infra_tests.conftest import Project
 
@@ -78,17 +78,17 @@ class Report:
         artifacts = TestArtifacts(
             self.redactor, self.approved, self.folder, self.workspace, self._attach
         )
-        self.evidence = BrowserEvidence("test_x", artifacts, self.log, self.workspace)
+        self.browser_artifacts = BrowserArtifacts("test_x", artifacts, self.log, self.workspace)
 
     def _attach(self, data: bytes, name: str, extension: str) -> None:
         self.attached[f"{name}.{extension}"] = data
 
     def run(self, tab: FakeTab, *, failed: bool, name: str = "admin") -> None:
-        recording = self.evidence.record(tab.session, name)
+        recording = self.browser_artifacts.record(tab.session, name)
         recording.page_opened(tab.page)
         recording.before_close(keep=failed)
         recording.after_close(keep=failed)
-        self.evidence.finish(keep=failed)
+        self.browser_artifacts.finish(keep=failed)
 
     def files(self) -> list[str]:
         return sorted(p.name for p in self.folder.glob("*")) if self.folder.exists() else []
@@ -100,7 +100,7 @@ def report(tmp_path: Path) -> Report:
 
 
 def _log_an_error(report: Report, tab: FakeTab) -> None:
-    recording = report.evidence.record(tab.session, "admin")
+    recording = report.browser_artifacts.record(tab.session, "admin")
     recording.page_opened(tab.page)
     listeners: dict[str, Callable[[Any], None]] = {
         call.args[0]: call.args[1] for call in tab.page.on.call_args_list
@@ -179,7 +179,7 @@ def test_a_tab_where_a_password_was_typed_keeps_no_recording(report: Report) -> 
 def test_nothing_is_kept_when_the_password_check_itself_breaks(report: Report) -> None:
     tab = FakeTab()
     tab.session.sentinel.password_typed_in.side_effect = RuntimeError("broken")
-    recording = report.evidence.record(tab.session, "admin")
+    recording = report.browser_artifacts.record(tab.session, "admin")
     recording.page_opened(tab.page)
 
     with pytest.raises(RuntimeError, match="broken"):
@@ -195,7 +195,7 @@ def test_a_tab_that_records_nothing_keeps_only_the_browser_log(report: Report) -
     tab = FakeTab(recorded=False)
 
     _log_an_error(report, tab)
-    report.evidence.finish(keep=True)
+    report.browser_artifacts.finish(keep=True)
 
     tab.session.context.tracing.start.assert_not_called()
     assert report.files() == ["browser-log.txt"]
@@ -204,7 +204,7 @@ def test_a_tab_that_records_nothing_keeps_only_the_browser_log(report: Report) -
 def test_the_browser_log_is_redacted(report: Report) -> None:
     _log_an_error(report, FakeTab(recorded=False))
 
-    report.evidence.finish(keep=True)
+    report.browser_artifacts.finish(keep=True)
 
     kept = (report.folder / "browser-log.txt").read_text()
     assert f"[admin] console error: failed with {PLACEHOLDER}" in kept
@@ -318,4 +318,4 @@ def test_the_plugins_own_unscrubbed_recordings_are_refused(project: Project, opt
     result = project.run(option)
 
     assert result.ret == pytest.ExitCode.USAGE_ERROR
-    result.stderr.fnmatch_lines(["*would write unscrubbed evidence*"])
+    result.stderr.fnmatch_lines(["*would write unscrubbed artifacts*"])

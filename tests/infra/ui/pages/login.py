@@ -9,7 +9,7 @@ from tests.infra.ui.pages.base import BasePage
 
 
 class PasswordInRecordingError(Exception):
-    """A test tried to type a password in a browser that records evidence."""
+    """A test tried to type a password in a browser that records artifacts."""
 
 
 class LoginPageLocators:
@@ -50,7 +50,7 @@ class LoginPage(BasePage):
         """Fill in the form and submit it. What happens next is for the test to assert."""
         if not self._may_type_password:
             raise PasswordInRecordingError(
-                "this browser records evidence: type passwords only in skyhaul.signed_out_ui()"
+                "this browser records artifacts: type passwords only in skyhaul.signed_out_ui()"
             )
         self.locators.email.fill(credentials.email)
         self.locators.password.fill(credentials.password.reveal())

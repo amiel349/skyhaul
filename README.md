@@ -26,7 +26,7 @@ It is built to show three things end to end:
 | M6 | AI test intelligence: failure triage | Planned |
 | M7 | Public demo deployment | Planned |
 
-**M4 so far:** an isolated test stack, clients and fixtures, the Playwright layer and the first suites, retries and test quarantine. Still to come: a fake drone and live event listener, running the suite in CI with reports, and the weekly flaky-test job.
+**M4 so far:** an isolated test stack, clients and fixtures, the Playwright layer, a fake drone and a live event listener, the first suites, retries and test quarantine. Still to come: running the suite in CI with reports, and the weekly flaky-test job.
 
 ## What you can do in the app
 
@@ -49,9 +49,9 @@ Every check sits at the lowest layer that can prove it.
 | Python unit and contract | Rules, message contracts, concurrency in the simulator | pytest | 1,061 |
 | Integration | Real RabbitMQ, PostgreSQL and Redis | pytest, Testcontainers | 178 |
 | Web unit | Stores and logic | Vitest | 119 |
-| Web components | One test file per component, in a real browser | Vitest browser mode | 253 |
-| Test infrastructure | The E2E framework's own code | pytest | 334 |
-| End to end | Critical and happy flows on the whole stack | pytest, Playwright | 18 |
+| Web components | One test file per component, in a real browser | Vitest browser mode | 254 |
+| Test infrastructure | The E2E framework's own code | pytest | 412 |
+| End to end | Critical and happy flows on the whole stack | pytest, Playwright | 23 |
 
 \* As of 30 November 2026. CI runs the first four layers today; the last two run locally until the CI step of M4.
 
@@ -60,15 +60,19 @@ Every check sits at the lowest layer that can prove it.
 - **Isolated stack:** its own Compose project, ports, database and generated secrets, so it cannot touch development data.
 - **Simple tests:** one injected `skyhaul` object with signed-in actors (`skyhaul.dispatcher.api`, `skyhaul.dispatcher.ui`), built by composition. Pages, panels and widgets each keep their locators in a separate class.
 - **Parallel and isolated:** each test owns its drones in a namespace of its own.
-- **Safe evidence:** on failure it keeps a trace, video, screenshot and logs. Traces and logs are scrubbed of secrets and checked; what cannot be proven clean is not attached.
+- **Fast and exact data:** a fake drone publishes contract-valid telemetry and answers commands as a test scripts it (accept, refuse, delay or silence), through the real broker, ingestor and API. A few `real_sim` tests prove real flight with the simulator.
+- **Live events:** tests wait for the server's Socket.IO events on their own drones instead of polling.
+- **Safe artifacts:** on failure it keeps a trace, video, screenshot and logs. Traces and logs are scrubbed of secrets and checked; what cannot be proven clean is not attached.
 - **Honest about flakiness:** a test that passes only on retry is reported as flaky; quarantined tests come back only after a person investigates.
 
 ```python
-courier = skyhaul.drones.launch()
-fleet_page = skyhaul.dispatcher.ui.fleet.open()
-fleet_page.alerts.filter_by_drone(courier.id)
-alert = skyhaul.drones.lose_link(courier)
-expect(fleet_page.alerts.locators.total).to_have_text("1")
+courier = skyhaul.drones.fake()
+alerts = skyhaul.dispatcher.ui.fleet.open().alerts
+alerts.filter_by_drone(courier.id)
+alert = skyhaul.drones.raise_alert(courier, "GEOFENCE_BREACH")
+row = alerts.row(alert.id)
+row.acknowledge()
+expect(row.locators.acknowledged_note).to_be_visible()
 ```
 
 ### Run the end-to-end tests
@@ -85,6 +89,7 @@ make e2e-down     # stop it
 | `WORKERS=8` | Number of parallel workers |
 | `ARGS="-k mission"` | Run some tests only |
 | `HEADED=1 SLOWMO=300 WORKERS=1` | Watch the browser |
+| `ARGS="-m real_sim"` | Only the tests that fly the real simulator |
 | `E2E_RETRIES=1` | Up to 3 attempts per test; a fail-then-pass is reported as flaky |
 | `FRESH=1` | Delete the E2E database and secrets first |
 

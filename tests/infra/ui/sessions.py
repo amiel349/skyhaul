@@ -23,7 +23,7 @@ from playwright.sync_api import Error as PlaywrightError
 from tests.infra.api.client import Credentials
 from tests.infra.api.models import StaffRole
 from tests.infra.api.session_probe import KeptSession
-from tests.infra.evidence.redaction import Redactor
+from tests.infra.artifacts.redaction import Redactor
 from tests.infra.timeouts import Timeouts
 from tests.infra.ui.network import stay_on_origin
 from tests.infra.ui.session_secrets import BrowserSecrets, PasswordSentinel

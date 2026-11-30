@@ -14,12 +14,12 @@ from typing import Final
 
 import pytest
 
-from tests.infra.evidence.allure_redaction import install_allure_redaction
-from tests.infra.evidence.artifacts import ApprovedBinaries
-from tests.infra.evidence.framework_log import FrameworkLog
-from tests.infra.evidence.plugin import EvidencePlugin
-from tests.infra.evidence.recordings import WORKER_INPUT, RecordingsPlugin, RunRecordings
-from tests.infra.evidence.redaction import Redactor
+from tests.infra.artifacts.allure_redaction import install_allure_redaction
+from tests.infra.artifacts.framework_log import FrameworkLog
+from tests.infra.artifacts.plugin import ArtifactsPlugin
+from tests.infra.artifacts.publishing import ApprovedBinaries
+from tests.infra.artifacts.recordings import WORKER_INPUT, RecordingsPlugin, RunRecordings
+from tests.infra.artifacts.redaction import Redactor
 from tests.infra.policy.quarantine import QuarantineError, load_quarantine
 from tests.infra.policy.results import ResultsLedger, ResultsPlugin
 from tests.infra.policy.selection import (
@@ -34,7 +34,7 @@ RETRIES_VARIABLE: Final = "E2E_RETRIES"
 
 
 @dataclass(frozen=True)
-class Evidence:
+class RunArtifacts:
     redactor: Redactor
     log: FrameworkLog
     approved: ApprovedBinaries
@@ -45,7 +45,7 @@ UNSAFE_PLAYWRIGHT_OPTIONS: Final = ("tracing", "video", "screenshot")
 """pytest-playwright's own recordings would be written unscrubbed."""
 
 
-EVIDENCE: Final = pytest.StashKey[Evidence]()
+ARTIFACTS: Final = pytest.StashKey[RunArtifacts]()
 
 
 def add_options(parser: pytest.Parser) -> None:
@@ -66,7 +66,7 @@ def add_options(parser: pytest.Parser) -> None:
         "--skyhaul-results", type=Path, help="Write the run's results to this JSON file."
     )
     group.addoption(
-        "--skyhaul-evidence",
+        "--skyhaul-artifacts",
         type=Path,
         help="Also copy the artifacts of failed browser tests into this folder.",
     )
@@ -81,17 +81,17 @@ def install(config: pytest.Config) -> None:
     for option in UNSAFE_PLAYWRIGHT_OPTIONS:
         if config.getoption(option, default="off") != "off":
             raise pytest.UsageError(
-                f"--{option} would write unscrubbed evidence. The framework records failed "
-                "tests itself (--skyhaul-evidence keeps a copy)."
+                f"--{option} would write unscrubbed artifacts. The framework records failed "
+                "tests itself (--skyhaul-artifacts keeps a copy)."
             )
     redactor = Redactor()
     recordings = _recordings(config)
-    evidence = Evidence(redactor, FrameworkLog(redactor), ApprovedBinaries(), recordings)
-    config.stash[EVIDENCE] = evidence
-    config.pluginmanager.register(EvidencePlugin(redactor, evidence.log), "skyhaul-evidence")
+    run = RunArtifacts(redactor, FrameworkLog(redactor), ApprovedBinaries(), recordings)
+    config.stash[ARTIFACTS] = run
+    config.pluginmanager.register(ArtifactsPlugin(redactor, run.log), "skyhaul-artifacts")
     if report_dir := config.getoption("allure_report_dir", default=None):
         # Cleanups run last first: this one runs before Allure's.
-        config.add_cleanup(install_allure_redaction(report_dir, redactor, evidence.approved))
+        config.add_cleanup(install_allure_redaction(report_dir, redactor, run.approved))
 
     run_set = RunSet(config.getoption("--skyhaul-set"))
     retries = bool(config.getoption("--skyhaul-retries"))

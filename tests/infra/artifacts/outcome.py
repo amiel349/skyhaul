@@ -1,5 +1,5 @@
-"""Whether the running attempt of a test has failed so far, for fixtures that keep evidence
-only then. Filled in by the evidence plugin from the setup and call reports."""
+"""Whether the running attempt of a test has failed so far, for fixtures that keep
+artifacts only then. Filled in by the artifacts plugin from the setup and call reports."""
 
 from __future__ import annotations
 

@@ -13,7 +13,7 @@ Every member is decompressed and rewritten:
 
 Images and fonts are kept as they are, after a search of their bytes. A picture can only show
 what the page showed; where a password was typed, no trace is kept at all
-(``browser_evidence.py``).
+(``browser_artifacts.py``).
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Final
 
-from tests.infra.evidence.leak_check import (
+from tests.infra.artifacts.leak_check import (
     SENSITIVE_COOKIES,
     SENSITIVE_HEADERS,
     SENSITIVE_KEYS,
@@ -33,7 +33,7 @@ from tests.infra.evidence.leak_check import (
     UnsafeArtifact,
     json_documents,
 )
-from tests.infra.evidence.redaction import PLACEHOLDER, Redactor
+from tests.infra.artifacts.redaction import PLACEHOLDER, Redactor
 
 _BINARY_KINDS: Final = (
     b"\xff\xd8\xff",  # JPEG: the screencast frames

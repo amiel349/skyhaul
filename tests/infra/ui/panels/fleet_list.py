@@ -16,6 +16,10 @@ class FleetRowLocators:
     def flight_state(self) -> Locator:
         return self._root.get_by_test_id(f"fleet-row-state-{self._id}")
 
+    @property
+    def battery(self) -> Locator:
+        return self._root.get_by_test_id(f"fleet-row-battery-{self._id}")
+
 
 class FleetRow:
     def __init__(self, root: Locator, drone_id: str) -> None:

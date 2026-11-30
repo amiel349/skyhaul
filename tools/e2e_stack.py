@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The isolated E2E stack: start it, stop it, reset it, and run a command against it.
 
-    e2e_stack.py up       generate .env.e2e if missing, check isolation, start, create the admin
+    e2e_stack.py up       generate .env.e2e if missing, check isolation, start, create the
+                          admin and the fake drones' broker user
     e2e_stack.py down     remove the containers and networks (the database stays)
     e2e_stack.py fresh    remove the containers, the E2E volumes and .env.e2e
     e2e_stack.py check    print what the resolved config publishes and creates (no secrets)
@@ -54,6 +55,20 @@ E2E_PORTS: Final = frozenset(
     {API_PORT, POSTGRES_PORT, RABBITMQ_PORT, REDIS_PORT, SIM_PORT, WEB_PORT}
 )
 DEV_PORTS: Final = frozenset({8000, 5432, 5672, 15672, 6379, 8100, 5173})
+
+BROKER_PASSWORD_KEY: Final = "E2E_AMQP_DRONE_PASSWORD"  # noqa: S105 - a variable name
+DRONE_USER: Final = "skyhaul_e2e_drone"
+"""The broker user of the framework's fake drones (``tests/infra/drones/broker.py``)."""
+DRONE_PERMISSIONS: Final = (
+    # configure: only queues of its own.
+    r"^e2e\.drone\..*$",
+    # write: its own queues (to bind them) and telemetry. Not fleet.cmd, so it cannot send a
+    # command; not the default exchange, so it cannot put one straight into any queue.
+    r"^(e2e\.drone\..*|fleet\.telemetry)$",
+    # read: its own queues, and fleet.cmd as the source of their bindings. Not the
+    # simulator's or the ingestor's queue, so it cannot take their messages.
+    r"^(e2e\.drone\..*|fleet\.cmd)$",
+)
 
 # What docker itself needs from the caller's environment. Nothing else reaches compose.
 PASSTHROUGH: Final = (
@@ -155,6 +170,7 @@ def e2e_environment(values: Mapping[str, str]) -> dict[str, str]:
         database = values["POSTGRES_DB"]
         db_password = quote(values["DB_API_PASSWORD"], safe="")
         redis_password = quote(values["REDIS_PASSWORD"], safe="")
+        broker_password = quote(values[BROKER_PASSWORD_KEY], safe="")
         return {
             "E2E_API_URL": f"http://127.0.0.1:{API_PORT}",
             "E2E_WEB_URL": f"http://127.0.0.1:{WEB_PORT}",
@@ -168,11 +184,21 @@ def e2e_environment(values: Mapping[str, str]) -> dict[str, str]:
             "E2E_REDIS_URL": f"redis://:{redis_password}@127.0.0.1:{REDIS_PORT}/0",
             "E2E_SIM_URL": f"http://127.0.0.1:{SIM_PORT}",
             "E2E_SIM_CONTROL_TOKEN": values["SIM_CONTROL_TOKEN"],
+            # %2F: the default virtual host, "/".
+            "E2E_AMQP_URL": (
+                f"amqp://{DRONE_USER}:{broker_password}@127.0.0.1:{RABBITMQ_PORT}/%2F"
+            ),
         }
     except KeyError as exc:
-        raise StackError(
-            f"{ENV_FILE} has no {exc.args[0]}; run 'make e2e-up FRESH=1' to generate it again"
-        ) from None
+        raise _missing(exc.args[0]) from None
+
+
+def _rabbitmqctl(*args: str) -> list[str]:
+    return compose_command("exec", "-T", "rabbitmq", "rabbitmqctl", *args)
+
+
+def _missing(name: str) -> StackError:
+    return StackError(f"{ENV_FILE} has no {name}; run 'make e2e-up FRESH=1' to generate it again")
 
 
 class Stack:
@@ -196,9 +222,27 @@ class Stack:
         self._run(compose_command("up", "-d", "--build", "--wait"))
         # A run, not part of `up --wait`: --wait treats a one-shot that exited as a failure.
         self._run(compose_command("--profile", "e2e-admin", "run", "--rm", "e2e-admin"))
+        self.ensure_drone_user()
         print(
             f"The E2E stack is up: project {PROJECT}, web UI on http://127.0.0.1:{WEB_PORT}, "
             f"API on http://127.0.0.1:{API_PORT}."
+        )
+
+    def ensure_drone_user(self) -> None:
+        """Create the fake drones' broker user, or give it the current password. RabbitMQ
+        keeps nothing between restarts, so every ``up`` does this. The password goes over
+        standard input: never on a command line, where other processes and the message of a
+        failed command would show it."""
+        password = self._env_value(BROKER_PASSWORD_KEY)
+        listed = self._run(
+            _rabbitmqctl("--quiet", "list_users", "--formatter", "json"), capture=True
+        )
+        exists = any(user.get("user") == DRONE_USER for user in json.loads(listed.stdout))
+        action = "change_password" if exists else "add_user"
+        self._run(_rabbitmqctl(action, DRONE_USER), stdin=f"{password}\n", capture=True)
+        self._run(
+            _rabbitmqctl("set_permissions", "-p", "/", DRONE_USER, *DRONE_PERMISSIONS),
+            capture=True,
         )
 
     def down(self) -> None:
@@ -223,6 +267,12 @@ class Stack:
         self.require_env_file()
         return e2e_environment(parse_env_file(self.env_file.read_text()))
 
+    def _env_value(self, name: str) -> str:
+        value = parse_env_file(self.env_file.read_text()).get(name)
+        if not value:
+            raise _missing(name)
+        return value
+
     def require_env_file(self) -> None:
         if not self.env_file.exists():
             raise StackError(f"no {ENV_FILE}: run 'make e2e-up' first")
@@ -243,7 +293,7 @@ class Stack:
         return bool(done.stdout.strip())
 
     def _run(
-        self, command: Sequence[str], *, capture: bool = False
+        self, command: Sequence[str], *, capture: bool = False, stdin: str | None = None
     ) -> subprocess.CompletedProcess[str]:
         done = self._runner(
             list(command),
@@ -251,6 +301,7 @@ class Stack:
             env=self._env,
             text=True,
             capture_output=capture,
+            input=stdin,
             check=False,
         )
         if done.returncode != 0:

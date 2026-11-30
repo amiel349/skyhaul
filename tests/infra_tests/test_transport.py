@@ -10,8 +10,8 @@ import pytest
 
 from tests.infra.api.client import ApiSessions, Credentials
 from tests.infra.api.transport import ApiError, HttpTransport, StaticToken, TransportError
-from tests.infra.evidence.framework_log import FrameworkLog
-from tests.infra.evidence.redaction import Redactor, Secret
+from tests.infra.artifacts.framework_log import FrameworkLog
+from tests.infra.artifacts.redaction import Redactor, Secret
 
 Handler = Callable[[httpx.Request], httpx.Response]
 

@@ -13,9 +13,9 @@ from urllib.parse import quote_plus
 
 import pytest
 
-from tests.infra.evidence.leak_check import LeakCheck, UnsafeArtifact
-from tests.infra.evidence.redaction import PLACEHOLDER, Redactor
-from tests.infra.evidence.trace_scrubber import TraceScrubber
+from tests.infra.artifacts.leak_check import LeakCheck, UnsafeArtifact
+from tests.infra.artifacts.redaction import PLACEHOLDER, Redactor
+from tests.infra.artifacts.trace_scrubber import TraceScrubber
 
 JPEG = b"\xff\xd8\xff\xe0" + bytes(range(256))
 WOFF2 = b"wOF2" + bytes(range(255, 0, -1))
@@ -262,7 +262,7 @@ def test_the_check_recognises_a_leak(redactor: Redactor, content: str, found: st
     assert KNOWN_TOKEN not in problem
 
 
-def test_the_check_accepts_redacted_evidence(redactor: Redactor) -> None:
+def test_the_check_accepts_redacted_artifacts(redactor: Redactor) -> None:
     line = json.dumps(
         {
             "headers": [{"name": "cookie", "value": PLACEHOLDER}],
