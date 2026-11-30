@@ -16,9 +16,9 @@ from typing import Any, Final
 
 import allure
 
-from tests.infra.evidence.leak_check import LeakCheck, UnsafeArtifact
-from tests.infra.evidence.redaction import Redactor
-from tests.infra.evidence.trace_scrubber import TraceScrubber
+from tests.infra.artifacts.leak_check import LeakCheck, UnsafeArtifact
+from tests.infra.artifacts.redaction import Redactor
+from tests.infra.artifacts.trace_scrubber import TraceScrubber
 
 _UNSAFE_IN_NAMES: Final = re.compile(r"[^A-Za-z0-9._-]+")
 MAX_NAME_LENGTH: Final = 150

@@ -8,6 +8,8 @@ from typing import Final
 from tests.infra.api.domains.alerts import AlertsApi
 from tests.infra.api.domains.drones import DronesApi
 from tests.infra.api.models import Alert, Drone, GeoPoint
+from tests.infra.drones.fake import FULL_CHARGE_PCT, FakeDrone
+from tests.infra.drones.fleet import FakeFleet
 from tests.infra.namespace import Namespace, demo_center
 from tests.infra.sim.control import ScopedSimulator
 from tests.infra.utils.geo import distance_m
@@ -35,6 +37,7 @@ class DroneFactory:
         simulator: ScopedSimulator,
         waiter: Waiter,
         *,
+        fakes: FakeFleet,
         launch_timeout: float,
     ) -> None:
         """``api`` and ``alerts`` are an admin's. ``launch_timeout`` is the default of
@@ -44,12 +47,48 @@ class DroneFactory:
         self._alerts = alerts
         self._simulator = simulator
         self._waiter = waiter
+        self._fakes = fakes
         self._launch_timeout = launch_timeout
 
     def register(self, *, name: str | None = None, home: GeoPoint | None = None) -> Drone:
         """A registered drone that nobody simulates: it never reports or answers."""
         spec = self._namespace.drone_spec(home)
         return self._api.register(spec.id, name or spec.name, spec.home)
+
+    def fake(
+        self,
+        *,
+        name: str | None = None,
+        home: GeoPoint | None = None,
+        battery_pct: float = FULL_CHARGE_PCT,
+    ) -> FakeDrone:
+        """A drone the test plays itself (``fake.py``), returned once the API shows it landed
+        with this battery. It is on until its factory closes: with the test, or with the
+        suite for ``suite_drones``. What a drone does of its own accord (real flight, the
+        battery draining, injected faults) needs ``launch``."""
+        drone = self._fakes.power_on(self.register(name=name, home=home), battery_pct)
+        self._waiter.wait_until(
+            lambda: self._api.get(drone.id),
+            lambda current: _is_live(current, battery_pct),
+            description=f"the first telemetry of the fake {drone.id} ({LANDED})",
+        )
+        return drone
+
+    def raise_alert(self, drone: FakeDrone, code: str) -> Alert:
+        """Have a fake drone raise ``code``, and return the alert the system stored for it:
+        a page's alert row is addressed by its id."""
+        before = {alert.id for alert in self._alerts.list(drone_id=drone.id)}
+        drone.raise_alert(code)
+        (raised,) = self._waiter.wait_until(
+            lambda: [
+                a
+                for a in self._alerts.list(drone_id=drone.id)
+                if a.code == code and a.id not in before
+            ],
+            bool,
+            description=f"the {code} alert of {drone.id}",
+        )
+        return raised
 
     def launch(
         self,
@@ -135,6 +174,11 @@ class DroneFactory:
             description=f"{drone_id} to be {flight_state}",
             timeout=self._launch_timeout,
         )
+
+
+def _is_live(drone: Drone, battery_pct: float) -> bool:
+    state = drone.state
+    return state is not None and (state.flight_state, state.battery_pct) == (LANDED, battery_pct)
 
 
 def _metres_from_home(drone: Drone) -> float | None:

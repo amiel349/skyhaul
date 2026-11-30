@@ -15,11 +15,11 @@ import allure_commons
 import attr
 from allure_commons.logger import AllureFileLogger
 
-from tests.infra.evidence.artifacts import ApprovedBinaries
-from tests.infra.evidence.redaction import Redactor
+from tests.infra.artifacts.publishing import ApprovedBinaries
+from tests.infra.artifacts.redaction import Redactor
 
 WITHHELD = b"Attachment withheld: it is not text, and there is no scrubber for its type.\n"
-"""Fail closed. A binary passes only if ``artifacts.py`` checked and approved those exact
+"""Fail closed. A binary passes only if ``publishing.py`` checked and approved those exact
 bytes (a scrubbed trace, a screenshot, a video)."""
 
 
@@ -85,7 +85,7 @@ def install_allure_redaction(
     writers = [p for p in manager.get_plugins() if type(p) is AllureFileLogger]
     if len(writers) != 1:
         raise RuntimeError(
-            f"expected one Allure file logger, found {len(writers)}; evidence would not be redacted"
+            f"expected one Allure file logger, found {len(writers)}; nothing would be redacted"
         )
     original = writers[0]
     name = manager.get_name(original)

@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from tests.infra.evidence.recordings import PREFIX, RunRecordings
+from tests.infra.artifacts.recordings import PREFIX, RunRecordings
 from tests.infra.ui.browser import playwright_with_temp_files_in
 from tests.infra_tests.conftest import Project
 
@@ -20,7 +20,7 @@ from pathlib import Path
 from tests.infra import plugins
 
 def test_records_then_the_worker_is_killed(request, worker_id):
-    recordings = request.config.stash[plugins.EVIDENCE].recordings
+    recordings = request.config.stash[plugins.ARTIFACTS].recordings
     folder = recordings.folder_for(worker_id)
     (folder / "unchecked.webm").write_bytes(b"never scrubbed")
     mode = stat.S_IMODE(recordings.directory.stat().st_mode)
@@ -51,7 +51,7 @@ def test_a_run_without_xdist_removes_its_own_directory(project: Project) -> None
         "from pathlib import Path\n"
         "from tests.infra import plugins\n"
         "def test_x(request):\n"
-        "    folder = request.config.stash[plugins.EVIDENCE].recordings.folder_for('master')\n"
+        "    folder = request.config.stash[plugins.ARTIFACTS].recordings.folder_for('master')\n"
         "    (folder / 'unchecked.zip').write_bytes(b'x')\n"
         f"    Path({str(notes)!r}).write_text(str(folder.parent))\n",
     )

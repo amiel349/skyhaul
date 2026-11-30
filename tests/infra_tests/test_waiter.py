@@ -6,7 +6,7 @@ from collections.abc import Iterator
 
 import pytest
 
-from tests.infra.evidence.redaction import Redactor
+from tests.infra.artifacts.redaction import Redactor
 from tests.infra.waiting import Waiter, WaitTimeout
 
 

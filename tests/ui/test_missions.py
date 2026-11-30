@@ -1,4 +1,4 @@
-"""Missions, flown by the real simulator."""
+"""Missions: planned and launched from the page, and flown by the real simulator."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from tests.infra.drones.factory import DroneFactory, DroneReserve
 from tests.infra.skyhaul import Skyhaul
 
 NORTH_DEGREES = 0.004
-"""About 450 m: inside the geofence, and far enough that the mission is still flying while
+"""About 450 m: inside the geofence, and far enough that a real mission is still flying while
 the test looks at it."""
 HOP_DEGREES = 0.0004
 """About 45 m: a few seconds of flight, so a mission that ends there is quick to watch."""
@@ -26,16 +26,11 @@ ABORT_BEYOND_M = 40
 """Far enough from home that being back there can only come from flying back."""
 
 
-class TestMissions:
-    @pytest.fixture(scope="class")
-    @classmethod
-    def reserve(cls, suite_drones: DroneFactory) -> DroneReserve:
-        return suite_drones.reserve(3)
-
-    def test_mission_planned_on_the_page_and_launched_becomes_active(
-        self, skyhaul: Skyhaul, reserve: DroneReserve
+class TestMissionPlanning:
+    def test_mission_planned_on_the_page_and_launched_reaches_the_drone_and_becomes_active(
+        self, skyhaul: Skyhaul
     ) -> None:
-        courier = reserve.take()
+        courier = skyhaul.drones.fake()
         target = GeoPoint(lat=round(courier.home.lat + NORTH_DEGREES, 6), lon=courier.home.lon)
         dispatcher = skyhaul.dispatcher
         fleet_page = dispatcher.ui.fleet.open()
@@ -44,6 +39,8 @@ class TestMissions:
 
         fleet_page.missions.planner.enter_route([target])
         fleet_page.missions.planner.save_and_launch()
+        start = courier.wait_for_command("START_MISSION")
+        courier.report_mission(start, "ACTIVE")
 
         detail = fleet_page.missions.detail
         expect(detail.state.locators.text).to_have_text("ACTIVE")
@@ -51,6 +48,19 @@ class TestMissions:
         (mission,) = dispatcher.api.missions.list(drone_id=courier.id)
         assert (mission.state, mission.created_by) == (MissionState.ACTIVE, dispatcher.user.id)
         assert [(w.lat, w.lon) for w in mission.waypoints] == [(target.lat, target.lon)]
+        # And the drone was sent that mission, along that route.
+        assert start.payload["mission_id"] == mission.id
+        assert [(w["lat"], w["lon"]) for w in start.payload["waypoints"]] == [
+            (target.lat, target.lon)
+        ]
+
+
+@pytest.mark.real_sim
+class TestFlownMissions:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def reserve(cls, suite_drones: DroneFactory) -> DroneReserve:
+        return suite_drones.reserve(2)
 
     def test_launched_mission_flown_to_its_last_waypoint_is_shown_completed(
         self, skyhaul: Skyhaul, reserve: DroneReserve

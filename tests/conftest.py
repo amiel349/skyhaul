@@ -17,27 +17,34 @@ import os
 import secrets
 import shutil
 from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 from playwright.sync_api import expect
+from skyhaul_contracts.codec import Codec
 
 from tests.infra import plugins
 from tests.infra.actors import ActorFactory, Actors, SharedActors
 from tests.infra.api.client import ApiSessions, Credentials, SkyhaulApi
-from tests.infra.api.models import StaffRole
+from tests.infra.api.models import Drone, StaffRole
 from tests.infra.api.transport import ApiError, HttpTransport, StaticToken, TransportError
+from tests.infra.artifacts.browser_artifacts import BrowserArtifacts
+from tests.infra.artifacts.browser_log import BrowserLog
+from tests.infra.artifacts.framework_log import FrameworkLog
+from tests.infra.artifacts.outcome import has_failed
+from tests.infra.artifacts.publishing import TestArtifacts, safe_name
+from tests.infra.artifacts.redaction import Redactor
 from tests.infra.db.postgres_db import PostgresDb, read_only_connector
 from tests.infra.db.redis_db import RedisDb
+from tests.infra.drones.broker import BrokerChannel
 from tests.infra.drones.factory import DroneFactory
-from tests.infra.evidence.artifacts import TestArtifacts, safe_name
-from tests.infra.evidence.browser_evidence import BrowserEvidence
-from tests.infra.evidence.browser_log import BrowserLog
-from tests.infra.evidence.framework_log import FrameworkLog
-from tests.infra.evidence.outcome import has_failed
-from tests.infra.evidence.redaction import Redactor
+from tests.infra.drones.fake import FakeDrone
+from tests.infra.drones.fleet import FakeFleet
+from tests.infra.drones.radio import DroneRadio
+from tests.infra.events.hub import Events
 from tests.infra.missions import MissionWaits
 from tests.infra.namespace import Namespace, NamespaceCleaner, NamespaceFactory, Namespaces
 from tests.infra.settings import Settings, SettingsError
@@ -59,17 +66,17 @@ def pytest_configure(config: pytest.Config) -> None:
     plugins.install(config)
 
 
-# --- evidence and configuration ---------------------------------------------------------
+# --- artifacts and configuration ---------------------------------------------------------
 
 
 @pytest.fixture(scope="session")
 def redactor(pytestconfig: pytest.Config) -> Redactor:
-    return pytestconfig.stash[plugins.EVIDENCE].redactor
+    return pytestconfig.stash[plugins.ARTIFACTS].redactor
 
 
 @pytest.fixture(scope="session")
 def framework_log(pytestconfig: pytest.Config) -> FrameworkLog:
-    return pytestconfig.stash[plugins.EVIDENCE].log
+    return pytestconfig.stash[plugins.ARTIFACTS].log
 
 
 @pytest.fixture(scope="session")
@@ -192,20 +199,54 @@ def namespaces(
 
 
 @pytest.fixture(scope="session")
-def drone_factory_for(
-    skyhaul_api: SkyhaulApi, simulator: SimulatorControl, waiter: Waiter, settings: Settings
-) -> Callable[[Namespace], DroneFactory]:
-    def bind(namespace: Namespace) -> DroneFactory:
-        return DroneFactory(
-            namespace,
-            skyhaul_api.drones,
-            skyhaul_api.alerts,
-            ScopedSimulator(simulator, namespace.name),
-            waiter,
-            launch_timeout=settings.timeouts.slow_operation,
-        )
+def codec() -> Codec:
+    return Codec()  # thread-safe: one for the worker
 
-    return bind
+
+type DroneFactories = Callable[[Namespace], AbstractContextManager[DroneFactory]]
+
+
+@pytest.fixture(scope="session")
+def drone_factory_for(
+    skyhaul_api: SkyhaulApi,
+    simulator: SimulatorControl,
+    waiter: Waiter,
+    settings: Settings,
+    codec: Codec,
+    redactor: Redactor,
+    framework_log: FrameworkLog,
+) -> DroneFactories:
+    """A factory for one namespace. Leaving it switches its fake drones off."""
+
+    def make_drone(drone: Drone, radio: DroneRadio) -> FakeDrone:
+        timeout = settings.timeouts.event
+        return FakeDrone(drone, radio, codec, redact=redactor.redact, command_timeout=timeout)
+
+    def make_radio(namespace: Namespace) -> DroneRadio:
+        # A namespace is unique across workers and runs, and so is the queue named after it.
+        timeout = settings.timeouts.http
+        channel = BrokerChannel(
+            settings.broker_url, namespace.name, codec, framework_log, timeout=timeout
+        )
+        return DroneRadio(channel, timeout=timeout, redact=redactor.redact)
+
+    @contextmanager
+    def owned(namespace: Namespace) -> Iterator[DroneFactory]:
+        fakes = FakeFleet(lambda: make_radio(namespace), make_drone)
+        try:
+            yield DroneFactory(
+                namespace,
+                skyhaul_api.drones,
+                skyhaul_api.alerts,
+                ScopedSimulator(simulator, namespace.name),
+                waiter,
+                fakes=fakes,
+                launch_timeout=settings.timeouts.slow_operation,
+            )
+        finally:
+            fakes.close()
+
+    return owned
 
 
 @pytest.fixture
@@ -225,9 +266,38 @@ def suite_namespace(namespaces: Namespaces) -> Iterator[Namespace]:
 
 @pytest.fixture(scope="class")
 def suite_drones(
-    suite_namespace: Namespace, drone_factory_for: Callable[[Namespace], DroneFactory]
-) -> DroneFactory:
-    return drone_factory_for(suite_namespace)
+    suite_namespace: Namespace, drone_factory_for: DroneFactories
+) -> Iterator[DroneFactory]:
+    with drone_factory_for(suite_namespace) as drones:
+        yield drones
+
+
+@pytest.fixture
+def own_drones(namespace: Namespace, drone_factory_for: DroneFactories) -> Iterator[DroneFactory]:
+    """``skyhaul.drones``. Left before the namespace is emptied, so a fake drone is silent
+    before it is removed, and a fake that failed fails the test here."""
+    with drone_factory_for(namespace) as drones:
+        yield drones
+
+
+# --- the live events ----------------------------------------------------------------------
+
+
+@pytest.fixture
+def live_events(
+    settings: Settings,
+    framework_log: FrameworkLog,
+    redactor: Redactor,
+    # Not used here: set up first, so a listener is closed before its actor is retired and
+    # its drones are removed.
+    actors: Actors,
+    namespace: Namespace,
+) -> Iterator[Events]:
+    events = Events(
+        settings.api_url, log=framework_log, redact=redactor.redact, timeouts=settings.timeouts
+    )
+    yield events
+    events.close()
 
 
 # --- the browser --------------------------------------------------------------------------
@@ -235,34 +305,34 @@ def suite_drones(
 
 @pytest.fixture(scope="session")
 def browser_host(
-    settings: Settings, browser_type_launch_args: dict[str, Any], evidence_workspace: Path
+    settings: Settings, browser_type_launch_args: dict[str, Any], artifacts_workspace: Path
 ) -> Iterator[BrowserHost]:
     """Starts nothing until a test asks an actor for its ``ui``. The launch options are
     pytest-playwright's, so ``--headed`` and ``--slowmo`` work."""
     # Once for the whole session: the default of every `expect` in the tests.
     expect.set_options(timeout=settings.timeouts.ui_expect * 1000)
-    temp_files = evidence_workspace / "tmp"
+    temp_files = artifacts_workspace / "tmp"
     host = BrowserHost(browser_type_launch_args, playwright_with_temp_files_in(temp_files))
     yield host
     host.close()
 
 
 @pytest.fixture(scope="session")
-def evidence_workspace(pytestconfig: pytest.Config, worker_id: str) -> Iterator[Path]:
+def artifacts_workspace(pytestconfig: pytest.Config, worker_id: str) -> Iterator[Path]:
     """The worker's private folder for recordings that have not been scrubbed or checked.
     Nothing in it is published. It is deleted with the worker's session, and the run's
     directory around it by the controller, whatever happened to the worker."""
-    folder = pytestconfig.stash[plugins.EVIDENCE].recordings.folder_for(worker_id)
+    folder = pytestconfig.stash[plugins.ARTIFACTS].recordings.folder_for(worker_id)
     yield folder
     shutil.rmtree(folder, ignore_errors=True)
 
 
 @pytest.fixture(scope="session")
 def session_factory(
-    browser_host: BrowserHost, settings: Settings, redactor: Redactor, evidence_workspace: Path
+    browser_host: BrowserHost, settings: Settings, redactor: Redactor, artifacts_workspace: Path
 ) -> SessionFactory:
     return SessionFactory(
-        browser_host.browser, settings.web_url, settings.timeouts, redactor, evidence_workspace
+        browser_host.browser, settings.web_url, settings.timeouts, redactor, artifacts_workspace
     )
 
 
@@ -274,37 +344,38 @@ def role_sessions(session_factory: SessionFactory) -> Iterator[RoleSessions]:
 
 
 @pytest.fixture
-def browser_evidence(
+def browser_artifacts(
     pytestconfig: pytest.Config,
     request: pytest.FixtureRequest,
     redactor: Redactor,
     framework_log: FrameworkLog,
-    evidence_workspace: Path,
-) -> BrowserEvidence:
-    folder: Path | None = pytestconfig.getoption("--skyhaul-evidence")
+    artifacts_workspace: Path,
+) -> BrowserArtifacts:
+    folder: Path | None = pytestconfig.getoption("--skyhaul-artifacts")
     if folder is not None:
         # One folder per attempt: a rerun must not overwrite why the first one failed.
         attempt = getattr(request.node, "execution_count", 1)
         folder = folder / safe_name(request.node.nodeid) / f"attempt-{attempt}"
     artifacts = TestArtifacts(
-        redactor, pytestconfig.stash[plugins.EVIDENCE].approved, folder, evidence_workspace
+        redactor, pytestconfig.stash[plugins.ARTIFACTS].approved, folder, artifacts_workspace
     )
     browser_log = BrowserLog(redactor, framework_log)
-    return BrowserEvidence(request.node.nodeid, artifacts, browser_log, evidence_workspace)
+    return BrowserArtifacts(request.node.nodeid, artifacts, browser_log, artifacts_workspace)
 
 
 @pytest.fixture
 def browser_scope(
     role_sessions: RoleSessions,
     session_factory: SessionFactory,
-    browser_evidence: BrowserEvidence,
+    browser_artifacts: BrowserArtifacts,
     request: pytest.FixtureRequest,
     # Not used here. Asking for them sets them up first, so they are torn down after the
-    # tabs: a page never watches its own drones or user being removed.
+    # tabs: a page never watches its own drones or user being removed, or going silent.
     actors: Actors,
     namespace: Namespace,
+    own_drones: DroneFactory,
 ) -> Iterator[BrowserScope]:
-    scope = BrowserScope(role_sessions, session_factory, browser_evidence)
+    scope = BrowserScope(role_sessions, session_factory, browser_artifacts)
     yield scope
     scope.close(failed=has_failed(request.node))
 
@@ -318,7 +389,8 @@ def skyhaul(
     skyhaul_db: Databases,
     simulator: SimulatorControl,
     namespace: Namespace,
-    drone_factory_for: Callable[[Namespace], DroneFactory],
+    own_drones: DroneFactory,
+    live_events: Events,
     waiter: Waiter,
     browser_scope: BrowserScope,
     api_sessions: ApiSessions,
@@ -329,7 +401,8 @@ def skyhaul(
         actors=actors,
         browser=browser_scope,
         db=skyhaul_db,
-        drones=drone_factory_for(namespace),
+        drones=own_drones,
+        events=live_events,
         sim=ScopedSimulator(simulator, namespace.name),
         waiter=waiter,
         sessions=api_sessions.session_probe(),

@@ -9,7 +9,7 @@ from functools import partial
 
 from tests.infra.api.client import Account
 from tests.infra.api.models import StaffRole
-from tests.infra.evidence.browser_evidence import BrowserEvidence, TabRecording
+from tests.infra.artifacts.browser_artifacts import BrowserArtifacts, TabRecording
 from tests.infra.ui.actor_ui import ActorUi
 from tests.infra.ui.sessions import BrowserSession, RoleSessions, SessionFactory, Tab
 
@@ -25,11 +25,11 @@ class _Open:
 
 class BrowserScope:
     def __init__(
-        self, roles: RoleSessions, factory: SessionFactory, evidence: BrowserEvidence
+        self, roles: RoleSessions, factory: SessionFactory, artifacts: BrowserArtifacts
     ) -> None:
         self._roles = roles
         self._factory = factory
-        self._evidence = evidence
+        self._artifacts = artifacts
         self._open: list[_Open] = []
         self._names: Counter[str] = Counter()
 
@@ -48,7 +48,7 @@ class BrowserScope:
         return self._new_ui(self._factory.signed_out(), None, "signed-out")
 
     def close(self, *, failed: bool) -> None:
-        """Close the tabs and this test's own contexts, and keep their evidence if the test
+        """Close the tabs and this test's own contexts, and keep their artifacts if the test
         failed. A shared context stays open, unless the test failed. Every step runs; what
         went wrong is raised together."""
         opened, self._open = self._open, []
@@ -63,7 +63,7 @@ class BrowserScope:
                 _attempt(failures, item.session.close)
             elif failed:
                 _attempt(failures, partial(self._roles.discard, item.shared_as))
-        _attempt(failures, partial(self._evidence.finish, keep=failed))
+        _attempt(failures, partial(self._artifacts.finish, keep=failed))
         if failures:
             raise ExceptionGroup("closing the browser tabs failed", failures)
 
@@ -73,7 +73,7 @@ class BrowserScope:
             name = f"{name}-{self._names[name]}"
         try:
             # Recording starts before the tab opens, so its first load is in the trace.
-            recording = self._evidence.record(session, name)
+            recording = self._artifacts.record(session, name)
             tab = session.new_tab()
             recording.page_opened(tab.page)
         except Exception:

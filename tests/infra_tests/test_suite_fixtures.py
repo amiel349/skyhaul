@@ -28,7 +28,7 @@ _FAKE_STACK = """
 import os
 import pytest
 from tests.conftest import (
-    drone_factory_for, framework_log, namespace_factory, namespaces, redactor, settings,
+    codec, drone_factory_for, framework_log, namespace_factory, namespaces, redactor, settings,
     suite_drones, suite_namespace, waiter, worker_tag,
 )
 from tests.infra.api.models import Drone

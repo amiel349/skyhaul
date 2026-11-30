@@ -7,6 +7,7 @@ from typing import Protocol
 
 from tests.infra.api.client import Account, Credentials, SkyhaulApi
 from tests.infra.api.models import StaffRole, User
+from tests.infra.api.transport import TokenSource
 from tests.infra.ui.actor_ui import ActorUi
 
 
@@ -39,6 +40,11 @@ class Actor:
     def credentials(self) -> Credentials:
         """For the login form. The password stays a ``Secret``."""
         return self._account.credentials
+
+    @property
+    def token(self) -> TokenSource:
+        """For ``skyhaul.events``, which hears what this user is sent."""
+        return self._account.token
 
     @cached_property
     def ui(self) -> ActorUi:

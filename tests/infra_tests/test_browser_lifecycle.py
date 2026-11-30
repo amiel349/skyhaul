@@ -13,8 +13,8 @@ import pytest
 from tests.infra.actors import Actors
 from tests.infra.api.client import Account, Credentials
 from tests.infra.api.models import StaffRole, User
-from tests.infra.evidence.browser_evidence import BrowserEvidence
-from tests.infra.evidence.redaction import Redactor, Secret
+from tests.infra.artifacts.browser_artifacts import BrowserArtifacts
+from tests.infra.artifacts.redaction import Redactor, Secret
 from tests.infra.skyhaul import Skyhaul
 from tests.infra.timeouts import Timeouts
 from tests.infra.ui.browser import BrowserHost
@@ -89,7 +89,8 @@ class FakePlaywright:
 
 def _account(name: str, role: StaffRole = StaffRole.VIEWER) -> Account:
     user = User(id=name, email=f"{name}@example.com", role=role.value, is_active=True)
-    return Account(user, Mock(), Credentials(user.email, Secret(f"password-of-{name}")))
+    credentials = Credentials(user.email, Secret(f"password-of-{name}"))
+    return Account(user, Mock(), credentials, Mock())
 
 
 @pytest.fixture
@@ -120,7 +121,7 @@ def roles(factory: SessionFactory) -> Iterator[RoleSessions]:
 
 
 def _scope(roles: RoleSessions, factory: SessionFactory) -> BrowserScope:
-    return BrowserScope(roles, factory, Mock(spec=BrowserEvidence))
+    return BrowserScope(roles, factory, Mock(spec=BrowserArtifacts))
 
 
 def _skyhaul(scope: BrowserScope) -> Skyhaul:
@@ -137,6 +138,7 @@ def _skyhaul(scope: BrowserScope) -> Skyhaul:
         waiter=Mock(),
         sessions=Mock(),
         missions=Mock(),
+        events=Mock(),
     )
 
 
