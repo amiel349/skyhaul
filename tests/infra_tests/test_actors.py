@@ -118,7 +118,13 @@ def shared(factory: ActorFactory) -> SharedActors:
 
 def _skyhaul(actors: Actors) -> Skyhaul:
     return Skyhaul(
-        actors=actors, browser=Mock(), db=Mock(), drones=Mock(), sim=Mock(), waiter=Mock()
+        actors=actors,
+        browser=Mock(),
+        db=Mock(),
+        drones=Mock(),
+        sim=Mock(),
+        waiter=Mock(),
+        sessions=Mock(),
     )
 
 

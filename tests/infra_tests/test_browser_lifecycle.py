@@ -135,6 +135,7 @@ def _skyhaul(scope: BrowserScope) -> Skyhaul:
         drones=Mock(),
         sim=Mock(),
         waiter=Mock(),
+        sessions=Mock(),
     )
 
 

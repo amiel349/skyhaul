@@ -80,11 +80,14 @@ class HttpTransport:
         *,
         expect: int,
         body: Mapping[str, object] | None = None,
+        secret_headers: Mapping[str, Secret] | None = None,
     ) -> Any:
         """The decoded JSON answer (None when empty). Raises ``ApiError`` for any status other
-        than ``expect``. Secrets in ``body`` stay wrapped until the moment of sending."""
+        than ``expect``. Secrets in ``body`` and ``secret_headers`` stay wrapped until the
+        moment of sending."""
         correlation_id = self._new_correlation_id()
         headers = {CORRELATION_HEADER: correlation_id}
+        headers.update({name: value.reveal() for name, value in (secret_headers or {}).items()})
         if self._token is not None:
             headers["Authorization"] = f"Bearer {self._token.bearer().reveal()}"
         started = time.monotonic()

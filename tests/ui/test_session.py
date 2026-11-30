@@ -39,15 +39,25 @@ class TestStaffSession:
 
         expect(fleet_page.user_menu.locators.identity).to_contain_text(clerk.user.email)
 
-    def test_sign_out_ends_the_session_so_the_fleet_asks_for_a_sign_in(
+    def test_sign_out_ends_that_session_on_the_server_and_no_other_of_the_user(
         self, skyhaul: Skyhaul, clerk: Account
     ) -> None:
         ui = skyhaul.as_user(clerk).ui
         ui.fleet.open()
+        elsewhere = skyhaul.as_user(clerk).ui
+        elsewhere.fleet.open()
+        # Copies taken while both sessions work: signing out clears the browser's own.
+        signed_out = ui.keep_session()
+        still_signed_in = elsewhere.keep_session()
 
         ui.fleet.user_menu.sign_out()
 
         expect(ui.login.locators.form).to_be_visible()
-        # The session ended on the server too: going back finds no way in.
         ui.fleet.visit()
         expect(ui.login.locators.form).to_be_visible()
+        # A browser that only forgot its cookies would pass all of the above.
+        refused = skyhaul.sessions.refresh(signed_out)
+        assert refused.refusal_id is not None, "the server still accepts the signed-out session"
+        assert skyhaul.db.postgres.refresh_refusal_reason(refused.refusal_id) == "revoked"
+        # The control: the same question about the session nobody signed out.
+        assert skyhaul.sessions.refresh(still_signed_in).accepted

@@ -8,10 +8,13 @@ from typing import Final
 from playwright.sync_api import BrowserContext, Page, Response
 from playwright.sync_api import Error as PlaywrightError
 
-from tests.infra.evidence.redaction import Redactor
+from tests.infra.api.session_probe import KeptSession
+from tests.infra.evidence.redaction import Redactor, Secret
 
 CREDENTIAL_PATHS: Final = ("/api/v1/auth/login", "/api/v1/auth/refresh", "/api/v1/auth/visitor")
 TOKEN_FIELDS: Final = ("access_token", "csrf_token")
+REFRESH_COOKIE: Final = "skyhaul_refresh"
+CSRF_COOKIE: Final = "skyhaul_csrf"
 
 _BINDING: Final = "__skyhaulPasswordTyped"
 SENTINEL_SCRIPT: Final = f"""
@@ -22,6 +25,10 @@ document.addEventListener("input", (event) => {{
   }}
 }}, true);
 """
+
+
+class NoSessionError(Exception):
+    """A test asked to keep a session in a browser that has none."""
 
 
 class PasswordSentinel:
@@ -67,6 +74,16 @@ class BrowserSecrets:
 
     def register_cookies(self, context: BrowserContext) -> None:
         self._redactor.register(*(cookie.get("value", "") for cookie in context.cookies()))
+
+    def keep(self, context: BrowserContext) -> KeptSession:
+        """The refresh credentials the context holds now, registered before anything else
+        can see them."""
+        values = {c.get("name", ""): c.get("value", "") for c in context.cookies()}
+        self._redactor.register(*values.values())
+        refresh, csrf = values.get(REFRESH_COOKIE), values.get(CSRF_COOKIE)
+        if not refresh or not csrf:
+            raise NoSessionError("the browser holds no session to keep")
+        return KeptSession(Secret(refresh), Secret(csrf))
 
     def _received(self, response: Response) -> None:
         if not any(response.url.endswith(path) for path in CREDENTIAL_PATHS):

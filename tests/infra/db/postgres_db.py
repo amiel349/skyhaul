@@ -60,6 +60,10 @@ _COMMAND_AUDIT: Final = """
     SELECT action, outcome, actor_user_id::text, data->>'request_id' AS request_id
     FROM audit_log WHERE target_type = 'command' AND target_id = %s ORDER BY id
 """
+_REFRESH_REFUSAL: Final = """
+    SELECT data->>'reason' AS reason FROM audit_log
+    WHERE action = 'auth.refresh' AND outcome = 'failure' AND data->>'request_id' = %s
+"""
 
 
 def read_only_connector(url: Secret, timeout: float) -> Callable[[], Connection]:
@@ -98,6 +102,11 @@ class PostgresDb:
     def command_audit(self, command_id: str) -> tuple[AuditRow, ...]:
         rows = self._query("command_audit", _COMMAND_AUDIT, command_id)
         return tuple(AuditRow(**row) for row in rows)
+
+    def refresh_refusal_reason(self, request_id: str) -> str | None:
+        """Why the server refused a session refresh: only its audit log says."""
+        rows = self._query("refresh_refusal_reason", _REFRESH_REFUSAL, request_id)
+        return str(rows[0]["reason"]) if rows else None
 
     def close(self) -> None:
         if self._connection is not None:

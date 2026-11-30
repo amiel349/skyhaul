@@ -8,6 +8,7 @@ from tests.infra.actor import Actor, ActorBrowser
 from tests.infra.actors import Actors
 from tests.infra.api.client import Account, SkyhaulApi
 from tests.infra.api.models import StaffRole
+from tests.infra.api.session_probe import SessionProbe
 from tests.infra.db.postgres_db import PostgresDb
 from tests.infra.db.redis_db import RedisDb
 from tests.infra.drones.factory import DroneFactory
@@ -36,6 +37,7 @@ class Skyhaul:
         drones: DroneFactory,
         sim: ScopedSimulator,
         waiter: Waiter,
+        sessions: SessionProbe,
     ) -> None:
         self._actors = actors
         self._browser = browser
@@ -46,6 +48,8 @@ class Skyhaul:
         self.sim = sim
         """Limited to this test's namespace."""
         self.waiter = waiter
+        self.sessions = sessions
+        """Whether the server still accepts a session kept from a browser."""
 
     @property
     def admin(self) -> Actor:

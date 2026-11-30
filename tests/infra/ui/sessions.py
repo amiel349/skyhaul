@@ -22,6 +22,7 @@ from playwright.sync_api import Error as PlaywrightError
 
 from tests.infra.api.client import Credentials
 from tests.infra.api.models import StaffRole
+from tests.infra.api.session_probe import KeptSession
 from tests.infra.evidence.redaction import Redactor
 from tests.infra.timeouts import Timeouts
 from tests.infra.ui.network import stay_on_origin
@@ -96,6 +97,10 @@ class Tab:
         self.page = page
         self._auth = auth
 
+    def settle(self) -> None:
+        """Wait until no auth request of this tab is waiting for an answer."""
+        self._auth.settle()
+
     def close(self) -> None:
         try:
             self._auth.settle()
@@ -123,6 +128,12 @@ class BrowserSession:
     def register_cookies(self) -> None:
         """Make the cookies the context holds now known to the redactor."""
         self._secrets.register_cookies(self.context)
+
+    def keep(self, tab: Tab) -> KeptSession:
+        """A copy of the session's refresh credentials as they are now. The tab's auth
+        requests are answered first, so the copy is not a token that is being rotated."""
+        tab.settle()
+        return self._secrets.keep(self.context)
 
     def new_tab(self) -> Tab:
         page = self.context.new_page()

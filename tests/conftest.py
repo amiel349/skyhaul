@@ -319,6 +319,7 @@ def skyhaul(
     drone_factory_for: Callable[[Namespace], DroneFactory],
     waiter: Waiter,
     browser_scope: BrowserScope,
+    api_sessions: ApiSessions,
 ) -> Skyhaul:
     return Skyhaul(
         actors=actors,
@@ -327,4 +328,5 @@ def skyhaul(
         drones=drone_factory_for(namespace),
         sim=ScopedSimulator(simulator, namespace.name),
         waiter=waiter,
+        sessions=api_sessions.session_probe(),
     )

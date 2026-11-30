@@ -83,7 +83,11 @@ class BrowserScope:
                 self._roles.discard(shared_as)
             raise
         self._open.append(_Open(session, tab, recording, shared_as))
-        return ActorUi(tab.page, may_type_password=not session.recorded)
+        return ActorUi(
+            tab.page,
+            may_type_password=not session.recorded,
+            keep_session=partial(session.keep, tab),
+        )
 
 
 def _attempt(failures: list[Exception], step: Callable[[], None]) -> None:

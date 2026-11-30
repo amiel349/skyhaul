@@ -59,6 +59,11 @@ class LoginResult(ApiModel):
     user: User
 
 
+class RefreshResult(ApiModel):
+    access_token: SecretStr
+    csrf_token: SecretStr
+
+
 class GeoPoint(ApiModel):
     lat: float
     lon: float

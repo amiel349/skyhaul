@@ -17,6 +17,7 @@ from tests.infra.api.domains.health import HealthApi
 from tests.infra.api.domains.missions import MissionsApi
 from tests.infra.api.domains.users import UsersApi
 from tests.infra.api.models import User
+from tests.infra.api.session_probe import SessionProbe
 from tests.infra.api.transport import HttpTransport
 from tests.infra.evidence.framework_log import FrameworkLog
 from tests.infra.evidence.redaction import Redactor, Secret
@@ -103,6 +104,9 @@ class ApiSessions:
         self._log = log
         self._redactor = redactor
         self._clock = clock
+
+    def session_probe(self) -> SessionProbe:
+        return SessionProbe(AuthApi(HttpTransport(self._client, self._log)), self._redactor)
 
     def health(self) -> HealthApi:
         return HealthApi(HttpTransport(self._client, self._log))
