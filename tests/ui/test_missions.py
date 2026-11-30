@@ -18,13 +18,19 @@ from tests.infra.skyhaul import Skyhaul
 NORTH_DEGREES = 0.004
 """About 450 m: inside the geofence, and far enough that the mission is still flying while
 the test looks at it."""
+HOP_DEGREES = 0.0004
+"""About 45 m: a few seconds of flight, so a mission that ends there is quick to watch."""
+LOW_ALTITUDE_M = 8
+"""Low, so the climb and the landing take seconds."""
+ABORT_BEYOND_M = 40
+"""Far enough from home that being back there can only come from flying back."""
 
 
 class TestMissions:
     @pytest.fixture(scope="class")
     @classmethod
     def reserve(cls, suite_drones: DroneFactory) -> DroneReserve:
-        return suite_drones.reserve(2)
+        return suite_drones.reserve(3)
 
     def test_mission_planned_on_the_page_and_launched_becomes_active(
         self, skyhaul: Skyhaul, reserve: DroneReserve
@@ -46,21 +52,42 @@ class TestMissions:
         assert (mission.state, mission.created_by) == (MissionState.ACTIVE, dispatcher.user.id)
         assert [(w.lat, w.lon) for w in mission.waypoints] == [(target.lat, target.lon)]
 
-    def test_active_mission_aborted_with_return_home_ends_aborted(
+    def test_launched_mission_flown_to_its_last_waypoint_is_shown_completed(
         self, skyhaul: Skyhaul, reserve: DroneReserve
     ) -> None:
         courier = reserve.take()
         dispatcher = skyhaul.dispatcher
-        away = Waypoint(lat=courier.home.lat + NORTH_DEGREES, lon=courier.home.lon, altitude_m=30)
-        mission = dispatcher.api.missions.create(courier.id, [away], start=True)
-        skyhaul.waiter.wait_until(
-            lambda: dispatcher.api.missions.get(mission.id),
-            lambda current: current.state is MissionState.ACTIVE,
-            description=f"mission {mission.id} to be ACTIVE",
+        end = Waypoint(
+            lat=courier.home.lat + HOP_DEGREES, lon=courier.home.lon, altitude_m=LOW_ALTITUDE_M
         )
         fleet_page = dispatcher.ui.fleet.open()
         fleet_page.show_missions()
+        mission = dispatcher.api.missions.create(courier.id, [end], start=True)
         fleet_page.missions.row(mission.id).open()
+
+        completed = skyhaul.missions.wait_for(mission.id, MissionState.COMPLETED)
+
+        assert completed.progress_pct == 100
+        detail = fleet_page.missions.detail
+        expect(detail.state.locators.text).to_have_text("COMPLETED")
+        expect(detail.locators.progress).to_have_text("100%")
+
+    def test_mission_aborted_with_return_home_ends_aborted_and_the_drone_lands_at_home(
+        self, skyhaul: Skyhaul, reserve: DroneReserve
+    ) -> None:
+        courier = reserve.take()
+        dispatcher = skyhaul.dispatcher
+        away = Waypoint(
+            lat=courier.home.lat + NORTH_DEGREES,
+            lon=courier.home.lon,
+            altitude_m=LOW_ALTITUDE_M,
+        )
+        mission = dispatcher.api.missions.create(courier.id, [away], start=True)
+        skyhaul.missions.wait_for(mission.id, MissionState.ACTIVE)
+        fleet_page = dispatcher.ui.fleet.open()
+        fleet_page.show_missions()
+        fleet_page.missions.row(mission.id).open()
+        skyhaul.drones.wait_until_away_from_home(courier, ABORT_BEYOND_M)
 
         fleet_page.missions.detail.abort_and_return_home()
 
@@ -73,3 +100,5 @@ class TestMissions:
             description=f"the drone's reply to the abort of mission {mission.id}",
         )
         assert (returned.type, returned.status) == ("RETURN_HOME", CommandStatus.ACKED)
+        skyhaul.drones.wait_until_landed_at_home(courier)
+        expect(fleet_page.fleet_list.row(courier.id).locators.flight_state).to_have_text("LANDED")

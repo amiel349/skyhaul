@@ -12,6 +12,7 @@ from tests.infra.api.session_probe import SessionProbe
 from tests.infra.db.postgres_db import PostgresDb
 from tests.infra.db.redis_db import RedisDb
 from tests.infra.drones.factory import DroneFactory
+from tests.infra.missions import MissionWaits
 from tests.infra.sim.control import ScopedSimulator
 from tests.infra.ui.actor_ui import ActorUi
 from tests.infra.waiting import Waiter
@@ -38,6 +39,7 @@ class Skyhaul:
         sim: ScopedSimulator,
         waiter: Waiter,
         sessions: SessionProbe,
+        missions: MissionWaits,
     ) -> None:
         self._actors = actors
         self._browser = browser
@@ -50,6 +52,8 @@ class Skyhaul:
         self.waiter = waiter
         self.sessions = sessions
         """Whether the server still accepts a session kept from a browser."""
+        self.missions = missions
+        """Waits for what a mission becomes. Create and read missions through ``api``."""
 
     @property
     def admin(self) -> Actor:

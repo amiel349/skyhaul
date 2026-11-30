@@ -10,6 +10,7 @@ from tests.infra.api.domains.drones import DronesApi
 from tests.infra.api.models import Alert, Drone, GeoPoint
 from tests.infra.namespace import Namespace, demo_center
 from tests.infra.sim.control import ScopedSimulator
+from tests.infra.utils.geo import distance_m
 from tests.infra.waiting import Waiter
 
 LANDED: Final = "LANDED"
@@ -20,6 +21,9 @@ LINK_LOSS_S: Final = 600
 """The longest fault the simulator takes: it outlasts any test, and the namespace reset
 removes it."""
 CRUISE_ALTITUDE_M: Final = 15
+AT_HOME_M: Final = 3.0
+"""How near its home a drone that came back is: it lands on the point, and positions are
+reported without drift."""
 
 
 class DroneFactory:
@@ -75,6 +79,24 @@ class DroneFactory:
         self._api.send(drone.id, "TAKEOFF", {"altitude_m": altitude_m})
         self._wait_for_state(drone.id, HOVERING)
 
+    def wait_until_away_from_home(self, drone: Drone, metres: float) -> None:
+        """Until a flying drone reports a position at least ``metres`` from its home."""
+        self._waiter.wait_until(
+            lambda: self._api.get(drone.id),
+            lambda current: _is_away(current, metres),
+            description=f"{drone.id} to be {metres:g} m from home",
+            timeout=self._launch_timeout,
+        )
+
+    def wait_until_landed_at_home(self, drone: Drone) -> None:
+        """Until the drone reports that it is on the ground, at its home."""
+        self._waiter.wait_until(
+            lambda: self._api.get(drone.id),
+            _is_landed_at_home,
+            description=f"{drone.id} to be {LANDED} within {AT_HOME_M:g} m of home",
+            timeout=self._launch_timeout,
+        )
+
     def lose_link(self, drone: Drone) -> Alert:
         """Cut a launched drone's radio link through the simulator, and return the LINK_LOST
         alert the system raises for it once its heartbeats stop."""
@@ -113,6 +135,24 @@ class DroneFactory:
             description=f"{drone_id} to be {flight_state}",
             timeout=self._launch_timeout,
         )
+
+
+def _metres_from_home(drone: Drone) -> float | None:
+    """None until the drone has reported a position."""
+    if drone.state is None or drone.state.position is None:
+        return None
+    return distance_m(drone.home, drone.state.position)
+
+
+def _is_away(drone: Drone, metres: float) -> bool:
+    distance = _metres_from_home(drone)
+    return distance is not None and distance >= metres
+
+
+def _is_landed_at_home(drone: Drone) -> bool:
+    distance = _metres_from_home(drone)
+    on_the_ground = drone.state is not None and drone.state.flight_state == LANDED
+    return on_the_ground and distance is not None and distance <= AT_HOME_M
 
 
 class DroneReserve:

@@ -39,6 +39,7 @@ from tests.infra.evidence.browser_log import BrowserLog
 from tests.infra.evidence.framework_log import FrameworkLog
 from tests.infra.evidence.outcome import has_failed
 from tests.infra.evidence.redaction import Redactor
+from tests.infra.missions import MissionWaits
 from tests.infra.namespace import Namespace, NamespaceCleaner, NamespaceFactory, Namespaces
 from tests.infra.settings import Settings, SettingsError
 from tests.infra.sim.control import ScopedSimulator, SimulatorControl
@@ -320,6 +321,8 @@ def skyhaul(
     waiter: Waiter,
     browser_scope: BrowserScope,
     api_sessions: ApiSessions,
+    skyhaul_api: SkyhaulApi,
+    settings: Settings,
 ) -> Skyhaul:
     return Skyhaul(
         actors=actors,
@@ -329,4 +332,7 @@ def skyhaul(
         sim=ScopedSimulator(simulator, namespace.name),
         waiter=waiter,
         sessions=api_sessions.session_probe(),
+        missions=MissionWaits(
+            skyhaul_api.missions, waiter, timeout=settings.timeouts.slow_operation
+        ),
     )
