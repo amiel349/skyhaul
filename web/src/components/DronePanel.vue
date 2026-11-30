@@ -164,7 +164,7 @@ const armed = computed(() => (state.value?.armed == null ? NO_DATA : state.value
               class="mono"
               data-testid="drone-panel-heading"
             >
-              {{ position ? `${position.heading_deg}°` : NO_DATA }}
+              {{ position ? `${Math.round(position.heading_deg) % 360}°` : NO_DATA }}
             </dd>
           </div>
           <div>
