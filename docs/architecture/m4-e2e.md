@@ -9,25 +9,36 @@ One facade object per test, setup through fixtures, page objects that expose loc
 - No global clearing (`db.clear_alerts()`). Each test owns its drones and checks only those.
 - No global counts ("total is 0"). Filter to your own drone first, then count.
 - There is no "create alert" endpoint. Alerts come from drones, so a fake drone raises them through the real pipeline.
-- Fixtures are nouns (`skyhaul`, not `get_skyhaul`). Actions live on the component (`alerts.remove_filtered()`). Classes may group tests, but a base class carries no logic.
+- Fixtures are nouns (`skyhaul`, not `get_skyhaul`). Actions live on the component (`alerts.remove_filtered()`). Every test is in a class, and a class has no base class (rule 3 below).
+
+Five rules shape every test and page object. The [`e2e-tests` skill](../../.claude/skills/e2e-tests/SKILL.md) is their single source, with the examples and templates.
+
+1. Every page, panel, widget and row holds a `...Locators` class by composition, defined above it; only locators classes build locators, and the others hold only actions and flows. Tests assert on `x.locators.y`.
+2. A panel gets a root `Locator`, never the `Page`; the page injects widgets that lie over it, such as a confirm dialog.
+3. Every test under `tests/api` and `tests/ui` is in a test class, and the class has no base class.
+4. A suite has more than one test and shares its expensive setup (real drones) through class fixtures. What tests only observe is shared; a drone a test changes is its own. Each test passes alone and in any order, and none depends on another.
+5. E2E covers happy paths and critical flows only. Enabled or disabled controls, controls hidden per role, labels, validation and formatting are proven by component tests.
 
 ```python
 class TestAlerts:
-    @pytest.fixture(autouse=True)
-    def drone(self, skyhaul):
-        # own namespace, registered through the API, cleaned up after
-        drone = skyhaul.drones.fake(battery=18)
-        drone.raise_alert("LOW_BATTERY")
-        drone.raise_alert("LINK_LOST")
-        return drone
+    @pytest.fixture(scope="class")
+    @classmethod
+    def reserve(cls, suite_drones):
+        return suite_drones.reserve(2)  # launched together, one for each test
 
-    def test_remove_filtered_alerts(self, skyhaul, drone):
-        alerts = skyhaul.ui.fleet.open().alerts
-        alerts.filter_by_drone(drone.id)
-        expect(alerts.total).to_have_text("2")
+    def test_removed_alert_leaves_the_server(self, skyhaul, reserve):
+        courier = reserve.take()
+        reserve.lose_link(courier)
+        alerts = skyhaul.dispatcher.ui.fleet.open().alerts
+        alerts.filter_by_drone(courier.id)
+        expect(alerts.locators.total).to_have_text("1")
+
         alerts.remove_filtered()
-        expect(alerts.total).to_have_text("0")
-        assert skyhaul.api.alerts.list(drone=drone.id) == []
+
+        expect(alerts.locators.rows).to_have_count(0)
+        assert skyhaul.api.alerts.list(drone_id=courier.id) == ()
+
+    def test_link_loss_raises_an_alert_the_dispatcher_acknowledges(self, skyhaul, reserve): ...
 ```
 
 The last line checks the server through the API, so a UI that only hides rows cannot pass.
@@ -38,31 +49,36 @@ Each layer only knows the one below it. Every class receives what it needs in it
 
 | Layer | Contents |
 |---|---|
-| Tests | `tests/ui/test_alerts.py`, `tests/api/test_commands.py`, ... |
+| Tests | `tests/ui/test_alerts.py`, `tests/ui/test_missions.py`, `tests/api/test_commands.py`, ... |
 | Facade | `Skyhaul`: actors (`.admin`, `.dispatcher`, `.viewer`, `.new_actor(role)`), `.api`, `.ui`, `.signed_out_ui()`, `.drones`, `.sim`, `.db`, `.waiter`; later `.events` |
 | Services | `ActorUi` and its pages, `Actors`, `SkyhaulApi` (domain clients), `DroneFactory` and `FakeDrone`, `SimulatorControl`, `PostgresDb` and `RedisDb` |
 | Parts | Panels, widgets, browser sessions, `HttpTransport` (httpx, auth, logging), `BrokerChannel` (pika and the Codec), `EventListener` (Socket.IO waits) |
 | Config | `Settings` (with a frozen `Timeouts`) from the environment once per session, injected by fixtures, never imported |
 
-**Three UI levels.** A *page* is a route you can open (`FleetPage`, `LoginPage`). A *panel* is a region of a page with its own root locator (user menu, fleet list, map, alerts, drone panel, command form, command log; missions and the simulation bar when a test needs them). A *widget* is a small reusable control (the `AppSelect` dropdown, the `ConfirmDialog` modal, a status chip). Pages are made of panels and panels use widgets, so one class serves every place that shows it. A panel or widget receives its root from outside. Only what a test uses is there.
+**Three UI levels.** A *page* is a route you can open (`FleetPage`, `LoginPage`). A *panel* is a region of a page with its own root locator (user menu, fleet list, map, alerts, command form, command log, missions with its planner and mission detail; the simulation bar when a test needs it). A *widget* is a small reusable control (the `AppSelect` dropdown, the `ConfirmDialog` modal, a status chip). Pages are made of panels and panels use widgets, so one class serves every place that shows it. A row of a list is an object of the same pattern. Only what a test uses is there.
 
-Page objects expose actions as methods and locators as properties. They never assert; tests assert with `expect`, which waits. Locators use roles and labels first and `data-testid` where text is not stable. The map is a canvas, so a drone is read from its label's `data-lat` and `data-lon`. The existing hooks were enough: nothing in `web/` changed for the tests. API domain clients take a transport in their constructor, the same shape as the in-process Flask helpers (`api_support`), so both suites read alike.
+**Locators are separate from actions.** Above each page, panel, widget and row is its locators class, which it holds as `self.locators`. The locators class holds only members that return a `Locator`; the object holds actions, flows and accessors for its children. Neither asserts: tests assert on `x.locators.y` with `expect`, which waits. Only a page sees the `Page`. A modal lies over the whole page, so the page builds the `ConfirmDialog` and injects it. Rows are addressed by the id the API gave the test, so no `has=` filter has to reach outside a panel. `tests/infra_tests/test_locator_boundaries.py` reads the source and refuses a locator built outside a locators class, and `.page` or a `Page` import in a panel or widget.
+
+Locators use roles and labels first and `data-testid` where text is not stable. The map is a canvas, so a drone is read from its label's `data-lat` and `data-lon`. The existing hooks were enough: nothing in `web/` changed for the tests. API domain clients take a transport in their constructor, the same shape as the in-process Flask helpers (`api_support`), so both suites read alike.
 
 ```python
-class AlertsPanel:
+class AlertsPanelLocators:
     def __init__(self, root: Locator) -> None:
         self._root = root
 
     @property
-    def total(self) -> Locator:
-        return self._root.get_by_test_id("alert-badge-count")
+    def remove_filtered_button(self) -> Locator:
+        return self._root.get_by_role("button", name=re.compile(r"^Remove \d+ filtered alerts?$"))
 
-    def filter_by_drone(self, drone_id: str) -> None:
-        Select(self._root.get_by_label("Drone", exact=True)).choose(drone_id)
+
+class AlertsPanel:
+    def __init__(self, root: Locator, *, remove_filtered_dialog: ConfirmDialog) -> None:
+        self.locators = AlertsPanelLocators(root)
+        self._remove_filtered_dialog = remove_filtered_dialog
 
     def remove_filtered(self) -> None:
-        self.remove_filtered_button.click()
-        ConfirmDialog(self._root.page, "Remove filtered alerts?").confirm("Remove")
+        self.locators.remove_filtered_button.click()
+        self._remove_filtered_dialog.confirm("Remove")
 ```
 
 `page.open()` returns once the page is ready to use. For the fleet page that means signed in with the socket live, so a test can act and then watch the result arrive. `page.visit()` only navigates, for the cases where the app sends the browser elsewhere.
@@ -97,7 +113,7 @@ The browser is started by the framework (`ui/browser.py`), not by pytest-playwri
 
 ## 4. Fixtures and actors
 
-Fixtures build the object graph. Tests never construct infrastructure classes, and never handle settings, URLs, namespaces or timeouts: those are injected into the classes that use them. `tests/infra_tests/test_test_code_boundaries.py` reads the source of `tests/api` and `tests/ui` and fails if a file asks for a wiring fixture or builds a framework class.
+Fixtures build the object graph. Tests never construct infrastructure classes, and never handle settings, URLs, namespaces or timeouts: those are injected into the classes that use them. `tests/infra_tests/test_test_code_boundaries.py` reads the source of `tests/api` and `tests/ui` and fails if a file asks for a wiring fixture or builds a framework class, has a test outside a `Test...` class, or has a suite with a base class or only one test.
 
 Tests and their suites use only these:
 
@@ -107,6 +123,7 @@ Tests and their suites use only these:
 | `skyhaul_api` | session (per worker) | The worker admin's `SkyhaulApi`, for class and module setup and server-side checks. |
 | `skyhaul_db` | session (per worker) | `postgres` and `redis` named queries (`skyhaul.db` is the same object). |
 | `suite_drones` | class | A `DroneFactory` bound to the class's own namespace (`suite_namespace`). |
+| `suite_actors` | class | Users the class owns (`new(role)`), retired with the class. |
 
 The rest is wiring: `settings` (fails fast and names every missing variable), `api_sessions` (fails fast if the stack is not ready), `waiter`, `actor_factory`, `shared_actors`, `actors`, `simulator`, `namespaces`, `namespace` and `drone_factory_for`; for the browser, `browser_host`, `session_factory`, `role_sessions` and `evidence_workspace` per worker, and `browser_evidence` and `browser_scope` per test. A test takes no Playwright fixture (`page`, `context`, `browser`) and imports only `expect` from Playwright; the same check refuses both, and any fixed sleep or `networkidle` wait.
 
@@ -119,6 +136,7 @@ An `Account` is one signed-in user (`user`, `api`, `credentials`) and lives as l
 | `skyhaul.admin` | The worker's admin. Every test starts here: `skyhaul.api` is `skyhaul.admin.api` and `skyhaul.ui` is `skyhaul.admin.ui`. | The worker |
 | `skyhaul.dispatcher`, `skyhaul.viewer` | The worker's actor of that role | The worker |
 | `skyhaul.new_actor(role)` | A new user with its own session and context, for logout and session tests | The test |
+| `skyhaul.as_user(account)` | A session and context of the test's own on a suite user (`suite_actors`). Signing it out ends only that session. | The session: the test; the user: the class |
 
 `skyhaul.signed_out_ui()` is not an actor: it is a tab with no session for the login form, used with a new actor's `credentials`.
 
@@ -130,7 +148,7 @@ An `Account` is one signed-in user (`user`, `api`, `credentials`) and lives as l
 
 ### Drones
 
-`skyhaul.drones` is a `DroneFactory` bound to the test's namespace. `register()` adds a drone that nobody simulates. `launch()` spawns one in the simulator, registers it and returns it once it is live (the API shows it landed). It waits up to the slow-operation timeout, which a test may override with `launch(timeout=...)`. `take_off(drone)` returns once it hovers; a landed drone reports no position, so it is not on the map before that. `lose_link(drone)` injects a link loss through the simulator and returns the `LINK_LOST` alert the system raises. `FakeDrone` joins the same factory in PR 3.
+`skyhaul.drones` is a `DroneFactory` bound to the test's namespace. `register()` adds a drone that nobody simulates. `launch()` spawns one in the simulator, registers it and returns it once it is live (the API shows it landed). It waits up to the slow-operation timeout, which a test may override with `launch(timeout=...)`. `take_off(drone)` returns once it hovers; a landed drone reports no position, so it is not on the map before that. `lose_link(drone)` injects a link loss through the simulator and returns the `LINK_LOST` alert the system raises. `reserve(n)` is for a suite whose tests change their drones: it launches `n` together, so the slow first telemetry is waited for once, and `take()` gives each out only once. When the reserve is empty, as on a rerun, it launches another. A reserve drone's link is cut with `reserve.lose_link(drone)`, because the test's own simulator access is limited to the test's namespace. `FakeDrone` joins the same factory in PR 3.
 
 ### Suite setup and teardown
 
@@ -161,8 +179,8 @@ def operator(cls, skyhaul_api: SkyhaulApi) -> Iterator[Thing]:
 (`things` stands for any domain client.)
 
 - `suite_namespace` has the guarantees of the per-test namespace: unique across workers and runs, never `sb`, reset before setup, and reset with its drones removed at class teardown, even when a test or the setup itself failed. Cleanup errors are reported as a teardown error next to the tests' own results.
-- **Suite data is read-only for tests.** A test that changes it makes its siblings depend on the order they run in. Such a test makes its own drone with `skyhaul.drones`.
-- **One worker per suite.** A class that uses `suite_namespace` is put in an `xdist_group` of its own, so `--dist loadgroup` sets it up once. A group named on the test wins. Without `loadgroup`, each worker sets up its own copy: slower, still isolated.
+- **Suite data is read-only for tests.** A test that changes it makes its siblings depend on the order they run in, and a rerun would find it changed. Such a test takes its own drone: from the suite's `DroneReserve`, or with `skyhaul.drones`. Data that moves by itself is not read either: a command nobody answers turns `TIMED_OUT` while the class runs.
+- **One worker per suite.** A class that uses `suite_namespace` or `suite_actors` is put in an `xdist_group` of its own, so `--dist loadgroup` sets it up once. A group named on the test wins. Without `loadgroup`, each worker sets up its own copy: slower, still isolated.
 - **Reruns.** A rerun gets a new per-test namespace but keeps the class's data, because the class is not set up again.
 
 ## 5. Test data
@@ -173,7 +191,7 @@ The most reliable way to put the system in a state is to use the entrances produ
 |---|---|---|
 | API setup | Registers drones, sends commands, creates missions, acknowledges and removes alerts over HTTP. | Every precondition that has an endpoint. Never drive the UI to set up a test. |
 | `FakeDrone` | Publishes contract-valid telemetry through `skyhaul_contracts.Codec` and answers commands with an ACK or NACK you choose. Sets position, battery and flight state at once and raises any alert. | Most UI tests: alerts, battery, command results, positions, trails. Exact and instant. |
-| Real simulator | Spawned drones with real flight, battery drain and injected faults through its control API. | A small `@pytest.mark.real_sim` set: the live map smoke test, missions, visitor sandboxes, one journey per fault. Until PR 3 lands, the first UI tests all use it; the marker arrives with `FakeDrone`. |
+| Real simulator | Spawned drones with real flight, battery drain and injected faults through its control API. | A small `@pytest.mark.real_sim` set: the live map smoke test, missions, visitor sandboxes, one journey per fault. Until PR 3 lands, all browser tests, missions included, use it; the marker arrives with `FakeDrone`. |
 
 Everything still flows through the real ingestor, database, Redis and Socket.IO, so a `FakeDrone` test is still end to end. Only the drone is replaced, and it is a separate system behind the message contract anyway. Database writes are not a way to set tests up: they would skip the code under test and fight parallel workers.
 
@@ -318,7 +336,7 @@ tests/
     api/                    # HttpTransport, ApiSessions, domain clients
     db/                     # PostgresDb, RedisDb (named queries, injected)
     sim/                    # SimulatorControl
-    drones/                 # DroneFactory (later: FakeDrone, BrokerChannel)
+    drones/                 # DroneFactory, DroneReserve (later: FakeDrone, BrokerChannel)
     ui/                     # the browser
       browser.py            #   BrowserHost: one lazy browser per worker
       sessions.py           #   contexts: sign-in, tabs, one per shared role
@@ -350,9 +368,9 @@ Small pull requests, each green on its own. They keep their numbers; the browser
 |---|---|---|
 | 1 | This note, ADR 0021, configurable auth limits, E2E compose override, `make e2e`, `e2e` dependency group, empty `tests/` skeleton | API integration tests still prove today's limits; a unit test proves a configured value is used |
 | 2 | Settings, `HttpTransport`, API clients, fixtures, evidence hooks, framework unit tests | API smoke: register a drone, send a command |
-| 4 | The web UI in the E2E stack, browser lifecycle, actors' `ui`, pages, panels and widgets, browser evidence with scrubbing | UI against the real simulator: sign-in, the live map, a command acked, an alert raised, acknowledged and removed, a viewer sees no actions; canary tests for every artifact |
+| 4 | The web UI in the E2E stack, browser lifecycle, actors' `ui`, pages, panels and widgets, browser evidence with scrubbing | UI against the real simulator: session, the live fleet, commands acked, an alert raised, acknowledged and removed, a mission launched and one aborted; canary tests for every artifact |
 | 3 | `FakeDrone` and `EventListener` | Command ACK, NACK and timeout seen on the socket |
-| 5 | Real-simulator set | A mission, a visitor sandbox, one journey per remaining fault |
+| 5 | Real-simulator set | A visitor sandbox, one journey per remaining fault |
 | 6 | CI workflow, Allure report, flaky reporting | A deliberately failing test leaves a trace, video and logs |
 | 7 | Deferred items from issue #19 that belong at this layer | One test per item |
 

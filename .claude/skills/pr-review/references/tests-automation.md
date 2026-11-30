@@ -26,8 +26,9 @@ Applies to `tests/**`, `**/tests/**`, `web/**/*.spec.ts` and `web/**/*.test.ts`.
 - Fixtures clean up after themselves, or rely on namespace reset, never on test order.
 
 ## Framework layers
+- For anything under `tests/`, review against the `e2e-tests` skill and its checklist: locators classes, panels without the `Page`, tests in suites that run in any order, no component-level E2E checks.
 - Clients (API, simulator control, WebSocket) → page and component objects → flows → fixtures → tests. Layers don't skip each other.
-- Page objects locate elements by `data-testid` and expose user actions. They don't contain assertions.
+- Page objects expose user actions and don't contain assertions. Locate by role and label first, then `data-testid`.
 - No CSS or XPath selectors tied to layout or styling.
 - Failure scenarios are set up through the simulator control API, never through the shared message interface.
 

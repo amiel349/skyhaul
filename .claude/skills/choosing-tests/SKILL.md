@@ -17,8 +17,8 @@ The rule from CLAUDE.md: **prove each behaviour at the lowest layer that can pro
 | **Web component** | one Vue component in a real browser: what the user sees and does | next to the `.vue`, `Name.test.ts` | `pnpm test:components` |
 | **Contract** | the shape agreed between parts: JSON Schemas, the OpenAPI spec, generated types, no drift | `contracts/`, `test_openapi_spec.py` | `make contracts-check`, `make openapi-check` |
 | **Integration** | our code against real Postgres, RabbitMQ or Redis (Testcontainers): migrations, queries, publisher confirms, ingestor writes | `services/*/tests/integration/`, marker `integration` | `make test-integration` (needs Docker) |
-| **API E2E** | a flow across services with no browser: REST call, broker, simulator, telemetry back | repo-root `tests/` (M4, not built yet) | pytest, httpx, simulator control client |
-| **UI E2E** | a critical journey through the real browser and the real stack | repo-root `tests/` (M4, not built yet), Playwright | `make e2e` |
+| **API E2E** | a flow across services with no browser: REST call, broker, simulator, telemetry back | `tests/api/` | `make e2e` |
+| **UI E2E** | a critical journey through the real browser and the real stack | `tests/ui/`, Playwright | `make e2e` |
 | **AI eval** | copilot tool choice and arguments, triage accuracy | repo-root `tests/` (M5/M6) | eval harness |
 
 Roughly the pyramid: many unit and component tests, fewer integration and contract tests, a handful of API E2E flows, about 15 UI E2E journeys at most.
@@ -34,6 +34,8 @@ Ask these questions top to bottom and stop at the first yes. Write the test ther
 5. **Does it depend on a real database, broker or cache behaving as it does** (a SQL constraint, a migration, a publisher confirm, a routing key, Redis expiry)? Integration test. A mock cannot prove it.
 6. **Is it a flow that crosses services** (a command goes through the API and the broker to the simulator, the ACK comes back and the status is stored)? API E2E, one happy path plus the failure cases that matter (NACK, timeout, link loss), using the simulator's fault injection.
 7. **Is it a journey that only exists in the browser on the real stack** (log in, see a drone move, send a command, see ACKED; a fault shows an alert)? UI E2E. Only the critical journeys, and only if no lower layer can show it.
+
+For how to write layers 6 and 7, follow the `e2e-tests` skill: happy paths and critical flows only, never component-level checks.
 
 If a behaviour seems to need layer 7, first ask whether layers 3 plus 6 already prove it: a component test for what the user sees plus an API E2E for what the system does.
 
@@ -61,7 +63,7 @@ If a behaviour seems to need layer 7, first ask whether layers 3 plus 6 already 
 - **Mock only the boundary you do not own.** Component tests fake the HTTP API; unit tests fake nothing they can build; integration tests do not mock the database.
 - **Faults come from the simulator**, not from patched code, in E2E: `LINK_LOSS`, `NACK_NEXT`, `REPLY_DELAY`, `BATTERY_DRAIN`, `GPS_DRIFT`.
 - **Light mode (see CLAUDE.md):** one test per promised behaviour, one happy path per feature at the E2E layer, extras go to issue #19.
-- **If the right layer does not exist yet** (API E2E and UI E2E start in M4): write the lowest test that can exist now, and add the missing higher-layer test to the "Deferred to #19" list of the PR.
+- **If the right layer does not exist yet** (the AI evals start in M5): write the lowest test that can exist now, and add the missing higher-layer test to the "Deferred to #19" list of the PR.
 
 ## Smells
 
