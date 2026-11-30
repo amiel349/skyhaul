@@ -12,6 +12,7 @@ from tests.infra.api.session_probe import SessionProbe
 from tests.infra.db.postgres_db import PostgresDb
 from tests.infra.db.redis_db import RedisDb
 from tests.infra.drones.factory import DroneFactory
+from tests.infra.events.hub import Events
 from tests.infra.missions import MissionWaits
 from tests.infra.sim.control import ScopedSimulator
 from tests.infra.ui.actor_ui import ActorUi
@@ -26,8 +27,7 @@ class Databases:
 
 class Skyhaul:
     """One test's view of the system. It starts as the admin; the other actors sign in when
-    first used. ``events`` and fake drones join in later pull requests, each as one more
-    injected part (design note, section 2)."""
+    first used. Every part is injected (design note, section 2)."""
 
     def __init__(
         self,
@@ -40,6 +40,7 @@ class Skyhaul:
         waiter: Waiter,
         sessions: SessionProbe,
         missions: MissionWaits,
+        events: Events,
     ) -> None:
         self._actors = actors
         self._browser = browser
@@ -54,6 +55,8 @@ class Skyhaul:
         """Whether the server still accepts a session kept from a browser."""
         self.missions = missions
         """Waits for what a mission becomes. Create and read missions through ``api``."""
+        self.events = events
+        """The live events: ``events.listen(actor, drone)``, closed with the test."""
 
     @property
     def admin(self) -> Actor:

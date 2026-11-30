@@ -18,7 +18,7 @@ from tests.infra.api.domains.missions import MissionsApi
 from tests.infra.api.domains.users import UsersApi
 from tests.infra.api.models import User
 from tests.infra.api.session_probe import SessionProbe
-from tests.infra.api.transport import HttpTransport
+from tests.infra.api.transport import HttpTransport, TokenSource
 from tests.infra.artifacts.framework_log import FrameworkLog
 from tests.infra.artifacts.redaction import Redactor, Secret
 
@@ -88,6 +88,8 @@ class Account:
     api: SkyhaulApi = field(repr=False)
     credentials: Credentials = field(repr=False)
     """What the login form needs. The password stays a ``Secret``."""
+    token: TokenSource = field(repr=False)
+    """The session's access token, for what is not the REST API (the live events)."""
 
 
 class ApiSessions:
@@ -117,4 +119,4 @@ class ApiSessions:
         token = SessionToken(auth, credentials, self._redactor, self._clock)
         user = token.sign_in()  # now, so wrong credentials fail here
         api = SkyhaulApi(HttpTransport(self._client, self._log, token=token))
-        return Account(user, api, credentials)
+        return Account(user, api, credentials, token)

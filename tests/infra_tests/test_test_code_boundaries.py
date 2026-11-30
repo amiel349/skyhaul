@@ -27,6 +27,7 @@ WIRING_FIXTURES = frozenset(
         "namespaces",
         "drone_factory_for",
         "own_drones",
+        "live_events",
         "codec",
         "browser_host",
         "session_factory",

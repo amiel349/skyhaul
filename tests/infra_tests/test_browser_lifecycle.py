@@ -89,7 +89,8 @@ class FakePlaywright:
 
 def _account(name: str, role: StaffRole = StaffRole.VIEWER) -> Account:
     user = User(id=name, email=f"{name}@example.com", role=role.value, is_active=True)
-    return Account(user, Mock(), Credentials(user.email, Secret(f"password-of-{name}")))
+    credentials = Credentials(user.email, Secret(f"password-of-{name}"))
+    return Account(user, Mock(), credentials, Mock())
 
 
 @pytest.fixture
@@ -137,6 +138,7 @@ def _skyhaul(scope: BrowserScope) -> Skyhaul:
         waiter=Mock(),
         sessions=Mock(),
         missions=Mock(),
+        events=Mock(),
     )
 
 

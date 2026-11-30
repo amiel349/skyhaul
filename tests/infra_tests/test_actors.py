@@ -126,6 +126,7 @@ def _skyhaul(actors: Actors) -> Skyhaul:
         waiter=Mock(),
         sessions=Mock(),
         missions=Mock(),
+        events=Mock(),
     )
 
 

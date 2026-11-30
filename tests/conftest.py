@@ -44,6 +44,7 @@ from tests.infra.drones.factory import DroneFactory
 from tests.infra.drones.fake import FakeDrone
 from tests.infra.drones.fleet import FakeFleet
 from tests.infra.drones.radio import DroneRadio
+from tests.infra.events.hub import Events
 from tests.infra.missions import MissionWaits
 from tests.infra.namespace import Namespace, NamespaceCleaner, NamespaceFactory, Namespaces
 from tests.infra.settings import Settings, SettingsError
@@ -279,6 +280,26 @@ def own_drones(namespace: Namespace, drone_factory_for: DroneFactories) -> Itera
         yield drones
 
 
+# --- the live events ----------------------------------------------------------------------
+
+
+@pytest.fixture
+def live_events(
+    settings: Settings,
+    framework_log: FrameworkLog,
+    redactor: Redactor,
+    # Not used here: set up first, so a listener is closed before its actor is retired and
+    # its drones are removed.
+    actors: Actors,
+    namespace: Namespace,
+) -> Iterator[Events]:
+    events = Events(
+        settings.api_url, log=framework_log, redact=redactor.redact, timeouts=settings.timeouts
+    )
+    yield events
+    events.close()
+
+
 # --- the browser --------------------------------------------------------------------------
 
 
@@ -369,6 +390,7 @@ def skyhaul(
     simulator: SimulatorControl,
     namespace: Namespace,
     own_drones: DroneFactory,
+    live_events: Events,
     waiter: Waiter,
     browser_scope: BrowserScope,
     api_sessions: ApiSessions,
@@ -380,6 +402,7 @@ def skyhaul(
         browser=browser_scope,
         db=skyhaul_db,
         drones=own_drones,
+        events=live_events,
         sim=ScopedSimulator(simulator, namespace.name),
         waiter=waiter,
         sessions=api_sessions.session_probe(),
