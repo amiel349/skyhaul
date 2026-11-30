@@ -25,6 +25,7 @@ from tests.infra.policy.quarantine import ISSUE_LINK_RE, QuarantineEntry, Quaran
 
 FLAKY_MARKER: Final = "skyhaul_flaky"
 SKIP_MARKER: Final = "skyhaul_skip"
+REAL_SIM_MARKER: Final = "real_sim"
 QUARANTINE_PROPERTY: Final = "quarantine"
 TEST_ID_PROPERTY: Final = "skyhaul_test_id"
 """The node id as written: ``--dist loadgroup`` later appends ``@group`` to it."""
@@ -34,6 +35,7 @@ UNIT_TESTS: Final = "tests/infra_tests/"
 MARKERS: Final = (
     f"{FLAKY_MARKER}(reason): quarantined as flaky; runs only with --skyhaul-set=flaky",
     f"{SKIP_MARKER}(reason, issue): not run until a person removes it; needs an issue link",
+    f"{REAL_SIM_MARKER}: needs the real simulator: its flight, battery or injected faults",
 )
 
 

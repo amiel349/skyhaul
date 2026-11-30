@@ -19,6 +19,11 @@ class CommandRowLocators:
     def status(self) -> Locator:
         return self._root.get_by_test_id(re.compile(r"^command-status-"))
 
+    @property
+    def nack_reason(self) -> Locator:
+        """Why the drone refused it: there on a NACKED command only."""
+        return self._root.get_by_test_id(re.compile(r"^command-nack-reason-"))
+
 
 class CommandRow:
     def __init__(self, root: Locator) -> None:

@@ -43,6 +43,12 @@ services:
     ports: !override
       - "127.0.0.1:28000:8000"
 
+  # A command nobody answers becomes TIMED_OUT after 3 s here (10 s everywhere else), so
+  # the suite proves that outcome without a long wait. A reply takes well under a second.
+  ingestor:
+    environment:
+      COMMAND_TIMEOUT_S: "3"
+
   drone-sim:
     ports: !override
       - "127.0.0.1:28100:8100"

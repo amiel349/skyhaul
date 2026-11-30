@@ -47,7 +47,7 @@ WIRING_FIXTURES = frozenset(
     }
 )
 WIRING_MODULES = ("tests.infra.settings", "tests.infra.timeouts", "tests.conftest")
-VALUES = frozenset({"GeoPoint", "Waypoint"})
+VALUES = frozenset({"GeoPoint", "Waypoint", "Ack", "Nack", "NoReply"})
 """Framework classes a test may build: plain data."""
 PLAYWRIGHT_NAMES = frozenset({"expect"})
 """All a test takes from Playwright."""
@@ -109,6 +109,27 @@ def suite_problems_in(source: str) -> list[str]:
     return problems
 
 
+NEEDS_THE_SIMULATOR = frozenset({"launch", "reserve", "take_off", "lose_link"})
+"""What only a simulated drone does."""
+
+
+def unmarked_simulator_use_in(source: str) -> list[str]:
+    """Suites that use a simulated drone without ``@pytest.mark.real_sim``."""
+    problems: list[str] = []
+    for suite in (n for n in ast.parse(source).body if isinstance(n, ast.ClassDef)):
+        marked = any(ast.unparse(d) == "pytest.mark.real_sim" for d in suite.decorator_list)
+        used = {
+            node.func.attr
+            for node in ast.walk(suite)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in NEEDS_THE_SIMULATOR
+        }
+        if used and not marked:
+            problems.append(f"{suite.name} calls {', '.join(sorted(used))} without real_sim")
+    return problems
+
+
 def _is_test(node: ast.AST) -> bool:
     return isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name.startswith(
         "test_"
@@ -129,6 +150,19 @@ def test_e2e_test_code_holds_no_plumbing(path: Path) -> None:
 @pytest.mark.parametrize("path", _test_files(), ids=lambda p: str(p.relative_to(REPOSITORY)))
 def test_every_e2e_test_sits_in_a_suite(path: Path) -> None:
     assert suite_problems_in(path.read_text()) == []
+
+
+@pytest.mark.parametrize("path", _test_files(), ids=lambda p: str(p.relative_to(REPOSITORY)))
+def test_a_suite_that_uses_a_simulated_drone_is_marked_real_sim(path: Path) -> None:
+    assert unmarked_simulator_use_in(path.read_text()) == []
+
+
+@pytest.mark.parametrize("call", ["launch()", "reserve(2)", "take_off(d)", "lose_link(d)"])
+def test_the_check_finds_an_unmarked_use_of_the_simulator(call: str) -> None:
+    suite = f"class TestX:\n    def test_a(self, skyhaul):\n        skyhaul.drones.{call}"
+
+    assert unmarked_simulator_use_in(suite) != []
+    assert unmarked_simulator_use_in("@pytest.mark.real_sim\n" + suite) == []
 
 
 _TWO_TESTS = "    def test_a(self): pass\n    def test_b(self): pass\n"
