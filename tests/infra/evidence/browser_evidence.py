@@ -21,7 +21,10 @@ from tests.infra.evidence.artifacts import TestArtifacts
 from tests.infra.evidence.browser_log import BrowserLog
 from tests.infra.ui.sessions import BrowserSession
 
-TYPED_INTO_REASON = "a password was typed in this tab, and a recording would show or hold it"
+TYPED_INTO_REASON = (
+    "a password was typed in this tab, or that could not be ruled out, and a recording would "
+    "show or hold it"
+)
 MASKED_FIELDS = "input[type=password]"
 
 
@@ -42,7 +45,8 @@ class TabRecording:
         self._workspace = workspace
         self._page: Page | None = None
         self._tracing = False
-        self._tainted = False
+        self._no_password_typed = False
+        """Recordings are kept only once this is shown: until then they count as unsafe."""
         self._screenshot: bytes | None = None
         if session.recorded:
             session.sentinel.reset()
@@ -60,8 +64,8 @@ class TabRecording:
         screenshot."""
         if not (keep and self._session.recorded and self._page is not None):
             return
-        self._tainted = self._session.sentinel.password_typed_in(self._page)
-        if not self._tainted and not self._page.is_closed():
+        self._no_password_typed = not self._session.sentinel.password_typed_in(self._page)
+        if self._no_password_typed and not self._page.is_closed():
             self._screenshot = self._page.screenshot(
                 full_page=True, mask=[self._page.locator(MASKED_FIELDS)]
             )
@@ -71,14 +75,14 @@ class TabRecording:
         handled even when another one fails."""
         if not self._session.recorded:
             return
-        publish = keep and not self._tainted
+        publish = keep and self._no_password_typed
         failures: list[Exception] = []
         for step in (self._finish_trace, self._finish_video, self._finish_screenshot):
             try:
                 step(publish)
             except Exception as exc:
                 failures.append(exc)
-        if keep and self._tainted:
+        if keep and not self._no_password_typed:
             self._artifacts.withhold(f"{self._tab} trace, video and screenshot", TYPED_INTO_REASON)
         if failures:
             raise ExceptionGroup(f"evidence of the {self._tab} tab was not collected", failures)

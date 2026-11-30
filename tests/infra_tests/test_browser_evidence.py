@@ -176,6 +176,21 @@ def test_a_tab_where_a_password_was_typed_keeps_no_recording(report: Report) -> 
     assert b"a password was typed" in note
 
 
+def test_nothing_is_kept_when_the_password_check_itself_breaks(report: Report) -> None:
+    tab = FakeTab()
+    tab.session.sentinel.password_typed_in.side_effect = RuntimeError("broken")
+    recording = report.evidence.record(tab.session, "admin")
+    recording.page_opened(tab.page)
+
+    with pytest.raises(RuntimeError, match="broken"):
+        recording.before_close(keep=True)
+    recording.after_close(keep=True)
+
+    assert list(report.attached) == ["admin trace, video and screenshot withheld.txt"]
+    assert tab.saved_to is None
+    tab.page.video.delete.assert_called_once()
+
+
 def test_a_tab_that_records_nothing_keeps_only_the_browser_log(report: Report) -> None:
     tab = FakeTab(recorded=False)
 
