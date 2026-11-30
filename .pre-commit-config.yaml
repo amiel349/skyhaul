@@ -4,6 +4,9 @@ repos:
     hooks:
       - id: check-yaml
         args: [--allow-multiple-documents]
+        # Uses Compose's !override tag, which this parser does not know. `docker compose config`
+        # parses it before every `make e2e-up` (tools/e2e_stack.py).
+        exclude: '^deploy/compose\.e2e\.yaml$'
       - id: check-toml
       - id: end-of-file-fixer
       - id: trailing-whitespace
