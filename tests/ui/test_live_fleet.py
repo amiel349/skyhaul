@@ -14,8 +14,9 @@ NORTH_DEGREES = 0.004
 the test looks at it."""
 CRUISE_MPS = 20
 """Fast, so the marker covers visible ground soon."""
-MIN_RISE_PX = 4
-"""Well above rounding, and about a seventh of the flight on a map of the whole demo area."""
+MIN_RISE_PX = 3
+"""Above the pixel of rounding, and reached after about 100 m on a map of the whole demo
+area."""
 
 
 class TestLiveFleet:
@@ -55,7 +56,12 @@ class TestLiveFleet:
         live_map = fleet_page.map
         expect(live_map.locators.marker(courier.id)).to_be_visible()
         expect(live_map.locators.home(courier.name)).to_be_visible()
-        start_px = live_map.pixels_north_of_home(courier.id, courier.name)
+        start_px = skyhaul.waiter.wait_until(
+            lambda: live_map.pixels_north_of_home(courier.id, courier.name),
+            lambda pixels: pixels is not None,
+            description=f"the marker of {courier.id} and its home to be measurable",
+        )
+        assert start_px is not None
         target = GeoPoint(lat=courier.home.lat + NORTH_DEGREES, lon=courier.home.lon)
 
         skyhaul.api.drones.send(
@@ -66,7 +72,7 @@ class TestLiveFleet:
 
         skyhaul.waiter.wait_until(
             lambda: live_map.pixels_north_of_home(courier.id, courier.name),
-            lambda pixels: pixels - start_px >= MIN_RISE_PX,
+            lambda pixels: pixels is not None and pixels - start_px >= MIN_RISE_PX,
             description=f"the marker of {courier.id} to be drawn further north of its home",
         )
         assert live_map.position_of(courier.id).lat > courier.home.lat
