@@ -1,5 +1,7 @@
 """The browser layer: pages (routes), panels (regions of a page) and widgets (reusable
-controls), each built around an injected root, and the browser sessions behind them.
+controls), and the browser sessions behind them.
 
-Page objects expose actions and locators and never assert: tests assert with Playwright's
-``expect``, which waits."""
+Each page, panel, widget and row has a ``...Locators`` class above it in the same file and
+holds one as ``self.locators``. Only that class builds locators; the object holds the
+actions. Nothing here asserts: tests assert on ``x.locators.y`` with Playwright's
+``expect``, which waits (the ``e2e-tests`` skill)."""

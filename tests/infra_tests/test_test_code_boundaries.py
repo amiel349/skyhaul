@@ -1,5 +1,7 @@
-"""Tests stay free of plumbing: no file under tests/api or tests/ui asks for a wiring
-fixture or builds a framework class. Read from the source, so nothing has to run."""
+"""The shape of the tests under tests/api and tests/ui. They stay free of plumbing (no
+wiring fixture, no framework class built), and every test sits in a suite: a ``Test...``
+class with no base class and more than one test. Read from the source, so nothing has to
+run."""
 
 from __future__ import annotations
 
@@ -43,7 +45,7 @@ WIRING_FIXTURES = frozenset(
     }
 )
 WIRING_MODULES = ("tests.infra.settings", "tests.infra.timeouts", "tests.conftest")
-VALUES = frozenset({"GeoPoint"})
+VALUES = frozenset({"GeoPoint", "Waypoint"})
 """Framework classes a test may build: plain data."""
 PLAYWRIGHT_NAMES = frozenset({"expect"})
 """All a test takes from Playwright."""
@@ -88,6 +90,31 @@ def plumbing_in(source: str) -> list[str]:
     return problems
 
 
+def suite_problems_in(source: str) -> list[str]:
+    tree = ast.parse(source)
+    suites = [n for n in tree.body if isinstance(n, ast.ClassDef) and n.name.startswith("Test")]
+    in_suites = {id(member) for suite in suites for member in suite.body}
+    problems = [
+        f"{node.name} is not a method of a Test class"
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+        and _is_test(node)
+        and id(node) not in in_suites
+    ]
+    for suite in suites:
+        if suite.bases or suite.keywords:
+            problems.append(f"{suite.name} has a base class")
+        if sum(_is_test(member) for member in suite.body) < 2:
+            problems.append(f"{suite.name} has fewer than two tests")
+    return problems
+
+
+def _is_test(node: ast.AST) -> bool:
+    return isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name.startswith(
+        "test_"
+    )
+
+
 def _test_files() -> list[Path]:
     return sorted(
         path for folder in ("api", "ui") for path in (REPOSITORY / "tests" / folder).rglob("*.py")
@@ -97,6 +124,33 @@ def _test_files() -> list[Path]:
 @pytest.mark.parametrize("path", _test_files(), ids=lambda p: str(p.relative_to(REPOSITORY)))
 def test_e2e_test_code_holds_no_plumbing(path: Path) -> None:
     assert plumbing_in(path.read_text()) == []
+
+
+@pytest.mark.parametrize("path", _test_files(), ids=lambda p: str(p.relative_to(REPOSITORY)))
+def test_every_e2e_test_sits_in_a_suite(path: Path) -> None:
+    assert suite_problems_in(path.read_text()) == []
+
+
+_TWO_TESTS = "    def test_a(self): pass\n    def test_b(self): pass\n"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "def test_x(skyhaul): pass",
+        "class Helpers:\n" + _TWO_TESTS,
+        "class TestX(Base):\n" + _TWO_TESTS,
+        "class TestX(metaclass=Meta):\n" + _TWO_TESTS,
+        "class TestX:\n    def test_a(self): pass",
+        "class TestX:\n    class TestY:\n        def test_a(self): pass",
+    ],
+)
+def test_the_check_refuses_a_test_outside_a_proper_suite(source: str) -> None:
+    assert suite_problems_in(source) != []
+
+
+def test_the_check_allows_a_suite_with_helpers_beside_it() -> None:
+    assert suite_problems_in("def north_of(point): pass\nclass TestX:\n" + _TWO_TESTS) == []
 
 
 def test_the_check_finds_the_files() -> None:
