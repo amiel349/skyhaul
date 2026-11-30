@@ -45,6 +45,7 @@ Python: `uv run pytest`, `uv run ruff check .`, `uv run mypy`. Web (in `web/`): 
 - Tests isolate by namespace plus a reset call, not by a fresh environment per test. See `docs/adr/0004-test-isolation.md`.
 - Push every check to the lowest test layer that can prove it. Which layer: `.claude/skills/choosing-tests/`.
 - Web component tests: one test file per `.vue`, rendering only that component. Follow `.claude/skills/web-component-tests/`.
+- E2E tests, page objects, fixtures and all of `tests/infra`: follow `.claude/skills/e2e-tests/`.
 
 ## Security rules (public repo)
 
