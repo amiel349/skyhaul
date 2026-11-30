@@ -1,5 +1,7 @@
 /** Where a drone has just been: a short, capped buffer per drone, fed by `drone.state` events only. */
-export const TRAIL_MAX = 100;
+// About 3 minutes of flight at one position a second: at 10 m/s some 2 km, long enough to see at
+// the zoom the map opens on. The map fades the older part (components/trailLayer.ts).
+export const TRAIL_MAX = 180;
 /** A position closer than this to the last stored one is skipped (GPS noise, hovering). */
 export const TRAIL_MIN_STEP_M = 5;
 
