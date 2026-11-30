@@ -16,7 +16,6 @@ from __future__ import annotations
 import os
 import secrets
 import shutil
-import tempfile
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -44,7 +43,7 @@ from tests.infra.namespace import Namespace, NamespaceCleaner, NamespaceFactory,
 from tests.infra.settings import Settings, SettingsError
 from tests.infra.sim.control import ScopedSimulator, SimulatorControl
 from tests.infra.skyhaul import Databases, Skyhaul
-from tests.infra.ui.browser import BrowserHost
+from tests.infra.ui.browser import BrowserHost, playwright_with_temp_files_in
 from tests.infra.ui.scope import BrowserScope
 from tests.infra.ui.sessions import RoleSessions, SessionFactory
 from tests.infra.waiting import Waiter
@@ -236,22 +235,24 @@ def suite_drones(
 
 @pytest.fixture(scope="session")
 def browser_host(
-    settings: Settings, browser_type_launch_args: dict[str, Any]
+    settings: Settings, browser_type_launch_args: dict[str, Any], evidence_workspace: Path
 ) -> Iterator[BrowserHost]:
     """Starts nothing until a test asks an actor for its ``ui``. The launch options are
     pytest-playwright's, so ``--headed`` and ``--slowmo`` work."""
     # Once for the whole session: the default of every `expect` in the tests.
     expect.set_options(timeout=settings.timeouts.ui_expect * 1000)
-    host = BrowserHost(browser_type_launch_args)
+    temp_files = evidence_workspace / "tmp"
+    host = BrowserHost(browser_type_launch_args, playwright_with_temp_files_in(temp_files))
     yield host
     host.close()
 
 
 @pytest.fixture(scope="session")
-def evidence_workspace() -> Iterator[Path]:
-    """A private folder for recordings that have not been scrubbed or checked. Nothing in it
-    is published, and it is deleted with the worker's session."""
-    folder = Path(tempfile.mkdtemp(prefix="skyhaul-e2e-unchecked-"))
+def evidence_workspace(pytestconfig: pytest.Config, worker_id: str) -> Iterator[Path]:
+    """The worker's private folder for recordings that have not been scrubbed or checked.
+    Nothing in it is published. It is deleted with the worker's session, and the run's
+    directory around it by the controller, whatever happened to the worker."""
+    folder = pytestconfig.stash[plugins.EVIDENCE].recordings.folder_for(worker_id)
     yield folder
     shutil.rmtree(folder, ignore_errors=True)
 

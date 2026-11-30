@@ -6,7 +6,9 @@ a ``[chromium]`` suffix to the id of every test that can reach them."""
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable, Mapping
+from pathlib import Path
 from typing import Any
 
 from playwright.sync_api import Browser, Playwright, sync_playwright
@@ -14,6 +16,29 @@ from playwright.sync_api import Browser, Playwright, sync_playwright
 
 def _start_playwright() -> Playwright:
     return sync_playwright().start()
+
+
+def playwright_with_temp_files_in(
+    folder: Path, start: Callable[[], Playwright] = _start_playwright
+) -> Callable[[], Playwright]:
+    """Starts Playwright with ``folder`` as the temporary directory of its driver. The
+    driver puts there what it records before anyone has checked it (traces in progress,
+    video artifacts) and the browser's profile. The driver reads ``TMPDIR`` from the
+    environment it is started with, so this process's own is restored right after."""
+
+    def started() -> Playwright:
+        folder.mkdir(mode=0o700, exist_ok=True)
+        previous = os.environ.get("TMPDIR")
+        os.environ["TMPDIR"] = str(folder)
+        try:
+            return start()
+        finally:
+            if previous is None:
+                del os.environ["TMPDIR"]
+            else:
+                os.environ["TMPDIR"] = previous
+
+    return started
 
 
 class BrowserHost:

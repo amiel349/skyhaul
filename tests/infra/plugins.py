@@ -18,6 +18,7 @@ from tests.infra.evidence.allure_redaction import install_allure_redaction
 from tests.infra.evidence.artifacts import ApprovedBinaries
 from tests.infra.evidence.framework_log import FrameworkLog
 from tests.infra.evidence.plugin import EvidencePlugin
+from tests.infra.evidence.recordings import WORKER_INPUT, RecordingsPlugin, RunRecordings
 from tests.infra.evidence.redaction import Redactor
 from tests.infra.policy.quarantine import QuarantineError, load_quarantine
 from tests.infra.policy.results import ResultsLedger, ResultsPlugin
@@ -37,6 +38,7 @@ class Evidence:
     redactor: Redactor
     log: FrameworkLog
     approved: ApprovedBinaries
+    recordings: RunRecordings
 
 
 UNSAFE_PLAYWRIGHT_OPTIONS: Final = ("tracing", "video", "screenshot")
@@ -83,7 +85,8 @@ def install(config: pytest.Config) -> None:
                 "tests itself (--skyhaul-evidence keeps a copy)."
             )
     redactor = Redactor()
-    evidence = Evidence(redactor, FrameworkLog(redactor), ApprovedBinaries())
+    recordings = _recordings(config)
+    evidence = Evidence(redactor, FrameworkLog(redactor), ApprovedBinaries(), recordings)
     config.stash[EVIDENCE] = evidence
     config.pluginmanager.register(EvidencePlugin(redactor, evidence.log), "skyhaul-evidence")
     if report_dir := config.getoption("allure_report_dir", default=None):
@@ -108,3 +111,14 @@ def install(config: pytest.Config) -> None:
             path=config.getoption("--skyhaul-results"),
         )
         config.pluginmanager.register(results, "skyhaul-results")
+
+
+def _recordings(config: pytest.Config) -> RunRecordings:
+    worker_input = getattr(config, "workerinput", None)
+    if worker_input is not None:
+        return RunRecordings(Path(worker_input[WORKER_INPUT]))
+    recordings = RunRecordings()
+    # Runs at the end of the session, after xdist has stopped its workers, also on Ctrl-C.
+    config.add_cleanup(recordings.remove)
+    config.pluginmanager.register(RecordingsPlugin(recordings), "skyhaul-recordings")
+    return recordings
