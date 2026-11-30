@@ -30,7 +30,7 @@ It is built to show three things end to end:
 
 ## What you can do in the app
 
-- Watch drones move on a live map, with trails and home points.
+- Watch drones move on a live map, with fading trails (all, the selected drone only, or none) and home points.
 - Send commands (arm, take off, go to, return home, land); commands the drone is sure to refuse are disabled with the reason.
 - Plan a mission by clicking the map, launch it, follow its progress and abort it.
 - Handle alerts: acknowledge, remove one or many, send a drone home from a low-battery alert.
