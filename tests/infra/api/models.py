@@ -57,6 +57,7 @@ class GeoPoint(ApiModel):
 class DroneState(ApiModel):
     flight_state: str | None
     armed: bool | None
+    position: GeoPoint | None = None
 
 
 class Drone(ApiModel):
@@ -74,3 +75,12 @@ class Command(ApiModel):
     nack_reason: str | None
     correlation_id: str
     requested_by: str
+
+
+class Alert(ApiModel):
+    id: str
+    drone_id: str
+    code: str
+    severity: str
+    acknowledged_by: str | None
+    cleared_at: str | None

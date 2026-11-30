@@ -4,7 +4,7 @@ SKYHAUL_ENV ?= dev
 DEV_ENV_FILE := $(if $(filter dev,$(SKYHAUL_ENV)),$(wildcard .env.dev))
 COMPOSE := docker compose --env-file .env $(addprefix --env-file ,$(DEV_ENV_FILE)) -f deploy/compose.yaml
 
-.PHONY: help setup env up web sim seed down down-volumes logs ps lint typecheck test web-components web-tests-check test-integration test-infra e2e-up e2e e2e-flaky e2e-down contracts contracts-check openapi openapi-check migrate check secrets
+.PHONY: help setup env up web sim seed down down-volumes logs ps lint typecheck test web-components web-tests-check test-integration test-infra e2e-setup e2e-up e2e e2e-flaky e2e-down contracts contracts-check openapi openapi-check migrate check secrets
 
 help: ## Show this help
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-17s %s\n", $$1, $$2}'
@@ -76,9 +76,14 @@ test-integration: ## Run integration tests (needs Docker for Testcontainers)
 # can aim these targets at the dev stack.
 E2E_STACK := python3 tools/e2e_stack.py
 WORKERS ?= 4
-# The per-test timeout comes from tests/infra/timeouts.py.
-E2E_PYTEST = uv run --group e2e pytest tests/api tests/ui -n $(WORKERS) --dist loadgroup
+# The per-test timeout comes from tests/infra/timeouts.py. To watch the browser while debugging:
+# make e2e HEADED=1 SLOWMO=300 WORKERS=1 ARGS="-k sign_in"
+E2E_BROWSER = $(if $(filter 1,$(HEADED)),--headed) $(if $(SLOWMO),--slowmo $(SLOWMO))
+E2E_PYTEST = uv run --group e2e pytest tests/api tests/ui -n $(WORKERS) --dist loadgroup $(E2E_BROWSER) $(ARGS)
 E2E_FRESH = $(filter 1,$(FRESH))
+
+e2e-setup: ## Install the Chromium that the E2E suite pins (once, and after a Playwright update)
+	uv run --group e2e playwright install chromium
 
 e2e-up: ## Start the isolated E2E stack beside the dev stack (FRESH=1 empties it first)
 	$(if $(E2E_FRESH),$(E2E_STACK) fresh)

@@ -62,6 +62,7 @@ class Drones:
 
 class Api:
     drones = Drones()
+    alerts = None
 
 @pytest.fixture(scope="session")
 def simulator():

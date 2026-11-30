@@ -25,11 +25,27 @@ WIRING_FIXTURES = frozenset(
         "namespace_factory",
         "namespaces",
         "drone_factory_for",
+        "browser_host",
+        "session_factory",
+        "role_sessions",
+        "browser_scope",
+        # pytest-playwright's: a test reaches a browser only through an actor's `ui`.
+        "playwright",
+        "browser",
+        "browser_type",
+        "browser_type_launch_args",
+        "launch_browser",
+        "context",
+        "new_context",
+        "page",
     }
 )
 WIRING_MODULES = ("tests.infra.settings", "tests.infra.timeouts", "tests.conftest")
 VALUES = frozenset({"GeoPoint"})
 """Framework classes a test may build: plain data."""
+PLAYWRIGHT_NAMES = frozenset({"expect"})
+"""All a test takes from Playwright."""
+FIXED_WAITS = frozenset({"sleep", "wait_for_timeout"})
 
 
 def plumbing_in(source: str) -> list[str]:
@@ -43,6 +59,9 @@ def plumbing_in(source: str) -> list[str]:
             for imported in [module, *(names if not module else [])]:
                 if imported.startswith(WIRING_MODULES):
                     problems.append(f"imports {imported}")
+                if imported.startswith("playwright"):
+                    taken = set(names) if module else {imported}
+                    problems += [f"imports {n} from Playwright" for n in taken - PLAYWRIGHT_NAMES]
             if module.startswith("tests.infra"):
                 framework_classes |= {a.asname or a.name for a in node.names if a.name[0].isupper()}
         elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
@@ -54,11 +73,16 @@ def plumbing_in(source: str) -> list[str]:
             called = node.func.id if isinstance(node.func, ast.Name) else None
             if called in framework_classes - VALUES:
                 problems.append(f"builds {called}")
+            waited = called or getattr(node.func, "attr", None)
+            if waited in FIXED_WAITS:
+                problems.append(f"waits a fixed time with {waited}")
             # The other ways to ask for a fixture, by name.
             attribute = node.func.attr if isinstance(node.func, ast.Attribute) else None
             if attribute in ("usefixtures", "getfixturevalue"):
                 asked = {str(a.value) for a in node.args if isinstance(a, ast.Constant)}
                 problems += [f"requests {name}" for name in sorted(asked & WIRING_FIXTURES)]
+        elif isinstance(node, ast.Constant) and node.value == "networkidle":
+            problems.append("waits for the network to be idle")
     return problems
 
 
@@ -91,6 +115,14 @@ def test_the_check_finds_the_files() -> None:
         "from tests.conftest import namespace",
         "from tests.infra.waiting import Waiter\ndef test_x():\n    Waiter(timeout=1)",
         "from tests.infra.api.client import ApiSessions as S\ndef test_x():\n    S(None)",
+        "def test_x(page): pass",
+        "def test_x(browser_scope): pass",
+        "from playwright.sync_api import Page",
+        "from playwright.sync_api import expect, sync_playwright",
+        "import playwright.sync_api",
+        "import time\ndef test_x():\n    time.sleep(1)",
+        "def test_x(skyhaul):\n    skyhaul.page.wait_for_timeout(500)",
+        "def test_x(page_object):\n    page_object.wait_for_load_state('networkidle')",
     ],
 )
 def test_the_check_refuses_plumbing(source: str) -> None:
@@ -99,6 +131,7 @@ def test_the_check_refuses_plumbing(source: str) -> None:
 
 def test_the_check_allows_what_tests_are_meant_to_do() -> None:
     source = (
+        "from playwright.sync_api import expect\n"
         "from tests.infra.api.models import GeoPoint, StaffRole\n"
         "from tests.infra.skyhaul import Skyhaul\n"
         "def test_x(skyhaul: Skyhaul, skyhaul_api, skyhaul_db, suite_drones):\n"

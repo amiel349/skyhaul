@@ -30,7 +30,7 @@ def _factory(api: Mock, clock: FakeClock) -> DroneFactory:
     simulator = Mock()
     simulator.spawn.return_value = "e1-d001"
     waiter = Waiter(timeout=1, redact=str, clock=clock, pause=clock.pause)
-    return DroneFactory(Namespace("e1"), api, simulator, waiter, launch_timeout=30)
+    return DroneFactory(Namespace("e1"), api, Mock(), simulator, waiter, launch_timeout=30)
 
 
 def test_register_uses_the_factorys_namespace() -> None:

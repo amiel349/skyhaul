@@ -9,6 +9,7 @@ import allure
 import pytest
 
 from tests.infra.evidence.framework_log import FrameworkLog
+from tests.infra.evidence.outcome import FAILED
 from tests.infra.evidence.redaction import Redactor
 
 LOG_NAME: Final = "framework log"
@@ -20,16 +21,19 @@ class EvidencePlugin:
         self.log = log
 
     @pytest.hookimpl(tryfirst=True)
-    def pytest_runtest_setup(self) -> None:
-        # Every attempt of every test starts with an empty log.
+    def pytest_runtest_setup(self, item: pytest.Item) -> None:
+        # Every attempt of every test starts with an empty log, and not failed.
         self.log.clear()
+        item.stash[FAILED] = False
 
     # trylast makes this the innermost wrapper: the report is clean before Allure and the
     # terminal read it.
     @pytest.hookimpl(hookwrapper=True, trylast=True)
-    def pytest_runtest_makereport(self) -> Generator[None, Any, None]:
+    def pytest_runtest_makereport(self, item: pytest.Item) -> Generator[None, Any, None]:
         outcome = yield
         report: pytest.TestReport = outcome.get_result()
+        if report.failed:
+            item.stash[FAILED] = True
         self._redact(report)
         if report.failed and (text := self.log.text()):
             report.sections.append((f"{LOG_NAME} ({report.when})", text))
