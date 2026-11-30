@@ -1,0 +1,144 @@
+"""Which tests run, how often and for how long.
+
+- Quarantine entries become the ``skyhaul_flaky`` and ``skyhaul_skip`` markers; both may
+  also be written on a test.
+- The main set skips both, so they stay visible in every report with their reason. The
+  flaky set runs only the flaky ones.
+- With retries on, an E2E test gets up to 3 attempts.
+- An E2E test gets the E2E per-test timeout.
+
+The framework's own unit tests (tests/infra_tests) are never retried and keep the
+repository's default timeout.
+"""
+
+from __future__ import annotations
+
+from enum import StrEnum
+from pathlib import Path
+from typing import Final
+
+import pytest
+
+from tests.infra.policy.quarantine import ISSUE_LINK_RE, QuarantineEntry, QuarantineState
+
+FLAKY_MARKER: Final = "skyhaul_flaky"
+SKIP_MARKER: Final = "skyhaul_skip"
+QUARANTINE_PROPERTY: Final = "quarantine"
+RERUNS: Final = 2
+UNIT_TESTS: Final = "tests/infra_tests/"
+MARKERS: Final = (
+    f"{FLAKY_MARKER}(reason): quarantined as flaky; runs only with --skyhaul-set=flaky",
+    f"{SKIP_MARKER}(reason, issue): not run until a person removes it; needs an issue link",
+)
+
+
+class RunSet(StrEnum):
+    MAIN = "main"
+    FLAKY = "flaky"
+
+
+class SelectionPlugin:
+    def __init__(
+        self,
+        entries: tuple[QuarantineEntry, ...],
+        run_set: RunSet,
+        *,
+        retries: bool,
+        test_timeout: float,
+    ) -> None:
+        self._entries = entries
+        self._run_set = run_set
+        self._retries = retries
+        self._test_timeout = test_timeout
+
+    # tryfirst: all collected items are still here, before -k and -m deselect any.
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_collection_modifyitems(
+        self, config: pytest.Config, items: list[pytest.Item]
+    ) -> None:
+        self._apply_quarantine(config, items)
+        for item in items:
+            _check_skip_markers(item)
+        self._select(config, items)
+        for item in items:
+            if not item.nodeid.startswith(UNIT_TESTS):
+                self._apply_e2e_limits(item)
+
+    def _apply_quarantine(self, config: pytest.Config, items: list[pytest.Item]) -> None:
+        by_id = {entry.test: entry for entry in self._entries}
+        matched: set[str] = set()
+        for item in items:
+            for test_id in {item.nodeid, item.nodeid.partition("[")[0]} & by_id.keys():
+                matched.add(test_id)
+                _mark(item, by_id[test_id])
+        _check_parametrized_ids(config, items, by_id.keys() - matched)
+
+    def _select(self, config: pytest.Config, items: list[pytest.Item]) -> None:
+        if self._run_set is RunSet.FLAKY:
+            selected = [i for i in items if _has(i, FLAKY_MARKER) and not _has(i, SKIP_MARKER)]
+            deselected = [i for i in items if i not in selected]
+            items[:] = selected
+            config.hook.pytest_deselected(items=deselected)
+            for item in items:
+                item.user_properties.append((QUARANTINE_PROPERTY, QuarantineState.FLAKY.value))
+            return
+        for item in items:
+            if skip := item.get_closest_marker(SKIP_MARKER):
+                why = f"{skip.kwargs['reason']} ({skip.kwargs['issue']})"
+                _leave_out(item, QuarantineState.SKIP, why)
+            elif flaky := item.get_closest_marker(FLAKY_MARKER):
+                why = f"{flaky.kwargs.get('reason', 'no reason given')} (make e2e-flaky runs it)"
+                _leave_out(item, QuarantineState.FLAKY, why)
+
+    def _apply_e2e_limits(self, item: pytest.Item) -> None:
+        if item.get_closest_marker("timeout") is None:
+            item.add_marker(pytest.mark.timeout(self._test_timeout))
+        if self._retries:
+            # pytest-rerunfailures' marker. A pass after a rerun is reported as flaky.
+            item.add_marker(pytest.mark.flaky(reruns=RERUNS))
+
+
+def _mark(item: pytest.Item, entry: QuarantineEntry) -> None:
+    reason = f"{entry.reason} (since {entry.date.isoformat()})"
+    if entry.state is QuarantineState.SKIP:
+        item.add_marker(pytest.mark.skyhaul_skip(reason=reason, issue=entry.issue))
+    else:
+        item.add_marker(pytest.mark.skyhaul_flaky(reason=reason))
+
+
+def _check_parametrized_ids(
+    config: pytest.Config, items: list[pytest.Item], unmatched: set[str]
+) -> None:
+    """A ``[case]`` entry whose test was collected without that case is stale. Skipped when
+    the command line names single tests, because then not every case is collected."""
+    if any("::" in argument for argument in config.args):
+        return
+    collected = {item.nodeid.partition("[")[0] for item in items}
+    stale = sorted(t for t in unmatched if "[" in t and t.partition("[")[0] in collected)
+    if stale:
+        raise pytest.UsageError(
+            f"quarantine: unknown test case(s): {', '.join(stale)}. Fix or remove the entry."
+        )
+
+
+def _check_skip_markers(item: pytest.Item) -> None:
+    for marker in item.iter_markers(SKIP_MARKER):
+        reason = str(marker.kwargs.get("reason", "")).strip()
+        issue = str(marker.kwargs.get("issue", ""))
+        if not reason or not ISSUE_LINK_RE.fullmatch(issue):
+            raise pytest.UsageError(
+                f"{item.nodeid}: {SKIP_MARKER} needs reason=... and issue=<GitHub issue URL>"
+            )
+
+
+def _has(item: pytest.Item, marker: str) -> bool:
+    return item.get_closest_marker(marker) is not None
+
+
+def _leave_out(item: pytest.Item, state: QuarantineState, why: str) -> None:
+    item.add_marker(pytest.mark.skip(reason=f"quarantined ({state.value}): {why}"))
+    item.user_properties.append((QUARANTINE_PROPERTY, state.value))
+
+
+def default_quarantine_file(root: Path) -> Path:
+    return root / "tests" / "quarantine.yaml"
