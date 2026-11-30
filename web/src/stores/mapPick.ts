@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { computed, ref, watch } from "vue";
+import { computed, ref, shallowRef, watch } from "vue";
 import area from "../../../contracts/geo/demo-area.v1.json";
 import { useSelectionStore } from "./selection";
 
@@ -14,11 +14,20 @@ export function inDemoArea({ lat, lon }: Point): boolean {
   return lat >= b.lat_min && lat <= b.lat_max && lon >= b.lon_min && lon <= b.lon_max;
 }
 
+/** The route of a mission, or of one being planned, as the map draws it. */
+export interface MapRoute {
+  points: Point[];
+  /** The waypoint the drone is flying to (an index into `points`), if any. */
+  current: number | null;
+}
+
 /**
- * Picking points on the map. Two users share pick mode:
+ * Picking points on the map. Three users share pick mode:
  * - the GoTo form: it starts and cancels it and reads the one picked point, the map draws the
  *   marker and reports the click;
- * - the New simulation dialog ("placing"): one start point per drone, all inside the demo area.
+ * - the New simulation dialog ("placing"): one start point per drone, all inside the demo area;
+ * - the mission planner ("routing"): every click is one more waypoint, until the dispatcher ends it.
+ * It also holds the mission route the map draws.
  */
 export const useMapPickStore = defineStore("mapPick", () => {
   const selection = useSelectionStore();
@@ -33,6 +42,11 @@ export const useMapPickStore = defineStore("mapPick", () => {
   /** The start points placed so far, in drone order. */
   const positions = ref<Point[]>([]);
   const wanted = ref(0);
+  /** Pick mode is adding waypoints to a mission. */
+  const routing = ref(false);
+  /** The last waypoint clicked. A new object per click, so the planner reacts to each one. */
+  const waypoint = ref<Point | null>(null);
+  const route = shallowRef<MapRoute | null>(null);
   /** The last click while placing was outside the demo area, which the server refuses. */
   const refused = ref(false);
 
@@ -41,18 +55,37 @@ export const useMapPickStore = defineStore("mapPick", () => {
 
   function start(): void {
     placing.value = false;
+    routing.value = false;
     active.value = true;
   }
 
   function cancel(): void {
     active.value = false;
+    routing.value = false;
     placing.value = false;
     refused.value = false;
   }
 
   function toggle(): void {
-    if (active.value && !placing.value) cancel();
+    if (active.value && !placing.value && !routing.value) cancel();
     else start();
+  }
+
+  function startRoute(): void {
+    resetTarget();
+    placing.value = false;
+    refused.value = false;
+    routing.value = true;
+    active.value = true;
+  }
+
+  /** End adding waypoints. Another user's pick mode is left alone. */
+  function endRoute(): void {
+    if (routing.value) cancel();
+  }
+
+  function setRoute(next: MapRoute | null): void {
+    route.value = next;
   }
 
   /** Place `count` start points from scratch. Placing ends by itself with the last one. */
@@ -61,6 +94,7 @@ export const useMapPickStore = defineStore("mapPick", () => {
     positions.value = [];
     wanted.value = count;
     refused.value = false;
+    routing.value = false;
     placing.value = true;
     active.value = true;
   }
@@ -80,6 +114,10 @@ export const useMapPickStore = defineStore("mapPick", () => {
       if (positions.value.length >= wanted.value) cancel();
       return;
     }
+    if (routing.value) {
+      waypoint.value = { lat, lon };
+      return;
+    }
     picked.value = { lat, lon };
     target.value = { lat, lon };
     active.value = false;
@@ -92,7 +130,10 @@ export const useMapPickStore = defineStore("mapPick", () => {
 
   /** Forget the GoTo target and end its pick mode. Placing start points is left alone. */
   function resetTarget(): void {
-    if (!placing.value) active.value = false;
+    if (!placing.value) {
+      active.value = false;
+      routing.value = false;
+    }
     picked.value = null;
     target.value = null;
   }
@@ -100,6 +141,8 @@ export const useMapPickStore = defineStore("mapPick", () => {
   function reset(): void {
     clearPositions();
     resetTarget();
+    waypoint.value = null;
+    route.value = null;
   }
 
   // Another drone is another target.
@@ -111,6 +154,12 @@ export const useMapPickStore = defineStore("mapPick", () => {
     target,
     outsideArea,
     placing,
+    routing,
+    waypoint,
+    route,
+    startRoute,
+    endRoute,
+    setRoute,
     positions,
     wanted,
     refused,

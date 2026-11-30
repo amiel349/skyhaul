@@ -7,6 +7,7 @@ import type {
   AlertUpdatedEvent,
   CommandUpdatedEvent,
   DroneStateEvent,
+  MissionUpdatedEvent,
   SandboxUpdatedEvent,
   SocketConnectError,
 } from "../api/types";
@@ -22,6 +23,7 @@ export interface FleetSocketHandlers {
   onDroneState: (event: DroneStateEvent) => void;
   /** Only dispatchers and admins receive this event (the server picks the room). */
   onCommandUpdated: (event: CommandUpdatedEvent) => void;
+  onMissionUpdated: (event: MissionUpdatedEvent) => void;
   onAlertRaised: (event: AlertRaisedEvent) => void;
   onAlertUpdated: (event: AlertUpdatedEvent) => void;
   onAlertRemoved: (event: AlertRemovedEvent) => void;
@@ -45,6 +47,7 @@ export function openFleetSocket(
   next.on("disconnect", handlers.onDisconnect);
   next.on("drone.state", handlers.onDroneState);
   next.on("command.updated", handlers.onCommandUpdated);
+  next.on("mission.updated", handlers.onMissionUpdated);
   next.on("alert.raised", handlers.onAlertRaised);
   next.on("alert.updated", handlers.onAlertUpdated);
   next.on("alert.removed", handlers.onAlertRemoved);

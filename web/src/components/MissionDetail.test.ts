@@ -1,0 +1,169 @@
+import { droneFaketory, droneStateEventFaketory, liveStateFaketory, missionFaketory } from "../../tests/faketories";
+import { page, userEvent } from "vitest/browser";
+import { describe, expect, it } from "vitest";
+import type { Mission, User } from "../api/types";
+import { useFleetStore } from "../stores/fleet";
+import { useMapPickStore } from "../stores/mapPick";
+import { useMissionsStore } from "../stores/missions";
+import { fakeDb } from "../../tests/fake-db";
+import { missionEndpoints } from "../../tests/fake-endpoints";
+import { renderComponent } from "../../tests/render";
+import { worker } from "../../tests/worker";
+import MissionDetail from "./MissionDetail.vue";
+
+/** The page of one mission of the drone "Alpha". */
+async function renderDetail(over: Partial<Mission> = {}, role: User["role"] = "dispatcher") {
+  const mission = missionFaketory.build(over);
+  fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Alpha" }));
+  fakeDb.missions.add(mission);
+  const { pinia } = await renderComponent(MissionDetail, { user: { role } });
+  await useFleetStore(pinia).loadAll();
+  const missions = useMissionsStore(pinia);
+  missions.open(mission.id);
+  await expect.element(page.getByRole("heading", { name: "Mission of Alpha" })).toBeInTheDocument();
+  await expect.element(page.getByText("State", { exact: true })).toBeInTheDocument();
+  return { pinia, missions, id: mission.id };
+}
+
+const button = (name: string) => page.getByRole("button", { name, exact: true });
+// A fact's value is the <dd> after its <dt>: terms and definitions pair up by position.
+async function fact(label: string) {
+  await expect.element(page.getByText(label, { exact: true })).toBeInTheDocument();
+  const labels = page.getByRole("term").elements().map((term) => term.textContent?.trim());
+  return page.getByRole("definition").nth(labels.indexOf(label));
+}
+const writes = () => fakeDb.missions.requests.map(({ action, id, body }) => ({ action, id, body }));
+
+describe("MissionDetail", () => {
+  it("launches a planned mission and disables the button until the answer returns", async () => {
+    let open = (): void => {};
+    worker.use(missionEndpoints.holdBack("start", new Promise<void>((resolve) => (open = resolve))));
+    const { id } = await renderDetail();
+
+    await userEvent.click(button("Launch"));
+
+    await expect.element(button("Launch")).toBeDisabled();
+    await expect.element(button("Cancel mission")).toBeDisabled();
+    await expect.element(await fact("State")).toHaveTextContent("PLANNED");
+    await expect.poll(writes).toHaveLength(1);
+    open();
+    await expect.element(await fact("State")).toHaveTextContent("DISPATCHING");
+    expect(writes()).toEqual([{ action: "start", id, body: null }]);
+  });
+
+  it("cancels a planned mission", async () => {
+    const { id } = await renderDetail();
+
+    await userEvent.click(button("Cancel mission"));
+
+    await expect.element(await fact("State")).toHaveTextContent("CANCELLED");
+    await expect.element(button("Launch")).not.toBeInTheDocument();
+    expect(writes()).toEqual([{ action: "cancel", id, body: null }]);
+  });
+
+  it.each([
+    ["Return home", "RETURN_HOME"],
+    ["Land", "LAND"],
+  ])("asks to confirm, then aborts an active mission with %s", async (choice, action) => {
+    const { id } = await renderDetail({ state: "ACTIVE" });
+    await userEvent.click(button("Abort"));
+    await userEvent.click(button(choice));
+    await expect.element(page.getByRole("dialog", { name: "Abort the mission?" })).toBeInTheDocument();
+    expect(writes()).toEqual([]);
+
+    await userEvent.click(button("Abort mission"));
+
+    await expect.element(page.getByText("Abort sent. Waiting for the drone.")).toBeInTheDocument();
+    await expect.element(await fact("State")).toHaveTextContent("ACTIVE");
+    expect(writes()).toEqual([{ action: "abort", id, body: { action } }]);
+  });
+
+  it("shows the progress, the waypoint and the route as mission.updated arrives", async () => {
+    const waypoints = missionFaketory.waypoints(5);
+    const { pinia, missions, id } = await renderDetail({ state: "ACTIVE", waypoints });
+
+    missions.applyEvent(fakeDb.missions.move(id, "ACTIVE", { progress_pct: 20, waypoint_index: 1 }));
+
+    await expect.element(await fact("Progress")).toHaveTextContent("20%");
+    await expect.element(await fact("Waypoint")).toHaveTextContent("Waypoint 2 of 5");
+    await expect.element(page.getByRole("progressbar", { name: "Mission progress" })).toHaveAttribute("value", "20");
+    // The map draws what this store holds (FleetMap's own test covers the drawing).
+    await expect.poll(() => useMapPickStore(pinia).route).toEqual({ points: waypoints, current: 1 });
+  });
+
+  it("lists the history in time order and adds the new entries after a mission.updated", async () => {
+    const entry = missionFaketory.event;
+    const data = missionFaketory.eventData;
+    // Given out of order on purpose.
+    fakeDb.missions.addEvents(
+      entry({ id: 2, ts: "2026-01-01T00:00:05Z", kind: "command", data: data({ type: "START_MISSION" }) }),
+      entry({ id: 1, ts: "2026-01-01T00:00:00Z" }),
+    );
+    const { missions, id } = await renderDetail({ state: "DISPATCHING" });
+    const entries = () => page.getByRole("list", { name: "Timeline" }).getByRole("listitem");
+    await expect.element(entries().nth(0)).toMatchTextContent("Created: PLANNED");
+    await expect.element(entries().nth(1)).toMatchTextContent("Command: START_MISSION");
+    fakeDb.missions.addEvents(
+      entry({ id: 3, ts: "2026-01-01T00:00:07Z", kind: "state_changed", data: data({ state: "ACTIVE" }) }),
+      entry({ id: 4, ts: "2026-01-01T00:00:08Z", kind: "status", data: data({ state: "ACTIVE" }) }),
+    );
+
+    missions.applyEvent(fakeDb.missions.move(id, "ACTIVE"));
+
+    await expect.element(entries().nth(2)).toMatchTextContent("State changed: ACTIVE");
+    await expect.element(entries().nth(3)).toMatchTextContent("Drone status: ACTIVE");
+    expect(entries().elements()).toHaveLength(4);
+  });
+
+  it.each(["COMPLETED", "ABORTED", "FAILED", "CANCELLED"] as const)(
+    "removes the actions when a mission ends as %s",
+    async (state) => {
+      const { missions, id } = await renderDetail({ state: "ACTIVE" });
+      await userEvent.click(button("Abort"));
+
+      missions.applyEvent(fakeDb.missions.move(id, state, { failure_reason: state === "FAILED" ? "BATTERY_TOO_LOW" : null }));
+
+      await expect.element(await fact("State")).toHaveTextContent(state);
+      for (const name of ["Launch", "Cancel mission", "Abort", "Return home", "Land"]) {
+        await expect.element(button(name)).not.toBeInTheDocument();
+      }
+      const reason = page.getByText("Failure reason: BATTERY_TOO_LOW");
+      if (state === "FAILED") await expect.element(reason).toBeInTheDocument();
+      else await expect.element(reason).not.toBeInTheDocument();
+    },
+  );
+
+  it("shows a lost drone link and keeps the last progress", async () => {
+    const { pinia } = await renderDetail({ state: "ACTIVE", progress_pct: 50, waypoint_index: 1 });
+
+    useFleetStore(pinia).applyState(
+      droneStateEventFaketory.build({
+        drone_id: "d1",
+        state: liveStateFaketory.build({ link: "LOST", ts: "2026-01-01T00:01:00Z" }),
+      }),
+    );
+
+    await expect.element(await fact("Drone link")).toHaveTextContent("LOST");
+    await expect.element(await fact("Progress")).toHaveTextContent("50%");
+    await expect.element(await fact("Waypoint")).toHaveTextContent("Waypoint 2 of 2");
+  });
+
+  it("shows the server detail of a 409 and the mission as the server has it", async () => {
+    worker.use(missionEndpoints.respondWith("start", 409, { detail: "Not allowed while the mission is CANCELLED." }));
+    const { id } = await renderDetail();
+    fakeDb.missions.move(id, "CANCELLED"); // someone else got there first
+
+    await userEvent.click(button("Launch"));
+
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Not allowed while the mission is CANCELLED.");
+    await expect.element(await fact("State")).toHaveTextContent("CANCELLED");
+  });
+
+  it("offers a viewer no actions", async () => {
+    await renderDetail({}, "viewer");
+
+    await expect.element(button("Back to missions")).toBeInTheDocument();
+    await expect.element(button("Launch")).not.toBeInTheDocument();
+    await expect.element(button("Cancel mission")).not.toBeInTheDocument();
+  });
+});

@@ -217,8 +217,8 @@ async function submit(): Promise<void> {
         <AppButton
           size="sm"
           class="pick"
-          :variant="mapPick.active && !mapPick.placing ? 'primary' : 'secondary'"
-          :aria-pressed="mapPick.active && !mapPick.placing ? 'true' : 'false'"
+          :variant="mapPick.active && !mapPick.placing && !mapPick.routing ? 'primary' : 'secondary'"
+          :aria-pressed="mapPick.active && !mapPick.placing && !mapPick.routing ? 'true' : 'false'"
           data-testid="command-pick-on-map"
           @click="mapPick.toggle()"
         >

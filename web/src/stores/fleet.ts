@@ -7,6 +7,7 @@ import { useAlertsStore } from "./alerts";
 import { useAuthStore } from "./auth";
 import { useCommandsStore } from "./commands";
 import { useConnectionStore } from "./connection";
+import { useMissionsStore } from "./missions";
 import { namespaceOf, retiredNamespaces } from "./namespace";
 import { useSandboxStore } from "./sandbox";
 import { useSelectionStore } from "./selection";
@@ -137,6 +138,7 @@ export const useFleetStore = defineStore("fleet", () => {
           // Events sent while we were away are gone: REST is the source of truth.
           void loadAll();
           void useAlertsStore().refetch();
+          void useMissionsStore().refetch();
         }
         // The role may have changed while we were away (issue 44).
         if (hasConnected) void auth.refreshUser();
@@ -152,6 +154,7 @@ export const useFleetStore = defineStore("fleet", () => {
       onCommandUpdated: (event) => {
         if (auth.can("command:send")) useCommandsStore().applyUpdate(event);
       },
+      onMissionUpdated: (event) => useMissionsStore().applyEvent(event),
       onAlertRaised: (event) => useAlertsStore().applyUpdate(event),
       onAlertUpdated: (event) => useAlertsStore().applyUpdate(event),
       onAlertRemoved: (event) => useAlertsStore().applyRemoved(event.ids),

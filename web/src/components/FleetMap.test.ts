@@ -693,4 +693,30 @@ describe("FleetMap", () => {
     await expect.element(home("Drone d1")).toHaveStyle({ color: light });
     await settleCanvas();
   });
+
+  it("draws the numbered waypoints of a route, and adds one per click while routing", async () => {
+    const { pinia } = await renderMap();
+    const mapPick = useMapPickStore(pinia);
+    mapPick.startRoute();
+    await expect.element(page.getByText("Click the map to add waypoints. Esc finishes.")).toBeInTheDocument();
+    await userEvent.click(page.getByRole("button", { name: "Add map centre" }));
+    expect(mapPick.waypoint?.lat).toBeCloseTo(area.center.lat, 3);
+    const first = mapPick.waypoint;
+
+    await userEvent.click(fleetMap(), { position: { x: 150, y: 120 } });
+
+    expect(mapPick.waypoint).not.toEqual(first);
+    expect(mapPick.routing).toBe(true);
+    expect(mapPick.target).toBeNull();
+    mapPick.setRoute({ points: [{ lat: 32, lon: 34.8 }, { lat: 32.01, lon: 34.81 }], current: 1 });
+    await expect.element(page.getByTestId("map-waypoint-label-2")).toHaveAttribute("data-current", "true");
+    await expect.element(page.getByTestId("map-waypoint-label-1")).toHaveAttribute("data-lat", "32");
+
+    await userEvent.click(page.getByRole("button", { name: "Done" }));
+    mapPick.setRoute(null);
+
+    await expect.element(page.getByTestId("map-waypoint-label-1")).not.toBeInTheDocument();
+    expect(mapPick.active).toBe(false);
+    await settleCanvas();
+  });
 });

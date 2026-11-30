@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import AlertList from "../components/AlertList.vue";
+import AppButton from "../components/AppButton.vue";
 import ConnectionBadge from "../components/ConnectionBadge.vue";
 import DronePanel from "../components/DronePanel.vue";
 import FleetList from "../components/FleetList.vue";
 import FleetMap from "../components/FleetMap.vue";
 import IdleBanner from "../components/IdleBanner.vue";
+import MissionPanel from "../components/MissionPanel.vue";
 import PanelSplitter from "../components/PanelSplitter.vue";
 import SandboxChip from "../components/SandboxChip.vue";
 import SandboxScreen from "../components/SandboxScreen.vue";
@@ -27,6 +29,13 @@ const router = useRouter();
 const { sizes, limits, set, reset } = useResizable();
 const sandbox = useSandboxStore();
 const mapPick = useMapPickStore();
+
+/** What the right column shows. The page, its socket and the map stay as they are. */
+const side = ref<"drone" | "missions">("drone");
+const SIDES = [
+  { id: "drone", label: "Drone view" },
+  { id: "missions", label: "Missions" },
+] as const;
 
 // A visitor's fleet is their simulation: without a running one, a screen takes its place. Not while
 // start points are being picked, which needs the map. Staff always see the fleet.
@@ -157,7 +166,30 @@ onBeforeUnmount(() => {
         @update:model-value="set('panel', $event)"
         @reset="reset('panel')"
       />
-      <DronePanel class="area-panel" />
+      <div
+        class="side"
+        :class="{ scrolls: side === 'missions' }"
+      >
+        <div
+          class="switch"
+          role="group"
+          aria-label="Side panel"
+        >
+          <AppButton
+            v-for="option in SIDES"
+            :key="option.id"
+            size="sm"
+            :variant="side === option.id ? 'primary' : 'secondary'"
+            :aria-pressed="side === option.id ? 'true' : 'false'"
+            :data-testid="`side-${option.id}`"
+            @click="side = option.id"
+          >
+            {{ option.label }}
+          </AppButton>
+        </div>
+        <MissionPanel v-if="side === 'missions'" />
+        <DronePanel v-else />
+      </div>
     </main>
   </div>
 </template>
@@ -213,6 +245,16 @@ onBeforeUnmount(() => {
 .split-v {
   display: none;
 }
+.side {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.switch {
+  display: flex;
+  gap: 6px;
+}
 /* Phone: one column, the list above the map (document order). Desktop: three columns. */
 @media (min-width: 1001px) {
   .page {
@@ -230,6 +272,14 @@ onBeforeUnmount(() => {
   .area-list {
     overflow-y: auto;
     min-height: 0;
+  }
+  /* A long planner or timeline scrolls inside the column; the map does not move away. */
+  .side.scrolls {
+    overflow-y: auto;
+    min-height: 0;
+  }
+  .side.scrolls > * {
+    flex: none;
   }
 }
 </style>

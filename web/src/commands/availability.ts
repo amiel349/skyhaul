@@ -65,3 +65,14 @@ export function blockedReason(type: DirectCommandType, state: DroneLiveState | n
   if (wrongPhase) return wrongPhase;
   return state.battery_pct === null ? null : (LOW_BATTERY[type]?.(state.battery_pct) ?? null);
 }
+
+/**
+ * The same for launching a mission. The API arms a LANDED drone first, then sends START_MISSION, which
+ * needs an armed or airborne drone, so no flight phase is refused: only the battery is (ARM below 15%,
+ * START_MISSION at or below 10%). A running mission is not predicted, as for GOTO; the server answers 409.
+ */
+export function missionBlockedReason(state: DroneLiveState | null, connected: boolean): string | null {
+  if (!connected || !state || state.link === "LOST" || state.battery_pct === null) return null;
+  const arming = state.flight_state === "LANDED" ? (LOW_BATTERY.ARM?.(state.battery_pct) ?? null) : null;
+  return arming ?? critical(state.battery_pct);
+}
