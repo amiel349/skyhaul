@@ -131,8 +131,8 @@ class TestDispatcherCommands:
 
 | A fake drone | |
 |---|---|
-| Does | `set_battery`, `set_flight_state`, `fly_to`, `raise_alert`, `report_mission`, `power_off` |
-| Answers | `on_command(type, reply=...)` with `Ack()` (default), `Nack(reason)`, `NoReply()`; `delay_s` on the first two; `reply(command, ...)` answers a held one when the test decides |
+| Does | `set_battery`, `set_flight_state`, `fly_to`, `raise_alert`, `report_mission` |
+| Answers | `on_command(type, reply=...)` with `Ack()` (default), `Nack(reason)`, `NoReply()`; `delay_s` on the first two |
 | Hears | `wait_for_command(type)`: the contract-valid payload and correlation id that arrived |
 
 - **An ACK changes nothing.** After an ACKed ARM the drone is armed only if the test says `set_flight_state("ARMED")`. A test that must prove the drone does something is `real_sim`.

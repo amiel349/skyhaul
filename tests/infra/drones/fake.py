@@ -43,7 +43,7 @@ from skyhaul_contracts.v1 import (
 
 from tests.infra.api.models import Drone
 from tests.infra.api.models import GeoPoint as Point
-from tests.infra.drones.radio import DroneRadio, Job
+from tests.infra.drones.radio import DroneRadio
 from tests.infra.drones.replies import Ack, Nack, NoReply, ReceivedCommand, Reply
 from tests.infra.events.mailbox import Mailbox
 
@@ -92,7 +92,6 @@ class FakeDrone:
         self._scripts: dict[CommandType, Reply] = {}
         self._seen: dict[str, tuple[ReceivedCommand, Reply]] = {}
         self._flight_state = FlightState.LANDED
-        self._heartbeat: Job | None = None
         self._powered_at = clock()
         self._last_ts = datetime.min.replace(tzinfo=UTC)
 
@@ -117,21 +116,9 @@ class FakeDrone:
             self._radio.tune_in(self)  # first: it listens before the system hears of it
             self._send_heartbeat()
             self._send_battery(battery_pct)
-            self._heartbeat = self._radio.every(self._heartbeat_period_s, self._send_heartbeat)
+            self._radio.every(self._heartbeat_period_s, self._send_heartbeat)
 
         self._radio.call(on)
-
-    def power_off(self) -> None:
-        """No more heartbeats and no more commands. The system notices the silence by
-        itself (``LINK_LOST``)."""
-
-        def off() -> None:
-            if self._heartbeat is not None:
-                self._heartbeat.cancel()
-                self._heartbeat = None
-            self._radio.tune_out(self)
-
-        self._radio.call(off)
 
     def set_battery(self, charge_pct: float) -> None:
         self._radio.call(lambda: self._send_battery(charge_pct))
@@ -226,11 +213,6 @@ class FakeDrone:
             description=f"{self.id} to receive {wanted}",
             timeout=self._command_timeout if timeout is None else timeout,
         )
-
-    def reply(self, command: ReceivedCommand, reply: Ack | Nack) -> None:
-        """Answer a command now, for one scripted with ``NoReply``: an answer that comes
-        when the test decides."""
-        self._radio.call(lambda: self._answer(command, reply))
 
     # -- on the radio's thread -------------------------------------------------------------
 

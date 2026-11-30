@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Protocol
 
-from tests.infra.api.models import Drone
 from tests.infra.api.transport import TokenSource
 from tests.infra.artifacts.framework_log import FrameworkLog
 from tests.infra.events.listener import EventListener, SocketClient, new_socket_client
@@ -41,7 +40,7 @@ class Events:
         self._new_client = new_client
         self._open: list[EventListener] = []
 
-    def listen(self, actor: Subscriber, *drones: Drone | Identified) -> EventListener:
+    def listen(self, actor: Subscriber, *drones: Identified) -> EventListener:
         """A listener, already connected, that hears what ``actor`` is sent about
         ``drones``. Open it before the action whose events you wait for."""
         listener = EventListener(

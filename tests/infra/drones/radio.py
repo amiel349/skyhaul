@@ -21,6 +21,7 @@ import time
 from collections.abc import Callable
 from concurrent.futures import Future
 from concurrent.futures import TimeoutError as FutureTimeout
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 from pydantic import BaseModel
@@ -37,8 +38,6 @@ class RadioChannel(Protocol):
     def open(self, on_command: Callable[[Message[BaseModel]], None]) -> None: ...
 
     def bind(self, drone_id: str) -> None: ...
-
-    def unbind(self, drone_id: str) -> None: ...
 
     def publish(self, message: Message[BaseModel]) -> None: ...
 
@@ -62,17 +61,12 @@ class Receiver(Protocol):
         """On the radio's thread: nothing more will arrive."""
 
 
-class Job:
-    """Something scheduled on the radio's thread."""
+@dataclass(frozen=True)
+class _Job:
+    """Something scheduled on the radio's thread: once, or every ``period_s``."""
 
-    def __init__(self, action: Callable[[], None], period_s: float | None) -> None:
-        self.action = action
-        self.period_s = period_s
-        self.cancelled = False
-
-    def cancel(self) -> None:
-        """On the radio's thread."""
-        self.cancelled = True
+    action: Callable[[], None]
+    period_s: float | None = None
 
 
 class DroneRadio:
@@ -90,7 +84,7 @@ class DroneRadio:
         self._redact = redact
         self._clock = clock
         self._receivers: dict[str, Receiver] = {}
-        self._jobs: list[tuple[float, int, Job]] = []
+        self._jobs: list[tuple[float, int, _Job]] = []
         self._order = itertools.count()
         self._opened = threading.Event()
         self._stopping = threading.Event()
@@ -173,22 +167,17 @@ class DroneRadio:
         self._channel.bind(receiver.id)
         self._receivers[receiver.id] = receiver
 
-    def tune_out(self, receiver: Receiver) -> None:
-        self._require_own_thread()
-        if self._receivers.pop(receiver.id, None) is not None:
-            self._channel.unbind(receiver.id)
-
     def send(self, message: Message[BaseModel]) -> None:
         self._require_own_thread()
         self._channel.publish(message)
 
-    def every(self, period_s: float, action: Callable[[], None]) -> Job:
+    def every(self, period_s: float, action: Callable[[], None]) -> None:
         """``action`` every ``period_s`` seconds, first one period from now."""
-        return self._schedule(self._clock() + period_s, Job(action, period_s))
+        self._schedule(self._clock() + period_s, _Job(action, period_s))
 
-    def after(self, delay_s: float, action: Callable[[], None]) -> Job:
+    def after(self, delay_s: float, action: Callable[[], None]) -> None:
         """``action`` once, ``delay_s`` seconds from now."""
-        return self._schedule(self._clock() + delay_s, Job(action, None))
+        self._schedule(self._clock() + delay_s, _Job(action))
 
     def _run(self) -> None:
         try:
@@ -207,25 +196,21 @@ class DroneRadio:
         while self._jobs:
             due, _, job = self._jobs[0]
             now = self._clock()
-            if not job.cancelled and due > now:
+            if due > now:
                 return due - now
             heapq.heappop(self._jobs)
-            if job.cancelled:
-                continue
             job.action()
-            if job.period_s is not None and not job.cancelled:
+            if job.period_s is not None:
                 # The next slot of the job's own grid: after a stall it runs once, no burst.
                 missed = int((now - due) // job.period_s)
                 self._schedule(due + (missed + 1) * job.period_s, job)
         return None
 
-    def _schedule(self, due: float, job: Job) -> Job:
+    def _schedule(self, due: float, job: _Job) -> None:
         heapq.heappush(self._jobs, (due, next(self._order), job))
-        return job
 
     def _deliver(self, command: Message[BaseModel]) -> None:
-        # A command already on its way when its drone tuned out is dropped, like a real one
-        # sent to a drone that was switched off.
+        # Only bound drones are delivered; anything else has nobody to answer it.
         if receiver := self._receivers.get(command.drone_id):
             receiver.receive(command)
 

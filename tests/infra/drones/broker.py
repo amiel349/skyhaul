@@ -109,11 +109,6 @@ class BrokerChannel:
         """From now on, commands to ``drone_id`` come to this channel's queue too."""
         self._channel.queue_bind(self.queue, COMMAND_EXCHANGE, routing_key=drone_binding(drone_id))
 
-    def unbind(self, drone_id: str) -> None:
-        self._channel.queue_unbind(
-            self.queue, COMMAND_EXCHANGE, routing_key=drone_binding(drone_id)
-        )
-
     def publish(self, message: Message[BaseModel]) -> None:
         """Telemetry, replies included. Encoded by the Codec, so nothing that breaks the
         contract can be sent."""

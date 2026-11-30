@@ -67,10 +67,6 @@ class FakeChannel:
         self._on_own_thread()
         self.bound.append(drone_id)
 
-    def unbind(self, drone_id: str) -> None:
-        self._on_own_thread()
-        self.bound.remove(drone_id)
-
     def publish(self, message: Message[BaseModel]) -> None:
         self._on_own_thread()
         if self.broken:
@@ -319,17 +315,15 @@ def test_an_unknown_nack_reason_fails_where_it_is_scripted() -> None:
         Nack("NOT_A_REASON")
 
 
-def test_a_command_scripted_with_no_reply_is_answered_only_when_the_test_decides(
+def test_a_command_scripted_with_no_reply_is_received_and_never_answered(
     drone: FakeDrone, channel: FakeChannel
 ) -> None:
     drone.on_command("ARM", reply=NoReply())
+
     channel.deliver(_arm())
-    received = drone.wait_for_command("ARM")
+    drone.wait_for_command("ARM")
+
     assert channel.messages("ACK") + channel.messages("NACK") == []
-
-    drone.reply(received, Ack())
-
-    assert len(channel.messages("ACK")) == 1
 
 
 def test_a_delayed_reply_is_sent_later_by_the_radio_itself(
@@ -377,22 +371,18 @@ def test_each_drone_of_a_radio_gets_only_its_own_commands(
 # --- heartbeats and the thread ------------------------------------------------------------
 
 
-def test_heartbeats_go_on_by_themselves_until_the_drone_is_powered_off(
+def test_heartbeats_go_on_by_themselves_and_say_the_current_state(
     radio: DroneRadio, channel: FakeChannel
 ) -> None:
     fake = _drone(radio, period=0.01)
     fake.power_on()
     channel.wait_for_messages("HEARTBEAT", 4)
 
-    fake.power_off()
-    after = len(channel.messages("HEARTBEAT"))
-    # Several periods pass on the radio's own schedule.
-    later = threading.Event()
-    radio.call(lambda: radio.after(0.05, later.set))
-    assert later.wait(TIMEOUT)
+    fake.set_flight_state("ARMED")
+    said = len(channel.messages("HEARTBEAT"))
 
-    assert len(channel.messages("HEARTBEAT")) == after
-    assert channel.bound == []
+    later = channel.wait_for_messages("HEARTBEAT", said + 3)[said:]
+    assert {m["payload"]["flight_state"] for m in later} == {"ARMED"}
 
 
 def test_the_contracts_heartbeat_period_is_the_default() -> None:

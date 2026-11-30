@@ -32,8 +32,7 @@ class Nack:
 
 @dataclass(frozen=True)
 class NoReply:
-    """Stay silent, like a drone out of reach: the command ends ``TIMED_OUT``. The test may
-    still answer it later with ``FakeDrone.reply``."""
+    """Stay silent, like a drone out of reach: the command ends ``TIMED_OUT``."""
 
 
 type Reply = Ack | Nack | NoReply
