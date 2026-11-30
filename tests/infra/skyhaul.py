@@ -89,7 +89,7 @@ class Skyhaul:
         return Actor(account, self._browser, shared_as=None)
 
     def signed_out_ui(self) -> ActorUi:
-        """A tab with no session that records no evidence: the only place a test may type a
+        """A tab with no session that records no artifacts: the only place a test may type a
         password. Take the user from ``new_actor`` or ``suite_actors``."""
         return self._browser.signed_out()
 

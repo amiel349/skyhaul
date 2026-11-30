@@ -29,15 +29,15 @@ from tests.infra.actors import ActorFactory, Actors, SharedActors
 from tests.infra.api.client import ApiSessions, Credentials, SkyhaulApi
 from tests.infra.api.models import StaffRole
 from tests.infra.api.transport import ApiError, HttpTransport, StaticToken, TransportError
+from tests.infra.artifacts.browser_artifacts import BrowserArtifacts
+from tests.infra.artifacts.browser_log import BrowserLog
+from tests.infra.artifacts.framework_log import FrameworkLog
+from tests.infra.artifacts.outcome import has_failed
+from tests.infra.artifacts.publishing import TestArtifacts, safe_name
+from tests.infra.artifacts.redaction import Redactor
 from tests.infra.db.postgres_db import PostgresDb, read_only_connector
 from tests.infra.db.redis_db import RedisDb
 from tests.infra.drones.factory import DroneFactory
-from tests.infra.evidence.artifacts import TestArtifacts, safe_name
-from tests.infra.evidence.browser_evidence import BrowserEvidence
-from tests.infra.evidence.browser_log import BrowserLog
-from tests.infra.evidence.framework_log import FrameworkLog
-from tests.infra.evidence.outcome import has_failed
-from tests.infra.evidence.redaction import Redactor
 from tests.infra.missions import MissionWaits
 from tests.infra.namespace import Namespace, NamespaceCleaner, NamespaceFactory, Namespaces
 from tests.infra.settings import Settings, SettingsError
@@ -59,17 +59,17 @@ def pytest_configure(config: pytest.Config) -> None:
     plugins.install(config)
 
 
-# --- evidence and configuration ---------------------------------------------------------
+# --- artifacts and configuration ---------------------------------------------------------
 
 
 @pytest.fixture(scope="session")
 def redactor(pytestconfig: pytest.Config) -> Redactor:
-    return pytestconfig.stash[plugins.EVIDENCE].redactor
+    return pytestconfig.stash[plugins.ARTIFACTS].redactor
 
 
 @pytest.fixture(scope="session")
 def framework_log(pytestconfig: pytest.Config) -> FrameworkLog:
-    return pytestconfig.stash[plugins.EVIDENCE].log
+    return pytestconfig.stash[plugins.ARTIFACTS].log
 
 
 @pytest.fixture(scope="session")
@@ -235,34 +235,34 @@ def suite_drones(
 
 @pytest.fixture(scope="session")
 def browser_host(
-    settings: Settings, browser_type_launch_args: dict[str, Any], evidence_workspace: Path
+    settings: Settings, browser_type_launch_args: dict[str, Any], artifacts_workspace: Path
 ) -> Iterator[BrowserHost]:
     """Starts nothing until a test asks an actor for its ``ui``. The launch options are
     pytest-playwright's, so ``--headed`` and ``--slowmo`` work."""
     # Once for the whole session: the default of every `expect` in the tests.
     expect.set_options(timeout=settings.timeouts.ui_expect * 1000)
-    temp_files = evidence_workspace / "tmp"
+    temp_files = artifacts_workspace / "tmp"
     host = BrowserHost(browser_type_launch_args, playwright_with_temp_files_in(temp_files))
     yield host
     host.close()
 
 
 @pytest.fixture(scope="session")
-def evidence_workspace(pytestconfig: pytest.Config, worker_id: str) -> Iterator[Path]:
+def artifacts_workspace(pytestconfig: pytest.Config, worker_id: str) -> Iterator[Path]:
     """The worker's private folder for recordings that have not been scrubbed or checked.
     Nothing in it is published. It is deleted with the worker's session, and the run's
     directory around it by the controller, whatever happened to the worker."""
-    folder = pytestconfig.stash[plugins.EVIDENCE].recordings.folder_for(worker_id)
+    folder = pytestconfig.stash[plugins.ARTIFACTS].recordings.folder_for(worker_id)
     yield folder
     shutil.rmtree(folder, ignore_errors=True)
 
 
 @pytest.fixture(scope="session")
 def session_factory(
-    browser_host: BrowserHost, settings: Settings, redactor: Redactor, evidence_workspace: Path
+    browser_host: BrowserHost, settings: Settings, redactor: Redactor, artifacts_workspace: Path
 ) -> SessionFactory:
     return SessionFactory(
-        browser_host.browser, settings.web_url, settings.timeouts, redactor, evidence_workspace
+        browser_host.browser, settings.web_url, settings.timeouts, redactor, artifacts_workspace
     )
 
 
@@ -274,37 +274,37 @@ def role_sessions(session_factory: SessionFactory) -> Iterator[RoleSessions]:
 
 
 @pytest.fixture
-def browser_evidence(
+def browser_artifacts(
     pytestconfig: pytest.Config,
     request: pytest.FixtureRequest,
     redactor: Redactor,
     framework_log: FrameworkLog,
-    evidence_workspace: Path,
-) -> BrowserEvidence:
-    folder: Path | None = pytestconfig.getoption("--skyhaul-evidence")
+    artifacts_workspace: Path,
+) -> BrowserArtifacts:
+    folder: Path | None = pytestconfig.getoption("--skyhaul-artifacts")
     if folder is not None:
         # One folder per attempt: a rerun must not overwrite why the first one failed.
         attempt = getattr(request.node, "execution_count", 1)
         folder = folder / safe_name(request.node.nodeid) / f"attempt-{attempt}"
     artifacts = TestArtifacts(
-        redactor, pytestconfig.stash[plugins.EVIDENCE].approved, folder, evidence_workspace
+        redactor, pytestconfig.stash[plugins.ARTIFACTS].approved, folder, artifacts_workspace
     )
     browser_log = BrowserLog(redactor, framework_log)
-    return BrowserEvidence(request.node.nodeid, artifacts, browser_log, evidence_workspace)
+    return BrowserArtifacts(request.node.nodeid, artifacts, browser_log, artifacts_workspace)
 
 
 @pytest.fixture
 def browser_scope(
     role_sessions: RoleSessions,
     session_factory: SessionFactory,
-    browser_evidence: BrowserEvidence,
+    browser_artifacts: BrowserArtifacts,
     request: pytest.FixtureRequest,
     # Not used here. Asking for them sets them up first, so they are torn down after the
     # tabs: a page never watches its own drones or user being removed.
     actors: Actors,
     namespace: Namespace,
 ) -> Iterator[BrowserScope]:
-    scope = BrowserScope(role_sessions, session_factory, browser_evidence)
+    scope = BrowserScope(role_sessions, session_factory, browser_artifacts)
     yield scope
     scope.close(failed=has_failed(request.node))
 

@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from typing import Final
 from urllib.parse import unquote, urlsplit
 
-from tests.infra.evidence.redaction import Secret
+from tests.infra.artifacts.redaction import Secret
 from tests.infra.timeouts import Timeouts
 
 REQUIRED: Final = (

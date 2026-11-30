@@ -357,7 +357,7 @@ from tests.infra.ui.pages.base import BasePage
 
 
 class PasswordInRecordingError(Exception):
-    """A test tried to type a password in a browser that records evidence."""
+    """A test tried to type a password in a browser that records artifacts."""
 
 
 class LoginPageLocators:
@@ -398,7 +398,7 @@ class LoginPage(BasePage):
         """Fill in the form and submit it. What happens next is for the test to assert."""
         if not self._may_type_password:
             raise PasswordInRecordingError(
-                "this browser records evidence: type passwords only in skyhaul.signed_out_ui()"
+                "this browser records artifacts: type passwords only in skyhaul.signed_out_ui()"
             )
         self.locators.email.fill(credentials.email)
         self.locators.password.fill(credentials.password.reveal())
@@ -471,12 +471,12 @@ assert skyhaul.db.postgres.refresh_refusal_reason(refused.refusal_id) == "revoke
 
 The server answers every dead session the same way, so the audit log's reason is what shows it was revoked. A CSRF mismatch, a just-rotated token or a rate limit raises instead of counting as refused. Keep a second session of the same user and assert that it is still accepted: that is the control showing the question can be answered yes. A refresh spends the token, so do not load another page in a browser whose kept session was accepted.
 
-## Evidence and secrets
+## Artifacts and secrets
 
 - A failed test attaches traces, videos, screenshots and logs by itself, all scrubbed. Do not attach your own files or call Playwright's tracing, and do not pass `--tracing`, `--video` or `--screenshot` (refused: they do not scrub).
 - Passwords and tokens travel as `Secret`. Reveal one only at the call that sends it, and never print or log it, a header or a cookie.
-- Recordings nobody has checked live in the run's private directory (`evidence/recordings.py`), Playwright's temporary files included. Write nothing unchecked anywhere else.
-- What the redactor cannot check is withheld, not published. If you add a new source of evidence, it goes through `tests/infra/evidence` with a canary test.
+- Recordings nobody has checked live in the run's private directory (`artifacts/recordings.py`), Playwright's temporary files included. Write nothing unchecked anywhere else.
+- What the redactor cannot check is withheld, not published. If you add a new source of artifacts, it goes through `tests/infra/artifacts` with a canary test.
 - Never read `.env` files. Settings come from the environment through `Settings` only.
 
 ## Quarantine
@@ -498,7 +498,7 @@ make e2e-down                     # stop it; FRESH=1 also deletes its data
 make test-infra                   # the framework's own tests: no stack, no browser
 ```
 
-Never use `make up`, `make down`, `make down-volumes`, `make sim` or `make seed` for E2E work: they act on the developer's own stack. Failed evidence is in the Allure data and in `e2e-results/evidence/main/<test>/attempt-N/`.
+Never use `make up`, `make down`, `make down-volumes`, `make sim` or `make seed` for E2E work: they act on the developer's own stack. A failed test's artifacts are in the Allure data and in `e2e-results/artifacts/main/<test>/attempt-N/`.
 
 To show that a suite's tests are independent, run each alone (`ARGS="-k <test name>"`) and check the suite passes.
 

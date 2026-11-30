@@ -125,7 +125,7 @@ Tests and their suites use only these:
 | `suite_drones` | class | A `DroneFactory` bound to the class's own namespace (`suite_namespace`). |
 | `suite_actors` | class | Users the class owns (`new(role)`), retired with the class. |
 
-The rest is wiring: `settings` (fails fast and names every missing variable), `api_sessions` (fails fast if the stack is not ready), `waiter`, `actor_factory`, `shared_actors`, `actors`, `simulator`, `namespaces`, `namespace` and `drone_factory_for`; for the browser, `browser_host`, `session_factory`, `role_sessions` and `evidence_workspace` per worker, and `browser_evidence` and `browser_scope` per test. A test takes no Playwright fixture (`page`, `context`, `browser`) and imports only `expect` from Playwright; the same check refuses both, and any fixed sleep or `networkidle` wait.
+The rest is wiring: `settings` (fails fast and names every missing variable), `api_sessions` (fails fast if the stack is not ready), `waiter`, `actor_factory`, `shared_actors`, `actors`, `simulator`, `namespaces`, `namespace` and `drone_factory_for`; for the browser, `browser_host`, `session_factory`, `role_sessions` and `artifacts_workspace` per worker, and `browser_artifacts` and `browser_scope` per test. A test takes no Playwright fixture (`page`, `context`, `browser`) and imports only `expect` from Playwright; the same check refuses both, and any fixed sleep or `networkidle` wait.
 
 ### Actors
 
@@ -284,9 +284,9 @@ Every timeout is a field of the frozen `Timeouts` (`infra/timeouts.py`), part of
 
 `E2E_TIMEOUT_MULTIPLIER` (default 1.0, must be positive) scales all of them for a slow machine.
 
-## 7. Evidence
+## 7. Artifacts
 
-| Evidence | When | How |
+| Artifact | When | How |
 |---|---|---|
 | Playwright trace | kept on failure | One per context the test used. Tracing is started and stopped for each test, not in chunks (see below), after the context signed in. Test source files are not embedded. |
 | Video | kept on failure | Recorded per page, deleted after a pass. |
@@ -295,7 +295,7 @@ Every timeout is a field of the frozen `Timeouts` (`infra/timeouts.py`), part of
 | Framework log | always, attached on failure | Every API call, broker message, awaited event and browser API call with the correlation id, method, path, status and duration. Never headers, cookies, tokens or passwords. |
 | Service logs | attached on failure | API and ingestor lines filtered by the test's correlation ids (PR 6). |
 
-Artifacts go to the Allure report and, with `--skyhaul-evidence=DIR` (`make e2e` uses `e2e-results/evidence/main`), to `DIR/<test>/attempt-N/`. A rerun does not overwrite why the first attempt failed. A test whose only failure is in the teardown of a fixture that closes after the tabs keeps no browser evidence.
+Artifacts go to the Allure report and, with `--skyhaul-artifacts=DIR` (`make e2e` uses `e2e-results/artifacts/main`), to `DIR/<test>/attempt-N/`. A rerun does not overwrite why the first attempt failed. A test whose only failure is in the teardown of a fixture that closes after the tabs keeps no browser artifacts.
 
 **Why not trace chunks.** A chunk of a long tracing run carries the whole network log since tracing started. On a shared context, one failed test's trace would hold the requests, tokens and answers of every test before it, and grow all run.
 
@@ -305,14 +305,14 @@ Artifacts go to the Allure report and, with `--skyhaul-evidence=DIR` (`make e2e`
 - Every pytest report (traceback, captured output) is redacted before the terminal, JUnit XML or Allure read it.
 - Allure builds failure messages from the raw exception, so its file writer is replaced with a redacting one. The run stops if there is no writer to replace.
 - The redactor removes registered values, also JSON, URL, form and base64 encoded, and anything shaped like a credential. Tokens and cookies are registered as the browser receives them.
-- A binary attachment is withheld unless those exact bytes were checked and approved (`evidence/artifacts.py`).
+- A binary attachment is withheld unless those exact bytes were checked and approved (`artifacts/publishing.py`).
 - pytest-playwright's own `--tracing`, `--video` and `--screenshot` are refused: they would write unscrubbed files.
 
-**Traces** hold headers, cookies, bodies, WebSocket frames, DOM snapshots and every action's arguments. `evidence/trace_scrubber.py` unpacks every member, registers each credential found in a known place (a header, a cookie, a token field) so that its other copies are found too, rewrites JSON value by value so the file still opens in the trace viewer, and redacts other text. Then `evidence/leak_check.py`, which shares no rewriting code, reads the finished zip: registered values, JWTs, bearer tokens and session cookies, also inside base64, and credential fields that still have a value. If it finds anything, or a member is of a kind it cannot inspect (an unknown binary, a nested archive), or the zip is damaged, the trace is **withheld** and a note says why.
+**Traces** hold headers, cookies, bodies, WebSocket frames, DOM snapshots and every action's arguments. `artifacts/trace_scrubber.py` unpacks every member, registers each credential found in a known place (a header, a cookie, a token field) so that its other copies are found too, rewrites JSON value by value so the file still opens in the trace viewer, and redacts other text. Then `artifacts/leak_check.py`, which shares no rewriting code, reads the finished zip: registered values, JWTs, bearer tokens and session cookies, also inside base64, and credential fields that still have a value. If it finds anything, or a member is of a kind it cannot inspect (an unknown binary, a nested archive), or the zip is damaged, the trace is **withheld** and a note says why.
 
 **Pictures.** The pixels of a video or screenshot cannot be searched, so the rule is that no secret is ever on screen. The app shows no token, a password field shows dots, and no recorded tab ever gets a password: sign-in happens through the context's request client before recording starts, the login form is used only in the unrecorded `signed_out_ui()`, and a sentinel hears any value typed into a password field of a recorded context and then withholds that tab's trace, video and screenshot. When the sentinel cannot be asked, it assumes the worst. Their bytes are still searched.
 
-**Unchecked recordings** stay in one private directory (mode 700) per run, owned by the process that runs the session: xdist's controller, or pytest itself without xdist (`evidence/recordings.py`). Each worker writes into a folder of its own inside it and removes that with its session. The Playwright driver is started with `TMPDIR` inside the worker's folder, so its traces in progress, video artifacts and the browser's profile are there too. The controller removes the whole directory when the session ends, so a worker that was killed leaves nothing. If the controller itself is killed (or the machine stops), the directory stays in the system's temporary folder, readable by its user only, until it is deleted by hand or by the system.
+**Unchecked recordings** stay in one private directory (mode 700) per run, owned by the process that runs the session: xdist's controller, or pytest itself without xdist (`artifacts/recordings.py`). Each worker writes into a folder of its own inside it and removes that with its session. The Playwright driver is started with `TMPDIR` inside the worker's folder, so its traces in progress, video artifacts and the browser's profile are there too. The controller removes the whole directory when the session ends, so a worker that was killed leaves nothing. If the controller itself is killed (or the machine stops), the directory stays in the system's temporary folder, readable by its user only, until it is deleted by hand or by the system.
 
 **Sign-out** is proven against the server: the browser's refresh credentials are copied before it (registered with the redactor as they are read) and presented afterwards. The refusal must be 401 `session_invalid` with the audit reason `revoked`, and the same question about the user's other session must be accepted (`api/session_probe.py`).
 
@@ -347,8 +347,8 @@ tests/
       network.py            #   nothing leaves the web origin
       actor_ui.py           #   the app in one tab: its pages
       pages/ panels/ widgets/
-    evidence/               # redaction, logs, Allure writer; trace scrubber, leak check,
-                            # artifacts, browser recording
+    artifacts/              # redaction, logs, Allure writer; trace scrubber, leak check,
+                            # publishing, browser recording
     policy/                 # quarantine, selection and retries, flaky results
     utils/                  # one module per topic, only what is used (json_files)
     events/                 # (later) Socket.IO EventListener with timed waits
@@ -369,8 +369,8 @@ Small pull requests, each green on its own. They keep their numbers; the browser
 | PR | Contents | Proof |
 |---|---|---|
 | 1 | This note, ADR 0021, configurable auth limits, E2E compose override, `make e2e`, `e2e` dependency group, empty `tests/` skeleton | API integration tests still prove today's limits; a unit test proves a configured value is used |
-| 2 | Settings, `HttpTransport`, API clients, fixtures, evidence hooks, framework unit tests | API smoke: register a drone, send a command |
-| 4 | The web UI in the E2E stack, browser lifecycle, actors' `ui`, pages, panels and widgets, browser evidence with scrubbing | UI against the real simulator: session, the live fleet, commands acked, an alert raised, acknowledged and removed, a mission launched and one aborted; canary tests for every artifact |
+| 2 | Settings, `HttpTransport`, API clients, fixtures, artifact hooks, framework unit tests | API smoke: register a drone, send a command |
+| 4 | The web UI in the E2E stack, browser lifecycle, actors' `ui`, pages, panels and widgets, browser artifacts with scrubbing | UI against the real simulator: session, the live fleet, commands acked, an alert raised, acknowledged and removed, a mission launched and one aborted; canary tests for every artifact |
 | 3 | `FakeDrone` and `EventListener` | Command ACK, NACK and timeout seen on the socket |
 | 5 | Real-simulator set | A visitor sandbox, one journey per remaining fault |
 | 6 | CI workflow, Allure report, flaky reporting | A deliberately failing test leaves a trace, video and logs |

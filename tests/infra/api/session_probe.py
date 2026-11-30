@@ -11,7 +11,7 @@ from typing import Final
 
 from tests.infra.api.domains.auth import AuthApi
 from tests.infra.api.transport import ApiError
-from tests.infra.evidence.redaction import Redactor, Secret
+from tests.infra.artifacts.redaction import Redactor, Secret
 
 REFUSED: Final = (401, "session_invalid")
 

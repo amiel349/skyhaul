@@ -28,7 +28,7 @@ web/dist/
 web/coverage/
 web/.vitest/
 
-# Test evidence (may contain tokens until scrubbed)
+# Test artifacts (may contain tokens until scrubbed)
 test-results/
 playwright-report/
 allure-results/

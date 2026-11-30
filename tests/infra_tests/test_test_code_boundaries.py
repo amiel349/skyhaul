@@ -30,8 +30,8 @@ WIRING_FIXTURES = frozenset(
         "session_factory",
         "role_sessions",
         "browser_scope",
-        "browser_evidence",
-        "evidence_workspace",
+        "browser_artifacts",
+        "artifacts_workspace",
         # pytest-playwright's: a test reaches a browser only through an actor's `ui`.
         "playwright",
         "browser",

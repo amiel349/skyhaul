@@ -1,4 +1,4 @@
-"""Keeping secrets out of evidence.
+"""Keeping secrets out of artifacts.
 
 Two defences, used together:
 
@@ -72,7 +72,7 @@ class Secret:
 
 
 def spellings(plain: str) -> Iterator[str]:
-    """How a value can appear in evidence: as it is, escaped (JSON, repr), URL or form
+    """How a value can appear in artifacts: as it is, escaped (JSON, repr), URL or form
     encoded, and inside base64 data."""
     yield plain
     yield json.dumps(plain)[1:-1]

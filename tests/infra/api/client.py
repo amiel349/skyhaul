@@ -19,8 +19,8 @@ from tests.infra.api.domains.users import UsersApi
 from tests.infra.api.models import User
 from tests.infra.api.session_probe import SessionProbe
 from tests.infra.api.transport import HttpTransport
-from tests.infra.evidence.framework_log import FrameworkLog
-from tests.infra.evidence.redaction import Redactor, Secret
+from tests.infra.artifacts.framework_log import FrameworkLog
+from tests.infra.artifacts.redaction import Redactor, Secret
 
 RENEW_BEFORE_EXPIRY_S: Final = 60
 """Access tokens live 15 minutes, so a long run signs in again shortly before the end."""

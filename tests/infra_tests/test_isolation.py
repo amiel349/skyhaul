@@ -8,8 +8,8 @@ from typing import Any
 import psycopg
 import pytest
 
+from tests.infra.artifacts.redaction import Secret
 from tests.infra.db.postgres_db import read_only_connector
-from tests.infra.evidence.redaction import Secret
 from tests.infra.namespace import (
     NAMESPACE_RE,
     Namespace,

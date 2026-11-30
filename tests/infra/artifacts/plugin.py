@@ -8,14 +8,14 @@ from typing import Any, Final
 import allure
 import pytest
 
-from tests.infra.evidence.framework_log import FrameworkLog
-from tests.infra.evidence.outcome import FAILED
-from tests.infra.evidence.redaction import Redactor
+from tests.infra.artifacts.framework_log import FrameworkLog
+from tests.infra.artifacts.outcome import FAILED
+from tests.infra.artifacts.redaction import Redactor
 
 LOG_NAME: Final = "framework log"
 
 
-class EvidencePlugin:
+class ArtifactsPlugin:
     def __init__(self, redactor: Redactor, log: FrameworkLog) -> None:
         self.redactor = redactor
         self.log = log

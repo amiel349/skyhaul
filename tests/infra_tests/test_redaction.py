@@ -1,4 +1,4 @@
-"""No secret reaches any evidence. Canaries are assembled at runtime, so that the source
+"""No secret reaches any artifact. Canaries are assembled at runtime, so that the source
 lines a traceback quotes can never be what satisfies or breaks an assertion."""
 
 from __future__ import annotations
@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.infra.evidence.framework_log import FrameworkLog
-from tests.infra.evidence.redaction import PLACEHOLDER, Redactor, Secret
+from tests.infra.artifacts.framework_log import FrameworkLog
+from tests.infra.artifacts.redaction import PLACEHOLDER, Redactor, Secret
 from tests.infra_tests.conftest import Project
 
 
@@ -45,7 +45,7 @@ def test_a_credential_is_removed_even_if_nobody_registered_it(template: str) -> 
     assert PLACEHOLDER in cleaned
 
 
-def test_ordinary_evidence_is_left_alone() -> None:
+def test_ordinary_text_is_left_alone() -> None:
     line = '{"method": "POST", "url": "http://127.0.0.1:28000/api/v1/auth/login", "status": 200}'
     prose = "a valid bearer token is required; the password needs 12 characters"
 
@@ -83,18 +83,18 @@ _LEAKY_TEST = """
 import logging
 import allure
 import pytest
-from tests.infra.plugins import EVIDENCE
+from tests.infra.plugins import ARTIFACTS
 
 def canary(kind):
     return "".join(["Canary", kind, "Zq81vK"])
 
 @pytest.fixture
-def evidence(pytestconfig):
-    return pytestconfig.stash[EVIDENCE]
+def run_artifacts(pytestconfig):
+    return pytestconfig.stash[ARTIFACTS]
 
 @pytest.fixture
-def broken_teardown(evidence):
-    token = evidence.redactor.secret(canary("Teardown"))
+def broken_teardown(run_artifacts):
+    token = run_artifacts.redactor.secret(canary("Teardown"))
     yield
     raise RuntimeError("cleanup saw " + token.reveal())
 
@@ -102,10 +102,10 @@ def explode(password):
     url = "postgresql://api:" + canary("Url") + "@db/x"
     raise RuntimeError("boom " + password.reveal() + " " + url)
 
-def test_leaks(evidence, broken_teardown):
-    secret = evidence.redactor.secret(canary("Registered"))
+def test_leaks(run_artifacts, broken_teardown):
+    secret = run_artifacts.redactor.secret(canary("Registered"))
     header = "Authorization: Bearer " + canary("Header")
-    evidence.log.record("note", detail=secret.reveal(), header=header)
+    run_artifacts.log.record("note", detail=secret.reveal(), header=header)
     print("stdout", secret.reveal())
     logging.getLogger("product").warning("password=" + canary("Logged"))
     with allure.step("step with " + secret.reveal()):
@@ -134,12 +134,10 @@ def test_a_failing_test_leaks_no_secret_into_any_output(
     )
 
     result.assert_outcomes(failed=1, errors=1)
-    evidence = _every_output(project.root, result)
-    leaked = [
-        (kind, name) for kind in _CANARIES for name, text in evidence if _canary(kind) in text
-    ]
+    outputs = _every_output(project.root, result)
+    leaked = [(kind, name) for kind in _CANARIES for name, text in outputs if _canary(kind) in text]
     assert leaked == []
-    assert any(PLACEHOLDER in text for _, text in evidence)
+    assert any(PLACEHOLDER in text for _, text in outputs)
 
 
 def test_the_framework_log_is_attached_to_a_failed_test(project: Project) -> None:
