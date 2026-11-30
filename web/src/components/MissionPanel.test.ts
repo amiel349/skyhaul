@@ -1,0 +1,43 @@
+import { droneFaketory } from "../../tests/faketories";
+import { page, userEvent } from "vitest/browser";
+import { describe, expect, it } from "vitest";
+import { useFleetStore } from "../stores/fleet";
+import { useMissionsStore } from "../stores/missions";
+import { useSelectionStore } from "../stores/selection";
+import { fakeDb } from "../../tests/fake-db";
+import { renderComponent } from "../../tests/render";
+import MissionPanel from "./MissionPanel.vue";
+
+const button = (name: string) => page.getByRole("button", { name, exact: true });
+const shown = (text: string) => page.getByText(text, { exact: true });
+
+describe("MissionPanel", () => {
+  it("opens a launched mission and follows it from DISPATCHING to ACTIVE", async () => {
+    fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Alpha" }));
+    const { pinia } = await renderComponent(MissionPanel, { user: { role: "visitor" } });
+    await useFleetStore(pinia).loadAll();
+    useSelectionStore(pinia).select("d1");
+    await userEvent.click(button("Add waypoint"));
+    await userEvent.fill(page.getByRole("textbox", { name: "Latitude" }), "32.01");
+    await userEvent.fill(page.getByRole("textbox", { name: "Longitude" }), "34.81");
+
+    await userEvent.click(button("Save and launch"));
+
+    await expect.element(page.getByRole("heading", { name: "Mission of Alpha" })).toBeInTheDocument();
+    await expect.element(shown("DISPATCHING")).toBeInTheDocument();
+    const [mission] = [...fakeDb.missions.missions.values()];
+    // What the fleet socket does with `mission.updated` (FleetView's own test covers the wiring).
+    useMissionsStore(pinia).applyEvent(fakeDb.missions.move(mission?.id ?? "", "ACTIVE"));
+    await expect.element(shown("ACTIVE")).toBeInTheDocument();
+
+    await userEvent.click(button("Back to missions"));
+    await expect.element(page.getByRole("button", { name: /Alpha.*ACTIVE/ })).toBeInTheDocument();
+  });
+
+  it("shows a viewer the list without the planner", async () => {
+    await renderComponent(MissionPanel, { user: { role: "viewer" } });
+
+    await expect.element(page.getByRole("heading", { name: "All missions" })).toBeInTheDocument();
+    await expect.element(page.getByRole("heading", { name: "New mission" })).not.toBeInTheDocument();
+  });
+});

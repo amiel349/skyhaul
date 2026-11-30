@@ -11,6 +11,7 @@ import { useAuthStore } from "./auth";
 import { useCommandsStore } from "./commands";
 import { useConnectionStore } from "./connection";
 import { useFleetStore } from "./fleet";
+import { useMissionsStore } from "./missions";
 
 /** What the demo starts by itself. Patrols are on so that a visitor sees the drones move. */
 export const DEFAULT_START: Readonly<SandboxStart> = { drone_count: 5, patrols: true };
@@ -126,6 +127,7 @@ export const useSandboxStore = defineStore("sandbox", () => {
     useFleetStore().purgeNamespace(namespace);
     useAlertsStore().purgeNamespace(namespace);
     useCommandsStore().purgeNamespace(namespace);
+    useMissionsStore().purgeNamespace(namespace);
   }
 
   /** Take in a state of a run, from an answer of the API or from a push. */
@@ -156,6 +158,7 @@ export const useSandboxStore = defineStore("sandbox", () => {
     if (changed && next.state === "RUNNING") {
       void useFleetStore().loadAll();
       void useAlertsStore().refetch();
+      void useMissionsStore().refetch();
     }
     schedulePoll();
   }

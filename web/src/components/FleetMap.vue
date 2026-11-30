@@ -9,6 +9,7 @@ import { useSelectionStore } from "../stores/selection";
 import { token, useThemeStore } from "../theme/theme";
 import AppButton from "./AppButton.vue";
 import { createHomeLayer } from "./homeLayer";
+import { createRouteLayer } from "./routeLayer";
 import { markerLook } from "./markerStyle";
 import { DEFAULT_ATTRIBUTION, tileUrlFor } from "./tiles";
 import { createTrailLayer } from "./trailLayer";
@@ -55,6 +56,7 @@ let targetMarker: L.CircleMarker | null = null;
 let placementLayer: L.LayerGroup | null = null;
 let trailLayer: ReturnType<typeof createTrailLayer> | null = null;
 let homeLayer: ReturnType<typeof createHomeLayer> | null = null;
+let routeLayer: ReturnType<typeof createRouteLayer> | null = null;
 /**
  * The map opens on the demo area and keeps fitting it while its box settles (fonts, saved panel
  * sizes, the window) until the dispatcher takes over: a drag, a zoom, a click or Follow. Fitting only
@@ -170,8 +172,12 @@ function syncOverlays(): void {
   homeLayer?.sync(fleet.list, selection.selectedId, showAllHomes.value);
 }
 
+function syncRoute(): void {
+  routeLayer?.sync(mapPick.route, token("--accent"));
+}
+
 /**
- * Trails and homes get panes under the overlay pane, where the drone markers are drawn: they are
+ * Trails, homes and the mission route get panes under the overlay pane, where the drone markers are drawn: they are
  * always below the drones, and the drones' canvas on top takes every pointer event.
  */
 function createOverlayLayers(target: L.Map): void {
@@ -182,6 +188,8 @@ function createOverlayLayers(target: L.Map): void {
   };
   pane("trails", 390);
   pane("homes", 395);
+  pane("route", 397);
+  routeLayer = createRouteLayer(target, L.canvas({ pane: "route" }));
   const lineRenderer = L.canvas({ pane: "trails" });
   trailLayer = createTrailLayer(target, lineRenderer);
   homeLayer = createHomeLayer(target, { iconPane: "homes", lineRenderer });
@@ -302,6 +310,7 @@ onMounted(() => {
   });
   syncTarget();
   syncPlacement();
+  syncRoute();
   // The map may be opened for placing (from a screen with no fleet).
   if (mapPick.active) window.addEventListener("keydown", onEscape);
   if (mapPick.placing) void focusPlacement();
@@ -331,6 +340,7 @@ watch(() => fleet.list, () => sync(), { flush: "post" });
 watch(() => selection.selectedId, () => sync(), { flush: "post" });
 watch(() => selection.follow, () => sync(), { flush: "post" }); // turning Follow on centres at once
 watch(() => mapPick.target, () => syncTarget(), { flush: "post" });
+watch(() => mapPick.route, () => syncRoute(), { flush: "post" });
 watch(() => [mapPick.positions, mapPick.placing] as const, () => syncPlacement(), { flush: "post" });
 watch(() => mapPick.placing, (on) => {
   if (on) void focusPlacement();
@@ -356,6 +366,7 @@ watch(
     applyTiles();
     sync(true);
     syncPlacement();
+    syncRoute();
   },
   { flush: "post" },
 );
@@ -366,6 +377,7 @@ onBeforeUnmount(() => {
   placementLayer = null;
   trailLayer = null;
   homeLayer = null;
+  routeLayer = null;
   sizeObserver?.disconnect();
   sizeObserver = null;
   map?.remove();
@@ -423,6 +435,28 @@ onBeforeUnmount(() => {
         class="tools"
       >
         <p
+          v-if="mapPick.routing"
+          class="banner"
+          role="status"
+          data-testid="map-route-banner"
+        >
+          <span>Click the map to add waypoints. Esc finishes.</span>
+          <AppButton
+            size="sm"
+            data-testid="map-route-centre"
+            @click="placeAtCentre"
+          >
+            Add map centre
+          </AppButton>
+          <AppButton
+            size="sm"
+            data-testid="map-route-done"
+            @click="mapPick.endRoute()"
+          >
+            Done
+          </AppButton>
+        </p>
+        <p
           v-if="mapPick.placing"
           class="banner"
           role="status"
@@ -453,7 +487,7 @@ onBeforeUnmount(() => {
           Pick a point inside the demo area
         </p>
         <p
-          v-else-if="mapPick.active && !mapPick.placing"
+          v-else-if="mapPick.active && !mapPick.placing && !mapPick.routing"
           class="banner"
           role="status"
           data-testid="map-pick-banner"

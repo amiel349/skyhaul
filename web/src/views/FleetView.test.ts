@@ -1,4 +1,4 @@
-import { alertFaketory, droneFaketory, sandboxFaketory, userFaketory } from "../../tests/faketories";
+import { alertFaketory, droneFaketory, missionFaketory, sandboxFaketory, userFaketory } from "../../tests/faketories";
 import { page, userEvent } from "vitest/browser";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { User } from "../api/types";
@@ -58,6 +58,8 @@ const CONTROLS = [
 /** The buttons that only change what this user sees (and what GOTO needs: Pick on map is above). */
 const VIEW_ONLY_BUTTONS = [
   /^Account menu for /,
+  /^Drone view$/,
+  /^Missions$/,
   /^Open drone /,
   /^(?!Go home).*Drone one/,
   /^Zoom (in|out)$/,
@@ -251,5 +253,21 @@ describe("FleetView", () => {
     await useAuthStore(pinia).refresh();
 
     await expect.element(button(/Courier/).first()).toBeInTheDocument();
+  });
+
+  it("swaps the right column for the missions, keeps the map, and applies mission.updated", async () => {
+    fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Courier" }));
+    fakeDb.missions.add(missionFaketory.build({ drone_id: "d1", state: "DISPATCHING" }));
+    await renderView();
+    await userEvent.click(button("Missions"));
+    await expect.element(page.getByRole("button", { name: /Courier.*DISPATCHING/ })).toBeInTheDocument();
+    await expect.element(page.getByRole("heading", { name: "Live map" })).toBeInTheDocument();
+    await expect.element(page.getByText("Select a drone", { exact: true })).not.toBeInTheDocument();
+
+    fake.handlers?.onMissionUpdated(fakeDb.missions.move(missionFaketory.build().id, "ACTIVE"));
+
+    await expect.element(page.getByRole("button", { name: /Courier.*ACTIVE/ })).toBeInTheDocument();
+    await userEvent.click(button("Drone view"));
+    await expect.element(page.getByRole("region", { name: "Command log" })).toBeInTheDocument();
   });
 });
