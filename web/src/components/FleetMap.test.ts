@@ -49,7 +49,7 @@ const move = (id: string, lat: number, lon = 34.8) =>
   });
 
 const trailPoints = (count: number) => expect.element(fleetMap()).toHaveAttribute("data-trail-points", String(count));
-const showTrails = () => page.getByRole("checkbox", { name: "Show trails" });
+const trailMode = () => page.getByRole("combobox", { name: "Trails" });
 const showAllHomes = () => page.getByRole("checkbox", { name: "Show all homes" });
 const home = (name: string) => page.getByRole("img", { name: `Home of ${name}` });
 
@@ -522,7 +522,7 @@ describe("FleetMap", () => {
     await trailPoints(2);
     const [line] = lines.trails();
     expect(lines.trails()).toHaveLength(1); // none for the drone with no position
-    expect(line!.options).toMatchObject({ color: token("--accent"), weight: 2, opacity: 0.45, interactive: false });
+    expect(line!.options).toMatchObject({ color: token("--accent"), weight: 3, opacity: 0.8, interactive: false });
     fleet.applyState(move("d1", 32.072));
     await trailPoints(3);
     expect(lines.trails()).toEqual([line]);
@@ -541,47 +541,81 @@ describe("FleetMap", () => {
 
     useSelectionStore(pinia).select("d2");
 
-    await expect.poll(() => lines.trails().map((line) => line.options.weight).sort()).toEqual([2, 5]);
+    await expect.poll(() => lines.trails().map((line) => line.options.weight).sort()).toEqual([3, 5]);
     const selected = lines.trails().find((line) => line.options.weight === 5)!;
     expect(ends(selected)[0]).toEqual([32.07, 34.81]);
     expect(selected.options.opacity).toBe(0.95);
     await settleCanvas();
   });
 
-  it("hides and shows all trails with Show trails, which is on by default", async () => {
+  it("fades a long trail towards its old end, in joined pieces that hold no more than the stored points", async () => {
     const lines = watchLines();
     const { pinia } = await renderMap(droneFaketory.build({ id: "d1" }));
     const fleet = useFleetStore(pinia);
-    fleet.applyState(move("d1", 32.07));
-    fleet.applyState(move("d1", 32.071));
-    await expect.element(showTrails()).toBeChecked();
-    await trailPoints(2);
+    for (let i = 0; i < 75; i++) fleet.applyState(move("d1", 32.06 + i * 0.0001));
+    await trailPoints(75);
 
-    await userEvent.click(showTrails());
+    const pieces = () => lines.trails();
+    await expect.poll(() => pieces().length).toBe(3);
+    const opacities = pieces().map((line) => line.options.opacity!);
+    expect(opacities).toEqual([...opacities].sort((x, y) => x - y)); // oldest first, faintest first
+    expect(opacities[0]).toBeLessThan(opacities.at(-1)!);
+    expect(ends(pieces()[0]!).at(-1)).toEqual(ends(pieces()[1]!)[0]); // no gap at a joint
 
-    await trailPoints(0);
-    expect(lines.trails()).toHaveLength(0);
-    fleet.applyState(move("d1", 32.072)); // still stored while hidden
-    await userEvent.click(showTrails());
-    await trailPoints(3);
-    expect(lines.trails()).toHaveLength(1);
+    // Past the cap the oldest points and then whole pieces go; the number drawn stays the cap.
+    for (let i = 75; i < 260; i++) fleet.applyState(move("d1", 32.06 + i * 0.0001));
+    await trailPoints(180);
+    await expect.poll(() => pieces().reduce((sum, line, n) => sum + ends(line).length - (n > 0 ? 1 : 0), 0)).toBe(180);
+    expect(pieces().length).toBeLessThanOrEqual(7);
+    expect(ends(pieces()[0]!)[0]![0]).toBeCloseTo(32.06 + 80 * 0.0001, 6);
     await settleCanvas();
   });
 
-  it("remembers the Show trails choice, and falls back to on for a bad stored value", async () => {
+  it("shows all trails by default, only the selected drone's, or none", async () => {
+    const lines = watchLines();
+    const { pinia } = await renderMap(droneFaketory.build({ id: "d1" }), droneFaketory.build({ id: "d2" }));
+    const fleet = useFleetStore(pinia);
+    for (const lat of [32.07, 32.071]) {
+      fleet.applyState(move("d1", lat, 34.8));
+      fleet.applyState(move("d2", lat, 34.81));
+    }
+    await expect.element(trailMode()).toHaveValue("all");
+    await trailPoints(4);
+
+    await userEvent.selectOptions(trailMode(), "selected");
+    await trailPoints(0); // nothing is selected yet
+    useSelectionStore(pinia).select("d2");
+    await trailPoints(2);
+    expect(lines.trails().map((line) => ends(line)[0])).toEqual([[32.07, 34.81]]);
+
+    await userEvent.selectOptions(trailMode(), "off");
+    await trailPoints(0);
+    expect(lines.trails()).toHaveLength(0);
+    fleet.applyState(move("d2", 32.072, 34.81)); // still stored while hidden
+    await userEvent.selectOptions(trailMode(), "all");
+    await trailPoints(5);
+    await settleCanvas();
+  });
+
+  it("remembers the trails choice, and falls back to all for an unknown stored value", async () => {
     const first = await renderComponent(FleetMap);
-    await userEvent.click(showTrails());
-    await expect.poll(() => localStorage.getItem("skyhaul.show-trails")).toBe("off");
+    await userEvent.selectOptions(trailMode(), "selected");
+    await expect.poll(() => localStorage.getItem("skyhaul.show-trails")).toBe("selected");
     expect(localStorage.length).toBe(1);
     await first.unmount();
 
     const second = await renderComponent(FleetMap);
-    await expect.element(showTrails()).not.toBeChecked();
+    await expect.element(trailMode()).toHaveValue("selected");
     await second.unmount();
+
+    localStorage.setItem("skyhaul.show-trails", "on"); // what the old checkbox saved
+    const third = await renderComponent(FleetMap);
+    await expect.element(trailMode()).toHaveValue("all");
+    await third.unmount();
 
     localStorage.setItem("skyhaul.show-trails", "{broken");
     await renderComponent(FleetMap);
-    await expect.element(showTrails()).toBeChecked();
+    await expect.element(trailMode()).toHaveValue("all");
   });
 
   it("appends to the lines of 200 moving drones instead of redrawing them", async () => {
