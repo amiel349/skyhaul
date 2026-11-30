@@ -16,8 +16,8 @@ const selection = useSelectionStore();
 const drone = computed(() => (selection.selectedId ? fleet.drones.get(selection.selectedId) : undefined));
 const state = computed(() => drone.value?.state ?? null);
 const position = computed(() => state.value?.position ?? null);
-// Viewers get no command UI at all (issue 44 does the full role-aware work).
-const canCommand = computed(() => auth.user !== null && auth.user.role !== "viewer");
+// Without command:send there is no command UI at all.
+const canCommand = computed(() => auth.can("command:send"));
 const stale = computed(() => state.value?.link === "LOST");
 const armed = computed(() => (state.value?.armed == null ? NO_DATA : state.value.armed ? "Yes" : "No"));
 </script>

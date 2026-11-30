@@ -2,11 +2,14 @@ import { defineStore } from "pinia";
 import { computed, markRaw, shallowReactive } from "vue";
 import { api } from "../api/client";
 import type { Drone, DroneLiveState, DroneStateEvent } from "../api/types";
-import { closeFleetSocket, openFleetSocket } from "../realtime/socket";
+import { closeFleetSocket, openFleetSocket, reconnectFleetSocket } from "../realtime/socket";
 import { useAlertsStore } from "./alerts";
 import { useAuthStore } from "./auth";
 import { useCommandsStore } from "./commands";
 import { useConnectionStore } from "./connection";
+import { namespaceOf, retiredNamespaces } from "./namespace";
+import { useSandboxStore } from "./sandbox";
+import { useSelectionStore } from "./selection";
 import { recordPoint, type Trail } from "./trail";
 
 /** A drone as the map needs it; `name` falls back to the id until the registry answers. */
@@ -17,6 +20,9 @@ export interface FleetDrone {
   /** Missing until the registry answers. */
   home?: Drone["home"];
 }
+
+/** How long after the server closed or refused the socket it is opened again. */
+const REJOIN_MS = 1000;
 
 function stamp(state: DroneLiveState | null): number {
   const ts = state?.ts ? Date.parse(state.ts) : NaN;
@@ -31,6 +37,8 @@ export const useFleetStore = defineStore("fleet", () => {
   // Not reactive on purpose: every change comes with a change to `drones`, which is what the map watches.
   const trails = markRaw(new Map<string, Trail>());
   let hasConnected = false;
+  const retired = retiredNamespaces();
+  let rejoinTimer: ReturnType<typeof setTimeout> | undefined;
 
   function recordTrail({ drone_id, state }: DroneStateEvent): void {
     if (state.position) recordPoint(trails, drone_id, state.position);
@@ -38,6 +46,7 @@ export const useFleetStore = defineStore("fleet", () => {
 
   /** Keep a state only if it is not older than the stored one (events may arrive out of order). */
   function applyState(event: DroneStateEvent): void {
+    if (retired.holds(event.drone_id)) return;
     const known = drones.get(event.drone_id);
     if (!known) {
       recordTrail(event);
@@ -65,6 +74,7 @@ export const useFleetStore = defineStore("fleet", () => {
     try {
       const { data, response } = await api.GET("/drones/{drone_id}", { params: { path: { drone_id: id } } });
       if (!data) return response.status === 404 ? "not_found" : "error";
+      if (retired.holds(id)) return "not_found";
       const kept = drones.get(id)?.state ?? null;
       const state = stamp(kept) > stamp(data.state) ? kept : data.state;
       drones.set(id, { id: data.id, name: data.name, home: data.home, state });
@@ -95,6 +105,7 @@ export const useFleetStore = defineStore("fleet", () => {
     const previous = new Map(drones);
     drones.clear();
     for (const item of items) {
+      if (retired.holds(item.id)) continue;
       const kept = previous.get(item.id)?.state ?? null;
       // An event that already arrived may be newer than the page.
       const state = stamp(kept) > stamp(item.state) ? kept : item.state;
@@ -105,37 +116,76 @@ export const useFleetStore = defineStore("fleet", () => {
     loaded.failed = false;
   }
 
+  /** socket.io gave up (the server closed the socket or refused it): connect again shortly. */
+  function rejoin(): void {
+    clearTimeout(rejoinTimer);
+    rejoinTimer = setTimeout(reconnectFleetSocket, REJOIN_MS);
+  }
+
   function startRealtime(): void {
     const auth = useAuthStore();
     const connection = useConnectionStore();
+    const sandbox = useSandboxStore();
     hasConnected = false;
     connection.set("connecting");
     openFleetSocket(() => auth.token, {
       onConnect: () => {
+        clearTimeout(rejoinTimer); // already back
         connection.set("live");
-        if (hasConnected) {
+        // A visitor's socket may connect only after the page loaded (the sandbox came later).
+        if (hasConnected || auth.isVisitor) {
           // Events sent while we were away are gone: REST is the source of truth.
           void loadAll();
           void useAlertsStore().refetch();
         }
+        // The role may have changed while we were away (issue 44).
+        if (hasConnected) void auth.refreshUser();
+        if (auth.can("sandbox:use") && sandbox.available) void sandbox.refresh();
         hasConnected = true;
       },
-      onDisconnect: () => connection.set("reconnecting"),
+      onDisconnect: (reason) => {
+        connection.set("reconnecting");
+        // The server closes a visitor's socket when their sandbox changes namespace.
+        if (reason === "io server disconnect" && auth.isVisitor) rejoin();
+      },
       onDroneState: applyState,
-      onCommandUpdated: (event) => useCommandsStore().applyUpdate(event),
+      onCommandUpdated: (event) => {
+        if (auth.can("command:send")) useCommandsStore().applyUpdate(event);
+      },
       onAlertRaised: (event) => useAlertsStore().applyUpdate(event),
       onAlertUpdated: (event) => useAlertsStore().applyUpdate(event),
       onAlertRemoved: (event) => useAlertsStore().applyRemoved(event.ids),
+      onSandboxUpdated: (event) => sandbox.applyEvent(event),
+      onSandboxRequired: () => {
+        connection.set("offline");
+        // Not a lost session. Ask what we have; if there is a live run after all, try again.
+        void sandbox.refresh().then(() => {
+          if (sandbox.joinable) rejoin();
+        });
+      },
       onAuthError: () => auth.logout("expired"),
     });
   }
 
   function stopRealtime(): void {
+    clearTimeout(rejoinTimer);
     closeFleetSocket();
     useConnectionStore().set("offline");
   }
 
+  /** A sandbox run is over or was replaced: forget its drones and their trails. */
+  function purgeNamespace(namespace: string): void {
+    retired.retire(namespace);
+    const selection = useSelectionStore();
+    // Silently: "drone was removed" is for a drone that disappears from a run that goes on.
+    if (selection.selectedId && namespaceOf(selection.selectedId) === namespace) selection.reset();
+    for (const id of [...drones.keys()]) if (namespaceOf(id) === namespace) drones.delete(id);
+    for (const id of trails.keys()) if (namespaceOf(id) === namespace) trails.delete(id);
+  }
+
   function clear(): void {
+    clearTimeout(rejoinTimer);
+    retired.clear();
     drones.clear();
     trails.clear();
     loaded.done = false;
@@ -143,5 +193,5 @@ export const useFleetStore = defineStore("fleet", () => {
     hasConnected = false;
   }
 
-  return { drones, list, trails, loaded, applyState, loadAll, loadOne, startRealtime, stopRealtime, clear };
+  return { drones, list, trails, loaded, applyState, loadAll, loadOne, startRealtime, stopRealtime, purgeNamespace, clear };
 });

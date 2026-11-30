@@ -1,18 +1,31 @@
 // The only place that touches socket.io-client. Stores call these functions.
 import { io } from "socket.io-client";
 import type { Socket } from "socket.io-client";
-import type { AlertRaisedEvent, AlertRemovedEvent, AlertUpdatedEvent, CommandUpdatedEvent, DroneStateEvent, SocketConnectError } from "../api/types";
+import type {
+  AlertRaisedEvent,
+  AlertRemovedEvent,
+  AlertUpdatedEvent,
+  CommandUpdatedEvent,
+  DroneStateEvent,
+  SandboxUpdatedEvent,
+  SocketConnectError,
+} from "../api/types";
 
 export interface FleetSocketHandlers {
   onConnect: () => void;
-  onDisconnect: () => void;
+  /** `reason` is socket.io's. After "io server disconnect" it does not reconnect by itself. */
+  onDisconnect: (reason: string) => void;
+  /** Only the owner of the sandbox receives this event. */
+  onSandboxUpdated: (event: SandboxUpdatedEvent) => void;
+  /** A visitor without a live sandbox is refused. socket.io does not retry: reconnect once there is one. */
+  onSandboxRequired: () => void;
   onDroneState: (event: DroneStateEvent) => void;
   /** Only dispatchers and admins receive this event (the server picks the room). */
   onCommandUpdated: (event: CommandUpdatedEvent) => void;
   onAlertRaised: (event: AlertRaisedEvent) => void;
   onAlertUpdated: (event: AlertUpdatedEvent) => void;
   onAlertRemoved: (event: AlertRemovedEvent) => void;
-  onAuthError: (reason: SocketConnectError["message"]) => void;
+  onAuthError: (reason: Exclude<SocketConnectError["message"], "sandbox_required">) => void;
 }
 
 let socket: Socket | null = null;
@@ -35,7 +48,9 @@ export function openFleetSocket(
   next.on("alert.raised", handlers.onAlertRaised);
   next.on("alert.updated", handlers.onAlertUpdated);
   next.on("alert.removed", handlers.onAlertRemoved);
+  next.on("sandbox.updated", handlers.onSandboxUpdated);
   next.on("connect_error", (error: Error) => {
+    if (error.message === "sandbox_required") handlers.onSandboxRequired(); // not a bad session
     if (error.message === "unauthorized" || error.message === "token_expired") {
       next.disconnect(); // stop reconnecting with a bad token
       handlers.onAuthError(error.message);

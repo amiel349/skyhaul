@@ -54,4 +54,25 @@ describe("mapPick store", () => {
     expect(pick.picked).toBeNull();
     expect(pick.target).toBeNull();
   });
+
+  it("places one start point per drone inside the demo area, and a selection change leaves it alone", async () => {
+    const pick = useMapPickStore();
+    const selection = useSelectionStore();
+    const inside = { lat: area.center.lat, lon: area.center.lon };
+
+    pick.startPlacing(2);
+    pick.pick(area.bounds.lat_max + 1, inside.lon);
+    expect(pick.refused).toBe(true);
+    pick.pick(inside.lat, inside.lon);
+    selection.select("d1");
+    await nextTick();
+    expect(pick.placing && pick.active).toBe(true);
+    pick.pick(inside.lat, inside.lon);
+
+    expect(pick.positions).toEqual([inside, inside]);
+    expect(pick.placing || pick.active).toBe(false);
+    // The GoTo form is not handed these points.
+    expect(pick.picked).toBeNull();
+    expect(pick.target).toBeNull();
+  });
 });

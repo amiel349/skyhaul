@@ -3,10 +3,11 @@ import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeDb } from "../../tests/fake-db";
 import { authEndpoints } from "../../tests/fake-endpoints";
-import { userFaketory } from "../../tests/faketories";
+import { commandFaketory, userFaketory } from "../../tests/faketories";
 import { fake } from "../../tests/fake-socket";
 import { listDrones, loginOk, server, url } from "../../tests/node-server";
 import { useAuthStore } from "./auth";
+import { useCommandsStore } from "./commands";
 import { useFleetStore } from "./fleet";
 import { useFleetFilterStore } from "./fleetFilter";
 import { useMapPickStore } from "./mapPick";
@@ -220,5 +221,26 @@ describe("auth store", () => {
     expect(fakeDb.sessions.logoutRequests).toEqual([{ csrf }]);
     expect(auth.token).toBeNull();
     expect(auth.user).toBeNull();
+  });
+
+  it("reads the user again after a 403, so the controls follow a role changed on the server", async () => {
+    const auth = await loggedIn(); // an admin
+    fakeDb.sessions.user = userFaketory.build({ role: "viewer" });
+    server.use(authEndpoints.happyPath[4]!, http.get(url("/drones"), () => new HttpResponse(null, { status: 403 })));
+    expect(auth.can("command:send")).toBe(true);
+
+    await useFleetStore().loadAll();
+
+    await vi.waitFor(() => expect(auth.can("command:send")).toBe(false));
+  });
+
+  it("keeps command.updated from a viewer", async () => {
+    const auth = await signedIn();
+    auth.user = userFaketory.build({ role: "viewer" });
+    useFleetStore().startRealtime();
+
+    fake.handlers?.onCommandUpdated(commandFaketory.build({ drone_id: "d1" }));
+
+    expect(useCommandsStore().byDrone.size).toBe(0);
   });
 });

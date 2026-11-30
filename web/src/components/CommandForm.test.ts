@@ -1,4 +1,4 @@
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { describe, expect, it } from "vitest";
 import { useCommandsStore } from "../stores/commands";
 import { useConnectionStore } from "../stores/connection";
@@ -114,6 +114,16 @@ describe("CommandForm", () => {
 
     await expect.element(page.getByRole("alert")).toHaveTextContent("The broker did not confirm");
     expect(store.forDrone("d1")).toHaveLength(0);
+  });
+
+  it("says Not allowed when the server answers 403, and adds no row", async () => {
+    worker.use(commandEndpoints.respondWith(403, { detail: "The role lacks the permission." }));
+    await renderForm();
+
+    await userEvent.click(send());
+
+    await expect.element(alertText("Not allowed")).toBeInTheDocument();
+    expect(fakeDb.commands.forDrone("d1")).toEqual([]);
   });
 
   it("shows the server detail on 409", async () => {

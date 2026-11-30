@@ -8,9 +8,16 @@ interface AuthHooks {
   /** One single-flight refresh of the session; true when a new access token is in place. */
   refresh: () => Promise<boolean>;
   onUnauthorized: () => void;
+  /** A signed-in call was refused (403): the user's role may have changed on the server. */
+  onForbidden: () => void;
 }
 
-let hooks: AuthHooks = { getToken: () => null, refresh: async () => false, onUnauthorized: () => {} };
+let hooks: AuthHooks = {
+  getToken: () => null,
+  refresh: async () => false,
+  onUnauthorized: () => {},
+  onForbidden: () => {},
+};
 
 export function configureApi(next: AuthHooks): void {
   hooks = next;
@@ -21,7 +28,11 @@ export function configureApi(next: AuthHooks): void {
 const inflight = new Map<string, { request: Request; token: string }>();
 
 // /auth/* authenticates itself with the cookie and the CSRF header: never refreshed, never retried.
-const isAuthCall = (request: Request): boolean => new URL(request.url).pathname.startsWith("/api/v1/auth/");
+// /auth/me is an ordinary call with the access token.
+const isAuthCall = (request: Request): boolean => {
+  const { pathname } = new URL(request.url);
+  return pathname.startsWith("/api/v1/auth/") && pathname !== "/api/v1/auth/me";
+};
 
 const authMiddleware: Middleware = {
   onRequest({ request, id }) {
@@ -33,6 +44,7 @@ const authMiddleware: Middleware = {
   async onResponse({ id, response }) {
     const sent = inflight.get(id);
     inflight.delete(id);
+    if (response.status === 403 && sent) hooks.onForbidden();
     // No entry: a /auth/* call, or no token (a 401 then is a failed login, not an expired session).
     if (response.status !== 401 || !sent) return response;
 
@@ -54,9 +66,14 @@ const authMiddleware: Middleware = {
 };
 
 // Same origin everywhere (Vite proxy in dev, one ingress in production).
-export const api = createClient<paths>({
+const options = {
   baseUrl: new URL("/api/v1", window.location.origin).toString(),
   // Resolve fetch per call, not at import time, so a test's network mock can take over.
-  fetch: (request) => globalThis.fetch(request),
-});
+  fetch: (request: Request) => globalThis.fetch(request),
+};
+
+export const api = createClient<paths>(options);
 api.use(authMiddleware);
+
+/** The same client without a session: it never sends the access token. */
+export const anonymousApi = createClient<paths>(options);

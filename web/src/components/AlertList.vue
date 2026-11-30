@@ -25,12 +25,9 @@ onMounted(() => void alerts.refetch());
 const SEVERITIES: SeverityFilter[] = ["ALL", "CRITICAL", "WARNING", "INFO"];
 const TONE: Record<AlertSeverity, Tone> = { CRITICAL: "crit", WARNING: "warn", INFO: "neutral" };
 
-// Viewers see alerts but cannot acknowledge (the server refuses it too; full role work is issue #44).
-const canAck = computed(() => auth.user !== null && auth.user.role !== "viewer");
-
-// Mirrors who holds alert:remove (x-role-permissions in the contract). An allow list, so a new role gets
-// no controls until it is added here. The server checks the permission on every call.
-const canRemove = computed(() => auth.user?.role === "dispatcher" || auth.user?.role === "admin");
+// Without the permission a control is not there at all. The server checks it on every call.
+const canAck = computed(() => auth.can("alert:ack"));
+const canRemove = computed(() => auth.can("alert:remove"));
 
 const droneName = (id: string): string => fleet.drones.get(id)?.name ?? id;
 // Every drone that is known or has an alert, so an alert for an unknown drone can still be filtered.

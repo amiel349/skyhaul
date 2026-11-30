@@ -57,7 +57,7 @@ describe("fleet store", () => {
     fake.handlers!.onConnect();
     expect(connection.status).toBe("live");
 
-    fake.handlers!.onDisconnect();
+    fake.handlers!.onDisconnect("transport close");
     expect(connection.status).toBe("reconnecting");
 
     server.use(listDrones([droneFaketory.build({ id: "d2" })]));

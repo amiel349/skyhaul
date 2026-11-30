@@ -1,0 +1,231 @@
+import { createPinia, setActivePinia } from "pinia";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fakeDb } from "../../tests/fake-db";
+import { alertEndpoints, commandEndpoints, droneEndpoints, sandboxEndpoints } from "../../tests/fake-endpoints";
+import {
+  alertFaketory,
+  commandFaketory,
+  droneStateEventFaketory,
+  liveStateFaketory,
+  sandboxFaketory,
+  userFaketory,
+} from "../../tests/faketories";
+import { fake } from "../../tests/fake-socket";
+import { server } from "../../tests/node-server";
+import type { User } from "../api/types";
+import { useAlertsStore } from "./alerts";
+import { useAuthStore } from "./auth";
+import { useCommandsStore } from "./commands";
+import { useFleetStore } from "./fleet";
+import { useSandboxStore } from "./sandbox";
+import { useSelectionStore } from "./selection";
+
+vi.mock("../realtime/socket", async () => await import("../../tests/fake-socket"));
+
+beforeEach(() => {
+  setActivePinia(createPinia());
+  fake.reset();
+  server.use(
+    ...sandboxEndpoints.happyPath,
+    ...droneEndpoints.happyPath,
+    ...alertEndpoints.happyPath,
+    ...commandEndpoints.happyPath,
+  );
+});
+
+afterEach(() => {
+  useSandboxStore().reset();
+  useFleetStore().stopRealtime();
+  vi.useRealTimers();
+});
+
+/** The page's start: a signed-in user, the live socket (not connected yet) and the sandbox store. */
+function openPage(role: User["role"] = "visitor") {
+  const auth = useAuthStore();
+  auth.token = "tok-1";
+  auth.user = userFaketory.build({ role });
+  const fleet = useFleetStore();
+  fleet.startRealtime();
+  return { auth, fleet, sandbox: useSandboxStore() };
+}
+
+const [OLD, NEW] = [sandboxFaketory.namespace(0), sandboxFaketory.namespace(1)];
+
+describe("sandbox store", () => {
+  it("starts 5 patrolling drones for a visitor who never had a run, until sandbox.updated says RUNNING", async () => {
+    fakeDb.sandbox.enable();
+    const { sandbox } = openPage();
+
+    await sandbox.init();
+
+    expect(fakeDb.sandbox.starts).toEqual([{ drone_count: 5, patrols: true }]);
+    expect(sandbox.screen).toBe("starting");
+    // The socket was refused before there was a run: it is opened again for it.
+    expect(fake.reconnects).toBe(1);
+
+    fake.handlers?.onSandboxUpdated(fakeDb.sandbox.move({ state: "RUNNING" }));
+
+    expect(sandbox.screen).toBeNull();
+  });
+
+  it.each(["RUNNING", "STARTING", "STOPPED", "FAILED"] as const)(
+    "does not start a second run after a reload that finds one %s",
+    async (state) => {
+      fakeDb.sandbox.enable(sandboxFaketory.build({ state }));
+      const { sandbox } = openPage();
+
+      await sandbox.init();
+
+      expect(sandbox.sandbox?.state).toBe(state);
+      expect(fakeDb.sandbox.starts).toEqual([]);
+    },
+  );
+
+  it.each([
+    [true, true],
+    [false, false],
+  ])("never starts a run for an admin, and knows whether sandboxes are on (%s)", async (enabled, available) => {
+    fakeDb.sandbox.enabled = enabled;
+    const { sandbox } = openPage("admin");
+
+    await sandbox.init();
+
+    expect(sandbox.available).toBe(available);
+    expect(fakeDb.sandbox.starts).toEqual([]);
+  });
+
+  it.each([
+    [503, "sandbox_capacity", "busy"],
+    [429, "sandbox_daily_limit", "daily_limit"],
+    [429, "rate_limited", "error"],
+  ] as const)("answers %i %s with the %s screen", async (status, code, screen) => {
+    fakeDb.sandbox.enable();
+    server.use(sandboxEndpoints.startRefused(status, code));
+    const { sandbox } = openPage();
+
+    await sandbox.init();
+
+    expect(sandbox.screen).toBe(screen);
+  });
+
+  it("follows the run another tab is starting when the server answers 409 sandbox_active", async () => {
+    fakeDb.sandbox.enable(sandboxFaketory.build({ state: "STOPPED" }));
+    const { sandbox } = openPage();
+    await sandbox.init();
+    fakeDb.sandbox.current = sandboxFaketory.build({ namespace: NEW, state: "STARTING" });
+    server.use(sandboxEndpoints.startRefused(409, "sandbox_active"));
+
+    const result = await sandbox.start();
+
+    expect(result.ok).toBe(false);
+    expect(sandbox.screen).toBe("starting");
+    expect(sandbox.sandbox?.namespace).toBe(NEW);
+  });
+
+  it("polls while the socket is down until the run is there, and not while it runs", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    fakeDb.sandbox.enable(sandboxFaketory.build({ state: "STARTING" }));
+    const { sandbox } = openPage();
+    await sandbox.init();
+    fakeDb.sandbox.move({ state: "RUNNING" });
+
+    await vi.advanceTimersByTimeAsync(2000);
+    await vi.waitFor(() => expect(sandbox.sandbox?.state).toBe("RUNNING"));
+    const reads = fakeDb.sandbox.reads;
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    // A request is activity: polling a running sandbox would keep a forgotten tab alive.
+    expect(fakeDb.sandbox.reads).toBe(reads);
+  });
+
+  it("keeps the session when the socket is refused with sandbox_required", async () => {
+    fakeDb.sandbox.enable(sandboxFaketory.build({ state: "STOPPED", error: "idle_expired" }));
+    const { auth, sandbox } = openPage();
+
+    fake.handlers?.onSandboxRequired();
+
+    await vi.waitFor(() => expect(sandbox.sandbox?.state).toBe("STOPPED"));
+    expect(auth.token).toBe("tok-1");
+    expect(fakeDb.sandbox.starts).toEqual([]);
+  });
+
+  it("opens a visitor's socket again after the server closes it, but not a staff socket", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    openPage();
+
+    fake.handlers?.onDisconnect("io server disconnect");
+    await vi.advanceTimersByTimeAsync(1000);
+
+    expect(fake.reconnects).toBe(1);
+    useFleetStore().stopRealtime();
+    openPage("dispatcher");
+    fake.handlers?.onDisconnect("io server disconnect");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(fake.reconnects).toBe(1);
+  });
+
+  it("does not reconnect a second time when the socket is already back", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    openPage();
+
+    fake.handlers?.onDisconnect("io server disconnect");
+    fake.handlers?.onConnect();
+    await vi.advanceTimersByTimeAsync(1000);
+
+    expect(fake.reconnects).toBe(0);
+  });
+
+  it("forgets the old run's drones, trails, alerts and commands, and nothing else, when the namespace changes", async () => {
+    fakeDb.sandbox.enable(sandboxFaketory.build({ namespace: OLD }));
+    const { fleet, sandbox } = openPage("admin");
+    await sandbox.init();
+    await vi.waitFor(() => expect(fleet.loaded.done).toBe(true));
+    const alerts = useAlertsStore();
+    const commands = useCommandsStore();
+    const selection = useSelectionStore();
+    const moved = (id: string) =>
+      droneStateEventFaketory.build({
+        drone_id: id,
+        state: liveStateFaketory.build({
+          position: { lat: 32.05, lon: 34.8, altitude_m: 1, heading_deg: 0, ground_speed_mps: 0 },
+        }),
+      });
+    for (const id of [`${OLD}-d001`, "fleet-d001"]) {
+      fleet.drones.set(id, { id, name: id, state: null });
+      fleet.applyState(moved(id));
+      alerts.applyUpdate(alertFaketory.build({ id: `alert-${id}`, drone_id: id }));
+      commands.applyUpdate(commandFaketory.build({ id: `command-${id}`, drone_id: id }));
+    }
+    selection.select(`${OLD}-d001`);
+
+    sandbox.applyEvent(sandboxFaketory.build({ namespace: NEW, state: "STARTING" }));
+
+    const kept = ["fleet-d001"];
+    expect([...fleet.drones.keys()]).toEqual(kept);
+    expect([...fleet.trails.keys()]).toEqual(kept);
+    expect([...alerts.byId.values()].map((a) => a.drone_id)).toEqual(kept);
+    expect([...commands.byDrone.keys()]).toEqual(kept);
+    expect(selection.selectedId).toBeNull();
+    expect(selection.notice).toBeNull();
+
+    // Nothing that still arrives for the old run brings it back, its sandbox events included.
+    fleet.applyState(moved(`${OLD}-d001`));
+    alerts.applyUpdate(alertFaketory.build({ id: "late", drone_id: `${OLD}-d001` }));
+    commands.applyUpdate(commandFaketory.build({ id: "late", drone_id: `${OLD}-d001` }));
+    sandbox.applyEvent(sandboxFaketory.build({ namespace: OLD, state: "STOPPED" }));
+    expect([...fleet.drones.keys()]).toEqual(kept);
+    expect(alerts.byId.size).toBe(1);
+    expect([...commands.byDrone.keys()]).toEqual(kept);
+    expect(sandbox.sandbox?.namespace).toBe(NEW);
+  });
+
+  it("never takes a run back to an earlier state", async () => {
+    fakeDb.sandbox.enable(sandboxFaketory.build({ state: "RUNNING" }));
+    const { sandbox } = openPage();
+    await sandbox.init();
+
+    sandbox.applyEvent(sandboxFaketory.build({ state: "STARTING" }));
+
+    expect(sandbox.sandbox?.state).toBe("RUNNING");
+  });
+});

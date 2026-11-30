@@ -1,7 +1,9 @@
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createMemoryHistory } from "vue-router";
+import { fakeDb } from "../tests/fake-db";
 import { authEndpoints } from "../tests/fake-endpoints";
+import { userFaketory } from "../tests/faketories";
 import { server } from "../tests/node-server";
 import { createAppRouter } from "./router";
 import { useAuthStore } from "./stores/auth";
@@ -10,6 +12,7 @@ vi.mock("./realtime/socket", async () => await import("../tests/fake-socket"));
 
 beforeEach(() => {
   setActivePinia(createPinia());
+  localStorage.clear();
   server.use(...authEndpoints.happyPath); // the guard asks for a refresh first; no cookie answers 401
 });
 
@@ -33,5 +36,84 @@ describe("router guard", () => {
 
     expect(router.currentRoute.value.name).toBe("login");
     expect(router.currentRoute.value.query.next).toBe("/drones/d1");
+  });
+});
+
+describe("router entry of the public demo", () => {
+  const open = () => createAppRouter(createMemoryHistory());
+
+  it("starts a visitor session with the body {} when there is none and sandboxes are on", async () => {
+    fakeDb.sandbox.enable();
+    const router = open();
+
+    await router.push("/");
+
+    expect(router.currentRoute.value.name).toBe("fleet");
+    expect(useAuthStore().user?.role).toBe("visitor");
+    expect(fakeDb.sandbox.visitorRequests).toEqual([{ body: "{}", contentType: "application/json" }]);
+  });
+
+  it("restores a session on a reload without making a visitor", async () => {
+    fakeDb.sandbox.enable();
+    fakeDb.sessions.start(userFaketory.build({ role: "dispatcher" }));
+
+    await open().push("/");
+
+    expect(useAuthStore().user?.role).toBe("dispatcher");
+    expect(fakeDb.sandbox.visitorRequests).toEqual([]);
+  });
+
+  it("makes no visitor on /login, nor on the way on from it", async () => {
+    fakeDb.sandbox.enable();
+    const router = open();
+
+    await router.push("/login");
+    await router.push("/drones/d1");
+
+    expect(router.currentRoute.value.name).toBe("login");
+    expect(fakeDb.sandbox.visitorRequests).toEqual([]);
+  });
+
+  it("makes no new visitor after signing out", async () => {
+    fakeDb.sandbox.enable();
+    const router = open();
+    await router.push("/");
+
+    await useAuthStore().signOut();
+    await router.push("/login");
+    await router.push("/");
+
+    expect(router.currentRoute.value.name).toBe("login");
+    expect(fakeDb.sandbox.visitorRequests).toHaveLength(1);
+  });
+
+  it("shows the daily-limit page on 429 visitor_daily_limit", async () => {
+    server.use(authEndpoints.visitorRefused(429, "visitor_daily_limit"));
+    const router = open();
+
+    await router.push("/");
+
+    expect(router.currentRoute.value.name).toBe("demo-limit");
+  });
+
+  it("does not replace a session it could not check (the refresh was rate limited) with a visitor", async () => {
+    fakeDb.sandbox.enable();
+    server.use(authEndpoints.refreshRespondWith(429));
+
+    const router = open();
+    await router.push("/");
+
+    expect(router.currentRoute.value.name).toBe("login");
+    expect(fakeDb.sandbox.visitorRequests).toEqual([]);
+  });
+
+  it("lets a signed-in visitor open /login, where staff sign in", async () => {
+    fakeDb.sandbox.enable();
+    const router = open();
+    await router.push("/");
+
+    await router.push("/login");
+
+    expect(router.currentRoute.value.name).toBe("login");
   });
 });
