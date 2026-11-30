@@ -55,6 +55,7 @@ NORTH_DEGREES = 0.004
 the test looks at it."""
 
 
+@pytest.mark.real_sim  # it flies simulated drones
 class TestMissions:  # no base class
     # Expensive setup, once per class: drones launched together. Each test takes its own.
     @pytest.fixture(scope="class")
@@ -93,7 +94,68 @@ class TestMissions:  # no base class
         ...
 ```
 
-The real suite is `tests/ui/test_missions.py`.
+The real suites are in `tests/ui/test_missions.py`.
+
+## Fake drone or real simulator
+
+**Take a fake drone unless the behaviour under test is the drone's own.** Everything behind the broker is real either way; a fake is ready in under a second and says exactly what the test needs.
+
+| The test needs | Use |
+|---|---|
+| An alert, a battery level, a position, a flight state | `skyhaul.drones.fake()` |
+| A command to be ACKed, NACKed, never answered, or to know what reached the drone | a fake with `on_command`, `wait_for_command` |
+| A mission to reach the drone and be reported | a fake: `report_mission` |
+| Real movement, a mission flown or aborted, the drone arming itself, an injected fault | `skyhaul.drones.launch()` or a reserve, in a class marked `@pytest.mark.real_sim` |
+
+The `real_sim` set stays small: live movement, one command journey, one fault, mission completion, return home. `make e2e ARGS="-m real_sim"` runs it; `-m "not real_sim"` the rest. `make test-infra` refuses an unmarked class that calls `launch`, `reserve`, `take_off` or `lose_link`.
+
+```python
+class TestDispatcherCommands:
+    def test_command_the_drone_refuses_is_shown_nacked_with_its_reason(
+        self, skyhaul: Skyhaul
+    ) -> None:
+        courier = skyhaul.drones.fake()  # registered, landed, on until the test ends
+        courier.on_command("ARM", reply=Nack("BATTERY_TOO_LOW"))  # script, then act
+        dispatcher = skyhaul.dispatcher
+        fleet_page = dispatcher.ui.fleet.open()
+        fleet_page.fleet_list.row(courier.id).select()
+
+        fleet_page.command_form.send("ARM")
+
+        latest = fleet_page.command_log.latest
+        expect(latest.status.locators.text).to_have_text("NACKED")
+        expect(latest.locators.nack_reason).to_have_text("BATTERY_TOO_LOW")
+        (stored,) = dispatcher.api.drones.commands(courier.id)
+        assert (stored.status, stored.nack_reason) == (CommandStatus.NACKED, "BATTERY_TOO_LOW")
+```
+
+| A fake drone | |
+|---|---|
+| Does | `set_battery`, `set_flight_state`, `fly_to`, `raise_alert`, `report_mission`, `power_off` |
+| Answers | `on_command(type, reply=...)` with `Ack()` (default), `Nack(reason)`, `NoReply()`; `delay_s` on the first two; `reply(command, ...)` answers a held one when the test decides |
+| Hears | `wait_for_command(type)`: the contract-valid payload and correlation id that arrived |
+
+- **An ACK changes nothing.** After an ACKed ARM the drone is armed only if the test says `set_flight_state("ARMED")`. A test that must prove the drone does something is `real_sim`.
+- A method returns when the broker has the message, not when the system has used it: wait with `expect`, a listener or the `Waiter`.
+- A page's alert row needs the alert's id: `skyhaul.drones.raise_alert(fake, code)` returns it.
+- A fake's scripted answers are the drone's own behaviour. Nothing else is set up through the broker: the fakes' broker user cannot send a command or reach another service's queue, and the real simulator's faults go through its control API.
+- Do not give a class-shared fake a script or a new state in a test: it is suite data. Make your own; it costs under a second.
+
+## Live events
+
+For what is pushed and has no UI, mostly in API tests. In a UI test, `expect` the page instead.
+
+```python
+events = skyhaul.events.listen(skyhaul.dispatcher, courier)  # first: then act
+sent = skyhaul.dispatcher.api.drones.send(courier.id, "ARM")
+
+assert events.wait_for_command_end(sent).status is CommandStatus.ACKED
+```
+
+- Open the listener **before** the action. It is connected when `listen` returns, and keeps what arrives before the wait.
+- It hears what that actor's role is sent, about the drones you name and no others.
+- `wait_for(name, drone_id, where, description=...)` for any other event. Waits consume nothing.
+- A disconnect or an overflow fails the waits, and the test at teardown. Never catch it.
 
 ## Do and don't
 
@@ -153,10 +215,10 @@ Tests and suites ask only for these. Everything else in `tests/conftest.py` is w
 
 | Fixture | Scope | For |
 |---|---|---|
-| `skyhaul` | test | The facade: actors, `api`, `ui`, `signed_out_ui()`, `as_user(account)`, `drones`, `missions`, `sessions`, `sim`, `db`, `waiter` |
+| `skyhaul` | test | The facade: actors, `api`, `ui`, `signed_out_ui()`, `as_user(account)`, `drones`, `events`, `missions`, `sessions`, `sim`, `db`, `waiter` |
 | `skyhaul_api` | session (per worker) | The admin's `SkyhaulApi`, for class and module setup |
 | `skyhaul_db` | session (per worker) | `postgres` and `redis` named queries, for class and module setup or a test that needs only them |
-| `suite_drones` | class | A `DroneFactory` in the class's own namespace: `register()`, `launch()`, `reserve(n)` |
+| `suite_drones` | class | A `DroneFactory` in the class's own namespace: `register()`, `fake()`, `launch()`, `reserve(n)` |
 | `suite_actors` | class | Users the class owns: `suite_actors.new(role)`, retired with the class |
 | `suite_namespace` | class | The namespace behind `suite_drones`. Ask for it only to create something else in it |
 
@@ -182,7 +244,7 @@ class TestStaffSession:
 - `skyhaul` starts as the admin (`skyhaul.api`, `skyhaul.ui`). `skyhaul.dispatcher` and `skyhaul.viewer` are **shared by the worker: never sign them out or change their users**.
 - To end or change a session, use your own: `skyhaul.new_actor(role)` (a new user, retired with the test) or `skyhaul.as_user(account)` (a session of your own on a suite user).
 - **A password is typed only in `skyhaul.signed_out_ui()`**, which records nothing.
-- Set failures up through the simulator (`lose_link`), never through the message broker. Never write to the database to set a test up.
+- Set failures up through the simulator (`lose_link`) or as a fake drone's own behaviour (`on_command`), never by publishing into the message broker yourself. Never write to the database to set a test up.
 
 ## Waiting
 
@@ -192,7 +254,8 @@ class TestStaffSession:
 | REST, Postgres, Redis or simulator state | `skyhaul.waiter.wait_until(probe, condition, description=...)` |
 | A flight: a mission reaching a state, a drone far from home or landed on it | `skyhaul.missions.wait_for(id, state)`, `skyhaul.drones.wait_until_away_from_home(drone, metres)`, `wait_until_landed_at_home(drone)`. They allow `slow_operation`, because the simulator flies in real time. Keep routes short and low |
 | Screen geometry that `expect` cannot say, such as a marker moving | A page object method that measures, polled with `skyhaul.waiter` |
-| A pushed event with no UI | the Socket.IO listener, which a later pull request adds; do not poll for it from a test in the meantime without saying so |
+| A pushed event with no UI | `skyhaul.events.listen(actor, drone)`, then `wait_for_command_end` or `wait_for`. It blocks until notified |
+| A command reaching a fake drone | `fake.wait_for_command(type)`. It blocks until notified |
 
 ```python
 answered = skyhaul.waiter.wait_until(
@@ -205,6 +268,8 @@ answered = skyhaul.waiter.wait_until(
 - No `sleep`, `wait_for_timeout` or `networkidle`.
 - No timeout numbers in tests or page objects. Every one is a field of `Timeouts` (`tests/infra/timeouts.py`). A flake is fixed by waiting for the right thing, not by waiting longer or retrying.
 - Wait on the server for what takes a flight, then `expect` it on the page.
+- A command nobody answers is `TIMED_OUT` after 3 s on the E2E stack (the overlay's setting, not the product's 10 s). Do not rely on a longer silence.
+- Inside the framework, what another thread delivers goes through a `Mailbox` (`events/mailbox.py`); never poll for it.
 - Two events with no guaranteed order need two waits. A mission's final status can arrive before the reply to the abort command.
 - `page.open()` returns once the page is ready (for the fleet: signed in, socket live).
 
@@ -478,6 +543,7 @@ The server answers every dead session the same way, so the audit log's reason is
 - Recordings nobody has checked live in the run's private directory (`artifacts/recordings.py`), Playwright's temporary files included. Write nothing unchecked anywhere else.
 - What the redactor cannot check is withheld, not published. If you add a new source of artifacts, it goes through `tests/infra/artifacts` with a canary test.
 - Never read `.env` files. Settings come from the environment through `Settings` only.
+- The broker URL is a `Secret` too, and its user is the fake drones' own, never the broker's admin.
 
 ## Quarantine
 
@@ -511,6 +577,7 @@ To show that a suite's tests are independent, run each alone (`ARGS="-k <test na
 - [ ] Locators only in `...Locators` classes; panels get a root; dialogs injected by the page.
 - [ ] `expect` or `wait_until`; no sleeps, no new timeout numbers, no added retries.
 - [ ] No global counts; shared actors untouched; passwords only in `signed_out_ui()`.
+- [ ] A fake drone unless the drone's own behaviour is under test; every class with a simulated drone is `real_sim`.
 - [ ] Only members that a test uses were added.
 - [ ] The test can fail: it would not pass if the feature were removed.
 - [ ] `make test-infra`, `make typecheck`, `make lint` and `make e2e` pass.
