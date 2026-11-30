@@ -11,6 +11,7 @@ from tests.infra.timeouts import Timeouts
 def _env(**overrides: str) -> dict[str, str]:
     env = {
         "E2E_API_URL": "http://127.0.0.1:28000/",
+        "E2E_WEB_URL": "http://127.0.0.1:28080",
         "E2E_ADMIN_EMAIL": "e2e-admin@example.com",
         "E2E_ADMIN_PASSWORD": "-".join(["canary", "admin", "0a1b2c"]),
         "E2E_DATABASE_URL": "postgresql://api:" + "canary-db-3d4e5f" + "@127.0.0.1:1/db",
@@ -41,6 +42,7 @@ def test_every_missing_variable_is_named_at_once() -> None:
     ("name", "value"),
     [
         ("E2E_API_URL", "ftp://127.0.0.1"),
+        ("E2E_WEB_URL", "127.0.0.1:28080"),
         ("E2E_SIM_URL", "http://user:canary-url-pw@127.0.0.1"),
         ("E2E_TIMEOUT_MULTIPLIER", "0"),
         ("E2E_TIMEOUT_MULTIPLIER", "-2"),

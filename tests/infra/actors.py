@@ -1,4 +1,5 @@
-"""Actors: signed-in users that tests act as, composed rather than inherited.
+"""The accounts behind the actors: signed-in users that tests act as, composed rather than
+inherited. ``actor.py`` adds the per-test browser to one of these.
 
 Three layers, each holding the one below:
 
@@ -20,7 +21,7 @@ import itertools
 import secrets
 from collections.abc import Callable, Iterable
 
-from tests.infra.api.client import Actor, ApiSessions, Credentials
+from tests.infra.api.client import Account, ApiSessions, Credentials
 from tests.infra.api.domains.users import UsersApi
 from tests.infra.api.models import StaffRole
 from tests.infra.evidence.redaction import Redactor
@@ -48,7 +49,7 @@ class ActorFactory:
         self._new_password = new_password
         self._numbers = itertools.count(1)
 
-    def create(self, role: StaffRole) -> Actor:
+    def create(self, role: StaffRole) -> Account:
         """A new user of ``role``, signed in."""
         email = f"{role.value}-{self._tag}-{next(self._numbers)}@e2e.example.com"
         password = self._redactor.secret(self._new_password())
@@ -60,12 +61,12 @@ class ActorFactory:
             self._users.deactivate(user.id)
             raise
 
-    def retire(self, actors: Iterable[Actor]) -> None:
+    def retire(self, accounts: Iterable[Account]) -> None:
         """Deactivate their users. All are tried; the failures are raised together."""
         failures: list[Exception] = []
-        for actor in actors:
+        for account in accounts:
             try:
-                self._users.deactivate(actor.user.id)
+                self._users.deactivate(account.user.id)
             except Exception as exc:
                 failures.append(exc)
         if failures:
@@ -77,37 +78,37 @@ class SharedActors:
 
     def __init__(self, factory: ActorFactory) -> None:
         self._factory = factory
-        self._by_role: dict[StaffRole, Actor] = {}
+        self._by_role: dict[StaffRole, Account] = {}
 
-    def get(self, role: StaffRole) -> Actor:
+    def get(self, role: StaffRole) -> Account:
         if role not in self._by_role:
             self._by_role[role] = self._factory.create(role)
         return self._by_role[role]
 
     def retire(self) -> None:
-        actors, self._by_role = list(self._by_role.values()), {}
-        self._factory.retire(actors)
+        accounts, self._by_role = list(self._by_role.values()), {}
+        self._factory.retire(accounts)
 
 
 class Actors:
-    """The actors of one test."""
+    """The actors of one test, or the users one suite owns (``suite_actors``)."""
 
     def __init__(self, shared: SharedActors, factory: ActorFactory) -> None:
         self._shared = shared
         self._factory = factory
-        self._separate: list[Actor] = []
+        self._separate: list[Account] = []
 
-    def shared(self, role: StaffRole) -> Actor:
+    def shared(self, role: StaffRole) -> Account:
         """The worker's actor of ``role``. Never sign it out or change its user."""
         return self._shared.get(role)
 
-    def new(self, role: StaffRole) -> Actor:
-        """An actor nobody else has, for tests that end or change a session."""
-        actor = self._factory.create(role)
-        self._separate.append(actor)
-        return actor
+    def new(self, role: StaffRole) -> Account:
+        """An account nobody else has, for tests that end or change a session."""
+        account = self._factory.create(role)
+        self._separate.append(account)
+        return account
 
     def retire_new(self) -> None:
         """Retire the separate actors only; the shared ones stay."""
-        actors, self._separate = self._separate, []
-        self._factory.retire(actors)
+        accounts, self._separate = self._separate, []
+        self._factory.retire(accounts)

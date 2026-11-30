@@ -1,0 +1,516 @@
+---
+name: e2e-tests
+description: How to write Skyhaul's end-to-end tests and the framework under them. Use whenever you write, change or review anything in tests/ - an API or UI E2E test or suite, a page, panel, widget, row or Locators class, a fixture, an API domain client, a named database query, or other tests/infra code - and when you run or debug the E2E suite.
+---
+
+# End-to-end tests
+
+The single source for how E2E tests are written here. Whether a check belongs at this layer at all is the `choosing-tests` skill. Why the framework is built this way: `docs/architecture/m4-e2e.md` and ADR 0021.
+
+## The five rules
+
+1. **Locators live in locators classes.** Every page, panel, widget and row has its own `...Locators` class, defined above it in the same file and held by composition (`self.locators = AlertsPanelLocators(root)`). A locators class holds only locators: properties or methods that return `Locator`, row locators included. The page, panel, widget or row holds only actions, flows and accessors for child objects. Tests assert on `x.locators.y` with `expect`. No locator is built anywhere else.
+2. **A panel gets a root `Locator`, never the `Page`**, and never reaches it through `root.page`. A widget that lies over the page (a modal dialog) is created by the page and injected into the panel that opens it.
+3. **Every test is in a class** under `tests/ui` and `tests/api`. The class has no base class.
+4. **A suite shares its expensive setup** through class-scoped fixtures. A suite's setup is expensive, so group related tests that share it; a single-test suite is fine when nothing is worth sharing. Each test passes alone and in any order. Tests are never chained.
+5. **E2E is for happy paths and critical flows only.** No component-level checks.
+
+`make test-infra` enforces rules 1 to 3 (`test_locator_boundaries.py`, `test_test_code_boundaries.py`), including an action taken straight on a row locator instead of through its row object. Grouping, independence and rule 5 are for the author and the reviewer.
+
+## What belongs here
+
+| Check | Layer |
+|---|---|
+| Staff sign in through the form and reach the live fleet | UI E2E |
+| A command sent from the form is ACKED in the log and stored under its sender | UI E2E |
+| A removed alert disappears from a colleague's open page without a reload | UI E2E |
+| A mission planned on the page becomes ACTIVE | UI E2E |
+| A mission is flown to COMPLETED; an aborted one brings the drone home | UI E2E |
+| A signed-out session is refused by the server | UI E2E |
+| A sent command is stored and audited under its request id | API E2E |
+| A viewer is offered no Acknowledge button | component (`AlertList.test.ts`) |
+| Send is disabled while the drone is certain to refuse | component (`CommandForm.test.ts`) |
+| A waypoint out of range shows why Save is disabled | component (`MissionPlanner.test.ts`) |
+| "Acknowledged by you at ..." is worded and formatted this way | component (`AlertList.test.ts`) |
+| The server answers a viewer's action with 403 | service tests in `services/api/tests` |
+
+So no E2E assertion on enabled or disabled controls, controls hidden per role, labels, validation messages or formatting. Asserting that a value arrived (`ACKED`, `ACTIVE`, an email) is the outcome of a flow, not a formatting check. The API suite stays smoke-level: that the deployed services are wired together, not every rule of an endpoint.
+
+## A suite, annotated
+
+```python
+"""Missions, flown by the real simulator."""
+
+from __future__ import annotations
+
+import pytest
+from playwright.sync_api import expect  # the only name a test takes from Playwright
+
+from tests.infra.api.models import GeoPoint, MissionState
+from tests.infra.drones.factory import DroneFactory, DroneReserve
+from tests.infra.skyhaul import Skyhaul
+
+NORTH_DEGREES = 0.004
+"""About 450 m: inside the geofence, and far enough that the mission is still flying while
+the test looks at it."""
+
+
+class TestMissions:  # no base class
+    # Expensive setup, once per class: drones launched together. Each test takes its own.
+    @pytest.fixture(scope="class")
+    @classmethod
+    def reserve(cls, suite_drones: DroneFactory) -> DroneReserve:
+        return suite_drones.reserve(2)
+
+    def test_mission_planned_on_the_page_and_launched_becomes_active(
+        self, skyhaul: Skyhaul, reserve: DroneReserve
+    ) -> None:
+        # Arrange: data through the API and the simulator, never by driving the UI.
+        courier = reserve.take()
+        target = GeoPoint(lat=round(courier.home.lat + NORTH_DEGREES, 6), lon=courier.home.lon)
+        dispatcher = skyhaul.dispatcher  # act as the role whose journey this is
+        fleet_page = dispatcher.ui.fleet.open()  # returns signed in and live
+        fleet_page.fleet_list.row(courier.id).select()
+        fleet_page.show_missions()
+
+        # Act: the actions of page objects.
+        fleet_page.missions.planner.enter_route([target])
+        fleet_page.missions.planner.save_and_launch()
+
+        # Assert in the UI: `expect` on a locators member. It waits.
+        detail = fleet_page.missions.detail
+        expect(detail.state.locators.text).to_have_text("ACTIVE")
+        expect(detail.locators.progress).to_have_text("0%")
+        # Assert on the server: a page that only looks right cannot pass.
+        (mission,) = dispatcher.api.missions.list(drone_id=courier.id)
+        assert (mission.state, mission.created_by) == (MissionState.ACTIVE, dispatcher.user.id)
+        assert [(w.lat, w.lon) for w in mission.waypoints] == [(target.lat, target.lon)]
+
+    def test_second_behaviour_of_the_same_suite(
+        self, skyhaul: Skyhaul, reserve: DroneReserve
+    ) -> None:
+        courier = reserve.take()  # another drone: nothing the first test did can show here
+        ...
+```
+
+The real suite is `tests/ui/test_missions.py`.
+
+## Do and don't
+
+```python
+# Do: assert on a locators member, which waits.
+expect(row.locators.acknowledged_note).to_be_visible()
+
+# Don't: build a locator in a test.
+expect(page_root.get_by_test_id(f"alert-acked-{alert.id}")).to_be_visible()
+
+# Don't: read once and assert, which does not wait.
+assert row.locators.acknowledged_note.is_visible()
+```
+
+```python
+# Do: address a row by the id the API gave you.
+row = alerts.row(alert.id)
+
+# Don't: reach the page from a panel to build a `has=` filter.
+row = rows.filter(has=root.page.get_by_text("LINK_LOST"))
+```
+
+No `has=` filter is needed today, because rows are addressed by id. Playwright evaluates a `has=` inner locator inside each row, so one chained from the panel's root matches nothing; do not get round that with `root.page`. If a row has no id to go by, filter it in the locators class with `has_text` on stable text, or ask the frontend agent for a `data-testid` that holds the id.
+
+```python
+# Do: count and remove only after filtering to your own drone.
+alerts.filter_by_drone(courier.id)
+expect(alerts.locators.total).to_have_text("1")
+
+# Don't: a global count, or clearing what other tests own.
+expect(alerts.locators.total).to_have_text("0")
+```
+
+```python
+# Do: check absence after the thing it would sit on is shown.
+expect(colleague_alerts.row(alert.id).locators.root).to_be_visible()
+alerts.remove_filtered()
+expect(colleague_alerts.locators.rows).to_have_count(0)
+```
+
+## Naming
+
+| What | Rule | Example |
+|---|---|---|
+| Test file | `test_<feature>.py` in `tests/ui` or `tests/api` | `ui/test_missions.py` |
+| Suite | `Test<Feature>` | `TestAlerts`, `TestStaffSession` |
+| Test | the behaviour as a sentence, traceable to the acceptance criterion it proves: who or what, the action, the outcome | `test_active_mission_aborted_with_return_home_ends_aborted` |
+| Fixture | a noun, never `get_x` or `create_x` | `reserve`, `clerk`, `sent` |
+| Panel, widget, row | `<Thing>Panel` or the app component's name; `<Thing>Row` | `AlertsPanel`, `ConfirmDialog`, `AlertRow` |
+| Locators class | the class's name plus `Locators` | `AlertRowLocators` |
+| Locator member | what it is; a control ends in its kind | `total`, `send_button`, `row(alert_id)` |
+| Action | a verb | `select()`, `save_and_launch()` |
+
+## Fixtures
+
+Tests and suites ask only for these. Everything else in `tests/conftest.py` is wiring, and `make test-infra` refuses it, as it refuses building a framework class (plain data such as `GeoPoint` and `Waypoint` is fine).
+
+| Fixture | Scope | For |
+|---|---|---|
+| `skyhaul` | test | The facade: actors, `api`, `ui`, `signed_out_ui()`, `as_user(account)`, `drones`, `missions`, `sessions`, `sim`, `db`, `waiter` |
+| `skyhaul_api` | session (per worker) | The admin's `SkyhaulApi`, for class and module setup |
+| `skyhaul_db` | session (per worker) | `postgres` and `redis` named queries, for class and module setup or a test that needs only them |
+| `suite_drones` | class | A `DroneFactory` in the class's own namespace: `register()`, `launch()`, `reserve(n)` |
+| `suite_actors` | class | Users the class owns: `suite_actors.new(role)`, retired with the class |
+| `suite_namespace` | class | The namespace behind `suite_drones`. Ask for it only to create something else in it |
+
+Suite fixtures of your own are class-scoped and written like this. Anything made outside the suite namespace is removed after a `yield`.
+
+```python
+class TestStaffSession:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def clerk(cls, suite_actors: Actors) -> Account:
+        return suite_actors.new(StaffRole.DISPATCHER)
+```
+
+- A rerun (`E2E_RETRIES=1`) does **not** set the class up again. So a test must find its suite data as the first attempt did.
+- A class that uses `suite_namespace` (also through `suite_drones`) or `suite_actors` stays on one xdist worker (`--dist loadgroup`).
+
+## Actors and data isolation
+
+- **Suite data is read-only for tests.** Shared setup is for what tests only observe (a registered drone, a user, a command already sent) or an expensive prerequisite handed out one per test. A test that changes a drone takes its own: `reserve.take()`, or `skyhaul.drones.launch()` when the launch itself is under test.
+- Observe only what does not change by itself. A command nobody answers turns `TIMED_OUT` while the class runs.
+- A reserve drone lives in the suite's namespace: cut its link with `reserve.lose_link(drone)`. For a drone of the test's own namespace use `skyhaul.drones.lose_link(drone)`.
+- Other tests' drones, alerts and missions are on the same page. Find yours by id and filter to your drone before you count or remove. No global counts, no clearing.
+- `skyhaul` starts as the admin (`skyhaul.api`, `skyhaul.ui`). `skyhaul.dispatcher` and `skyhaul.viewer` are **shared by the worker: never sign them out or change their users**.
+- To end or change a session, use your own: `skyhaul.new_actor(role)` (a new user, retired with the test) or `skyhaul.as_user(account)` (a session of your own on a suite user).
+- **A password is typed only in `skyhaul.signed_out_ui()`**, which records nothing.
+- Set failures up through the simulator (`lose_link`), never through the message broker. Never write to the database to set a test up.
+
+## Waiting
+
+| Waiting for | Use |
+|---|---|
+| UI state | `expect(...)`, used directly |
+| REST, Postgres, Redis or simulator state | `skyhaul.waiter.wait_until(probe, condition, description=...)` |
+| A flight: a mission reaching a state, a drone far from home or landed on it | `skyhaul.missions.wait_for(id, state)`, `skyhaul.drones.wait_until_away_from_home(drone, metres)`, `wait_until_landed_at_home(drone)`. They allow `slow_operation`, because the simulator flies in real time. Keep routes short and low |
+| Screen geometry that `expect` cannot say, such as a marker moving | A page object method that measures, polled with `skyhaul.waiter` |
+| A pushed event with no UI | the Socket.IO listener, which a later pull request adds; do not poll for it from a test in the meantime without saying so |
+
+```python
+answered = skyhaul.waiter.wait_until(
+    lambda: skyhaul.api.commands.get(sent.id),
+    lambda command: command.status in FINAL_COMMAND_STATUSES,
+    description=f"the drone's reply to ARM {sent.id}",
+)
+```
+
+- No `sleep`, `wait_for_timeout` or `networkidle`.
+- No timeout numbers in tests or page objects. Every one is a field of `Timeouts` (`tests/infra/timeouts.py`). A flake is fixed by waiting for the right thing, not by waiting longer or retrying.
+- Wait on the server for what takes a flight, then `expect` it on the page.
+- Two events with no guaranteed order need two waits. A mission's final status can arrive before the reply to the abort command.
+- `page.open()` returns once the page is ready (for the fleet: signed in, socket live).
+
+## Locator priority
+
+1. Role and accessible name, or label (`get_by_role`, `get_by_label`).
+2. `data-testid`, where the text is not stable: ids in names, units in labels, counts, values.
+3. A data attribute where there is nothing else. The map is a canvas: a drone is its label's `data-testid`, with `data-lat` and `data-lon`.
+
+**A data attribute proves the data arrived, not that anything was drawn from it.** The label gets `data-lat` even if the marker never moves. To prove movement, measure on screen against something that stands still (`FleetMapPanel.pixels_north_of_home`): a position on the screen alone also changes when the map pans or zooms.
+
+Never CSS classes, tags, structure or XPath. A hook that is missing is the frontend agent's to add; do not change `web/` from a test task.
+
+## Templates
+
+Each is real code from `tests/infra`. Copy the shape, and add only what a test uses.
+
+### Locators class and panel
+
+```python
+from __future__ import annotations
+
+import re
+
+from playwright.sync_api import Locator
+
+
+class UserMenuLocators:
+    def __init__(self, root: Locator) -> None:
+        self._root = root
+
+    @property
+    def identity(self) -> Locator:
+        """The signed-in user's email and role, as the top bar shows them."""
+        return self._root.get_by_test_id("user-identity")
+
+    @property
+    def menu_button(self) -> Locator:
+        return self._root.get_by_role("button", name=re.compile(r"^Account menu for "))
+
+    @property
+    def log_out(self) -> Locator:
+        return self._root.get_by_role("menuitem", name="Log out", exact=True)
+
+
+class UserMenu:
+    """Who is signed in, and the way out. ``root`` is the page's top bar."""
+
+    def __init__(self, root: Locator) -> None:
+        self.locators = UserMenuLocators(root)
+
+    def sign_out(self) -> None:
+        self.locators.menu_button.click()
+        self.locators.log_out.click()
+```
+
+### Widget
+
+```python
+from __future__ import annotations
+
+from playwright.sync_api import Locator
+
+
+class ConfirmDialogLocators:
+    def __init__(self, root: Locator) -> None:
+        self._root = root
+
+    def button(self, label: str) -> Locator:
+        return self._root.get_by_role("button", name=label, exact=True)
+
+
+class ConfirmDialog:
+    """The app's modal question (``ConfirmDialog``). A modal lies over the whole page, so the
+    page creates it and hands it to the panel that opens it."""
+
+    def __init__(self, root: Locator) -> None:
+        self.locators = ConfirmDialogLocators(root)
+
+    def confirm(self, label: str) -> None:
+        """Waits until the button is enabled: the app disables it while it counts."""
+        self.locators.button(label).click()
+```
+
+A widget inside a panel (`Select`, `Chip`) is created by the panel from the panel's own locators: `Select(self.locators.drone_filter).choose(drone_id)`.
+
+### Row object
+
+The panel's locators class has the row locator; the panel has the accessor.
+
+```python
+from __future__ import annotations
+
+from playwright.sync_api import Locator
+
+
+class FleetRowLocators:
+    def __init__(self, root: Locator, drone_id: str) -> None:
+        self._root = root
+        self._id = drone_id
+
+    @property
+    def root(self) -> Locator:
+        return self._root
+
+    @property
+    def flight_state(self) -> Locator:
+        return self._root.get_by_test_id(f"fleet-row-state-{self._id}")
+
+
+class FleetRow:
+    def __init__(self, root: Locator, drone_id: str) -> None:
+        self.locators = FleetRowLocators(root, drone_id)
+
+    def select(self) -> None:
+        self.locators.root.click()
+
+
+class FleetListPanelLocators:
+    def __init__(self, root: Locator) -> None:
+        self._root = root
+
+    def row(self, drone_id: str) -> Locator:
+        return self._root.get_by_test_id(f"fleet-row-{drone_id}")
+
+
+class FleetListPanel:
+    """The list of drones. Other tests' drones are in it too: ask for your own by id."""
+
+    def __init__(self, root: Locator) -> None:
+        self.locators = FleetListPanelLocators(root)
+
+    def row(self, drone_id: str) -> FleetRow:
+        return FleetRow(self.locators.row(drone_id), drone_id)
+```
+
+### Page
+
+Only a page sees the `Page`. It builds its panels from its locators, and the dialogs they need. A new page is also added to `ActorUi` (`ui/actor_ui.py`). The whole of `ui/pages/login.py`:
+
+```python
+from __future__ import annotations
+
+from typing import ClassVar
+
+from playwright.sync_api import Locator, Page
+
+from tests.infra.api.client import Credentials
+from tests.infra.ui.pages.base import BasePage
+
+
+class PasswordInRecordingError(Exception):
+    """A test tried to type a password in a browser that records evidence."""
+
+
+class LoginPageLocators:
+    def __init__(self, page: Page) -> None:
+        self._page = page
+
+    @property
+    def form(self) -> Locator:
+        return self._page.get_by_test_id("login-form")
+
+    @property
+    def email(self) -> Locator:
+        return self.form.get_by_label("Email", exact=True)
+
+    @property
+    def password(self) -> Locator:
+        return self.form.get_by_label("Password", exact=True)
+
+    @property
+    def submit_button(self) -> Locator:
+        return self.form.get_by_role("button", name="Sign in", exact=True)
+
+
+class LoginPage(BasePage):
+    path: ClassVar[str] = "/login"
+
+    def __init__(self, page: Page, *, may_type_password: bool) -> None:
+        """``may_type_password`` is true only in a browser that records nothing: a trace keeps
+        every typed value, and a video shows the typing."""
+        super().__init__(page)
+        self.locators = LoginPageLocators(page)
+        self._may_type_password = may_type_password
+
+    def wait_until_ready(self) -> None:
+        self.locators.form.wait_for()
+
+    def sign_in(self, credentials: Credentials) -> None:
+        """Fill in the form and submit it. What happens next is for the test to assert."""
+        if not self._may_type_password:
+            raise PasswordInRecordingError(
+                "this browser records evidence: type passwords only in skyhaul.signed_out_ui()"
+            )
+        self.locators.email.fill(credentials.email)
+        self.locators.password.fill(credentials.password.reveal())
+        self.locators.submit_button.click()
+```
+
+The injection, from `FleetPage.__init__`:
+
+```python
+self.missions = MissionsPanel(
+    self.locators.missions, abort_dialog=self._dialog("Abort the mission?")
+)
+```
+
+### API domain client method
+
+One class per domain in `tests/infra/api/domains/`, added to `SkyhaulApi` in `api/client.py`. Response models are in `api/models.py`, with only the fields tests read. A list is always filtered to the test's own data.
+
+```python
+from tests.infra.api.base import ApiBase
+from tests.infra.api.models import Mission
+
+
+class MissionsApi(ApiBase):
+    def get(self, mission_id: str) -> Mission:
+        return Mission.model_validate(self._get(f"/missions/{mission_id}"))
+
+    def list(self, *, drone_id: str) -> tuple[Mission, ...]:
+        """The drone's missions, newest first. Always filtered to one drone."""
+        page = self._get(f"/missions?drone_id={drone_id}&limit=200")
+        return tuple(Mission.model_validate(item) for item in page["items"])
+```
+
+### Named database query
+
+In `tests/infra/db/postgres_db.py`: a row dataclass, a constant statement and a method of `PostgresDb`. The session is read-only. Tests never write SQL.
+
+```python
+@dataclass(frozen=True)
+class CommandRow:
+    status: str
+    correlation_id: str
+    requested_by: str
+
+
+_COMMAND: Final = """
+    SELECT status::text, correlation_id::text, requested_by::text FROM commands WHERE id = %s
+"""
+
+
+class PostgresDb:
+    def command(self, command_id: str) -> CommandRow | None:
+        rows = self._query("command", _COMMAND, command_id)
+        return CommandRow(**rows[0]) if rows else None
+```
+
+## Proving a session ended
+
+The login form after "Log out" proves only that the browser forgot its cookies. Keep the session's refresh credentials while it works, and ask the server about them afterwards:
+
+```python
+signed_out = ui.keep_session()  # after the page is open
+ui.fleet.user_menu.sign_out()
+expect(ui.login.locators.form).to_be_visible()
+
+refused = skyhaul.sessions.refresh(signed_out)
+assert refused.refusal_id is not None
+assert skyhaul.db.postgres.refresh_refusal_reason(refused.refusal_id) == "revoked"
+```
+
+The server answers every dead session the same way, so the audit log's reason is what shows it was revoked. A CSRF mismatch, a just-rotated token or a rate limit raises instead of counting as refused. Keep a second session of the same user and assert that it is still accepted: that is the control showing the question can be answered yes. A refresh spends the token, so do not load another page in a browser whose kept session was accepted.
+
+## Evidence and secrets
+
+- A failed test attaches traces, videos, screenshots and logs by itself, all scrubbed. Do not attach your own files or call Playwright's tracing, and do not pass `--tracing`, `--video` or `--screenshot` (refused: they do not scrub).
+- Passwords and tokens travel as `Secret`. Reveal one only at the call that sends it, and never print or log it, a header or a cookie.
+- Recordings nobody has checked live in the run's private directory (`evidence/recordings.py`), Playwright's temporary files included. Write nothing unchecked anywhere else.
+- What the redactor cannot check is withheld, not published. If you add a new source of evidence, it goes through `tests/infra/evidence` with a canary test.
+- Never read `.env` files. Settings come from the environment through `Settings` only.
+
+## Quarantine
+
+`tests/quarantine.yaml` (state `flaky` or `skip`, date, reason, links; a `skip` needs an issue). The markers `skyhaul_flaky(reason)` and `skyhaul_skip(reason, issue)` mean the same on a test. **Only a person takes a test out of quarantine**, in a reviewed pull request; an agent never removes or weakens an entry. A pass on a rerun is reported as flaky, never as passed.
+
+## Run and debug
+
+```sh
+make e2e-setup                    # once: the pinned Chromium
+make e2e-up                       # the isolated stack (project skyhaul-e2e); after a web/ or services/ change, again
+make e2e                          # 4 workers; WORKERS=N, E2E_RETRIES=1, FRESH=1
+make e2e ARGS="-k mission"        # some tests
+make e2e HEADED=1 SLOWMO=300 WORKERS=1 ARGS="-k mission"                        # watch
+PWDEBUG=1 E2E_TIMEOUT_MULTIPLIER=40 make e2e HEADED=1 WORKERS=1 ARGS="-k mission"  # step through
+uv run --group e2e playwright show-trace <trace.zip>
+make e2e-flaky                    # the quarantined flaky tests only
+make e2e-down                     # stop it; FRESH=1 also deletes its data
+make test-infra                   # the framework's own tests: no stack, no browser
+```
+
+Never use `make up`, `make down`, `make down-volumes`, `make sim` or `make seed` for E2E work: they act on the developer's own stack. Failed evidence is in the Allure data and in `e2e-results/evidence/main/<test>/attempt-N/`.
+
+To show that a suite's tests are independent, run each alone (`ARGS="-k <test name>"`) and check the suite passes.
+
+## Review checklist
+
+- [ ] No lower layer can prove this, and it is a happy path or a critical flow.
+- [ ] In a `Test...` class with no base, grouped with the tests that share its setup; the name says the behaviour.
+- [ ] Passes alone and in any order, and on a rerun: it changes only drones, alerts and missions of its own.
+- [ ] Set up through the API and the simulator; the outcome checked in the UI **and** on the server.
+- [ ] Locators only in `...Locators` classes; panels get a root; dialogs injected by the page.
+- [ ] `expect` or `wait_until`; no sleeps, no new timeout numbers, no added retries.
+- [ ] No global counts; shared actors untouched; passwords only in `signed_out_ui()`.
+- [ ] Only members that a test uses were added.
+- [ ] The test can fail: it would not pass if the feature were removed.
+- [ ] `make test-infra`, `make typecheck`, `make lint` and `make e2e` pass.

@@ -1,4 +1,4 @@
-"""One ``SkyhaulApi`` per signed-in user, and the sign-in that creates the actor."""
+"""One ``SkyhaulApi`` per signed-in user, and the sign-in that creates the account."""
 
 from __future__ import annotations
 
@@ -9,12 +9,15 @@ from typing import Final
 
 import httpx
 
+from tests.infra.api.domains.alerts import AlertsApi
 from tests.infra.api.domains.auth import AuthApi
 from tests.infra.api.domains.commands import CommandsApi
 from tests.infra.api.domains.drones import DronesApi
 from tests.infra.api.domains.health import HealthApi
+from tests.infra.api.domains.missions import MissionsApi
 from tests.infra.api.domains.users import UsersApi
 from tests.infra.api.models import User
+from tests.infra.api.session_probe import SessionProbe
 from tests.infra.api.transport import HttpTransport
 from tests.infra.evidence.framework_log import FrameworkLog
 from tests.infra.evidence.redaction import Redactor, Secret
@@ -69,17 +72,22 @@ class SkyhaulApi:
     """The fleet API with one user's token. Domains are added as tests need them."""
 
     def __init__(self, transport: HttpTransport) -> None:
+        self.alerts = AlertsApi(transport)
         self.users = UsersApi(transport)
         self.drones = DronesApi(transport)
         self.commands = CommandsApi(transport)
+        self.missions = MissionsApi(transport)
 
 
 @dataclass(frozen=True)
-class Actor:
-    """One signed-in user. The browser (``ui``) joins it in a later pull request."""
+class Account:
+    """One signed-in user, for as long as the worker or the test that made it keeps it. A test
+    acts through an ``Actor``, which adds a browser to this."""
 
     user: User
     api: SkyhaulApi = field(repr=False)
+    credentials: Credentials = field(repr=False)
+    """What the login form needs. The password stays a ``Secret``."""
 
 
 class ApiSessions:
@@ -97,12 +105,16 @@ class ApiSessions:
         self._redactor = redactor
         self._clock = clock
 
+    def session_probe(self) -> SessionProbe:
+        return SessionProbe(AuthApi(HttpTransport(self._client, self._log)), self._redactor)
+
     def health(self) -> HealthApi:
         return HealthApi(HttpTransport(self._client, self._log))
 
-    def sign_in(self, credentials: Credentials) -> Actor:
+    def sign_in(self, credentials: Credentials) -> Account:
         """A new session with a token of its own."""
         auth = AuthApi(HttpTransport(self._client, self._log))
         token = SessionToken(auth, credentials, self._redactor, self._clock)
         user = token.sign_in()  # now, so wrong credentials fail here
-        return Actor(user, SkyhaulApi(HttpTransport(self._client, self._log, token=token)))
+        api = SkyhaulApi(HttpTransport(self._client, self._log, token=token))
+        return Account(user, api, credentials)

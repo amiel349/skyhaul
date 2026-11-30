@@ -30,6 +30,11 @@ class SimulatorControl:
         answer = self._transport.request("POST", "/drones", expect=201, body=body)
         return _Spawned.model_validate(answer).drones[0].drone_id
 
+    def lose_link(self, drone_id: str, duration_s: float) -> None:
+        """The drone publishes nothing and drops commands for ``duration_s``."""
+        body = {"kind": "LINK_LOSS", "duration_s": duration_s}
+        self._transport.request("POST", f"/drones/{drone_id}/faults", expect=201, body=body)
+
     def reset(self, namespace: str) -> None:
         """Remove the namespace's drones, jobs and faults, and fence its queued messages."""
         self._waiter.wait_until(
@@ -57,3 +62,8 @@ class ScopedSimulator:
 
     def spawn(self, home: GeoPoint) -> str:
         return self._control.spawn(self._namespace, home)
+
+    def lose_link(self, drone_id: str, duration_s: float) -> None:
+        if not drone_id.startswith(f"{self._namespace}-"):
+            raise ValueError(f"{drone_id} is not a drone of the namespace {self._namespace}")
+        self._control.lose_link(drone_id, duration_s)

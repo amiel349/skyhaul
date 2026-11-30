@@ -113,6 +113,21 @@ describe("FleetMap", () => {
     await expect.element(label).toHaveAttribute("data-lat", "32.5");
   });
 
+  it("moves the drawn marker north on the screen when the drone moves north", async () => {
+    const { pinia } = await renderMap(
+      droneFaketory.build({ id: "d1", state: liveStateFaketory.build({ position: at(32.0, 34.8) }) }),
+    );
+    await mapIsReady();
+    const top = () => marker("Drone d1").element().getBoundingClientRect().top;
+    const before = top();
+
+    useFleetStore(pinia).applyState(move("d1", 32.02));
+
+    // The data attributes follow the event on their own; only Leaflet moving the marker moves its label.
+    await expect.poll(top).toBeLessThan(before - 5);
+    await settleCanvas();
+  });
+
   it("keeps the followed drone centred as it moves", async () => {
     const { pinia } = await renderMap(
       droneFaketory.build({ id: "d1", state: liveStateFaketory.build({ position: at(32.0, 34.8) }) }),

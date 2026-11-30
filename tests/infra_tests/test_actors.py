@@ -9,8 +9,9 @@ from unittest.mock import Mock
 import httpx
 import pytest
 
+from tests.infra.actor import Actor
 from tests.infra.actors import ActorFactory, Actors, SharedActors
-from tests.infra.api.client import Actor, ApiSessions, Credentials
+from tests.infra.api.client import Account, ApiSessions, Credentials
 from tests.infra.api.models import StaffRole
 from tests.infra.api.transport import ApiError
 from tests.infra.evidence.framework_log import FrameworkLog
@@ -70,7 +71,7 @@ class FakeFleetApi:
     def token_of(self, request: httpx.Request) -> str:
         return str(request.headers["Authorization"]).removeprefix("Bearer ")
 
-    def active(self, actor: Actor) -> object:
+    def active(self, actor: Account | Actor) -> object:
         return self.users[actor.user.id]["is_active"]
 
 
@@ -116,7 +117,16 @@ def shared(factory: ActorFactory) -> SharedActors:
 
 
 def _skyhaul(actors: Actors) -> Skyhaul:
-    return Skyhaul(actors=actors, db=Mock(), drones=Mock(), sim=Mock(), waiter=Mock())
+    return Skyhaul(
+        actors=actors,
+        browser=Mock(),
+        db=Mock(),
+        drones=Mock(),
+        sim=Mock(),
+        waiter=Mock(),
+        sessions=Mock(),
+        missions=Mock(),
+    )
 
 
 def test_an_actor_signs_in_on_first_use_and_is_reused_by_later_tests(
@@ -128,7 +138,8 @@ def test_an_actor_signs_in_on_first_use_and_is_reused_by_later_tests(
     viewer = first_test.viewer
     second_test = _skyhaul(Actors(shared, factory))
 
-    assert second_test.viewer is first_test.viewer is viewer
+    assert first_test.viewer is viewer
+    assert second_test.viewer.api is viewer.api
     assert viewer.user.role == "viewer"
     assert len(server.calls("/auth/login")) == 2
 
@@ -171,6 +182,7 @@ def test_a_new_actor_is_separate_and_only_it_is_retired_after_the_test(
     ids = {shared_dispatcher.user.id, separate.user.id, another.user.id}
     assert len(ids) == 3
     assert skyhaul.dispatcher is shared_dispatcher
+    assert _skyhaul(Actors(shared, factory)).dispatcher.api is shared_dispatcher.api
     assert server.active(shared_dispatcher) is True
     assert (server.active(separate), server.active(another)) == (False, False)
 

@@ -1,8 +1,9 @@
 # End-to-end tests
 
-pytest (and, from a later pull request, Playwright) against a running stack. Design: [`docs/architecture/m4-e2e.md`](../docs/architecture/m4-e2e.md), decisions: [ADR 0021](../docs/adr/0021-e2e-framework.md).
+pytest and Playwright against a running stack: API tests in `api/`, browser tests in `ui/`. Design: [`docs/architecture/m4-e2e.md`](../docs/architecture/m4-e2e.md), decisions: [ADR 0021](../docs/adr/0021-e2e-framework.md).
 
 ```sh
+make e2e-setup           # once, and after a Playwright update: install the pinned Chromium
 make e2e-up              # start the isolated E2E stack; safe beside `make up`
 make e2e                 # the suite on 4 workers (WORKERS=N to change)
 make e2e E2E_RETRIES=1   # up to 3 attempts per test, as CI will; a fail-then-pass is "flaky"
@@ -12,49 +13,42 @@ make e2e-down            # stop the E2E stack (FRESH=1 also deletes its data)
 make test-infra          # unit tests of the framework itself: no stack, no browser
 ```
 
-The E2E stack is the Compose project `skyhaul-e2e` with its own ports (API on http://127.0.0.1:28000), volumes and generated `.env.e2e`. It never touches the dev stack. Results go to `e2e-results/`, Allure data to `allure-results/`.
+The E2E stack is the Compose project `skyhaul-e2e` with its own ports (web UI on http://127.0.0.1:28080, API on http://127.0.0.1:28000), volumes and generated `.env.e2e`. It never touches the dev stack. Results go to `e2e-results/`, Allure data to `allure-results/`. `make e2e-up` rebuilds the images, so run it again after a change in `web/` or `services/`.
 
 The dependencies live in the `e2e` uv group, so `make test` and the unit CI job never collect `tests/`.
 
-## Writing a test
+## Writing tests
 
-```python
-def test_arm_command_is_acknowledged(skyhaul: Skyhaul) -> None:
-    drone = skyhaul.drones.launch()  # simulated, registered and live
+**Read the [`e2e-tests` skill](../.claude/skills/e2e-tests/SKILL.md) first.** It is the single source: a full example suite, templates, naming, fixtures, actors, isolation, waiting, locators, debugging and the review checklist. Its five rules:
 
-    sent = skyhaul.dispatcher.api.drones.send(drone.id, "ARM")
+1. Every page, panel, widget and row holds a `...Locators` class by composition, defined above it; only locators classes build locators, and the others hold only actions and flows.
+2. A panel gets a root `Locator`, never the `Page`; the page injects widgets that lie over it, such as a confirm dialog.
+3. Every test under `api/` and `ui/` is in a test class with no base class.
+4. A suite's setup is expensive, so group related tests that share it; a single-test suite is fine when nothing is worth sharing. Each test passes alone and in any order.
+5. E2E covers happy paths and critical flows only, never component-level checks.
 
-    answered = skyhaul.waiter.wait_until(
-        lambda: skyhaul.dispatcher.api.commands.get(sent.id),
-        lambda command: command.status in FINAL_COMMAND_STATUSES,
-        description=f"the drone's reply to ARM {sent.id}",
-    )
-    assert answered.status is CommandStatus.ACKED
+`make test-infra` enforces rules 1 to 3.
+
+## Suites
+
+| Suite | Proves |
+|---|---|
+| `ui/test_session.py` | sign-in through the form, reload, sign-out that the server enforces |
+| `ui/test_live_fleet.py` | a drone appears on the open page, is drawn on a later one, and its marker moves on the map |
+| `ui/test_commands.py` | arm, take off and go-to from the form, ACKED in the log and on the server |
+| `ui/test_alerts.py` | link loss raises an alert; acknowledge; removal seen live by a colleague |
+| `ui/test_missions.py` | plan and launch to ACTIVE; flown to COMPLETED; abort with return home to ABORTED and landed at home |
+| `api/` | smoke: registered drones and commands across the deployed stack |
+
+## Debugging a browser test
+
+```sh
+make e2e HEADED=1 SLOWMO=300 WORKERS=1 ARGS="-k mission"      # watch it
+# step through with the Inspector; the multiplier keeps the test timeout from cutting you off
+PWDEBUG=1 E2E_TIMEOUT_MULTIPLIER=40 make e2e HEADED=1 WORKERS=1 ARGS="-k mission"
+uv run --group e2e playwright show-trace <trace.zip>          # after a failure
 ```
 
-- Ask for `skyhaul`. Never construct a client, and never ask for settings, a namespace or a timeout: a check in `make test-infra` refuses it.
-- **Actors.** You start as the admin (`skyhaul.api`). `skyhaul.dispatcher` and `skyhaul.viewer` sign in on first use and are shared by the worker, so never log them out or change their users. For logout and session tests take your own with `skyhaul.new_actor(StaffRole.VIEWER)`; it is retired with the test. Visitors come in a later pull request.
-- Use only your own drones: `skyhaul.drones.register()` for one nobody simulates, `skyhaul.drones.launch()` for one that answers. No global counts, no clearing.
-- Wait with `skyhaul.waiter.wait_until(...)`. Never sleep.
-- Read the database through a named query in `infra/db`; add one if it is missing. Set state up through the API, never with database writes.
-- A test that is flaky or must not run goes into [`quarantine.yaml`](quarantine.yaml) by hand, with a reason and a link. Only a person takes it out again.
+A failed test leaves, for each tab it used, a trace, a video and a screenshot, plus the browser log, in the Allure report and in `e2e-results/evidence/main/<test>/attempt-N/` (cleared by the next `make e2e`). A passing test leaves nothing. All of it is scrubbed of tokens, cookies and passwords; if that cannot be shown for an artifact, a `... withheld` note replaces it and says why. The `signed_out_ui()` tab has only the browser log. Do not pass pytest-playwright's `--tracing`, `--video` or `--screenshot`: they are refused because they do not scrub. `HEADED=1` changes nothing about what is recorded.
 
-## Suite setup and teardown
-
-Three fixtures work at class and module scope: `skyhaul_api` (the worker's admin), `skyhaul_db` (`postgres` and `redis`) and, per class, `suite_drones` (drones in the class's own namespace).
-
-```python
-class TestRegisteredDrone:
-    @pytest.fixture(scope="class")
-    @classmethod
-    def courier(cls, suite_drones: DroneFactory) -> Drone:
-        return suite_drones.register(name="Suite courier")
-
-    def test_registered_drone_is_served_to_a_viewer(self, skyhaul, courier):
-        assert skyhaul.viewer.api.drones.get(courier.id).name == "Suite courier"
-
-    def test_registered_drone_is_stored_in_the_database(self, skyhaul_db, courier):
-        assert skyhaul_db.postgres.drone(courier.id) is not None
-```
-
-The class's namespace and drones are removed when the class is done, even if tests failed; a cleanup failure shows as a teardown error beside the results. For anything else a class creates, `yield` it and remove it after the `yield`. Tests only **read** suite data (a test that changes a drone makes its own), and a rerun does not set the class up again. The class stays on one xdist worker.
+A test that is flaky or must not run goes into [`quarantine.yaml`](quarantine.yaml) by hand, with a reason and a link. Only a person takes it out again.

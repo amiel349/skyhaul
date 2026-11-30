@@ -47,6 +47,25 @@ services:
     ports: !override
       - "127.0.0.1:28100:8100"
 
+  # The web UI, built and served as it would be in production: static files, with /api and
+  # /socket.io proxied to the API on the same origin. Only this stack has it: dev uses the Vite
+  # server (`make web`). The browser tests open it.
+  web:
+    image: skyhaul-e2e-web:local
+    build:
+      context: ..
+      dockerfile: deploy/web/Dockerfile
+    ports:
+      - "127.0.0.1:28080:8080"
+    # nginx resolves `api` once, at start: restart it when the API container is replaced.
+    depends_on:
+      api: { condition: service_healthy, restart: true }
+    read_only: true
+    # nginx's pid file and temporary files.
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
   # One-shot, run by tools/e2e_stack.py after the stack is up: creates (or syncs) the admin the
   # test fixtures start from. `ensure-admin` is idempotent, so a second `make e2e-up` is fine.
   # It is allowed here for the same reason as in dev: a local, throwaway database.

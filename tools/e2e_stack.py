@@ -15,7 +15,8 @@ Safety rules, each covered by tests/infra_tests/test_e2e_stack.py:
 - Compose runs with a clean environment. A shell that exports the dev ``.env`` (direnv) would
   otherwise override ``--env-file`` and leak dev secrets and settings into this stack.
 - Before anything starts, the resolved config must publish only the E2E ports, on 127.0.0.1,
-  and every volume, network and named image must belong to this project.
+  every volume and network must belong to this project, and an image it builds under a name of
+  its own must be an E2E one.
 
 Runs with the system python3 (standard library only). It never prints a secret.
 """
@@ -37,6 +38,7 @@ ROOT: Final = Path(__file__).resolve().parent.parent
 
 PROJECT: Final = "skyhaul-e2e"
 DEV_IMAGE: Final = "skyhaul-api:local"
+IMAGE_PREFIX: Final = f"{PROJECT}-"
 ENV_FILE: Final = ".env.e2e"
 ENV_TEMPLATE: Final = "deploy/e2e.env.example"
 COMPOSE_FILES: Final = ("deploy/compose.yaml", "deploy/compose.e2e.yaml")
@@ -47,7 +49,10 @@ POSTGRES_PORT: Final = 25432
 RABBITMQ_PORT: Final = 25672
 REDIS_PORT: Final = 26379
 SIM_PORT: Final = 28100
-E2E_PORTS: Final = frozenset({API_PORT, POSTGRES_PORT, RABBITMQ_PORT, REDIS_PORT, SIM_PORT})
+WEB_PORT: Final = 28080
+E2E_PORTS: Final = frozenset(
+    {API_PORT, POSTGRES_PORT, RABBITMQ_PORT, REDIS_PORT, SIM_PORT, WEB_PORT}
+)
 DEV_PORTS: Final = frozenset({8000, 5432, 5672, 15672, 6379, 8100, 5173})
 
 # What docker itself needs from the caller's environment. Nothing else reaches compose.
@@ -104,6 +109,11 @@ def isolation_problems(config: Mapping[str, Any]) -> list[str]:
                 problems.append(f"{name} publishes {published}, which is not an E2E port")
         if service.get("image") == DEV_IMAGE:
             problems.append(f"{name} uses the dev image {DEV_IMAGE}")
+        elif "build" in service and not str(service.get("image", IMAGE_PREFIX)).startswith(
+            IMAGE_PREFIX
+        ):
+            # Building under another name would replace that image with this checkout's code.
+            problems.append(f"{name} builds the image {service['image']}, not an E2E one")
         if "container_name" in service:
             problems.append(f"{name} has a fixed container_name")
     for kind in ("volumes", "networks"):
@@ -147,6 +157,7 @@ def e2e_environment(values: Mapping[str, str]) -> dict[str, str]:
         redis_password = quote(values["REDIS_PASSWORD"], safe="")
         return {
             "E2E_API_URL": f"http://127.0.0.1:{API_PORT}",
+            "E2E_WEB_URL": f"http://127.0.0.1:{WEB_PORT}",
             "E2E_ADMIN_EMAIL": values["E2E_ADMIN_EMAIL"],
             "E2E_ADMIN_PASSWORD": values["E2E_ADMIN_PASSWORD"],
             # The API's own role: it has no DELETE or TRUNCATE on any table, and the tests
@@ -185,7 +196,10 @@ class Stack:
         self._run(compose_command("up", "-d", "--build", "--wait"))
         # A run, not part of `up --wait`: --wait treats a one-shot that exited as a failure.
         self._run(compose_command("--profile", "e2e-admin", "run", "--rm", "e2e-admin"))
-        print(f"The E2E stack is up: project {PROJECT}, API on http://127.0.0.1:{API_PORT}.")
+        print(
+            f"The E2E stack is up: project {PROJECT}, web UI on http://127.0.0.1:{WEB_PORT}, "
+            f"API on http://127.0.0.1:{API_PORT}."
+        )
 
     def down(self) -> None:
         self._run(project_command("down", "--remove-orphans"))
@@ -245,14 +259,15 @@ class Stack:
         return done
 
 
-def require_ready(api_url: str) -> None:
-    try:
-        with urllib.request.urlopen(f"{api_url}/readyz", timeout=5):  # noqa: S310 - local URL
-            return
-    except (urllib.error.URLError, OSError):
-        raise StackError(
-            f"the E2E stack is not up at {api_url}. Run 'make e2e-up' first."
-        ) from None
+def require_ready(*urls: str) -> None:
+    for url in urls:
+        try:
+            with urllib.request.urlopen(url, timeout=5):  # noqa: S310 - local URL
+                pass
+        except (urllib.error.URLError, OSError):
+            raise StackError(
+                f"the E2E stack is not up: no answer from {url}. Run 'make e2e-up' first."
+            ) from None
 
 
 def main(argv: Sequence[str]) -> int:
@@ -267,7 +282,7 @@ def main(argv: Sequence[str]) -> int:
     try:
         if action == "run" and rest[:1] == ["--"] and len(rest) > 1:
             settings = stack.settings()
-            require_ready(settings["E2E_API_URL"])
+            require_ready(f"{settings['E2E_API_URL']}/readyz", settings["E2E_WEB_URL"])
             # The stack's settings win over anything the shell exported.
             os.execvpe(rest[1], rest[1:], {**os.environ, **settings})  # noqa: S606
         if action not in actions or rest:
