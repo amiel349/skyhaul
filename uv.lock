@@ -2453,7 +2453,9 @@ e2e = [
     { name = "pytest-split" },
     { name = "pytest-xdist" },
     { name = "python-socketio", extra = ["client"] },
+    { name = "pyyaml" },
     { name = "redis" },
+    { name = "types-pyyaml" },
 ]
 
 [package.metadata]
@@ -2490,7 +2492,9 @@ e2e = [
     { name = "pytest-split", specifier = ">=0.10" },
     { name = "pytest-xdist", specifier = ">=3.8" },
     { name = "python-socketio", extras = ["client"], specifier = ">=5.14" },
+    { name = "pyyaml", specifier = ">=6.0.3" },
     { name = "redis", specifier = ">=8.1.0" },
+    { name = "types-pyyaml", specifier = ">=6.0" },
 ]
 
 [[package]]
@@ -2865,6 +2869,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/19/9b/6f85ec6ec415894cbfee128c5501dac6b5ce317e892fb0a187b710a6821e/types_flask_socketio-5.7.0.20261122.tar.gz", hash = "sha256:db94dd2f3713573c5c9a47c5be9c1899028c4e59a84ed14dc9977800374010be", size = 10284, upload-time = "2026-11-22T09:00:55.524Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/ef/06/d9a8cfb385424b8b0a3ba4f14cfa767effa23c4fd1e39d111580592918f8/types_flask_socketio-5.7.0.20261122-py3-none-any.whl", hash = "sha256:41da4ce14f20d56d4a18f5ce20047a93f63e897ca22adf1f65cec915d19519b3", size = 10354, upload-time = "2026-11-22T09:00:54.822Z" },
+]
+
+[[package]]
+name = "types-pyyaml"
+version = "6.0.12.20261122"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/3d/fe/e4d32b089d06f3b5d2f3f1909b1cb450ce2e18ea6e2c1863d2b29ad0090e/types_pyyaml-6.0.12.20261122.tar.gz", hash = "sha256:7fa577c893a1db255cbb02320884ffcb97b7a219fe515bec6c5f15d5d3af41ed", size = 19093, upload-time = "2026-11-22T08:57:28.481Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/4c/71/8dc5553ca25c3a4799ce789f8300d2c3933d427585222c431c77450ed60d/types_pyyaml-6.0.12.20261122-py3-none-any.whl", hash = "sha256:689fbbe883b60471166dede9dba6ac0dbdbcf0ea98062d7ec195430f5bbdb009", size = 21356, upload-time = "2026-11-22T08:57:27.509Z" },
 ]
 
 [[package]]
