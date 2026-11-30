@@ -1,0 +1,27 @@
+# 0021 · End-to-end test framework
+
+Status: accepted · 2026-11-30
+
+Design note: [`docs/architecture/m4-e2e.md`](../architecture/m4-e2e.md). Builds on [ADR 0004](0004-test-isolation.md) (isolation by namespace plus reset). Replaces the earlier M4 plan (issues #100 to #103 and the unmerged `test/m4-framework` branch).
+
+## Context
+
+The earlier M4 design was built around a shared login scheduler: every worker asked one scheduler for a slot before it signed in or refreshed, so the whole run stayed under the API's limits (5 sign-ins a minute per user, 20 per address, 30 session refreshes a minute per address). All workers on one CI runner share an address, so this was needed. It made the framework slow, hard to read, and the branch grew around it.
+
+The new design keeps what was sound in the earlier work (a facade, page objects, API setup instead of UI setup) and drops what made it fragile.
+
+## Decision
+
+1. **The auth limits are configurable, and the E2E stack raises them.** `LOGIN_LIMIT_PER_IP_EMAIL`, `LOGIN_LIMIT_PER_IP` and `SESSION_LIMIT_PER_IP` (requests per minute) are API settings. Unset, they keep today's values (5, 20, 30), so dev and the demo do not change. `deploy/compose.e2e.yaml` raises them for the E2E stack only. The limits themselves stay proven by the API integration tests. Rejected: the shared login scheduler, which is slower and harder to read.
+2. **A fake drone for most UI tests, the real simulator for a marked set.** A `FakeDrone` publishes contract-valid telemetry and answers commands through the broker, so alerts, battery and command results are exact and instant, and still pass through the real ingestor, database, Redis and Socket.IO. A small `real_sim` set uses the simulator for live movement, missions, visitor sandboxes and one journey per fault. Rejected: all real simulator (slow, imprecise), all fake (never proves the real drone works).
+3. **Allure for the report.** Steps, attachments and history in one page. Rejected: pytest-html, which is lighter but has no history or steps.
+4. **Start over rather than finish the earlier branch.** The earlier work is small and built around the scheduler. Useful pieces, such as its event buffer, are copied in.
+
+Consequences of the framework shape, all in the design note: one browser per worker, one signed-in context per role per worker, a new page per test, a fresh namespace per test, pytest-xdist inside one stack and CI shards outside, evidence (trace, video, logs) kept on failure only.
+
+## Consequences
+
+- Three settings and one compose override are the only product changes. Risk: the override is the one place the E2E stack differs from production; the limits are covered elsewhere on purpose.
+- `tests/` has its own dependency group (`e2e`) and stays out of `make test` and the unit CI job. `make e2e` runs it against a running stack.
+- A test that fails and then passes on a rerun is reported as flaky, never as a plain pass.
+- Issues #100 to #103 are closed with a link to the design note.

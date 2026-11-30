@@ -28,17 +28,17 @@ from skyhaul_fleet_core.keys import sandbox_limit_key
 from skyhaul_api.audit.service import record_now
 from skyhaul_api.auth.guard import principal
 from skyhaul_api.client_ip import client_ip
+from skyhaul_api.config import Config
 from skyhaul_api.errors import error_response
 from skyhaul_api.tenancy import is_staff
 
 log = logging.getLogger(__name__)
 
 LOGIN_ENDPOINT: Final = "auth.login"
-LOGIN_PER_IP_EMAIL: Final = "5/minute"
-LOGIN_PER_IP: Final = "20/minute"
+# These three are the defaults of Config (LOGIN_LIMIT_PER_IP_EMAIL, LOGIN_LIMIT_PER_IP,
+# SESSION_LIMIT_PER_IP, a count per minute); only the E2E stack raises them (ADR 0021).
 # Session refresh and logout (ADR 0018): a tab refreshes every ~14 minutes.
 SESSION_ENDPOINTS: Final = ("auth.refresh_session", "auth.logout")
-SESSION_PER_IP: Final = "30/minute"
 COMMAND_ENDPOINT: Final = "commands.send_command"
 # Mission writes that publish commands draw from the same per-user counter as commands.
 MISSION_COMMAND_ENDPOINTS: Final = (
@@ -145,11 +145,14 @@ def _visitor_daily_limit(_limit: RequestLimit) -> Response:
     )
 
 
-def init_rate_limits(app: Flask, redis_url: str) -> Limiter:
+def init_rate_limits(app: Flask, config: Config) -> Limiter:
+    login_per_ip = f"{config.login_limit_per_ip}/minute"
+    login_per_ip_email = f"{config.login_limit_per_ip_email}/minute"
+    session_per_ip = f"{config.session_limit_per_ip}/minute"
     limiter = Limiter(
         ip_key,
         app=app,
-        storage_uri=redis_url,
+        storage_uri=config.redis_url,
         storage_options={
             "socket_timeout": STORAGE_TIMEOUT_S,
             "socket_connect_timeout": STORAGE_TIMEOUT_S,
@@ -161,14 +164,14 @@ def init_rate_limits(app: Flask, redis_url: str) -> Limiter:
     )
     # The limiter checks a decorated view in its wrapper, so the wrapper replaces the view.
     login: Any = app.view_functions[LOGIN_ENDPOINT]
-    login = limiter.limit(LOGIN_PER_IP, key_func=ip_key, on_breach=_audit_breach)(login)
+    login = limiter.limit(login_per_ip, key_func=ip_key, on_breach=_audit_breach)(login)
     login = limiter.limit(
-        LOGIN_PER_IP_EMAIL, key_func=client_ip_and_email, on_breach=_audit_breach
+        login_per_ip_email, key_func=client_ip_and_email, on_breach=_audit_breach
     )(login)
     app.view_functions[LOGIN_ENDPOINT] = login
     for endpoint in SESSION_ENDPOINTS:
         view: Any = app.view_functions[endpoint]
-        app.view_functions[endpoint] = limiter.limit(SESSION_PER_IP, key_func=ip_key)(view)
+        app.view_functions[endpoint] = limiter.limit(session_per_ip, key_func=ip_key)(view)
     visitor: Any = app.view_functions[VISITOR_ENDPOINT]
     visitor = limiter.limit(VISITOR_PER_IP, key_func=ip_key, exempt_when=_sandbox_off)(visitor)
     visitor = limiter.limit(

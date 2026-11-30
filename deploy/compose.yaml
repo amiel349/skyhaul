@@ -150,6 +150,11 @@ services:
       SANDBOX_MAX_DRONES_TOTAL: ${SANDBOX_MAX_DRONES_TOTAL:-40}
       SANDBOX_IDLE_S: ${SANDBOX_IDLE_S:-600}
       SANDBOX_DAILY_PER_IP: ${SANDBOX_DAILY_PER_IP:-10}
+      # Auth rate limits per minute (ADR 0021). Empty keeps today's values (5, 20 and 30);
+      # only deploy/compose.e2e.yaml raises them.
+      LOGIN_LIMIT_PER_IP_EMAIL: ${LOGIN_LIMIT_PER_IP_EMAIL:-}
+      LOGIN_LIMIT_PER_IP: ${LOGIN_LIMIT_PER_IP:-}
+      SESSION_LIMIT_PER_IP: ${SESSION_LIMIT_PER_IP:-}
       # The demo simulator by default. Local UI work only: SANDBOX_SIM_URL=http://drone-sim:8100
       # in .env.dev lets the test profile's simulator (make sim) serve the sandboxes next to the
       # seeded dev drones, so only one simulator consumes commands. Never run drone-sim and

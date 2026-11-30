@@ -41,6 +41,18 @@ dev = [
     "testcontainers[postgres,rabbitmq,redis]>=4.15",
     "types-flask-socketio>=5.7.0.20261122",
 ]
+# The end-to-end suite in tests/ (ADR 0021). Not installed by a plain `uv sync`; `make e2e` adds
+# it with `uv run --group e2e`, so `make test` and CI's unit job never need a browser.
+e2e = [
+    "allure-pytest>=2.15",
+    "httpx>=0.28",
+    "playwright>=1.55",
+    "pytest-playwright>=0.7",
+    "pytest-rerunfailures>=16.0",
+    "pytest-split>=0.10",
+    "pytest-xdist>=3.8",
+    "python-socketio[client]>=5.14",
+]
 
 [tool.ruff]
 line-length = 100
