@@ -39,8 +39,8 @@ Each layer only knows the one below it. Every class receives what it needs in it
 | Layer | Contents |
 |---|---|
 | Tests | `tests/ui/test_alerts.py`, `tests/api/test_commands.py`, ... |
-| Facade | `Skyhaul` with `.ui`, `.api`, `.drones`, `.sim`, `.events`, `.db` |
-| Services | UI pages, `SkyhaulApi` (domain clients), `DroneFactory` and `FakeDrone`, `SimulatorControl`, `PostgresDb` and `RedisDb` |
+| Facade | `Skyhaul`: actors (`.admin`, `.dispatcher`, `.viewer`, `.new_actor(role)`), `.api`, `.drones`, `.sim`, `.db`, `.waiter`; later `.ui` and `.events` |
+| Services | UI pages, `Actors`, `SkyhaulApi` (domain clients), `DroneFactory` and `FakeDrone`, `SimulatorControl`, `PostgresDb` and `RedisDb` |
 | Parts | Components, `HttpTransport` (httpx, auth, logging), `BrokerChannel` (pika and the Codec), `EventListener` (Socket.IO waits) |
 | Config | `Settings` (with a frozen `Timeouts`) from the environment once per session, injected by fixtures, never imported |
 
@@ -78,39 +78,73 @@ The API limits sign-ins to 5 a minute per user and 20 a minute per address, and 
 
 **Refresh limit.** Each page load calls refresh once, so four workers loading pages faster than every eight seconds would hit 30 a minute. The three auth limits are therefore settings (`LOGIN_LIMIT_PER_IP_EMAIL`, `LOGIN_LIMIT_PER_IP`, `SESSION_LIMIT_PER_IP`) with today's values as defaults, raised only by `deploy/compose.e2e.yaml`. The limits themselves stay proven by the API integration tests.
 
-## 4. Fixtures
+## 4. Fixtures and actors
 
-Fixtures build the object graph and tests never construct infrastructure classes. Scope follows cost: expensive things live long, anything a test can change lives for one test.
+Fixtures build the object graph. Tests never construct infrastructure classes, and never handle settings, URLs, namespaces or timeouts: those are injected into the classes that use them. `tests/infra_tests/test_test_code_boundaries.py` reads the source of `tests/api` and `tests/ui` and fails if a file asks for a wiring fixture or builds a framework class.
+
+Tests and their suites use only these:
 
 | Fixture | Scope | Gives |
 |---|---|---|
-| `settings` | session | URLs, credentials and timeouts from the environment; fails fast and names every missing variable. |
-| `api_sessions` | session (per worker) | Builds signed-in API clients; fails fast if the stack is not ready. |
-| `waiter` | session (per worker) | The `Waiter` (see "Waiting and timeouts"), also reached as `skyhaul.waiter`. |
-| `staff_users` | session (per worker) | An admin, dispatcher and viewer per worker, each created through the admin API with a generated password on first use, signed in once, and deactivated at the end. |
-| `api` | session (per worker) | `SkyhaulApi` signed in as that worker's admin, for setup and server-side checks. |
-| `role_context` | session (per worker), per role | Signed-in `BrowserContext` with video and tracing configured. |
-| `namespace` | function | A fresh namespace such as `e2ew1n007`; reset and drones removed at teardown even if the test failed. |
-| `page` | function | New tab in the role's context, storage reset, trace chunk started. |
-| `skyhaul` | function | The facade, bound to this test's page and namespace. |
+| `skyhaul` | function | The facade: actors, drones in this test's namespace, simulator, databases, waiter. |
+| `skyhaul_api` | session (per worker) | The worker admin's `SkyhaulApi`, for class and module setup and server-side checks. |
+| `skyhaul_db` | session (per worker) | `postgres` and `redis` named queries (`skyhaul.db` is the same object). |
+| `suite_drones` | class | A `DroneFactory` bound to the class's own namespace (`suite_namespace`). |
+
+The rest is wiring: `settings` (fails fast and names every missing variable), `api_sessions` (fails fast if the stack is not ready), `waiter`, `actor_factory`, `shared_actors`, `actors`, `simulator`, `namespaces`, `namespace` and `drone_factory_for`. The browser adds `role_context` (a signed-in `BrowserContext` per role per worker, with tracing) and `page` (a new tab per test) in PR 4.
+
+### Actors
+
+An `Actor` is one signed-in user: `Actor(user, api)`, and `ui` joins it in PR 4. Actors are composed, not inherited: `Skyhaul` receives an `Actors` provider in its constructor.
+
+| In a test | Actor | Lives for |
+|---|---|---|
+| `skyhaul.admin` | The worker's admin. Every test starts here: `skyhaul.api` is `skyhaul.admin.api`. | The worker |
+| `skyhaul.dispatcher`, `skyhaul.viewer` | The worker's actor of that role | The worker |
+| `skyhaul.new_actor(role)` | A new user with its own session, for logout and session tests | The test |
+
+- A shared actor is created through the admin API with a generated password and signed in **the first time a test uses it**, then reused. A run costs one sign-in per role a worker uses, plus one per worker for the bootstrap admin. Shared actors are deactivated at the end of the worker's session. A test must never sign one out or change its user.
+- **Switching actors signs nobody out.** Each actor has its own token and transport, and the transport keeps no cookies, so a sign-in never presents another session's refresh cookie (which the API would revoke).
+- A **new actor** is a new user, so nothing done to it can reach a shared one. It is deactivated at test teardown; a failure there is a teardown error beside the test's result.
+- **Long runs.** Access tokens live 15 minutes. The transport asks for the token on every request, and it signs in again 60 s before expiry (it does not use the single-use refresh cookie).
+- **Visitors are not here yet.** A separate pull request makes the visitor limits configurable first. A visitor will then be new for every test and never shared; `Actors` is where it joins. Nothing stands in for it until then.
+
+### Drones
+
+`skyhaul.drones` is a `DroneFactory` bound to the test's namespace. `register()` adds a drone that nobody simulates. `launch()` spawns one in the simulator, registers it and returns it once it is live (the API shows it landed). It waits up to the slow-operation timeout, which a test may override with `launch(timeout=...)`. `FakeDrone` joins the same factory in PR 3.
+
+### Suite setup and teardown
+
+Data that is expensive to make can be shared by the tests of one class. It needs an owner, because other workers and other classes run beside it:
 
 ```python
-# tests/conftest.py (shape only)
-@pytest.fixture
-def skyhaul(page, api, namespace, broker, sim, settings) -> Skyhaul:
-    return Skyhaul(
-        ui=Ui(page, settings.web_url),
-        api=api,
-        drones=DroneFactory(api, broker, namespace),
-        sim=sim.scoped(namespace),
-        events=EventListenerFactory(settings, api.token),
-    )
+class TestRegisteredDrone:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def courier(cls, suite_drones: DroneFactory) -> Drone:
+        return suite_drones.register(name="Suite courier")  # removed with the class
 
-
-# the role is chosen with a marker; dispatcher by default
-@pytest.mark.role("viewer")
-def test_viewer_sees_no_remove_button(skyhaul, drone): ...
+    def test_registered_drone_is_served_to_a_viewer(self, skyhaul, courier): ...
+    def test_registered_drone_is_stored_in_the_database(self, skyhaul_db, courier): ...
 ```
+
+Setup that creates something outside the namespace uses `skyhaul_api` and `yield`, and removes it after the `yield`:
+
+```python
+@pytest.fixture(scope="class")
+@classmethod
+def operator(cls, skyhaul_api: SkyhaulApi) -> Iterator[Thing]:
+    thing = skyhaul_api.things.create(...)
+    yield thing  # teardown runs even when tests of the class failed
+    skyhaul_api.things.remove(thing.id)
+```
+
+(`things` stands for any domain client.)
+
+- `suite_namespace` has the guarantees of the per-test namespace: unique across workers and runs, never `sb`, reset before setup, and reset with its drones removed at class teardown, even when a test or the setup itself failed. Cleanup errors are reported as a teardown error next to the tests' own results.
+- **Suite data is read-only for tests.** A test that changes it makes its siblings depend on the order they run in. Such a test makes its own drone with `skyhaul.drones`.
+- **One worker per suite.** A class that uses `suite_namespace` is put in an `xdist_group` of its own, so `--dist loadgroup` sets it up once. A group named on the test wins. Without `loadgroup`, each worker sets up its own copy: slower, still isolated.
+- **Reruns.** A rerun gets a new per-test namespace but keeps the class's data, because the class is not set up again.
 
 ## 5. Test data
 
@@ -150,6 +184,8 @@ Python has no Playwright runner of its own, so parallelism comes from two layers
 | CI shards | A matrix of jobs, each with its own stack; tests split by recorded duration (pytest-split) | Separate machines and stacks, nothing shared. |
 | Serial group | `@pytest.mark.xdist_group("session")` | Visitor sandboxes and session tests run on one worker, because their limits are per address. |
 
+**pytest is capped below 9.2.** pytest 9.2 renamed the attribute that pytest-xdist 3.8 sets for a group, so `--dist loadgroup` silently ignored every `xdist_group` and spread the group over all workers. Lift the cap when an xdist release supports 9.2; `tests/infra_tests/test_suite_fixtures.py` fails if grouping stops working. Group suffixes (`@group`) are left out of the results file, so its ids match `quarantine.yaml`.
+
 Start with one CI job at four workers. Add shards when the job passes about eight minutes.
 
 ### One stack per run
@@ -169,7 +205,7 @@ A run owns its stack for its whole duration: one run at a time per stack, and in
 
 | Rule | How |
 |---|---|
-| Up to 3 attempts per E2E test in CI | 2 reruns through pytest-rerunfailures. Off by default locally; `E2E_RETRIES=1` (or `--skyhaul-retries`) turns it on. Never applied to `tests/infra_tests`. Each attempt gets a new namespace. |
+| Up to 3 attempts per E2E test in CI | 2 reruns through pytest-rerunfailures. Off by default locally; `E2E_RETRIES=1` (or `--skyhaul-retries`) turns it on. Never applied to `tests/infra_tests`. Each attempt gets a new per-test namespace; a class's suite data is kept. |
 | A fail-then-pass is flaky, never passed | Listed in the terminal summary and, with `--skyhaul-results`, in a JSON file (`make e2e` writes `e2e-results/main.json`): every test's outcome (`passed`, `failed`, `skipped`, `flaky`), attempts, quarantine state and redacted first error. Only the xdist controller writes it, atomically. The later weekly bot reads it. |
 | Quarantine | `tests/quarantine.yaml`: test id, state (`flaky` or `skip`), date, reason, links. A `skip` needs a GitHub issue link. A bad entry, a duplicate or an id that names no test stops the run with a message. |
 | Markers | `skyhaul_flaky(reason)` and `skyhaul_skip(reason, issue)`, registered with strict markers. The file applies them; they may also be written on a test. `skyhaul_skip` without a reason and issue link fails collection. |
@@ -247,18 +283,18 @@ tests/
     timeouts.py             # every timeout, and the multiplier
     waiting.py              # Waiter
     skyhaul.py              # the facade
-    staff.py                # the worker's staff users
-    namespace.py            # per-test namespace, drone data builder, cleanup
+    actors.py               # ActorFactory, SharedActors, the actors of one test
+    namespace.py            # namespaces per test and per class, cleanup
     plugins.py              # wires the pytest plugins
     api/                    # HttpTransport, ApiSessions, domain clients (alerts later)
     db/                     # PostgresDb, RedisDb (named queries, injected)
     sim/                    # SimulatorControl
-    flows/                  # multi-step journeys (launch a simulated drone)
     evidence/               # redaction, framework log, Allure writer (trace and video later)
     policy/                 # quarantine, selection and retries, flaky results
     utils/                  # one module per topic, only what is used (json_files)
-    drones/                 # (later) FakeDrone, DroneFactory, BrokerChannel
+    drones/                 # DroneFactory (later: FakeDrone, BrokerChannel)
     events/                 # (later) Socket.IO EventListener with timed waits
+    flows/                  # (later) multi-step UI journeys built from page objects
     ui/                     # (later) pages and components
   api/                      # API end-to-end tests (no browser)
   ui/                       # (later) browser tests
