@@ -1,0 +1,12 @@
+# Quarantined E2E tests (docs/architecture/m4-e2e.md, "Retries and quarantine").
+#
+# Only a person adds or removes an entry, in a reviewed pull request. No code writes this file:
+# a test leaves quarantine only when someone removes its entry.
+#
+#  - test: tests/api/test_commands.py::test_name   # pytest node id; [case] limits it to one case
+#    state: flaky                                  # flaky: runs only in `make e2e-flaky`
+#    date: 2026-12-01                              # skip: does not run; needs an issue link
+#    reason: What fails, and how often.
+#    links:
+#      - https://github.com/OWNER/REPO/issues/1
+entries: []

@@ -1,0 +1,116 @@
+"""Named, read-only Postgres queries, to verify what the API does not show.
+
+The session is read-only (``default_transaction_read_only``), and the role is the API's,
+which has no DELETE or TRUNCATE. Tests call named queries and never write SQL. A query that
+must write would get its own session and a comment saying why (none exists today).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any, Final, LiteralString
+
+import psycopg
+from psycopg.rows import DictRow, dict_row
+
+from tests.infra.evidence.framework_log import FrameworkLog
+from tests.infra.evidence.redaction import Secret
+
+Connection = psycopg.Connection[DictRow]
+
+
+class DbError(Exception):
+    """A query failed. The message names the query, never the connection string."""
+
+
+@dataclass(frozen=True)
+class DroneRow:
+    id: str
+    name: str
+    namespace: str
+    deleted: bool
+
+
+@dataclass(frozen=True)
+class CommandRow:
+    status: str
+    correlation_id: str
+    requested_by: str
+
+
+@dataclass(frozen=True)
+class AuditRow:
+    action: str
+    outcome: str
+    actor_user_id: str | None
+    request_id: str | None
+
+
+_DRONE: Final = """
+    SELECT id, name, namespace, deleted_at IS NOT NULL AS deleted FROM drones WHERE id = %s
+"""
+_LIVE_DRONES: Final = """
+    SELECT id FROM drones WHERE namespace = %s AND deleted_at IS NULL ORDER BY id
+"""
+_COMMAND: Final = """
+    SELECT status::text, correlation_id::text, requested_by::text FROM commands WHERE id = %s
+"""
+_COMMAND_AUDIT: Final = """
+    SELECT action, outcome, actor_user_id::text, data->>'request_id' AS request_id
+    FROM audit_log WHERE target_type = 'command' AND target_id = %s ORDER BY id
+"""
+
+
+def read_only_connector(url: Secret, timeout: float) -> Callable[[], Connection]:
+    def connect() -> Connection:
+        options = f"-c default_transaction_read_only=on -c statement_timeout={int(timeout * 1000)}"
+        # autocommit: each query sees the latest commit, and no transaction is left open.
+        return psycopg.connect(
+            url.reveal(),
+            autocommit=True,
+            connect_timeout=max(1, int(timeout)),
+            options=options,
+            row_factory=dict_row,
+        )
+
+    return connect
+
+
+class PostgresDb:
+    def __init__(self, connect: Callable[[], Connection], log: FrameworkLog) -> None:
+        self._connect = connect
+        self._log = log
+        self._connection: Connection | None = None
+
+    def drone(self, drone_id: str) -> DroneRow | None:
+        rows = self._query("drone", _DRONE, drone_id)
+        return DroneRow(**rows[0]) if rows else None
+
+    def live_drone_ids(self, namespace: str) -> tuple[str, ...]:
+        """The namespace's drones that are not soft-deleted (namespace cleanup)."""
+        return tuple(row["id"] for row in self._query("live_drone_ids", _LIVE_DRONES, namespace))
+
+    def command(self, command_id: str) -> CommandRow | None:
+        rows = self._query("command", _COMMAND, command_id)
+        return CommandRow(**rows[0]) if rows else None
+
+    def command_audit(self, command_id: str) -> tuple[AuditRow, ...]:
+        rows = self._query("command_audit", _COMMAND_AUDIT, command_id)
+        return tuple(AuditRow(**row) for row in rows)
+
+    def close(self) -> None:
+        if self._connection is not None:
+            self._connection.close()
+            self._connection = None
+
+    def _query(self, name: str, statement: LiteralString, value: str) -> list[dict[str, Any]]:
+        try:
+            if self._connection is None or self._connection.closed:
+                self._connection = self._connect()
+            rows = self._connection.execute(statement, (value,)).fetchall()
+        except psycopg.Error as exc:
+            # `from None`: psycopg's frames hold the connection string.
+            raise DbError(f"query {name} failed: {type(exc).__name__}") from None
+        self._log.record("postgres", query=name, argument=value, rows=len(rows))
+        return rows

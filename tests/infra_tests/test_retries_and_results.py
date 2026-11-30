@@ -1,0 +1,149 @@
+"""Retries and flaky reporting, proven on real pytest runs."""
+
+from __future__ import annotations
+
+import pytest
+
+from tests.infra.policy.results import Outcome, ResultEntry, RunResults
+from tests.infra.utils.json_files import read_json
+from tests.infra_tests.conftest import Project
+
+# A file marks the first attempt, so the second one passes in any worker.
+FIRST_TIME = """
+from pathlib import Path
+
+def first_time(name):
+    marker = Path(__file__).with_name(name)
+    if marker.exists():
+        return False
+    marker.touch()
+    return True
+
+"""
+TESTS = (
+    FIRST_TIME
+    + """
+def test_fails_once():
+    assert not first_time("call"), "only the first time"
+
+def test_always_fails():
+    raise AssertionError("every time")
+
+def test_passes():
+    pass
+"""
+)
+SETUP_AND_TEARDOWN = (
+    FIRST_TIME
+    + """
+import pytest
+
+@pytest.fixture
+def setup_fails_once():
+    assert not first_time("setup"), "setup"
+
+@pytest.fixture
+def teardown_fails_once():
+    yield
+    assert not first_time("teardown"), "teardown"
+
+def test_setup(setup_fails_once):
+    pass
+
+def test_teardown(teardown_fails_once):
+    pass
+"""
+)
+XDIST = pytest.mark.parametrize("workers", [[], ["-n", "2"]], ids=["one-process", "xdist"])
+
+
+def _results(project: Project) -> dict[str, ResultEntry]:
+    document = read_json(project.root / "out" / "results.json", RunResults)
+    return {result.test.rpartition("::")[2]: result for result in document.tests}
+
+
+@XDIST
+def test_a_pass_after_a_rerun_is_reported_as_flaky(project: Project, workers: list[str]) -> None:
+    project.write("tests/api/test_sample.py", TESTS)
+
+    result = project.run(*workers, "--skyhaul-retries", "--skyhaul-results=out/results.json")
+
+    assert result.ret == pytest.ExitCode.TESTS_FAILED
+    result.stdout.fnmatch_lines(
+        ["*flaky: passed only after a rerun*", "FLAKY *::test_fails_once (2 attempts)"]
+    )
+    found = {name: (r.outcome, r.attempts) for name, r in _results(project).items()}
+    assert found == {
+        "test_fails_once": (Outcome.FLAKY, 2),
+        "test_always_fails": (Outcome.FAILED, 3),
+        "test_passes": (Outcome.PASSED, 1),
+    }
+    assert "only the first time" in str(_results(project)["test_fails_once"].first_error)
+    document = read_json(project.root / "out" / "results.json", RunResults)
+    assert document.flaky == ["tests/api/test_sample.py::test_fails_once"]
+    assert document.summary == {"passed": 1, "failed": 1, "skipped": 0, "flaky": 1}
+    assert (document.retries_enabled, document.exit_status) == (True, 1)
+
+
+@XDIST
+def test_a_flaky_fixture_makes_the_test_flaky(project: Project, workers: list[str]) -> None:
+    project.write("tests/api/test_fixtures.py", SETUP_AND_TEARDOWN)
+
+    result = project.run(*workers, "--skyhaul-retries", "--skyhaul-results=out/results.json")
+
+    assert result.ret == pytest.ExitCode.OK
+    found = {name: r.outcome for name, r in _results(project).items()}
+    assert found == {"test_setup": Outcome.FLAKY, "test_teardown": Outcome.FLAKY}
+
+
+def test_retries_are_off_unless_asked_for(project: Project) -> None:
+    project.write("tests/api/test_sample.py", TESTS)
+
+    project.run("--skyhaul-results=out/results.json").assert_outcomes(passed=1, failed=2)
+
+    assert {r.attempts for r in _results(project).values()} == {1}
+
+
+def test_the_environment_variable_turns_retries_on(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project.write("tests/api/test_sample.py", TESTS)
+    monkeypatch.setenv("E2E_RETRIES", "1")
+
+    project.run("--skyhaul-results=out/results.json")
+
+    assert _results(project)["test_always_fails"].attempts == 3
+
+
+def test_the_framework_unit_tests_are_never_retried(project: Project) -> None:
+    project.write("tests/infra_tests/test_sample.py", TESTS)
+
+    project.run("--skyhaul-retries", "--skyhaul-results=out/results.json")
+
+    assert {r.attempts for r in _results(project).values()} == {1}
+
+
+_TIMEOUT_PROBE = """
+def test_timeout(request):
+    marker = request.node.get_closest_marker("timeout")
+    print("timeout marker:", None if marker is None else marker.args)
+"""
+
+
+@pytest.mark.parametrize(
+    ("folder", "multiplier", "expected"),
+    [("api", "", "(90.0,)"), ("api", "2", "(180.0,)"), ("infra_tests", "2", "None")],
+)
+def test_only_e2e_tests_get_the_e2e_timeout(
+    project: Project,
+    monkeypatch: pytest.MonkeyPatch,
+    folder: str,
+    multiplier: str,
+    expected: str,
+) -> None:
+    project.write(f"tests/{folder}/test_probe.py", _TIMEOUT_PROBE)
+    monkeypatch.setenv("E2E_TIMEOUT_MULTIPLIER", multiplier)
+
+    result = project.run("-s")
+
+    result.stdout.fnmatch_lines([f"*timeout marker: {expected}*"])

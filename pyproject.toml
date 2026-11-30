@@ -33,7 +33,10 @@ dev = [
     "jsonschema>=4.26",
     "mypy>=1.18",
     "pip-audit>=2.10.1",
-    "pytest>=8.4",
+    # Below 9.2: it renamed the attribute pytest-xdist 3.8 sets, so `--dist loadgroup` silently
+    # ignores every xdist_group and spreads the group over all workers. Lift the cap with an
+    # xdist release that supports 9.2; tests/infra_tests/test_suite_fixtures.py fails if broken.
+    "pytest>=8.4,<9.2",
     "pytest-cov>=7.0",
     "pytest-timeout>=2.4",
     "python-socketio[client]>=5.14",
@@ -54,6 +57,8 @@ e2e = [
     "python-socketio[client]>=5.14",
     "psycopg[binary]>=3.3.8",
     "redis>=8.1.0",
+    "pyyaml>=6.0.3",
+    "types-pyyaml>=6.0",
 ]
 
 [tool.ruff]
@@ -75,6 +80,9 @@ select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF", "PT"]
 python_version = "3.12"
 strict = true
 files = ["services/*/src", "contracts/src", "contracts/scripts"]
+# fleet_core ships no py.typed marker: the E2E framework's check (`make typecheck`) reads
+# its source.
+mypy_path = "services/fleet_core/src"
 
 [[tool.mypy.overrides]]
 # pika ships no type information.
@@ -96,14 +104,28 @@ ignore_missing_imports = true
 module = ["skyhaul_api.health", "skyhaul_api.*.routes"]
 disallow_untyped_decorators = false
 
+[[tool.mypy.overrides]]
+# allure_commons ships no type information; the redacting writer subclasses its file logger.
+module = ["allure_commons", "allure_commons.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["tests.infra.evidence.allure_redaction"]
+disallow_subclassing_any = false
+disallow_untyped_decorators = false
+disallow_untyped_calls = false
+
 [tool.pytest.ini_options]
 testpaths = ["services", "contracts", "scripts"]
-addopts = "--import-mode=importlib -ra"
+# `pytester` runs the E2E framework's pytest plugins in throwaway projects (tests/infra_tests).
+addopts = "--import-mode=importlib -ra --strict-markers -p pytester"
+# The repository root, for the E2E framework (`tests.infra`) and `tools`.
 # Shared test helpers: `api_support` (fleet API client),
 # `sim_support` (simulator fakes, builders, the command client),
 # `mcp_support` (MCP server harness with a mocked control API and a fake broker) and
 # `pg_support` (Postgres with the real initdb.d roles).
 pythonpath = [
+    ".",
     "services/api/tests",
     "services/drone_sim/tests",
     "services/mcp_sim/tests",
