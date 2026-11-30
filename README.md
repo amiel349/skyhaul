@@ -139,7 +139,14 @@ make web     # the UI on http://localhost:5173; keeps running, use its own termi
 make down    # stop the stack (your data is kept)
 ```
 
-`make up` creates a local development admin; you sign in with the `DEV_ADMIN_EMAIL` and `DEV_ADMIN_PASSWORD` that your env files set. The map's area is set in `contracts/geo/demo-area.v1.json`.
+**To get a login,** add your own local admin to the git-ignored `.env.dev` before `make up` (local use only; with no password set, no admin is created):
+
+```sh
+DEV_ADMIN_EMAIL=admin@skyhaul.dev
+DEV_ADMIN_PASSWORD=choose-a-local-password
+```
+
+The map's area is set in `contracts/geo/demo-area.v1.json`.
 
 **The visitor demo** is off by default. To try it locally, add these two lines to the git-ignored `.env.dev`, then run `make up` and `make sim`:
 
