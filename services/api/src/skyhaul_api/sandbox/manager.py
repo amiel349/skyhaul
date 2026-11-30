@@ -1,6 +1,7 @@
 """The sandbox manager (ADR 0019, m3b-sandboxes sections 5 and 6): start, stop and restart a
-visitor's simulation, and inject its fixed faults. The only code that talks to the simulator
-(through ``control``).
+user's own simulation (a visitor's, or an admin's since #111), and inject its fixed faults.
+Every request-side call takes the owner's user id, never a namespace from the request. The
+only code that talks to the simulator (through ``control``).
 
 Rules every path follows:
 
@@ -133,7 +134,7 @@ class SandboxManager:
         max_drones_total: int,
         idle_s: int,
         heartbeat_timeout_s: float,
-        disconnect_user: Callable[[uuid.UUID], int],
+        namespace_changed: Callable[[uuid.UUID, str], int],
     ) -> None:
         self._app = app
         self._sessions = sessions
@@ -144,7 +145,7 @@ class SandboxManager:
         self._max_drones = max_drones_total
         self.idle_s = idle_s
         self._heartbeat_timeout_s = heartbeat_timeout_s
-        self._disconnect_user = disconnect_user
+        self._namespace_changed = namespace_changed
         self._rng = random.Random()  # noqa: S311 - demo start points, not security relevant
 
     # -- request side --------------------------------------------------------------------
@@ -182,8 +183,9 @@ class SandboxManager:
                 options.drone_count, self._area, self._rng
             )
             sandbox = self._insert(session, user_id, options, positions)
-        # The namespace changed: the user's sockets reconnect into the new room.
-        self._disconnect_user(user_id)
+        # The namespace changed: a visitor's sockets reconnect into the new room, an admin's
+        # move into it. Before the push, so the owner gets the STARTING event.
+        self._namespace_changed(user_id, sandbox.namespace)
         self.push(sandbox)
         log.info("sandbox starting", extra=_extra(sandbox))
         self.worker.submit(self.run_start, sandbox.id)
@@ -209,8 +211,9 @@ class SandboxManager:
         return moved
 
     def touch(self, user_id: uuid.UUID) -> None:
-        """Visitor activity: move ``last_activity_at`` of their RUNNING sandbox, at most every
-        30 s (a conditional update; a stop that won leaves nothing to move)."""
+        """Owner activity (visitor or admin): move ``last_activity_at`` of their RUNNING
+        sandbox, at most every 30 s (a conditional update; a stop that won leaves nothing to
+        move)."""
         with self._sessions() as session:
             moved = session.scalars(
                 update(Sandbox)
@@ -227,9 +230,10 @@ class SandboxManager:
             self.push(moved)
 
     def inject_fault(self, user_id: uuid.UUID, drone_id: str, action: FaultAction) -> None:
-        """A visitor's fault for one drone of their RUNNING sandbox (404 in any other state:
-        while it starts or stops there is nothing to break). The caller has already found the
-        drone in the visitor's scope; only the action's fixed body reaches the simulator.
+        """The owner's fault for one drone of their RUNNING sandbox (404 in any other state:
+        while it starts or stops there is nothing to break, and 404 for any other drone: an
+        admin also sees the fleet outside the sandboxes, so this check is what keeps them to
+        their own). Only the action's fixed body reaches the simulator.
         503 when the simulator does not take it."""
         with self._sessions() as session:
             running = session.scalar(
@@ -331,7 +335,7 @@ class SandboxManager:
     def _start_patrols(
         self, sandbox: Sandbox, ids: list[str], positions: list[dict[str, float]]
     ) -> bool:
-        """One patrol mission per drone, created for the visitor and launched like
+        """One patrol mission per drone, created for the owner and launched like
         ``POST /missions`` with ``start``. A launch the broker did not confirm leaves that
         mission FAILED and the run goes on."""
         from skyhaul_api.missions import service as missions  # needs the app context
@@ -393,7 +397,7 @@ class SandboxManager:
         self, sandbox_id: uuid.UUID, error: SandboxError, condition: ColumnElement[bool]
     ) -> bool:
         """The reaper's stop: STOPPING only if ``condition`` still holds in the same update
-        (a visitor's activity in between wins), then the stop. True if it stopped one."""
+        (the owner's activity in between wins), then the stop. True if it stopped one."""
         with self._sessions() as session:
             moved = self._begin_stop(session, sandbox_id, error, condition)
             session.commit()

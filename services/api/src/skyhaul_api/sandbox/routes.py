@@ -1,11 +1,14 @@
-"""``GET``, ``POST`` and ``DELETE /sandbox`` and ``POST /sandbox/faults``: a visitor's own
+"""``GET``, ``POST`` and ``DELETE /sandbox`` and ``POST /sandbox/faults``: the caller's own
 simulation (ADR 0019).
 
-All four need ``sandbox:use`` (visitors only) and answer 404 ``not_found`` while sandboxes
-are off. The body of ``POST /sandbox`` is checked here, positions against the demo area,
-before anything reaches the manager: no visitor value goes to the simulator unvalidated. A
-fault passes only the drone (found in the visitor's scope) and the action, which picks one
-fixed simulator body.
+All four need ``sandbox:use`` (visitors and, since #111, admins) and answer 404 ``not_found``
+while sandboxes are off. Each acts on the sandbox the caller owns, found by user id, never on
+another user's. The owner's sandbox is also the only one whose drones they can see.
+
+The body of ``POST /sandbox`` is checked here, positions against the demo area, before
+anything reaches the manager: no caller value goes to the simulator unvalidated. A fault
+passes only the drone (found in the caller's scope, then checked against their own RUNNING
+sandbox) and the action, which picks one fixed simulator body.
 """
 
 from __future__ import annotations
@@ -92,9 +95,10 @@ class SandboxStartSchema(Schema):
     operationId="getSandbox",
     summary="The caller's current sandbox",
     description=(
-        "The visitor's most recent sandbox, in any state (a STOPPED or FAILED one until they "
-        "start the next). 404 when they never started one. Like every authenticated visitor "
-        "request it counts as activity and moves idle_expires_at (recorded at most every "
+        "The caller's own most recent sandbox, in any state (a STOPPED or FAILED one until "
+        "they start the next); never another user's, for an admin either. 404 when they never "
+        "started one. Like every authenticated request of a sandbox:use holder (visitor or "
+        "admin) it counts as activity and moves idle_expires_at (recorded at most every "
         "30 s). 404 not_found when sandboxes are off (SANDBOX_ENABLED=false). ADR 0019."
     ),
     parameters=[REQUEST_ID_PARAMETER],
@@ -120,7 +124,8 @@ def get_sandbox() -> Response:
         "Inserts the sandbox as STARTING with a new namespace and answers at once; the drones "
         "are spawned in the background and sandbox.updated reports RUNNING or FAILED. A "
         "RUNNING sandbox of the caller is stopped first (New simulation); its namespace is "
-        "never reused and the caller's sockets are disconnected so they rejoin the new room. "
+        "never reused and a visitor's sockets are disconnected so they rejoin the new room "
+        "(an admin's are moved into it). An admin's sandbox has the same caps and limits. "
         "409 sandbox_active while one is STARTING or STOPPING. 422 when positions does not "
         "have drone_count points or a point is outside contracts/geo/demo-area.v1.json. 429 "
         "sandbox_daily_limit (10 per client ip per day) or rate_limited (5 per hour per "
@@ -156,9 +161,10 @@ def start_sandbox() -> Response:
     operationId="stopSandbox",
     summary="Stop the current simulation (idempotent)",
     description=(
-        "Moves a STARTING, RUNNING or STOPPING sandbox to STOPPING and answers at once; "
-        "sandbox.updated reports STOPPED. A stop during a start wins. 204 when the caller has "
-        "no sandbox in those states. 404 not_found when sandboxes are off "
+        "Moves the caller's own STARTING, RUNNING or STOPPING sandbox to STOPPING and answers "
+        "at once; sandbox.updated reports STOPPED. A stop during a start wins. Never another "
+        "user's sandbox, for an admin either. 204 when the caller has no sandbox in those "
+        "states. 404 not_found when sandboxes are off "
         "(SANDBOX_ENABLED=false). ADR 0019."
     ),
     parameters=[REQUEST_ID_PARAMETER],
@@ -201,7 +207,8 @@ class SandboxFaultSchema(Schema):
     operationId="injectSandboxFault",
     summary="Break one of your drones on purpose (fixed fault actions)",
     description=(
-        "The drone must belong to the caller's live sandbox, else 404. Each action is a fixed "
+        "The drone must belong to the caller's own RUNNING sandbox, else 404 (for an admin "
+        "too). Each action is a fixed "
         "simulator fault chosen by the server; no value from the request reaches the "
         "simulator. The effect shows up as telemetry, alerts and NACKs. 422 for an unknown "
         "action. Rate limit 6/min per sandbox (rate_limited). Audited as sandbox.fault with "
@@ -219,7 +226,9 @@ def inject_sandbox_fault() -> Response:
     manager = _manager()
     body = load_body(SandboxFaultSchema())
     action: FaultAction = body["action"]
-    drone = live_drone(body["drone_id"])  # another namespace's drone is 404
+    # Another sandbox's drone is 404 here for everyone; an admin also sees the fleet outside
+    # the sandboxes, so the manager's own-RUNNING-sandbox check is what limits them (#111).
+    drone = live_drone(body["drone_id"])
     user_id = principal().user.id
     manager.inject_fault(user_id, drone.id, action)
     session = db()

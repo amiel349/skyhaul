@@ -150,8 +150,9 @@ def test_visitor_is_viewer_plus_sandbox_writes_and_never_an_admin() -> None:
     }
     assert set(table["viewer"]) < set(table["visitor"])
     assert not {"drone:admin", "user:admin", "audit:read"} & set(table["visitor"])
+    # #111: an admin may run a sandbox of their own too; dispatcher and viewer may not.
     holders = {role for role, permissions in table.items() if "sandbox:use" in permissions}
-    assert holders == {"visitor"}
+    assert holders == {"visitor", "admin"}
 
 
 def test_admins_can_never_assign_the_visitor_role() -> None:
@@ -203,7 +204,7 @@ def test_bulk_removal_cap_is_the_same_everywhere() -> None:
     assert caps == {500}
 
 
-def test_sandbox_endpoints_are_for_visitors_and_answer_as_the_plan_says() -> None:
+def test_sandbox_endpoints_need_sandbox_use_and_answer_as_the_plan_says() -> None:
     paths = SPEC["paths"]
     for method in ("get", "post", "delete"):
         assert paths["/sandbox"][method]["x-permission"] == "sandbox:use", method

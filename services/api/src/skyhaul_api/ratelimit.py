@@ -4,7 +4,9 @@ sandbox for a visitor). Alert removal (ADR 0020): bulk 20/min per user (dry runs
 single 300/min per user. Visitor sessions (ADR 0019): 5/min and 30/day per ip; the daily cap
 answers ``visitor_daily_limit``. Sandboxes (ADR 0019): 5 starts/hour per user and
 ``SANDBOX_DAILY_PER_IP``/day per ip (``sandbox_daily_limit``), mission writes 20/min and
-fault actions 6/min per sandbox. With Redis down the limiter fails closed: the limited
+fault actions 6/min per sandbox. An admin's own sandbox (#111) has the same start caps and
+fault limit; their commands and mission writes keep the staff counters (per user) on every
+drone, theirs included. With Redis down the limiter fails closed: the limited
 endpoint answers 503.
 
 Every per-ip key comes from ``skyhaul_api.client_ip``. Keys carry a hash of the email, never
@@ -27,6 +29,7 @@ from skyhaul_api.audit.service import record_now
 from skyhaul_api.auth.guard import principal
 from skyhaul_api.client_ip import client_ip
 from skyhaul_api.errors import error_response
+from skyhaul_api.tenancy import is_staff
 
 log = logging.getLogger(__name__)
 
@@ -86,8 +89,10 @@ def user_key() -> str:
 
 
 def _sandbox_namespace() -> str | None:
-    """The caller's sandbox namespace: a visitor with a live sandbox, else None."""
-    return principal().namespace
+    """The visitor's scope, else None: staff, an admin with a sandbox included, keep their
+    per-user command counter and no mission-write limit (the staff limits)."""
+    caller = principal()
+    return None if is_staff(caller.role) else caller.namespace
 
 
 def command_key() -> str:
@@ -103,8 +108,9 @@ def mission_write_key() -> str:
 
 
 def fault_key() -> str:
-    """Per sandbox; a visitor without one is counted per user (and then gets a 404)."""
-    namespace = _sandbox_namespace()
+    """Per sandbox, the visitor's or the admin's own (#111), so its stop deletes the counter;
+    a caller without one is counted per user (and then gets a 404)."""
+    namespace = principal().namespace
     return user_key() if namespace is None else sandbox_limit_key(namespace, "faults")
 
 

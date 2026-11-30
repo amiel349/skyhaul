@@ -1,12 +1,19 @@
 """Namespace scoping (ADR 0019): the one choke point for ``drones``, ``missions``, ``alerts``
 and ``commands``.
 
-Every route and service query of those tables is built here. A staff principal (admin,
-dispatcher, viewer) gets the query unchanged and sees every namespace. Any other role (the
-visitor) gets ``WHERE namespace = :ns``, or ``WHERE false`` when it has no namespace: the
-branch is on the role, never on ``namespace is None``, so a visitor without a sandbox sees
-nothing instead of everything. Lookups by id use the same filter, so another namespace's row
-is 404, never 403.
+Every route and service query of those tables is built here.
+
+- A visitor gets ``WHERE namespace = :ns``, or ``WHERE false`` when it has no namespace: the
+  branch is on the role, never on ``namespace is None``, so a visitor without a sandbox sees
+  nothing instead of everything.
+- Staff (admin, dispatcher, viewer) get every namespace except the sandbox ones (the reserved
+  ``sb`` prefix), plus their own sandbox's namespace when they have one (only an admin can,
+  #111): ``WHERE namespace NOT LIKE 'sb%' OR namespace = :own``. No staff member ever sees
+  another user's sandbox.
+
+Lookups by id use the same filter, so another sandbox's row is 404, never 403. System paths
+(the ingestor, the link watchdog, the sandbox manager's purge, the reaper, pruning) do not go
+through here and still reach every namespace.
 
 ``tests/test_tenancy_units.py`` fails the build when a fleet module queries these tables
 anywhere but here.
@@ -31,7 +38,7 @@ from skyhaul_fleet_core.models import (
     Sandbox,
     User,
 )
-from skyhaul_fleet_core.namespaces import SANDBOX_NAMESPACE_RE
+from skyhaul_fleet_core.namespaces import SANDBOX_NAMESPACE_RE, SANDBOX_PREFIX
 from sqlalchemy import (
     ColumnElement,
     Select,
@@ -47,6 +54,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Session
 
+from skyhaul_api.auth.permissions import Permission, has_permission
 from skyhaul_api.database import db
 from skyhaul_api.errors import ApiError
 
@@ -63,8 +71,9 @@ _TENANT_TABLES: Final = frozenset(model.__table__ for model in _NAMES)
 
 @dataclass(frozen=True)
 class Principal:
-    """The caller of one request, built once by the auth guard. ``namespace`` is only ever
-    set for a visitor, and comes from the database, never from the token."""
+    """The caller of one request, built once by the auth guard. ``namespace`` is the
+    namespace of the caller's own live sandbox, set only for a ``sandbox:use`` holder (a
+    visitor, or an admin since #111), and comes from the database, never from the token."""
 
     user: User
     namespace: str | None = None
@@ -79,7 +88,7 @@ def is_staff(role: Role) -> bool:
 
 
 def visitor_namespace(user_id: uuid.UUID) -> str | None:
-    """The namespace of the visitor's non-terminal sandbox (STARTING, RUNNING or STOPPING),
+    """The namespace of the user's non-terminal sandbox (STARTING, RUNNING or STOPPING),
     read in the current request's session; ``None`` when there is none."""
     return live_namespaces(db(), [user_id]).get(user_id)
 
@@ -99,9 +108,9 @@ def live_namespaces(session: Session, user_ids: Iterable[uuid.UUID]) -> dict[uui
 
 
 def principal_for(user: User) -> Principal:
-    if is_staff(user.role):
-        return Principal(user)
-    return Principal(user, visitor_namespace(user.id))
+    if has_permission(user.role, Permission.SANDBOX_USE):
+        return Principal(user, visitor_namespace(user.id))
+    return Principal(user)
 
 
 @overload
@@ -113,12 +122,20 @@ def scoped(statement: Any, principal: Principal) -> Any:
     table is a programming error (TypeError), for staff too."""
     tables = _tenant_tables(statement)
     if is_staff(principal.role):
+        for table in tables:
+            statement = statement.where(_staff_view(table.c.namespace, principal.namespace))
         return statement
     if principal.namespace is None:
         return statement.where(false())
     for table in tables:
         statement = statement.where(table.c.namespace == principal.namespace)
     return statement
+
+
+def _staff_view(column: ColumnElement[str], own: str | None) -> ColumnElement[bool]:
+    """Every namespace but the sandbox ones, and the caller's own sandbox if any."""
+    outside_sandboxes = ~column.startswith(SANDBOX_PREFIX)
+    return outside_sandboxes if own is None else or_(outside_sandboxes, column == own)
 
 
 def scoped_select[M: (Drone, Mission, Alert, Command)](

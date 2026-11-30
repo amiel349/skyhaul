@@ -7,15 +7,18 @@ worker each socket holds one of the worker's threads; WebSocket goes through
 
 - Connect: the token comes only from the Socket.IO ``auth`` payload. A ``token`` in the query
   string is refused (URLs get logged). The user must exist and be active; the server joins
-  the rooms from the database: staff join ``all`` and ``role:<role>``, a visitor joins
-  ``ns:<namespace>`` of their sandbox (ADR 0019). Refusals answer ``connect_error`` with
+  the rooms from the database: staff join ``all`` and ``role:<role>`` (an admin with a live
+  sandbox also its ``ns:<namespace>``, #111), a visitor joins ``ns:<namespace>`` of their
+  sandbox (ADR 0019). Refusals answer ``connect_error`` with
   ``{"message": ...}``: ``unauthorized``, ``token_expired``, or ``sandbox_required`` for a
   visitor without a sandbox.
 - No client event has a handler, so anything a client sends (a ``join`` included) is ignored.
 - The sweep thread disconnects sessions whose token expired or whose user was disabled, and
-  visitor sessions whose user now has a sandbox in another namespace.
-- ``SessionRegistry.sids_of`` finds a user's sockets, so a visitor whose sandbox changes
-  namespace is disconnected and reconnects into the new room (``disconnect_namespace_user``).
+  visitor sessions whose user now has a sandbox in another namespace; an admin's socket in
+  that case is moved to the new room instead (it keeps ``all``, so no reconnect is needed).
+- When a sandbox changes namespace (``namespace_changed``), the owner's visitor sockets are
+  disconnected and reconnect into the new room; the owner's admin sockets leave the old
+  ``ns:`` room and enter the new one, so an admin never loops through reconnects.
   A connect registers the socket first and reads the namespace again after joining: a change
   committed before that second read is joined directly, and a change committed after it
   finds the socket registered. A disconnect that reaches a socket still inside its connect
@@ -29,7 +32,7 @@ import logging
 import threading
 import uuid
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any, Final
 
@@ -43,6 +46,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from skyhaul_api import tenancy
+from skyhaul_api.auth.permissions import Permission, has_permission
 from skyhaul_api.auth.tokens import ExpiredTokenError, InvalidTokenError, verify_claims
 from skyhaul_api.realtime.rooms import namespace_room, rooms_for
 
@@ -59,7 +63,7 @@ SANDBOX_REQUIRED: Final = "sandbox_required"
 class SocketSession:
     user_id: uuid.UUID
     expires_at: datetime
-    # A visitor's socket is in ns:<namespace> of the sandbox it connected with.
+    # The socket is in ns:<namespace> of this sandbox (a visitor's or an admin's own).
     visitor: bool = False
     namespace: str | None = None
 
@@ -83,9 +87,21 @@ class SessionRegistry:
         with self._lock:
             return dict(self._sessions)
 
-    def sids_of(self, user_id: uuid.UUID) -> list[str]:
+    def get(self, sid: str) -> SocketSession | None:
         with self._lock:
-            return [sid for sid, s in self._sessions.items() if s.user_id == user_id]
+            return self._sessions.get(sid)
+
+    def sessions_of(self, user_id: uuid.UUID) -> dict[str, SocketSession]:
+        with self._lock:
+            return {sid: s for sid, s in self._sessions.items() if s.user_id == user_id}
+
+    def update(self, sid: str, session: SocketSession) -> bool:
+        """Replace a registered session; False (nothing added) if the socket is gone."""
+        with self._lock:
+            if sid not in self._sessions:
+                return False
+            self._sessions[sid] = session
+            return True
 
 
 def stale_sids(
@@ -146,24 +162,26 @@ def init_socketio(
         )
         for room in rooms:
             join_room(room, sid=sid, namespace=NAMESPACE)
-        if visitor:
-            _recheck_namespace(sid, claims.user_id, claims.expires_at, principal.namespace)
+        if has_permission(principal.role, Permission.SANDBOX_USE):
+            _recheck_namespace(
+                SocketSession(claims.user_id, claims.expires_at, visitor, principal.namespace),
+                sid,
+            )
 
-    def _recheck_namespace(
-        sid: str, user_id: uuid.UUID, expires_at: datetime, joined: str | None
-    ) -> None:
+    def _recheck_namespace(joined: SocketSession, sid: str) -> None:
         """The #83 race: the sandbox may have changed namespace between the first read and
-        the registration, and its disconnect then missed this socket."""
-        namespace = tenancy.visitor_namespace(user_id)
-        if namespace == joined:
+        the registration, and its disconnect (or an admin's room move) then missed this
+        socket. An admin whose run ended meanwhile keeps the old room, as the sweep does."""
+        namespace = tenancy.visitor_namespace(joined.user_id)
+        if namespace == joined.namespace or (namespace is None and not joined.visitor):
             return
-        if joined is not None:
-            leave_room(namespace_room(joined), sid=sid, namespace=NAMESPACE)
+        if joined.namespace is not None:
+            leave_room(namespace_room(joined.namespace), sid=sid, namespace=NAMESPACE)
         if namespace is None:
             registry.remove(sid)
             raise Refused(SANDBOX_REQUIRED)
         join_room(namespace_room(namespace), sid=sid, namespace=NAMESPACE)
-        registry.add(sid, SocketSession(user_id, expires_at, True, namespace))
+        registry.add(sid, replace(joined, namespace=namespace))
 
     @socketio.on("disconnect", namespace=NAMESPACE)
     def on_disconnect(*_args: Any) -> None:
@@ -172,8 +190,42 @@ def init_socketio(
     return socketio
 
 
+def moved_sids(
+    sessions: dict[str, SocketSession], namespaces: Mapping[uuid.UUID, str]
+) -> list[tuple[str, str]]:
+    """``(sid, new namespace)`` for staff sockets whose user (an admin) now has a live sandbox
+    in another namespace than the room the socket is in."""
+    return [
+        (sid, namespaces[session.user_id])
+        for sid, session in sessions.items()
+        if not session.visitor
+        and session.user_id in namespaces
+        and namespaces[session.user_id] != session.namespace
+    ]
+
+
+def move_staff_socket(server: Any, registry: SessionRegistry, sid: str, namespace: str) -> bool:
+    """Move a staff socket from its ``ns:`` room (if any) into ``ns:<namespace>``, without a
+    disconnect: it keeps ``all`` and its role room. False if it is gone, a visitor's, or
+    there already. ``server`` is the python-socketio server."""
+    current = registry.get(sid)
+    if current is None or current.visitor or current.namespace == namespace:
+        return False
+    if not registry.update(sid, replace(current, namespace=namespace)):
+        return False
+    try:
+        if current.namespace is not None:
+            server.leave_room(sid, namespace_room(current.namespace), namespace=NAMESPACE)
+        server.enter_room(sid, namespace_room(namespace), namespace=NAMESPACE)
+    except (KeyError, ValueError) as exc:  # the socket closed meanwhile
+        log.info("socket room move skipped (%s)", type(exc).__name__)
+        return False
+    return True
+
+
 class ExpirySweep:
-    """Every ``every_s`` seconds, disconnect stale sessions. A reconnect authenticates again."""
+    """Every ``every_s`` seconds, disconnect stale sessions and move admin sockets whose
+    sandbox changed namespace. A reconnect authenticates again."""
 
     def __init__(
         self,
@@ -181,10 +233,12 @@ class ExpirySweep:
         sessions: sessionmaker[Session],
         disconnect: Callable[[str], None],
         every_s: float,
+        move: Callable[[str, str], bool] | None = None,
     ) -> None:
         self._registry = registry
         self._sessions = sessions
         self._disconnect = disconnect
+        self._move = move
         self._every_s = every_s
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name="socket-sweep", daemon=True)
@@ -208,18 +262,21 @@ class ExpirySweep:
         if not current:
             return 0
         user_ids = {s.user_id for s in current.values()}
-        visitor_ids = {s.user_id for s in current.values() if s.visitor}
         with self._sessions() as session:
             active = set(
                 session.scalars(
                     select(User.id).where(User.id.in_(user_ids), User.is_active.is_(True))
                 )
             )
-            namespaces = tenancy.live_namespaces(session, visitor_ids)
+            namespaces = tenancy.live_namespaces(session, user_ids)
         stale = stale_sids(current, active, datetime.now(UTC), namespaces)
         for sid in stale:
             self._registry.remove(sid)
             self._disconnect(sid)
         if stale:
             log.info("socket sweep disconnected %d sessions", len(stale))
+        if self._move is not None:
+            for sid, namespace in moved_sids(current, namespaces):
+                if sid not in stale:
+                    self._move(sid, namespace)
         return len(stale)

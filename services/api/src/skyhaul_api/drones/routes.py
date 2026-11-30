@@ -13,13 +13,14 @@ from typing import Any
 import redis
 from flask import Response, current_app, jsonify, request
 from flask_smorest import Blueprint
-from marshmallow import RAISE, Schema, fields, validate
+from marshmallow import RAISE, Schema, ValidationError, fields, validate
 from psycopg.errors import UniqueViolation
 from skyhaul_contracts.message import format_ts
 from skyhaul_contracts.topology import DRONE_ID_RE
 from skyhaul_fleet_core.keys import drone_state_key
 from skyhaul_fleet_core.live_state import read_live_state
 from skyhaul_fleet_core.models import NAMESPACE_SQL_PATTERN, Drone, Telemetry
+from skyhaul_fleet_core.namespaces import is_reserved, namespace_of
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
@@ -63,6 +64,11 @@ class GeoPointSchema(Schema):
 NAMESPACE_PREFIX_RE = NAMESPACE_SQL_PATTERN.removesuffix("$") + r"(-|\Z)"
 
 
+def _not_reserved(drone_id: str) -> None:
+    if is_reserved(namespace_of(drone_id)):
+        raise ValidationError("The sb prefix is reserved for sandboxes.")
+
+
 class DroneCreateSchema(Schema):
     class Meta:
         unknown = RAISE
@@ -72,6 +78,9 @@ class DroneCreateSchema(Schema):
         validate=[
             validate.Regexp(rf"^{DRONE_ID_RE.pattern}\Z", error="Not a drone id."),
             validate.Regexp(NAMESPACE_PREFIX_RE, error="The namespace part is too long."),
+            # Only the sandbox manager registers sandbox drones (ADR 0019, #111): an admin
+            # could otherwise add a drone to someone else's sandbox, or probe its ids.
+            _not_reserved,
         ],
     )
     name = fields.String(required=True, validate=validate.Length(min=1, max=128))
@@ -159,7 +168,8 @@ def list_drones() -> Response:
 def create_drone() -> Response:
     body = load_body(DroneCreateSchema())
     session = db()
-    # Ids are global: only staff hold drone:admin, and staff see every namespace.
+    # Ids are global. Only staff hold drone:admin; sandbox ids were refused above, so staff
+    # see every namespace an id here can be in.
     if find_scoped(session, Drone, body["id"], principal()) is not None:
         raise _id_taken()
     drone = Drone(

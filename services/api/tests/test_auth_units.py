@@ -105,7 +105,7 @@ def test_role_permissions_follow_the_design() -> None:
     }
     assert ROLE_PERMISSIONS[Role.VIEWER] == viewer
     assert ROLE_PERMISSIONS[Role.DISPATCHER] == dispatcher
-    assert ROLE_PERMISSIONS[Role.ADMIN] == set(Permission) - {Permission.SANDBOX_USE}
+    assert ROLE_PERMISSIONS[Role.ADMIN] == set(Permission)  # sandbox:use since #111
     # ADR 0019: the dispatcher's writes (scoped to the own namespace) plus the sandbox.
     assert ROLE_PERMISSIONS[Role.VISITOR] == dispatcher | {Permission.SANDBOX_USE}
 

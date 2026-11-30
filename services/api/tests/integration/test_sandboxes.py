@@ -409,3 +409,75 @@ def test_a_one_drone_sandbox_under_the_visitors_link_loss_is_not_stopped_by_the_
     current = row(db_session, sandbox.namespace)
     assert (current.state, current.error) == (S.RUNNING, None)
     assert sandbox.namespace not in sandboxes.control.resets
+
+
+def idle_for(session: Session, namespace: str, idle: timedelta) -> None:
+    session.execute(
+        update(Sandbox)
+        .where(Sandbox.namespace == namespace)
+        .values(last_activity_at=func.now() - idle)
+    )
+    session.commit()
+
+
+def test_an_admins_sandbox_runs_like_a_visitors_and_their_activity_keeps_it_alive(
+    sandboxes: Sandboxes, admin: Actor, db_session: Session, stack: Stack
+) -> None:
+    """#111: start, activity, the per-sandbox fault counter (cleared by the stop) and idle
+    expiry work for an admin as for a visitor. Their commands keep the staff counter."""
+    body = started(admin.client.sandbox.start({"drone_count": 1}))
+    namespace, drone = body["namespace"], body["drone_ids"][0]
+    sandboxes.settle()
+    assert row(db_session, namespace).state is S.RUNNING
+    assert admin.client.sandbox.get().get_json()["namespace"] == namespace
+
+    idle_for(db_session, namespace, timedelta(minutes=5))
+    assert admin.client.fleet.get_fleet().status_code == 200  # any request is activity
+    moved = row(db_session, namespace).last_activity_at
+    assert db_session.scalar(select(func.now() - moved)) < timedelta(minutes=1)
+
+    assert admin.client.drone.send(drone, {"type": "LAND"}).status_code == 202
+    fault = admin.client.sandbox.fault({"drone_id": drone, "action": "NACK_NEXT"})
+    assert fault.status_code == 202
+    client = redis.Redis.from_url(stack.redis_url)
+    keys = [key.decode() for key in client.scan_iter(match=f"*rl:sbx:{namespace}:*")]
+    # The fault counter is the sandbox's; the command went to the admin's per-user counter.
+    assert len(keys) == 1
+    assert f"rl:sbx:{namespace}:faults" in keys[0]
+
+    idle_for(db_session, namespace, timedelta(minutes=11))
+    assert sandboxes.reaper.run_once() is True
+    stopped = row(db_session, namespace)
+    assert (stopped.state, stopped.error) == (S.STOPPED, "idle_expired")
+    assert namespace in sandboxes.control.resets
+    assert not list(client.scan_iter(match=f"*rl:sbx:{namespace}:*"))
+    client.close()
+
+
+def test_the_reaper_never_prunes_an_admin_whose_session_and_sandbox_have_ended(
+    sandboxes: Sandboxes,
+    make_user: Callable[[Role], User],
+    visitor_session: Callable[[bool], User],
+    db_session: Session,
+) -> None:
+    """#111: pruning is for visitors only, whatever an admin's sessions and sandboxes are."""
+    admin = make_user(Role.ADMIN)
+    issued = datetime.now(UTC) - timedelta(days=30)
+    db_session.add(
+        RefreshToken(
+            user_id=admin.id,
+            family_id=uuid.uuid4(),
+            token_hash=uuid.uuid4().bytes,
+            csrf_hash=b"x",
+            issued_at=issued,
+            expires_at=issued + timedelta(days=7),
+        )
+    )
+    db_session.commit()
+    add_sandbox(db_session, admin, S.STOPPED, age=timedelta(hours=1))
+    visitor = visitor_session(False).id  # a visitor in the same state is pruned
+
+    assert sandboxes.reaper.run_once() is True
+    db_session.expire_all()
+    assert exists(db_session, User, admin.id)
+    assert not exists(db_session, User, visitor)

@@ -174,11 +174,10 @@ def push(stack: Stack, event: str, data: dict[str, Any]) -> None:
 
 
 def event_data(event: str, namespace: str, marker: str) -> dict[str, Any]:
-    """A payload the fan-out can route: ``alert.removed`` names its namespace, the rest a
-    drone of it."""
-    where = (
-        {"namespace": namespace} if event == "alert.removed" else {"drone_id": f"{namespace}-d001"}
-    )
+    """A payload the fan-out can route: ``alert.removed`` and ``sandbox.updated`` name their
+    namespace, the rest a drone of it."""
+    named = event in ("alert.removed", "sandbox.updated")
+    where = {"namespace": namespace} if named else {"drone_id": f"{namespace}-d001"}
     return {"marker": marker, "event": event, **where}
 
 
@@ -244,34 +243,46 @@ def test_a_visitor_without_a_sandbox_is_refused_with_sandbox_required(
     assert refusal(served.url, {"token": token(served, visitor)}) == "sandbox_required"
 
 
-def test_a_visitor_gets_only_their_namespace_and_staff_get_every_namespace(
+def test_a_sandbox_reaches_only_its_owner_and_staff_get_the_fleet_outside_sandboxes(
     served: Served,
     stack: Stack,
     make_user: Callable[[Role], User],
     give_sandbox: Callable[[User], str],
 ) -> None:
-    visitor_a, visitor_b = make_user(Role.VISITOR), make_user(Role.VISITOR)
-    ns_a, ns_b = give_sandbox(visitor_a), give_sandbox(visitor_b)
+    """#111: no staff socket gets another user's sandbox events (sandbox.updated and
+    alert.removed included); an admin gets their own sandbox's in its room."""
+    visitor_a, visitor_b, admin_user = (
+        make_user(r) for r in (Role.VISITOR, Role.VISITOR, Role.ADMIN)
+    )
+    ns_a, ns_b, ns_c = give_sandbox(visitor_a), give_sandbox(visitor_b), give_sandbox(admin_user)
     a = listen(served.url, {"token": token(served, visitor_a)})
     b = listen(served.url, {"token": token(served, visitor_b)})
+    admin = listen(served.url, {"token": token(served, admin_user)})
     dispatcher = listen(served.url, {"token": token(served, make_user(Role.DISPATCHER))})
     viewer = listen(served.url, {"token": token(served, make_user(Role.VIEWER))})
-    of_a, of_b = marker(), marker()
+    of = {namespace: marker() for namespace in (ns_a, ns_b, ns_c, STAFF_NS)}
 
-    push_all(stack, ns_a, of_a)
-    push_all(stack, ns_b, of_b)
-    fence(stack, {a: ns_a, b: ns_b, dispatcher: STAFF_NS, viewer: STAFF_NS})
+    for namespace, sent in of.items():
+        push_all(stack, namespace, sent)
+        push(stack, "sandbox.updated", event_data("sandbox.updated", namespace, sent))
+    fence(stack, {a: ns_a, b: ns_b, admin: STAFF_NS, dispatcher: STAFF_NS, viewer: STAFF_NS})
 
-    # Each visitor: every event of their own namespace (command replies too), nothing else.
-    assert sorted(a.seen(of_a)) == sorted(ALL_EVENTS)
-    assert a.seen(of_b) == []
-    assert sorted(b.seen(of_b)) == sorted(ALL_EVENTS)
-    assert b.seen(of_a) == []
-    # Staff as before: both namespaces, command replies to dispatchers only.
-    for seen_marker in (of_a, of_b):
-        assert sorted(dispatcher.seen(seen_marker)) == sorted(ALL_EVENTS)
-        assert set(viewer.seen(seen_marker)) == FLEET_EVENTS
-    for listener in (a, b, dispatcher, viewer):
+    events = sorted((*ALL_EVENTS, "sandbox.updated"))
+    # Each sandbox owner: every event of their own namespace (command replies too).
+    assert sorted(a.seen(of[ns_a])) == events
+    assert sorted(b.seen(of[ns_b])) == events
+    assert sorted(admin.seen(of[ns_c])) == events
+    # Staff: the fleet outside the sandboxes, command replies to dispatchers and admins only.
+    assert sorted(admin.seen(of[STAFF_NS])) == events
+    assert sorted(dispatcher.seen(of[STAFF_NS])) == events
+    assert set(viewer.seen(of[STAFF_NS])) == FLEET_EVENTS | {"sandbox.updated"}
+    # Nobody gets a sandbox that is not their own, nor visitors the fleet.
+    for listener, own in ((a, ns_a), (b, ns_b), (admin, ns_c), (dispatcher, None), (viewer, None)):
+        for namespace in (ns_a, ns_b, ns_c):
+            if namespace != own:
+                assert listener.seen(of[namespace]) == [], (own, namespace)
+    assert a.seen(of[STAFF_NS]) == b.seen(of[STAFF_NS]) == []
+    for listener in (a, b, admin, dispatcher, viewer):
         listener.client.disconnect()
 
 
@@ -365,6 +376,49 @@ def test_new_simulation_disconnects_the_visitors_socket_and_it_rejoins_the_new_r
         assert second.seen(of_new)
         assert second.seen(of_old) == []
         second.client.disconnect()
+
+
+def test_an_admins_socket_follows_their_own_start_and_restart_without_a_disconnect(
+    served: Served,
+    stack: Stack,
+    make_user: Callable[[Role], User],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#111: an admin's socket is moved, never disconnected: from no sandbox room into the
+    first one, then into the restart's, and it gets every sandbox.updated of their own runs
+    (STARTING included) and nothing of the old room afterwards."""
+    admin = make_user(Role.ADMIN)
+    with switch_on_sandboxes(served.app, stack, monkeypatch) as on:
+        listener = listen(served.url, {"token": token(served, admin)})
+        api = SkyhaulClient(served.app, token=token(served, admin))
+        first = api.sandbox.start({"drone_count": 1}).get_json()["namespace"]
+        on.settle()
+        restarted = api.sandbox.start({"drone_count": 1})
+        assert restarted.status_code == 202
+        second = restarted.get_json()["namespace"]
+        on.settle()
+
+        late = marker()
+        push_all(stack, first, late)
+        # Sandbox events reach only ns:<second>: this times out unless the socket moved there.
+        fence(stack, {listener: second})
+        assert not listener.disconnected.is_set()
+        assert listener.seen(late) == []
+        with listener.arrived:
+            states = [
+                (data["namespace"], data["state"])
+                for name, data in listener.received
+                if name == "sandbox.updated"
+            ]
+        assert states == [
+            (first, "STARTING"),
+            (first, "RUNNING"),
+            (first, "STOPPING"),
+            (first, "STOPPED"),
+            (second, "STARTING"),
+            (second, "RUNNING"),
+        ]
+        listener.client.disconnect()
 
 
 def test_a_namespace_change_while_the_socket_connects_still_lands_it_in_the_new_room(
