@@ -77,6 +77,18 @@ The repo's `.mcp.json` registers the `skyhaul-sim` MCP server (`services/mcp_sim
 
 Tools: `spawn_drones`, `list_drones`, `get_drone`, `inject_fault`, `clear_faults`, `reset_namespace` (control API), and `send_command`, `read_telemetry` (RabbitMQ, through the Codec, like a ground station). See ADR 0007.
 
+## End-to-end tests
+
+pytest and Playwright against an isolated copy of the whole stack, web UI included (its own Compose project, ports and secrets, so it runs beside `make up`):
+
+```sh
+make e2e-setup   # once: the pinned Chromium
+make e2e-up      # start the E2E stack; the web UI is on http://127.0.0.1:28080
+make e2e         # API and browser tests on 4 workers
+```
+
+A failed browser test leaves a trace, a video and a screenshot with tokens, cookies and passwords removed. How to write and debug tests: [`tests/README.md`](tests/README.md). Design: [`docs/architecture/m4-e2e.md`](docs/architecture/m4-e2e.md).
+
 ## Roadmap
 
 | Milestone | Scope |
