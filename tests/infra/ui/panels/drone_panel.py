@@ -12,7 +12,3 @@ class DronePanel:
     @property
     def name(self) -> Locator:
         return self.root.get_by_test_id("drone-panel-name")
-
-    @property
-    def flight_state(self) -> Locator:
-        return self.root.get_by_test_id("drone-panel-flight-state")

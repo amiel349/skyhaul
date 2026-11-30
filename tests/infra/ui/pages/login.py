@@ -25,10 +25,6 @@ class LoginPage(BasePage):
     def form(self) -> Locator:
         return self._page.get_by_test_id("login-form")
 
-    @property
-    def error(self) -> Locator:
-        return self._page.get_by_test_id("login-error")
-
     def wait_until_ready(self) -> None:
         self.form.wait_for()
 

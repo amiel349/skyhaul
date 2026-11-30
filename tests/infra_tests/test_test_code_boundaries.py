@@ -100,7 +100,9 @@ def test_e2e_test_code_holds_no_plumbing(path: Path) -> None:
 
 
 def test_the_check_finds_the_files() -> None:
-    assert {"test_commands.py", "test_drones.py"} <= {p.name for p in _test_files()}
+    found = {str(p.relative_to(REPOSITORY / "tests")) for p in _test_files()}
+
+    assert {"api/test_commands.py", "api/test_drones.py", "ui/test_alerts.py"} <= found
 
 
 @pytest.mark.parametrize(

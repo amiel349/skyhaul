@@ -2,15 +2,11 @@ from __future__ import annotations
 
 from playwright.sync_api import Locator
 
-from tests.infra.ui.widgets.chip import Chip
-
 
 class FleetRow:
     def __init__(self, root: Locator, drone_id: str) -> None:
         self.root = root
-        self.name = root.get_by_test_id(f"fleet-row-name-{drone_id}")
         self.flight_state = root.get_by_test_id(f"fleet-row-state-{drone_id}")
-        self.link = Chip(root.get_by_test_id(f"fleet-row-chip-{drone_id}"))
 
     def select(self) -> None:
         self.root.click()
