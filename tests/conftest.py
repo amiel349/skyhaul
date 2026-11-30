@@ -17,17 +17,19 @@ import os
 import secrets
 import shutil
 from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 from playwright.sync_api import expect
+from skyhaul_contracts.codec import Codec
 
 from tests.infra import plugins
 from tests.infra.actors import ActorFactory, Actors, SharedActors
 from tests.infra.api.client import ApiSessions, Credentials, SkyhaulApi
-from tests.infra.api.models import StaffRole
+from tests.infra.api.models import Drone, StaffRole
 from tests.infra.api.transport import ApiError, HttpTransport, StaticToken, TransportError
 from tests.infra.artifacts.browser_artifacts import BrowserArtifacts
 from tests.infra.artifacts.browser_log import BrowserLog
@@ -37,7 +39,11 @@ from tests.infra.artifacts.publishing import TestArtifacts, safe_name
 from tests.infra.artifacts.redaction import Redactor
 from tests.infra.db.postgres_db import PostgresDb, read_only_connector
 from tests.infra.db.redis_db import RedisDb
+from tests.infra.drones.broker import BrokerChannel
 from tests.infra.drones.factory import DroneFactory
+from tests.infra.drones.fake import FakeDrone
+from tests.infra.drones.fleet import FakeFleet
+from tests.infra.drones.radio import DroneRadio
 from tests.infra.missions import MissionWaits
 from tests.infra.namespace import Namespace, NamespaceCleaner, NamespaceFactory, Namespaces
 from tests.infra.settings import Settings, SettingsError
@@ -192,20 +198,54 @@ def namespaces(
 
 
 @pytest.fixture(scope="session")
-def drone_factory_for(
-    skyhaul_api: SkyhaulApi, simulator: SimulatorControl, waiter: Waiter, settings: Settings
-) -> Callable[[Namespace], DroneFactory]:
-    def bind(namespace: Namespace) -> DroneFactory:
-        return DroneFactory(
-            namespace,
-            skyhaul_api.drones,
-            skyhaul_api.alerts,
-            ScopedSimulator(simulator, namespace.name),
-            waiter,
-            launch_timeout=settings.timeouts.slow_operation,
-        )
+def codec() -> Codec:
+    return Codec()  # thread-safe: one for the worker
 
-    return bind
+
+type DroneFactories = Callable[[Namespace], AbstractContextManager[DroneFactory]]
+
+
+@pytest.fixture(scope="session")
+def drone_factory_for(
+    skyhaul_api: SkyhaulApi,
+    simulator: SimulatorControl,
+    waiter: Waiter,
+    settings: Settings,
+    codec: Codec,
+    redactor: Redactor,
+    framework_log: FrameworkLog,
+) -> DroneFactories:
+    """A factory for one namespace. Leaving it switches its fake drones off."""
+
+    def make_drone(drone: Drone, radio: DroneRadio) -> FakeDrone:
+        timeout = settings.timeouts.event
+        return FakeDrone(drone, radio, codec, redact=redactor.redact, command_timeout=timeout)
+
+    def make_radio(namespace: Namespace) -> DroneRadio:
+        # A namespace is unique across workers and runs, and so is the queue named after it.
+        timeout = settings.timeouts.http
+        channel = BrokerChannel(
+            settings.broker_url, namespace.name, codec, framework_log, timeout=timeout
+        )
+        return DroneRadio(channel, timeout=timeout, redact=redactor.redact)
+
+    @contextmanager
+    def owned(namespace: Namespace) -> Iterator[DroneFactory]:
+        fakes = FakeFleet(lambda: make_radio(namespace), make_drone)
+        try:
+            yield DroneFactory(
+                namespace,
+                skyhaul_api.drones,
+                skyhaul_api.alerts,
+                ScopedSimulator(simulator, namespace.name),
+                waiter,
+                fakes=fakes,
+                launch_timeout=settings.timeouts.slow_operation,
+            )
+        finally:
+            fakes.close()
+
+    return owned
 
 
 @pytest.fixture
@@ -225,9 +265,18 @@ def suite_namespace(namespaces: Namespaces) -> Iterator[Namespace]:
 
 @pytest.fixture(scope="class")
 def suite_drones(
-    suite_namespace: Namespace, drone_factory_for: Callable[[Namespace], DroneFactory]
-) -> DroneFactory:
-    return drone_factory_for(suite_namespace)
+    suite_namespace: Namespace, drone_factory_for: DroneFactories
+) -> Iterator[DroneFactory]:
+    with drone_factory_for(suite_namespace) as drones:
+        yield drones
+
+
+@pytest.fixture
+def own_drones(namespace: Namespace, drone_factory_for: DroneFactories) -> Iterator[DroneFactory]:
+    """``skyhaul.drones``. Left before the namespace is emptied, so a fake drone is silent
+    before it is removed, and a fake that failed fails the test here."""
+    with drone_factory_for(namespace) as drones:
+        yield drones
 
 
 # --- the browser --------------------------------------------------------------------------
@@ -300,9 +349,10 @@ def browser_scope(
     browser_artifacts: BrowserArtifacts,
     request: pytest.FixtureRequest,
     # Not used here. Asking for them sets them up first, so they are torn down after the
-    # tabs: a page never watches its own drones or user being removed.
+    # tabs: a page never watches its own drones or user being removed, or going silent.
     actors: Actors,
     namespace: Namespace,
+    own_drones: DroneFactory,
 ) -> Iterator[BrowserScope]:
     scope = BrowserScope(role_sessions, session_factory, browser_artifacts)
     yield scope
@@ -318,7 +368,7 @@ def skyhaul(
     skyhaul_db: Databases,
     simulator: SimulatorControl,
     namespace: Namespace,
-    drone_factory_for: Callable[[Namespace], DroneFactory],
+    own_drones: DroneFactory,
     waiter: Waiter,
     browser_scope: BrowserScope,
     api_sessions: ApiSessions,
@@ -329,7 +379,7 @@ def skyhaul(
         actors=actors,
         browser=browser_scope,
         db=skyhaul_db,
-        drones=drone_factory_for(namespace),
+        drones=own_drones,
         sim=ScopedSimulator(simulator, namespace.name),
         waiter=waiter,
         sessions=api_sessions.session_probe(),

@@ -72,6 +72,7 @@ class GeoPoint(ApiModel):
 class DroneState(ApiModel):
     flight_state: str | None
     armed: bool | None
+    battery_pct: float | None = None
     position: GeoPoint | None = None
 
 

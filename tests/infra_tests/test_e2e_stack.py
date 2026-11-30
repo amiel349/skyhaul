@@ -205,6 +205,7 @@ def test_the_test_settings_point_at_the_e2e_ports_and_quote_passwords() -> None:
     values = e2e_stack.parse_env_file(
         "# comment=no\nPOSTGRES_DB=skyhaul\nDB_API_PASSWORD=a/b@c\nREDIS_PASSWORD=r\n"
         "E2E_ADMIN_EMAIL=a@example.com\nE2E_ADMIN_PASSWORD=p\nSIM_CONTROL_TOKEN=t\n"
+        "E2E_AMQP_DRONE_PASSWORD=q#r\n"
     )
 
     found = e2e_stack.e2e_environment(values)

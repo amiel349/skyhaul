@@ -15,6 +15,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+import threading
 from collections.abc import Iterator
 from typing import Final
 from urllib.parse import quote, quote_plus
@@ -89,7 +90,11 @@ def spellings(plain: str) -> Iterator[str]:
 
 
 class Redactor:
+    """Shared by every thread of the framework: the fake drones' radio and the event
+    listeners redact while a test registers new secrets."""
+
     def __init__(self) -> None:
+        self._lock = threading.Lock()
         self._literals: set[str] = set()
         self._longest_first: tuple[str, ...] | None = ()
 
@@ -97,16 +102,19 @@ class Redactor:
         """Remove these values from all later output, however they are spelled."""
         for value in values:
             plain = value.reveal() if isinstance(value, Secret) else value
-            if len(plain) >= MIN_LITERAL_LENGTH and plain not in self._literals:
-                self._literals.update(s for s in spellings(plain) if len(s) >= MIN_LITERAL_LENGTH)
-                self._longest_first = None
+            with self._lock:
+                if len(plain) >= MIN_LITERAL_LENGTH and plain not in self._literals:
+                    found = (s for s in spellings(plain) if len(s) >= MIN_LITERAL_LENGTH)
+                    self._literals.update(found)
+                    self._longest_first = None
 
     @property
     def literals(self) -> tuple[str, ...]:
         """Every spelling of every registered value, longest first."""
-        if self._longest_first is None:
-            self._longest_first = tuple(sorted(self._literals, key=len, reverse=True))
-        return self._longest_first
+        with self._lock:
+            if self._longest_first is None:
+                self._longest_first = tuple(sorted(self._literals, key=len, reverse=True))
+            return self._longest_first
 
     def secret(self, value: str) -> Secret:
         """A new secret, registered at birth (a token, a generated password)."""

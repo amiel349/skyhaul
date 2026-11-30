@@ -18,6 +18,7 @@ def _env(**overrides: str) -> dict[str, str]:
         "E2E_REDIS_URL": "redis://:" + "canary-redis-6a7b8c" + "@127.0.0.1:2/0",
         "E2E_SIM_URL": "http://127.0.0.1:28100",
         "E2E_SIM_CONTROL_TOKEN": "-".join(["canary", "sim", "9d0e1f"]),
+        "E2E_AMQP_URL": "amqp://drone:" + "canary-amqp-2c3d4e" + "@127.0.0.1:3/%2F",
     }
     return env | overrides
 
@@ -67,7 +68,8 @@ def test_no_secret_appears_in_a_repr() -> None:
 def test_secret_values_include_the_passwords_inside_the_urls() -> None:
     values = Settings.from_env(_env()).secret_values()
 
-    assert {"canary-db-3d4e5f", "canary-redis-6a7b8c", "canary-sim-9d0e1f"} <= set(values)
+    passwords = {"canary-db-3d4e5f", "canary-redis-6a7b8c", "canary-amqp-2c3d4e"}
+    assert passwords | {"canary-sim-9d0e1f"} <= set(values)
 
 
 def test_the_default_timeouts() -> None:

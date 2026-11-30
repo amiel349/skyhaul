@@ -24,6 +24,7 @@ REQUIRED: Final = (
     "E2E_REDIS_URL",
     "E2E_SIM_URL",
     "E2E_SIM_CONTROL_TOKEN",
+    "E2E_AMQP_URL",
 )
 
 
@@ -42,6 +43,9 @@ class Settings:
     database_url: Secret = field(repr=False)
     redis_url: Secret = field(repr=False)
     sim_control_token: Secret = field(repr=False)
+    broker_url: Secret = field(repr=False)
+    """The broker user of the fake drones: it can hear commands and send telemetry, and
+    cannot send a command."""
     timeouts: Timeouts = field(default_factory=Timeouts)
 
     @classmethod
@@ -65,12 +69,14 @@ class Settings:
             database_url=Secret(env["E2E_DATABASE_URL"]),
             redis_url=Secret(env["E2E_REDIS_URL"]),
             sim_control_token=Secret(env["E2E_SIM_CONTROL_TOKEN"]),
+            broker_url=Secret(env["E2E_AMQP_URL"]),
             timeouts=timeouts,
         )
 
     def secret_values(self) -> tuple[str, ...]:
         """Everything the redactor must remove, including the passwords inside the URLs."""
-        urls = (self.database_url.reveal(), self.redis_url.reveal())
+        secret_urls = (self.database_url, self.redis_url, self.broker_url)
+        urls = tuple(url.reveal() for url in secret_urls)
         passwords = [urlsplit(url).password or "" for url in urls]
         return (
             self.admin_password.reveal(),
