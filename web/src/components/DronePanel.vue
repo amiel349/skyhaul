@@ -4,6 +4,7 @@ import { useAuthStore } from "../stores/auth";
 import { useFleetStore } from "../stores/fleet";
 import { useSelectionStore } from "../stores/selection";
 import BatteryBar from "./BatteryBar.vue";
+import BreakSomething from "./BreakSomething.vue";
 import CommandForm from "./CommandForm.vue";
 import CommandList from "./CommandList.vue";
 import { formatDuration, formatPoint, formatTimestamp, NO_DATA } from "./format";
@@ -163,7 +164,7 @@ const armed = computed(() => (state.value?.armed == null ? NO_DATA : state.value
               class="mono"
               data-testid="drone-panel-heading"
             >
-              {{ position ? `${position.heading_deg}°` : NO_DATA }}
+              {{ position ? `${Math.round(position.heading_deg) % 360}°` : NO_DATA }}
             </dd>
           </div>
           <div>
@@ -204,6 +205,7 @@ const armed = computed(() => (state.value?.armed == null ? NO_DATA : state.value
             :live-state="state"
           />
         </div>
+        <BreakSomething :drone-id="drone.id" />
       </div>
     </section>
 

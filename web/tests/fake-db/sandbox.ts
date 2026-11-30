@@ -1,6 +1,6 @@
 // Fake sandbox table behind /sandbox, plus the switch the server has (SANDBOX_ENABLED). It is off by
 // default, as in the local stack: then /sandbox and /auth/visitor are 404.
-import type { Sandbox, SandboxStart } from "../../src/api/types";
+import type { components, Sandbox, SandboxStart } from "../../src/api/types";
 import { sandboxFaketory } from "../faketories/sandbox";
 import { registerReset } from "../reset";
 
@@ -15,6 +15,8 @@ export const sandboxDb = {
   /** How many GET (with a session) and DELETE requests arrived. */
   reads: 0,
   stops: 0,
+  /** The body of every POST /sandbox/faults received. */
+  faults: [] as components["schemas"]["SandboxFault"][],
   /** Every POST /auth/visitor received. */
   visitorRequests: [] as Array<{ body: string; contentType: string | null }>,
   /** Sandboxes are on for this test. */
@@ -46,6 +48,7 @@ export const sandboxDb = {
     this.starts = [];
     this.reads = 0;
     this.stops = 0;
+    this.faults = [];
     this.visitorRequests = [];
   },
 };

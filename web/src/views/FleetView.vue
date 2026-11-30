@@ -6,9 +6,11 @@ import ConnectionBadge from "../components/ConnectionBadge.vue";
 import DronePanel from "../components/DronePanel.vue";
 import FleetList from "../components/FleetList.vue";
 import FleetMap from "../components/FleetMap.vue";
+import IdleBanner from "../components/IdleBanner.vue";
 import PanelSplitter from "../components/PanelSplitter.vue";
 import SandboxChip from "../components/SandboxChip.vue";
 import SandboxScreen from "../components/SandboxScreen.vue";
+import TryThis from "../components/TryThis.vue";
 import UserMenu from "../components/UserMenu.vue";
 import { useResizable } from "../layout/useResizable";
 import { useAuthStore } from "../stores/auth";
@@ -92,6 +94,9 @@ onBeforeUnmount(() => {
       <SandboxChip />
       <UserMenu />
     </header>
+    <!-- Both show only for the owner of a running simulation. -->
+    <IdleBanner />
+    <TryThis />
     <SandboxScreen v-if="showScreen" />
     <p
       v-else-if="fleet.loaded.failed"

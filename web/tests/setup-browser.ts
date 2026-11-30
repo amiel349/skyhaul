@@ -2,6 +2,7 @@
 import { createPinia, setActivePinia } from "pinia";
 import { afterAll, afterEach, beforeAll, beforeEach, vi } from "vitest";
 import "../src/styles/global.css";
+import { resetServerClock } from "../src/api/serverClock";
 import { fakeEndpoints } from "./fake-endpoints";
 import { runResets } from "./reset";
 import { worker } from "./worker";
@@ -42,6 +43,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
   worker.resetHandlers(...fakeEndpoints);
   runResets();
+  resetServerClock();
   setActivePinia(createPinia());
   localStorage.clear();
   sessionStorage.clear();

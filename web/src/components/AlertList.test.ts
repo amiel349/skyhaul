@@ -1,11 +1,14 @@
 import { page, userEvent } from "vitest/browser";
 import { describe, expect, it } from "vitest";
-import { alertFaketory, droneFaketory } from "../../tests/faketories";
+import { alertFaketory, commandFaketory, droneFaketory, liveStateFaketory } from "../../tests/faketories";
 import { fakeDb } from "../../tests/fake-db";
-import { alertEndpoints } from "../../tests/fake-endpoints";
+import { alertEndpoints, commandEndpoints } from "../../tests/fake-endpoints";
 import { renderComponent } from "../../tests/render";
 import { worker } from "../../tests/worker";
 import { useAlertsStore } from "../stores/alerts";
+import { useCommandsStore } from "../stores/commands";
+import { useConnectionStore } from "../stores/connection";
+import { useFleetStore } from "../stores/fleet";
 import { useSelectionStore } from "../stores/selection";
 import AlertList from "./AlertList.vue";
 
@@ -281,5 +284,96 @@ describe("AlertList", () => {
     await expect.element(page.getByText("Still here")).toBeInTheDocument();
     await expect.element(removeButton("LOW_BATTERY")).toBeEnabled();
     await expect.element(removeButton("LOW_BATTERY")).toHaveFocus();
+  });
+
+  const goHome = (code = "LOW_BATTERY") => page.getByRole("button", { name: `Go home: d1, ${code}` });
+
+  it("offers Go home on open battery alerts only, also on an acknowledged one", async () => {
+    fakeDb.alerts.add(
+      alertFaketory.build({ id: A1, ...acked }),
+      alertFaketory.build({ id: A2, code: "CRITICAL_BATTERY", severity: "CRITICAL" }),
+      alertFaketory.build({ id: A3, code: "LINK_LOST" }),
+      alertFaketory.build({ id: "00000000-0000-4000-8000-0000000000a4", cleared_at: "2026-01-01T00:09:00Z" }),
+    );
+    await render();
+    await userEvent.selectOptions(page.getByLabelText("Show"), "all");
+
+    await expect.element(rows().nth(3)).toBeInTheDocument();
+
+    await expect.element(goHome()).toBeInTheDocument();
+    await expect.element(goHome("CRITICAL_BATTERY")).toBeInTheDocument();
+    expect(page.getByRole("button", { name: /^Go home/ }).elements()).toHaveLength(2);
+  });
+
+  it("Go home sends RETURN_HOME, follows the reply on the alert, and leaves the alert as it was", async () => {
+    fakeDb.alerts.add(alertFaketory.build({ id: A1 }));
+    const { pinia } = await render();
+
+    await userEvent.click(goHome());
+
+    await expect.element(page.getByText("Return home sent. Waiting for the drone.")).toBeInTheDocument();
+    expect(fakeDb.commands.requests.map((r) => [r.droneId, r.body])).toEqual([
+      ["d1", { type: "RETURN_HOME", payload: {} }],
+    ]);
+    // What command.updated does.
+    useCommandsStore(pinia).applyUpdate(
+      commandFaketory.build({ id: "cmd-1", drone_id: "d1", type: "RETURN_HOME", status: "ACKED" }),
+    );
+    await expect.element(page.getByText("The drone accepted Return home.")).toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: /Acknowledge LOW_BATTERY/ })).toBeInTheDocument();
+    expect(fakeDb.alerts.acked).toEqual([]);
+    expect(fakeDb.alerts.deleted).toEqual([]);
+  });
+
+  it("shows on the alert why Go home did not work", async () => {
+    fakeDb.alerts.add(alertFaketory.build({ id: A1 }));
+    worker.use(commandEndpoints.respondWith(429, { retryAfter: 12 }));
+    await render();
+
+    await userEvent.click(goHome());
+
+    await expect.element(rows().first().getByRole("alert")).toHaveTextContent(
+      "Return home failed: Too many commands, wait 12 s",
+    );
+    await expect.element(goHome()).toBeEnabled();
+  });
+
+  it("disables Go home with the reason when the drone is certain to refuse it", async () => {
+    fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "d1", state: liveStateFaketory.build({ flight_state: "LANDED" }) }));
+    fakeDb.alerts.add(alertFaketory.build({ id: A1 }));
+    const { pinia } = await render();
+    await useFleetStore(pinia).loadAll();
+
+    useConnectionStore(pinia).set("live");
+
+    await expect.element(goHome()).toBeDisabled();
+    await expect.element(goHome()).toHaveAccessibleDescription("Go home is unavailable: Arm and take off first.");
+  });
+
+  it("shows no Go home to a viewer", async () => {
+    fakeDb.alerts.add(alertFaketory.build({ id: A1 }));
+
+    await render("viewer");
+
+    await expect.element(page.getByText("LOW_BATTERY", { exact: true })).toBeInTheDocument();
+    await expect.element(goHome()).not.toBeInTheDocument();
+  });
+
+  it.each([1100, 420])("keeps the alert's buttons level and inside the row at %i px", async (width) => {
+    fakeDb.alerts.add(alertFaketory.build({ id: A1 }));
+    const view = await render();
+    (view.container as HTMLElement).style.width = `${width}px`;
+
+    await expect.element(goHome()).toBeInTheDocument();
+    const row = rows().first().element().getBoundingClientRect();
+    const buttons = ["Go home", "Acknowledge", "Remove"].map((name) =>
+      rows().first().getByRole("button", { name: new RegExp(`^${name}`) }).element().getBoundingClientRect(),
+    );
+
+    for (const box of buttons) {
+      expect(box.left).toBeGreaterThanOrEqual(row.left);
+      expect(box.right).toBeLessThanOrEqual(row.right);
+      expect(box.top).toBe(buttons[0]!.top);
+    }
   });
 });

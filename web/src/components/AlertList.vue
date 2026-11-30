@@ -1,8 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, shallowRef } from "vue";
-import type { Alert, AlertSeverity } from "../api/types";
+import { computed, nextTick, onMounted, ref, shallowReactive, shallowRef } from "vue";
+import type { Alert, AlertSeverity, Command } from "../api/types";
+import { blockedReason } from "../commands/availability";
 import { useAlertsStore, type SeverityFilter } from "../stores/alerts";
 import { useAuthStore } from "../stores/auth";
+import { useCommandsStore } from "../stores/commands";
+import { useConnectionStore } from "../stores/connection";
 import { useFleetStore } from "../stores/fleet";
 import { useSelectionStore } from "../stores/selection";
 import { formatTimestamp } from "./format";
@@ -16,6 +19,8 @@ import type { Tone } from "./status";
 
 const alerts = useAlertsStore();
 const auth = useAuthStore();
+const commands = useCommandsStore();
+const connection = useConnectionStore();
 const fleet = useFleetStore();
 const selection = useSelectionStore();
 
@@ -28,6 +33,69 @@ const TONE: Record<AlertSeverity, Tone> = { CRITICAL: "crit", WARNING: "warn", I
 // Without the permission a control is not there at all. The server checks it on every call.
 const canAck = computed(() => auth.can("alert:ack"));
 const canRemove = computed(() => auth.can("alert:remove"));
+const canCommand = computed(() => auth.can("command:send"));
+
+// "Go home" on an open battery alert sends RETURN_HOME (issue 119). It neither acknowledges nor
+// removes the alert.
+const offersGoHome = (alert: Alert): boolean =>
+  canCommand.value && !alert.cleared_at && (alert.code === "LOW_BATTERY" || alert.code === "CRITICAL_BATTERY");
+const goHomeBlocked = (alert: Alert): string | null =>
+  blockedReason("RETURN_HOME", fleet.drones.get(alert.drone_id)?.state ?? null, connection.status === "live");
+
+/** By drone, not by alert: one drone can have both battery alerts, and one command is enough. */
+const goingHome = shallowReactive(new Set<string>());
+/** What came of pressing it on an alert: the command the server took, or why there is none. */
+const homeSent = shallowReactive(new Map<string, { command: Command } | { error: string }>());
+
+interface Outcome {
+  text: string;
+  failed: boolean;
+}
+
+function commandOutcome(command: Command): Outcome {
+  switch (command.status) {
+    case "PENDING":
+    case "SENT":
+      return { text: "Return home sent. Waiting for the drone.", failed: false };
+    case "ACKED":
+      return { text: "The drone accepted Return home.", failed: false };
+    case "NACKED": {
+      const why = [command.nack_reason, command.nack_detail].filter(Boolean).join(": ");
+      return { text: `The drone refused Return home. ${why}`.trim(), failed: true };
+    }
+    case "TIMED_OUT":
+      return { text: "No reply from the drone to Return home.", failed: true };
+    case "FAILED":
+      return { text: "Return home was not sent to the drone.", failed: true };
+  }
+}
+
+/** Follows the command, so a later ACK, NACK or timeout shows on the alert too. */
+function homeOutcome(alert: Alert): Outcome | null {
+  const sent = homeSent.get(alert.id);
+  if (!sent) return null;
+  if ("error" in sent) return { text: sent.error, failed: true };
+  return commandOutcome(commands.forDrone(alert.drone_id).find((row) => row.id === sent.command.id) ?? sent.command);
+}
+
+/** The alerts in the table with what to show about Go home on each. */
+const homeOutcomes = computed(
+  () => new Map(alerts.visible.map((alert) => [alert.id, homeOutcome(alert)] as const)),
+);
+
+async function goHome(alert: Alert): Promise<void> {
+  if (goingHome.has(alert.drone_id) || goHomeBlocked(alert)) return;
+  goingHome.add(alert.drone_id);
+  homeSent.delete(alert.id);
+  const result = await commands.send(alert.drone_id, "RETURN_HOME", {});
+  goingHome.delete(alert.drone_id);
+  if (result.ok) {
+    homeSent.set(alert.id, { command: result.command });
+    return;
+  }
+  const wait = result.retryAfterS ? ` ${result.retryAfterS} s` : "";
+  homeSent.set(alert.id, { error: `Return home failed: ${result.message}${wait}` });
+}
 
 const droneName = (id: string): string => fleet.drones.get(id)?.name ?? id;
 // Every drone that is known or has an alert, so an alert for an unknown drone can still be filtered.
@@ -178,6 +246,19 @@ function confirmRemoval(): void {
           >{{ formatTimestamp(alert.raised_at) }}</span>
           <span class="actions">
             <AppButton
+              v-if="offersGoHome(alert)"
+              variant="primary"
+              size="sm"
+              :loading="goingHome.has(alert.drone_id)"
+              :disabled="goHomeBlocked(alert) !== null"
+              :aria-label="`Go home: ${droneName(alert.drone_id)}, ${alert.code}`"
+              :aria-describedby="goHomeBlocked(alert) ? `alert-go-home-reason-${alert.id}` : undefined"
+              :data-testid="`alert-go-home-${alert.id}`"
+              @click="void goHome(alert)"
+            >
+              Go home
+            </AppButton>
+            <AppButton
               v-if="canAck && needsAck(alert)"
               variant="secondary"
               size="sm"
@@ -219,6 +300,23 @@ function confirmRemoval(): void {
         >
           Cleared at {{ formatTimestamp(alert.cleared_at) }}
         </div>
+        <div
+          v-if="offersGoHome(alert) && goHomeBlocked(alert)"
+          :id="`alert-go-home-reason-${alert.id}`"
+          class="muted"
+          :data-testid="`alert-go-home-reason-${alert.id}`"
+        >
+          Go home is unavailable: {{ goHomeBlocked(alert) }}.
+        </div>
+        <!-- A NACK carries drone text: interpolated like the message. -->
+        <p
+          v-if="homeOutcomes.get(alert.id)"
+          :class="homeOutcomes.get(alert.id)?.failed ? 'err' : 'sent'"
+          :role="homeOutcomes.get(alert.id)?.failed ? 'alert' : 'status'"
+          :data-testid="`alert-go-home-result-${alert.id}`"
+        >
+          {{ homeOutcomes.get(alert.id)?.text }}
+        </p>
         <p
           v-if="alerts.ackError.get(alert.id)"
           class="err"
@@ -308,6 +406,9 @@ function confirmRemoval(): void {
   color: var(--crit);
   margin: 0;
 }
+.sent {
+  margin: 0;
+}
 .list {
   list-style: none;
   margin: 0;
@@ -345,6 +446,9 @@ function confirmRemoval(): void {
 .actions {
   margin-left: auto;
   display: flex;
+  /* A narrow row may have no room for three buttons side by side. */
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 8px;
 }
 .mono {

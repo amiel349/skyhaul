@@ -45,6 +45,10 @@ const CONTROLS = [
   { name: "Acknowledge an alert", find: () => button(/^Acknowledge /), roles: OPERATORS },
   { name: "Remove an alert", find: () => button(/^Remove LOW_BATTERY /), roles: OPERATORS },
   { name: "Remove filtered alerts", find: () => button(/^Remove \d+ filtered/), roles: OPERATORS },
+  { name: "Go home on a battery alert", find: () => button(/^Go home: /), roles: OPERATORS },
+  { name: "Drop link", find: () => button("Drop link for 30 s"), roles: SANDBOX_OWNERS },
+  { name: "Reject next command", find: () => button("Reject next command"), roles: SANDBOX_OWNERS },
+  { name: "Drain battery", find: () => button("Drain battery"), roles: SANDBOX_OWNERS },
   { name: "New simulation", find: () => button("New simulation"), roles: SANDBOX_OWNERS },
   { name: "Stop the simulation", find: () => button("Stop"), roles: SANDBOX_OWNERS },
   // There are no admin screens yet, for anyone.
@@ -52,7 +56,13 @@ const CONTROLS = [
 ];
 
 /** The buttons that only change what this user sees (and what GOTO needs: Pick on map is above). */
-const VIEW_ONLY_BUTTONS = [/^Account menu for /, /^Open drone /, /Drone one/, /^Zoom (in|out)$/];
+const VIEW_ONLY_BUTTONS = [
+  /^Account menu for /,
+  /^Open drone /,
+  /^(?!Go home).*Drone one/,
+  /^Zoom (in|out)$/,
+  /^Dismiss the checklist$/,
+];
 
 const nameOf = (element: Element) => (element.getAttribute("aria-label") ?? element.textContent ?? "").trim();
 

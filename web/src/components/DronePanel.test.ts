@@ -1,8 +1,15 @@
-import { commandFaketory, droneFaketory, droneStateEventFaketory, liveStateFaketory } from "../../tests/faketories";
+import {
+  commandFaketory,
+  droneFaketory,
+  droneStateEventFaketory,
+  liveStateFaketory,
+  sandboxFaketory,
+} from "../../tests/faketories";
 import { page, userEvent } from "vitest/browser";
 import { describe, expect, it } from "vitest";
 import { useConnectionStore } from "../stores/connection";
 import { useFleetStore } from "../stores/fleet";
+import { useSandboxStore } from "../stores/sandbox";
 import { useSelectionStore } from "../stores/selection";
 import { fakeDb } from "../../tests/fake-db";
 import { renderComponent } from "../../tests/render";
@@ -100,6 +107,17 @@ describe("DronePanel", () => {
     await renderPanel("d1", droneFaketory.build({ id: "d1", state: liveStateFaketory.build({ link: "LOST" }) }));
 
     await expect.element(commandForm().getByRole("status")).toMatchTextContent("Link lost");
+  });
+
+  it("offers Break something for a drone of the user's own running simulation", async () => {
+    const run = sandboxFaketory.build();
+    fakeDb.sandbox.enable(run);
+    const id = run.drone_ids[0]!;
+    const { pinia } = await renderPanelAs("admin", id, droneFaketory.build({ id }));
+
+    await useSandboxStore(pinia).refresh();
+
+    await expect.element(page.getByRole("region", { name: "Break something" })).toBeInTheDocument();
   });
 
   it("shows no command form and no command log to a viewer", async () => {
