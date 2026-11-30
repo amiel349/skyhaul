@@ -1,4 +1,5 @@
-"""A fresh namespace for every test attempt (ADR 0004): its drone ids, and its cleanup.
+"""Test namespaces (ADR 0004): one for every test attempt, and one for a class that shares
+data. Each has its own drone ids and is cleaned up by whoever opened it.
 
 The sim and the API share one id space, ``<namespace>-dNNN``. Drone ids are never reused and
 the API only soft-deletes, so a namespace name must be unique across workers and across runs
@@ -10,7 +11,8 @@ from __future__ import annotations
 import itertools
 import re
 import string
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -121,6 +123,24 @@ class NamespaceCleaner:
             _attempt(failures, partial(self._drones.remove, drone_id))
         if failures:
             raise NamespaceCleanupError(f"cleanup of namespace {namespace.name} failed", failures)
+
+
+class Namespaces:
+    """Opens namespaces that are always cleaned up."""
+
+    def __init__(self, factory: NamespaceFactory, cleaner: NamespaceCleaner) -> None:
+        self._factory = factory
+        self._cleaner = cleaner
+
+    @contextmanager
+    def owned(self) -> Iterator[Namespace]:
+        """A new, empty namespace, emptied again on exit, whatever happened in between."""
+        namespace = self._factory.create()
+        self._cleaner.prepare(namespace)
+        try:
+            yield namespace
+        finally:
+            self._cleaner.clean(namespace)
 
 
 def _extend(target: list[str], items: Iterable[str]) -> None:

@@ -1,4 +1,4 @@
-"""One ``SkyhaulApi`` per signed-in actor, and the sign-in that creates it."""
+"""One ``SkyhaulApi`` per signed-in user, and the sign-in that creates the actor."""
 
 from __future__ import annotations
 
@@ -30,7 +30,12 @@ class Credentials:
 
 
 class SessionToken:
-    """Signs in once, and again only when the token is about to expire."""
+    """Signs in once, and again only when the token is about to expire. The transport asks
+    for the token on every request, so a client that lives longer than a token keeps working.
+
+    It signs in again rather than refreshing: a refresh cookie is single use, and the
+    transport keeps no cookies.
+    """
 
     def __init__(
         self,
@@ -61,28 +66,43 @@ class SessionToken:
 
 
 class SkyhaulApi:
-    """The fleet API as one actor. Domains are added as tests need them."""
+    """The fleet API with one user's token. Domains are added as tests need them."""
 
-    def __init__(self, transport: HttpTransport, user: User) -> None:
-        self.user = user
+    def __init__(self, transport: HttpTransport) -> None:
         self.users = UsersApi(transport)
         self.drones = DronesApi(transport)
         self.commands = CommandsApi(transport)
 
 
+@dataclass(frozen=True)
+class Actor:
+    """One signed-in user. The browser (``ui``) joins it in a later pull request."""
+
+    user: User
+    api: SkyhaulApi = field(repr=False)
+
+
 class ApiSessions:
     """Builds API clients over one shared connection pool."""
 
-    def __init__(self, client: httpx.Client, log: FrameworkLog, redactor: Redactor) -> None:
+    def __init__(
+        self,
+        client: httpx.Client,
+        log: FrameworkLog,
+        redactor: Redactor,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
         self._client = client
         self._log = log
         self._redactor = redactor
+        self._clock = clock
 
     def health(self) -> HealthApi:
         return HealthApi(HttpTransport(self._client, self._log))
 
-    def sign_in(self, credentials: Credentials) -> SkyhaulApi:
+    def sign_in(self, credentials: Credentials) -> Actor:
+        """A new session with a token of its own."""
         auth = AuthApi(HttpTransport(self._client, self._log))
-        token = SessionToken(auth, credentials, self._redactor)
+        token = SessionToken(auth, credentials, self._redactor, self._clock)
         user = token.sign_in()  # now, so wrong credentials fail here
-        return SkyhaulApi(HttpTransport(self._client, self._log, token=token), user)
+        return Actor(user, SkyhaulApi(HttpTransport(self._client, self._log, token=token)))

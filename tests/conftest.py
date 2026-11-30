@@ -1,31 +1,38 @@
 """The composition root of the E2E framework: fixtures build the object graph, and tests
 never construct infrastructure classes.
 
-Scope follows cost. Sessions here mean "one per xdist worker".
+Tests and their suites use only these:
+
+- ``skyhaul`` (per test): the facade.
+- ``skyhaul_api`` and ``skyhaul_db`` (per worker): for class, module and function setup.
+- ``suite_drones`` (per class): drones in the class's own namespace.
+
+Everything else is wiring. Scope follows cost; "session" means one per xdist worker.
 """
 
 from __future__ import annotations
 
 import os
 import secrets
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 import httpx
 import pytest
 
 from tests.infra import plugins
+from tests.infra.actors import ActorFactory, Actors, SharedActors
 from tests.infra.api.client import ApiSessions, Credentials, SkyhaulApi
 from tests.infra.api.models import StaffRole
 from tests.infra.api.transport import ApiError, HttpTransport, StaticToken, TransportError
 from tests.infra.db.postgres_db import PostgresDb, read_only_connector
 from tests.infra.db.redis_db import RedisDb
+from tests.infra.drones.factory import DroneFactory
 from tests.infra.evidence.framework_log import FrameworkLog
 from tests.infra.evidence.redaction import Redactor
-from tests.infra.namespace import Namespace, NamespaceCleaner, NamespaceFactory
+from tests.infra.namespace import Namespace, NamespaceCleaner, NamespaceFactory, Namespaces
 from tests.infra.settings import Settings, SettingsError
 from tests.infra.sim.control import ScopedSimulator, SimulatorControl
 from tests.infra.skyhaul import Databases, Skyhaul
-from tests.infra.staff import StaffUsers
 from tests.infra.waiting import Waiter
 
 
@@ -67,7 +74,7 @@ def waiter(settings: Settings, redactor: Redactor) -> Waiter:
     return Waiter(timeout=settings.timeouts.poll, redact=redactor.redact)
 
 
-# --- the API ----------------------------------------------------------------------------
+# --- the API and the actors -------------------------------------------------------------
 
 
 @pytest.fixture(scope="session")
@@ -93,31 +100,39 @@ def worker_tag() -> str:
 
 
 @pytest.fixture(scope="session")
-def staff_users(
+def actor_factory(
     settings: Settings, api_sessions: ApiSessions, redactor: Redactor, worker_tag: str
-) -> Iterator[StaffUsers]:
+) -> ActorFactory:
     bootstrap = api_sessions.sign_in(Credentials(settings.admin_email, settings.admin_password))
-    users = StaffUsers(bootstrap, api_sessions, redactor, worker_tag)
-    yield users
-    users.retire()
+    return ActorFactory(bootstrap.api.users, api_sessions, redactor, worker_tag)
 
 
 @pytest.fixture(scope="session")
-def api(staff_users: StaffUsers) -> SkyhaulApi:
-    """This worker's admin, for setup and server-side checks."""
-    return staff_users.api_for(StaffRole.ADMIN)
+def shared_actors(actor_factory: ActorFactory) -> Iterator[SharedActors]:
+    shared = SharedActors(actor_factory)
+    yield shared
+    shared.retire()
+
+
+@pytest.fixture
+def actors(shared_actors: SharedActors, actor_factory: ActorFactory) -> Iterator[Actors]:
+    of_this_test = Actors(shared_actors, actor_factory)
+    yield of_this_test
+    of_this_test.retire_new()
 
 
 @pytest.fixture(scope="session")
-def dispatcher_api(staff_users: StaffUsers) -> SkyhaulApi:
-    return staff_users.api_for(StaffRole.DISPATCHER)
+def skyhaul_api(shared_actors: SharedActors) -> SkyhaulApi:
+    """The worker's admin, for class and module setup and server-side checks."""
+    return shared_actors.get(StaffRole.ADMIN).api
 
 
 # --- the databases and the simulator ----------------------------------------------------
 
 
 @pytest.fixture(scope="session")
-def databases(settings: Settings, framework_log: FrameworkLog) -> Iterator[Databases]:
+def skyhaul_db(settings: Settings, framework_log: FrameworkLog) -> Iterator[Databases]:
+    """Named, read-only queries on Postgres and Redis."""
     timeout = settings.timeouts.http
     postgres = PostgresDb(read_only_connector(settings.database_url, timeout), framework_log)
     redis_db = RedisDb.from_url(settings.redis_url, framework_log, timeout)
@@ -135,7 +150,7 @@ def simulator(
         yield SimulatorControl(HttpTransport(client, framework_log, token=token), waiter)
 
 
-# --- per test ---------------------------------------------------------------------------
+# --- namespaces and their drones ----------------------------------------------------------
 
 
 @pytest.fixture(scope="session")
@@ -144,33 +159,70 @@ def namespace_factory(worker_tag: str, worker_id: str) -> NamespaceFactory:
 
 
 @pytest.fixture(scope="session")
-def namespace_cleaner(
-    simulator: SimulatorControl, databases: Databases, api: SkyhaulApi
-) -> NamespaceCleaner:
-    return NamespaceCleaner(simulator, databases.postgres, api.drones)
+def namespaces(
+    namespace_factory: NamespaceFactory,
+    simulator: SimulatorControl,
+    skyhaul_db: Databases,
+    skyhaul_api: SkyhaulApi,
+) -> Namespaces:
+    cleaner = NamespaceCleaner(simulator, skyhaul_db.postgres, skyhaul_api.drones)
+    return Namespaces(namespace_factory, cleaner)
+
+
+@pytest.fixture(scope="session")
+def drone_factory_for(
+    skyhaul_api: SkyhaulApi, simulator: SimulatorControl, waiter: Waiter, settings: Settings
+) -> Callable[[Namespace], DroneFactory]:
+    def bind(namespace: Namespace) -> DroneFactory:
+        return DroneFactory(
+            namespace,
+            skyhaul_api.drones,
+            ScopedSimulator(simulator, namespace.name),
+            waiter,
+            launch_timeout=settings.timeouts.slow_operation,
+        )
+
+    return bind
 
 
 @pytest.fixture
-def namespace(
-    namespace_factory: NamespaceFactory, namespace_cleaner: NamespaceCleaner
-) -> Iterator[Namespace]:
+def namespace(namespaces: Namespaces) -> Iterator[Namespace]:
     """New for every test and every rerun; emptied afterwards even when the test failed."""
-    fresh = namespace_factory.create()
-    namespace_cleaner.prepare(fresh)
-    try:
+    with namespaces.owned() as fresh:
         yield fresh
-    finally:
-        namespace_cleaner.clean(fresh)
+
+
+@pytest.fixture(scope="class")
+def suite_namespace(namespaces: Namespaces) -> Iterator[Namespace]:
+    """For data a class shares: set up once, emptied at class teardown even when tests
+    failed. A rerun of one test keeps it, because the class is not set up again."""
+    with namespaces.owned() as fresh:
+        yield fresh
+
+
+@pytest.fixture(scope="class")
+def suite_drones(
+    suite_namespace: Namespace, drone_factory_for: Callable[[Namespace], DroneFactory]
+) -> DroneFactory:
+    return drone_factory_for(suite_namespace)
+
+
+# --- the facade ---------------------------------------------------------------------------
 
 
 @pytest.fixture
 def skyhaul(
-    api: SkyhaulApi,
-    databases: Databases,
+    actors: Actors,
+    skyhaul_db: Databases,
     simulator: SimulatorControl,
     namespace: Namespace,
+    drone_factory_for: Callable[[Namespace], DroneFactory],
     waiter: Waiter,
 ) -> Skyhaul:
     return Skyhaul(
-        api=api, db=databases, sim=ScopedSimulator(simulator, namespace.name), waiter=waiter
+        actors=actors,
+        db=skyhaul_db,
+        drones=drone_factory_for(namespace),
+        sim=ScopedSimulator(simulator, namespace.name),
+        waiter=waiter,
     )

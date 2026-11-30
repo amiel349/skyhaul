@@ -18,8 +18,43 @@ The dependencies live in the `e2e` uv group, so `make test` and the unit CI job 
 
 ## Writing a test
 
-- Ask for `skyhaul` (and `namespace` for drone ids). Never construct a client in a test.
-- Use only your own drones: `namespace.drone_spec()` for one nobody simulates, `launch_simulated_drone` for one that answers. No global counts, no clearing.
-- Wait with `skyhaul.waiter.wait_until(...)`. Never sleep. Take longer timeouts from `settings.timeouts`.
+```python
+def test_arm_command_is_acknowledged(skyhaul: Skyhaul) -> None:
+    drone = skyhaul.drones.launch()  # simulated, registered and live
+
+    sent = skyhaul.dispatcher.api.drones.send(drone.id, "ARM")
+
+    answered = skyhaul.waiter.wait_until(
+        lambda: skyhaul.dispatcher.api.commands.get(sent.id),
+        lambda command: command.status in FINAL_COMMAND_STATUSES,
+        description=f"the drone's reply to ARM {sent.id}",
+    )
+    assert answered.status is CommandStatus.ACKED
+```
+
+- Ask for `skyhaul`. Never construct a client, and never ask for settings, a namespace or a timeout: a check in `make test-infra` refuses it.
+- **Actors.** You start as the admin (`skyhaul.api`). `skyhaul.dispatcher` and `skyhaul.viewer` sign in on first use and are shared by the worker, so never log them out or change their users. For logout and session tests take your own with `skyhaul.new_actor(StaffRole.VIEWER)`; it is retired with the test. Visitors come in a later pull request.
+- Use only your own drones: `skyhaul.drones.register()` for one nobody simulates, `skyhaul.drones.launch()` for one that answers. No global counts, no clearing.
+- Wait with `skyhaul.waiter.wait_until(...)`. Never sleep.
 - Read the database through a named query in `infra/db`; add one if it is missing. Set state up through the API, never with database writes.
 - A test that is flaky or must not run goes into [`quarantine.yaml`](quarantine.yaml) by hand, with a reason and a link. Only a person takes it out again.
+
+## Suite setup and teardown
+
+Three fixtures work at class and module scope: `skyhaul_api` (the worker's admin), `skyhaul_db` (`postgres` and `redis`) and, per class, `suite_drones` (drones in the class's own namespace).
+
+```python
+class TestRegisteredDrone:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def courier(cls, suite_drones: DroneFactory) -> Drone:
+        return suite_drones.register(name="Suite courier")
+
+    def test_registered_drone_is_served_to_a_viewer(self, skyhaul, courier):
+        assert skyhaul.viewer.api.drones.get(courier.id).name == "Suite courier"
+
+    def test_registered_drone_is_stored_in_the_database(self, skyhaul_db, courier):
+        assert skyhaul_db.postgres.drone(courier.id) is not None
+```
+
+The class's namespace and drones are removed when the class is done, even if tests failed; a cleanup failure shows as a teardown error beside the results. For anything else a class creates, `yield` it and remove it after the `yield`. Tests only **read** suite data (a test that changes a drone makes its own), and a rerun does not set the class up again. The class stays on one xdist worker.

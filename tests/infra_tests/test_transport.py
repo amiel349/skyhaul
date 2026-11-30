@@ -102,7 +102,7 @@ def test_one_sign_in_serves_every_request_and_the_token_is_registered(
 
     with _client(server) as client:
         credentials = Credentials("a@example.com", Secret(_canary("Login")))
-        api = ApiSessions(client, log, redactor).sign_in(credentials)
+        api = ApiSessions(client, log, redactor).sign_in(credentials).api
         api.drones.remove("a-d1")
         api.drones.remove("a-d2")
 

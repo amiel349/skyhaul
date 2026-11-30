@@ -18,7 +18,7 @@ from typing import Final
 import pytest
 from pydantic import BaseModel
 
-from tests.infra.policy.selection import QUARANTINE_PROPERTY, RunSet
+from tests.infra.policy.selection import QUARANTINE_PROPERTY, TEST_ID_PROPERTY, RunSet
 from tests.infra.utils.json_files import write_json
 
 SCHEMA_VERSION: Final = 1
@@ -69,7 +69,10 @@ class ResultsLedger:
         self._records: dict[str, _Record] = {}
 
     def add(self, report: pytest.TestReport) -> None:
-        record = self._records.setdefault(report.nodeid, _Record())
+        properties = dict(report.user_properties)
+        # The id as quarantine.yaml writes it. A crashed worker's report has no properties.
+        test_id = str(properties.get(TEST_ID_PROPERTY, report.nodeid))
+        record = self._records.setdefault(test_id, _Record())
         # pytest-rerunfailures numbers the attempts from 0 in ``report.rerun``.
         attempt = int(getattr(report, "rerun", 0))
         if attempt > record.attempt:
@@ -79,9 +82,8 @@ class ResultsLedger:
         record.rerun = record.rerun or outcome == "rerun"
         if outcome in ("rerun", "failed") and record.first_error is None:
             record.first_error = self._redact(_error_line(report))[:MAX_ERROR_LENGTH]
-        for name, value in report.user_properties:
-            if name == QUARANTINE_PROPERTY:
-                record.quarantine = str(value)
+        if QUARANTINE_PROPERTY in properties:
+            record.quarantine = str(properties[QUARANTINE_PROPERTY])
 
     def results(self) -> list[ResultEntry]:
         return [

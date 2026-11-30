@@ -2,19 +2,31 @@
 
 from __future__ import annotations
 
-from tests.infra.namespace import Namespace
-from tests.infra.skyhaul import Skyhaul
+import pytest
+
+from tests.infra.api.models import Drone
+from tests.infra.drones.factory import DroneFactory
+from tests.infra.skyhaul import Databases, Skyhaul
 
 
-def test_registered_drone_is_visible_through_the_api_and_the_database(
-    skyhaul: Skyhaul, namespace: Namespace
-) -> None:
-    spec = namespace.drone_spec()
+class TestRegisteredDrone:
+    """One drone for the whole class: registered once, removed when the class is done."""
 
-    skyhaul.api.drones.register(spec.id, spec.name, spec.home)
+    @pytest.fixture(scope="class")
+    @classmethod
+    def courier(cls, suite_drones: DroneFactory) -> Drone:
+        return suite_drones.register(name="Suite courier")
 
-    served = skyhaul.api.drones.get(spec.id)
-    assert (served.name, served.home) == (spec.name, spec.home)
-    row = skyhaul.db.postgres.drone(spec.id)
-    assert row is not None
-    assert (row.name, row.namespace, row.deleted) == (spec.name, namespace.name, False)
+    def test_registered_drone_is_served_to_a_viewer(self, skyhaul: Skyhaul, courier: Drone) -> None:
+        served = skyhaul.viewer.api.drones.get(courier.id)
+
+        assert (served.name, served.home) == ("Suite courier", courier.home)
+
+    def test_registered_drone_is_stored_in_the_database(
+        self, skyhaul_db: Databases, courier: Drone
+    ) -> None:
+        row = skyhaul_db.postgres.drone(courier.id)
+
+        assert row is not None
+        assert (row.name, row.deleted) == ("Suite courier", False)
+        assert courier.id.startswith(f"{row.namespace}-")

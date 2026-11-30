@@ -6,6 +6,7 @@
   flaky set runs only the flaky ones.
 - With retries on, an E2E test gets up to 3 attempts.
 - An E2E test gets the E2E per-test timeout.
+- A class that uses ``suite_namespace`` stays on one xdist worker, so it is set up once.
 
 The framework's own unit tests (tests/infra_tests) are never retried and keep the
 repository's default timeout.
@@ -24,6 +25,9 @@ from tests.infra.policy.quarantine import ISSUE_LINK_RE, QuarantineEntry, Quaran
 FLAKY_MARKER: Final = "skyhaul_flaky"
 SKIP_MARKER: Final = "skyhaul_skip"
 QUARANTINE_PROPERTY: Final = "quarantine"
+TEST_ID_PROPERTY: Final = "skyhaul_test_id"
+"""The node id as written: ``--dist loadgroup`` later appends ``@group`` to it."""
+SUITE_FIXTURE: Final = "suite_namespace"
 RERUNS: Final = 2
 UNIT_TESTS: Final = "tests/infra_tests/"
 MARKERS: Final = (
@@ -58,7 +62,9 @@ class SelectionPlugin:
     ) -> None:
         self._apply_quarantine(config, items)
         for item in items:
+            item.user_properties.append((TEST_ID_PROPERTY, item.nodeid))
             _check_skip_markers(item)
+            _keep_suite_together(item)
         self._select(config, items)
         for item in items:
             if not item.nodeid.startswith(UNIT_TESTS):
@@ -119,6 +125,15 @@ def _check_parametrized_ids(
         raise pytest.UsageError(
             f"quarantine: unknown test case(s): {', '.join(stale)}. Fix or remove the entry."
         )
+
+
+def _keep_suite_together(item: pytest.Item) -> None:
+    """Spread over workers, a class would be set up on each of them. A group the test names
+    itself wins."""
+    suite = item.getparent(pytest.Class)
+    uses_suite_data = SUITE_FIXTURE in getattr(item, "fixturenames", ())
+    if suite is not None and uses_suite_data and not _has(item, "xdist_group"):
+        item.add_marker(pytest.mark.xdist_group(name=suite.nodeid))
 
 
 def _check_skip_markers(item: pytest.Item) -> None:
