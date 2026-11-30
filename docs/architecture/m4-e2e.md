@@ -16,7 +16,7 @@ Five rules shape every test and page object. The [`e2e-tests` skill](../../.clau
 1. Every page, panel, widget and row holds a `...Locators` class by composition, defined above it; only locators classes build locators, and the others hold only actions and flows. Tests assert on `x.locators.y`.
 2. A panel gets a root `Locator`, never the `Page`; the page injects widgets that lie over it, such as a confirm dialog.
 3. Every test under `tests/api` and `tests/ui` is in a test class, and the class has no base class.
-4. A suite has more than one test and shares its expensive setup (real drones) through class fixtures. What tests only observe is shared; a drone a test changes is its own. Each test passes alone and in any order, and none depends on another.
+4. A suite's setup is expensive (real drones), so group related tests that share it through class fixtures; a single-test suite is fine when nothing is worth sharing. What tests only observe is shared; a drone a test changes is its own. Each test passes alone and in any order, and none depends on another.
 5. E2E covers happy paths and critical flows only. Enabled or disabled controls, controls hidden per role, labels, validation and formatting are proven by component tests.
 
 ```python
@@ -59,7 +59,7 @@ Each layer only knows the one below it. Every class receives what it needs in it
 
 **Locators are separate from actions.** Above each page, panel, widget and row is its locators class, which it holds as `self.locators`. The locators class holds only members that return a `Locator`; the object holds actions, flows and accessors for its children. Neither asserts: tests assert on `x.locators.y` with `expect`, which waits. Only a page sees the `Page`. A modal lies over the whole page, so the page builds the `ConfirmDialog` and injects it. Rows are addressed by the id the API gave the test, so no `has=` filter has to reach outside a panel. `tests/infra_tests/test_locator_boundaries.py` reads the source and refuses a locator built outside a locators class, and `.page` or a `Page` import in a panel or widget.
 
-Locators use roles and labels first and `data-testid` where text is not stable. The map is a canvas, so a drone is read from its label's `data-lat` and `data-lon`. The existing hooks were enough: nothing in `web/` changed for the tests. API domain clients take a transport in their constructor, the same shape as the in-process Flask helpers (`api_support`), so both suites read alike.
+Locators use roles and labels first and `data-testid` where text is not stable. The map is a canvas, so a drone is read from its label's `data-lat` and `data-lon`. Those carry the data the map was given and change even if the marker does not move, so movement is measured on screen: the label against the drone's home icon, which a pan leaves alone and a zoom only scales. The existing hooks were enough: no product code changed for the tests. API domain clients take a transport in their constructor, the same shape as the in-process Flask helpers (`api_support`), so both suites read alike.
 
 ```python
 class AlertsPanelLocators:
@@ -113,13 +113,13 @@ The browser is started by the framework (`ui/browser.py`), not by pytest-playwri
 
 ## 4. Fixtures and actors
 
-Fixtures build the object graph. Tests never construct infrastructure classes, and never handle settings, URLs, namespaces or timeouts: those are injected into the classes that use them. `tests/infra_tests/test_test_code_boundaries.py` reads the source of `tests/api` and `tests/ui` and fails if a file asks for a wiring fixture or builds a framework class, has a test outside a `Test...` class, or has a suite with a base class or only one test.
+Fixtures build the object graph. Tests never construct infrastructure classes, and never handle settings, URLs, namespaces or timeouts: those are injected into the classes that use them. `tests/infra_tests/test_test_code_boundaries.py` reads the source of `tests/api` and `tests/ui` and fails if a file asks for a wiring fixture or builds a framework class, has a test outside a `Test...` class, or has a suite with a base class.
 
 Tests and their suites use only these:
 
 | Fixture | Scope | Gives |
 |---|---|---|
-| `skyhaul` | function | The facade: actors, drones in this test's namespace, simulator, databases, waiter. |
+| `skyhaul` | function | The facade: actors, drones in this test's namespace, mission waits, the session probe, simulator, databases, waiter. |
 | `skyhaul_api` | session (per worker) | The worker admin's `SkyhaulApi`, for class and module setup and server-side checks. |
 | `skyhaul_db` | session (per worker) | `postgres` and `redis` named queries (`skyhaul.db` is the same object). |
 | `suite_drones` | class | A `DroneFactory` bound to the class's own namespace (`suite_namespace`). |
@@ -312,7 +312,9 @@ Artifacts go to the Allure report and, with `--skyhaul-evidence=DIR` (`make e2e`
 
 **Pictures.** The pixels of a video or screenshot cannot be searched, so the rule is that no secret is ever on screen. The app shows no token, a password field shows dots, and no recorded tab ever gets a password: sign-in happens through the context's request client before recording starts, the login form is used only in the unrecorded `signed_out_ui()`, and a sentinel hears any value typed into a password field of a recorded context and then withholds that tab's trace, video and screenshot. When the sentinel cannot be asked, it assumes the worst. Their bytes are still searched.
 
-Unchecked recordings stay in a private temporary folder of the worker, which is deleted with its session.
+**Unchecked recordings** stay in one private directory (mode 700) per run, owned by the process that runs the session: xdist's controller, or pytest itself without xdist (`evidence/recordings.py`). Each worker writes into a folder of its own inside it and removes that with its session. The Playwright driver is started with `TMPDIR` inside the worker's folder, so its traces in progress, video artifacts and the browser's profile are there too. The controller removes the whole directory when the session ends, so a worker that was killed leaves nothing. If the controller itself is killed (or the machine stops), the directory stays in the system's temporary folder, readable by its user only, until it is deleted by hand or by the system.
+
+**Sign-out** is proven against the server: the browser's refresh credentials are copied before it (registered with the redactor as they are read) and presented afterwards. The refusal must be 401 `session_invalid` with the audit reason `revoked`, and the same question about the user's other session must be accepted (`api/session_probe.py`).
 
 Allure shows steps, attachments and history in one page. CI credentials are generated for each run and the stack is thrown away afterwards, so a trace never leaks a usable secret. Artifacts are uploaded only on failure and kept for a few days.
 

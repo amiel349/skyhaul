@@ -24,20 +24,20 @@ The dependencies live in the `e2e` uv group, so `make test` and the unit CI job 
 1. Every page, panel, widget and row holds a `...Locators` class by composition, defined above it; only locators classes build locators, and the others hold only actions and flows.
 2. A panel gets a root `Locator`, never the `Page`; the page injects widgets that lie over it, such as a confirm dialog.
 3. Every test under `api/` and `ui/` is in a test class with no base class.
-4. A suite has more than one test sharing class-scoped setup; each passes alone and in any order.
+4. A suite's setup is expensive, so group related tests that share it; a single-test suite is fine when nothing is worth sharing. Each test passes alone and in any order.
 5. E2E covers happy paths and critical flows only, never component-level checks.
 
-`make test-infra` enforces rules 1 to 3 and the test count.
+`make test-infra` enforces rules 1 to 3.
 
 ## Suites
 
 | Suite | Proves |
 |---|---|
-| `ui/test_session.py` | sign-in through the form, reload, sign-out |
-| `ui/test_live_fleet.py` | a drone appears on the open page, is drawn on a later one, and moves on the map |
+| `ui/test_session.py` | sign-in through the form, reload, sign-out that the server enforces |
+| `ui/test_live_fleet.py` | a drone appears on the open page, is drawn on a later one, and its marker moves on the map |
 | `ui/test_commands.py` | arm, take off and go-to from the form, ACKED in the log and on the server |
 | `ui/test_alerts.py` | link loss raises an alert; acknowledge; removal seen live by a colleague |
-| `ui/test_missions.py` | plan and launch to ACTIVE; abort with return home to ABORTED |
+| `ui/test_missions.py` | plan and launch to ACTIVE; flown to COMPLETED; abort with return home to ABORTED and landed at home |
 | `api/` | smoke: registered drones and commands across the deployed stack |
 
 ## Debugging a browser test

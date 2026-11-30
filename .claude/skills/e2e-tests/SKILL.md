@@ -12,10 +12,10 @@ The single source for how E2E tests are written here. Whether a check belongs at
 1. **Locators live in locators classes.** Every page, panel, widget and row has its own `...Locators` class, defined above it in the same file and held by composition (`self.locators = AlertsPanelLocators(root)`). A locators class holds only locators: properties or methods that return `Locator`, row locators included. The page, panel, widget or row holds only actions, flows and accessors for child objects. Tests assert on `x.locators.y` with `expect`. No locator is built anywhere else.
 2. **A panel gets a root `Locator`, never the `Page`**, and never reaches it through `root.page`. A widget that lies over the page (a modal dialog) is created by the page and injected into the panel that opens it.
 3. **Every test is in a class** under `tests/ui` and `tests/api`. The class has no base class.
-4. **A suite has more than one test** and shares its expensive setup through class-scoped fixtures. Each test passes alone and in any order. Tests are never chained.
+4. **A suite shares its expensive setup** through class-scoped fixtures. A suite's setup is expensive, so group related tests that share it; a single-test suite is fine when nothing is worth sharing. Each test passes alone and in any order. Tests are never chained.
 5. **E2E is for happy paths and critical flows only.** No component-level checks.
 
-`make test-infra` enforces rules 1 to 3 and the test count (`test_locator_boundaries.py`, `test_test_code_boundaries.py`). Independence and rule 5 are for the author and the reviewer.
+`make test-infra` enforces rules 1 to 3 (`test_locator_boundaries.py`, `test_test_code_boundaries.py`), including an action taken straight on a row locator instead of through its row object. Grouping, independence and rule 5 are for the author and the reviewer.
 
 ## What belongs here
 
@@ -25,6 +25,8 @@ The single source for how E2E tests are written here. Whether a check belongs at
 | A command sent from the form is ACKED in the log and stored under its sender | UI E2E |
 | A removed alert disappears from a colleague's open page without a reload | UI E2E |
 | A mission planned on the page becomes ACTIVE | UI E2E |
+| A mission is flown to COMPLETED; an aborted one brings the drone home | UI E2E |
+| A signed-out session is refused by the server | UI E2E |
 | A sent command is stored and audited under its request id | API E2E |
 | A viewer is offered no Acknowledge button | component (`AlertList.test.ts`) |
 | Send is disabled while the drone is certain to refuse | component (`CommandForm.test.ts`) |
@@ -151,7 +153,7 @@ Tests and suites ask only for these. Everything else in `tests/conftest.py` is w
 
 | Fixture | Scope | For |
 |---|---|---|
-| `skyhaul` | test | The facade: actors, `api`, `ui`, `signed_out_ui()`, `as_user(account)`, `drones`, `sim`, `db`, `waiter` |
+| `skyhaul` | test | The facade: actors, `api`, `ui`, `signed_out_ui()`, `as_user(account)`, `drones`, `missions`, `sessions`, `sim`, `db`, `waiter` |
 | `skyhaul_api` | session (per worker) | The admin's `SkyhaulApi`, for class and module setup |
 | `skyhaul_db` | session (per worker) | `postgres` and `redis` named queries, for class and module setup or a test that needs only them |
 | `suite_drones` | class | A `DroneFactory` in the class's own namespace: `register()`, `launch()`, `reserve(n)` |
@@ -188,6 +190,8 @@ class TestStaffSession:
 |---|---|
 | UI state | `expect(...)`, used directly |
 | REST, Postgres, Redis or simulator state | `skyhaul.waiter.wait_until(probe, condition, description=...)` |
+| A flight: a mission reaching a state, a drone far from home or landed on it | `skyhaul.missions.wait_for(id, state)`, `skyhaul.drones.wait_until_away_from_home(drone, metres)`, `wait_until_landed_at_home(drone)`. They allow `slow_operation`, because the simulator flies in real time. Keep routes short and low |
+| Screen geometry that `expect` cannot say, such as a marker moving | A page object method that measures, polled with `skyhaul.waiter` |
 | A pushed event with no UI | the Socket.IO listener, which a later pull request adds; do not poll for it from a test in the meantime without saying so |
 
 ```python
@@ -200,6 +204,7 @@ answered = skyhaul.waiter.wait_until(
 
 - No `sleep`, `wait_for_timeout` or `networkidle`.
 - No timeout numbers in tests or page objects. Every one is a field of `Timeouts` (`tests/infra/timeouts.py`). A flake is fixed by waiting for the right thing, not by waiting longer or retrying.
+- Wait on the server for what takes a flight, then `expect` it on the page.
 - Two events with no guaranteed order need two waits. A mission's final status can arrive before the reply to the abort command.
 - `page.open()` returns once the page is ready (for the fleet: signed in, socket live).
 
@@ -208,6 +213,8 @@ answered = skyhaul.waiter.wait_until(
 1. Role and accessible name, or label (`get_by_role`, `get_by_label`).
 2. `data-testid`, where the text is not stable: ids in names, units in labels, counts, values.
 3. A data attribute where there is nothing else. The map is a canvas: a drone is its label's `data-testid`, with `data-lat` and `data-lon`.
+
+**A data attribute proves the data arrived, not that anything was drawn from it.** The label gets `data-lat` even if the marker never moves. To prove movement, measure on screen against something that stands still (`FleetMapPanel.pixels_north_of_home`): a position on the screen alone also changes when the map pans or zooms.
 
 Never CSS classes, tags, structure or XPath. A hook that is missing is the frontend agent's to add; do not change `web/` from a test task.
 
@@ -448,10 +455,27 @@ class PostgresDb:
         return CommandRow(**rows[0]) if rows else None
 ```
 
+## Proving a session ended
+
+The login form after "Log out" proves only that the browser forgot its cookies. Keep the session's refresh credentials while it works, and ask the server about them afterwards:
+
+```python
+signed_out = ui.keep_session()  # after the page is open
+ui.fleet.user_menu.sign_out()
+expect(ui.login.locators.form).to_be_visible()
+
+refused = skyhaul.sessions.refresh(signed_out)
+assert refused.refusal_id is not None
+assert skyhaul.db.postgres.refresh_refusal_reason(refused.refusal_id) == "revoked"
+```
+
+The server answers every dead session the same way, so the audit log's reason is what shows it was revoked. A CSRF mismatch, a just-rotated token or a rate limit raises instead of counting as refused. Keep a second session of the same user and assert that it is still accepted: that is the control showing the question can be answered yes. A refresh spends the token, so do not load another page in a browser whose kept session was accepted.
+
 ## Evidence and secrets
 
 - A failed test attaches traces, videos, screenshots and logs by itself, all scrubbed. Do not attach your own files or call Playwright's tracing, and do not pass `--tracing`, `--video` or `--screenshot` (refused: they do not scrub).
 - Passwords and tokens travel as `Secret`. Reveal one only at the call that sends it, and never print or log it, a header or a cookie.
+- Recordings nobody has checked live in the run's private directory (`evidence/recordings.py`), Playwright's temporary files included. Write nothing unchecked anywhere else.
 - What the redactor cannot check is withheld, not published. If you add a new source of evidence, it goes through `tests/infra/evidence` with a canary test.
 - Never read `.env` files. Settings come from the environment through `Settings` only.
 
@@ -481,7 +505,7 @@ To show that a suite's tests are independent, run each alone (`ARGS="-k <test na
 ## Review checklist
 
 - [ ] No lower layer can prove this, and it is a happy path or a critical flow.
-- [ ] In a `Test...` class with no base, beside at least one more test; the name says the behaviour.
+- [ ] In a `Test...` class with no base, grouped with the tests that share its setup; the name says the behaviour.
 - [ ] Passes alone and in any order, and on a rerun: it changes only drones, alerts and missions of its own.
 - [ ] Set up through the API and the simulator; the outcome checked in the UI **and** on the server.
 - [ ] Locators only in `...Locators` classes; panels get a root; dialogs injected by the page.

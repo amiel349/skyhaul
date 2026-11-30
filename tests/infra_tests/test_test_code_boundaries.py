@@ -1,7 +1,6 @@
 """The shape of the tests under tests/api and tests/ui. They stay free of plumbing (no
 wiring fixture, no framework class built), and every test sits in a suite: a ``Test...``
-class with no base class and more than one test. Read from the source, so nothing has to
-run."""
+class with no base class. Read from the source, so nothing has to run."""
 
 from __future__ import annotations
 
@@ -104,8 +103,6 @@ def suite_problems_in(source: str) -> list[str]:
     for suite in suites:
         if suite.bases or suite.keywords:
             problems.append(f"{suite.name} has a base class")
-        if sum(_is_test(member) for member in suite.body) < 2:
-            problems.append(f"{suite.name} has fewer than two tests")
     return problems
 
 
@@ -141,12 +138,15 @@ _TWO_TESTS = "    def test_a(self): pass\n    def test_b(self): pass\n"
         "class Helpers:\n" + _TWO_TESTS,
         "class TestX(Base):\n" + _TWO_TESTS,
         "class TestX(metaclass=Meta):\n" + _TWO_TESTS,
-        "class TestX:\n    def test_a(self): pass",
         "class TestX:\n    class TestY:\n        def test_a(self): pass",
     ],
 )
 def test_the_check_refuses_a_test_outside_a_proper_suite(source: str) -> None:
     assert suite_problems_in(source) != []
+
+
+def test_the_check_allows_a_suite_of_one_test() -> None:
+    assert suite_problems_in("class TestX:\n    def test_a(self): pass") == []
 
 
 def test_the_check_allows_a_suite_with_helpers_beside_it() -> None:
