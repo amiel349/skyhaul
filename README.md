@@ -26,7 +26,7 @@ It is built to show three things end to end:
 | M6 | AI test intelligence: failure triage | Planned |
 | M7 | Public demo deployment | Planned |
 
-**M4 so far:** an isolated test stack, clients and fixtures, the Playwright layer, a fake drone and a live event listener, the first suites, retries and test quarantine. Still to come: running the suite in CI with reports, and the weekly flaky-test job.
+**M4 so far:** an isolated test stack, clients and fixtures, the Playwright layer, a fake drone and a live event listener, the first suites, retries and test quarantine, and the CI workflow for the suite with Allure reports and a gate before every upload. Still to come: the weekly flaky-test job.
 
 ## What you can do in the app
 
@@ -50,10 +50,10 @@ Every check sits at the lowest layer that can prove it.
 | Integration | Real RabbitMQ, PostgreSQL and Redis | pytest, Testcontainers | 178 |
 | Web unit | Stores and logic | Vitest | 119 |
 | Web components | One test file per component, in a real browser | Vitest browser mode | 254 |
-| Test infrastructure | The E2E framework's own code | pytest | 412 |
+| Test infrastructure | The E2E framework's own code and CI tools | pytest | 491 |
 | End to end | Critical and happy flows on the whole stack | pytest, Playwright | 23 |
 
-\* As of 30 November 2026. CI runs the first four layers today; the last two run locally until the CI step of M4.
+\* As of 1 December 2026, counted by local runs. CI is set up for all six: the first five in the [CI workflow](.github/workflows/ci.yml), end to end in the [E2E workflow](.github/workflows/e2e.yml). The canary, a test that fails on purpose, is not counted.
 
 **What the end-to-end framework does**
 
@@ -62,7 +62,9 @@ Every check sits at the lowest layer that can prove it.
 - **Parallel and isolated:** each test owns its drones in a namespace of its own.
 - **Fast and exact data:** a fake drone publishes contract-valid telemetry and answers commands as a test scripts it (accept, refuse, delay or silence), through the real broker, ingestor and API. A few `real_sim` tests prove real flight with the simulator.
 - **Live events:** tests wait for the server's Socket.IO events on their own drones instead of polling.
-- **Safe artifacts:** on failure it keeps a trace, video, screenshot and logs. Traces and logs are scrubbed of secrets and checked; what cannot be proven clean is not attached.
+- **Safe artifacts:** on failure it keeps a trace, video, screenshot and logs, including the API and ingestor lines of that test's requests. Traces and logs are scrubbed of secrets and checked; what cannot be proven clean is not attached.
+- **Gated uploads:** CI uploads only what one tool has checked again, file by file, with the stack's own secrets and gitleaks, traces opened. If one file fails, nothing is uploaded.
+- **In CI:** the suite runs on a fresh stack with 4 workers; tests quarantined as flaky run in a separate job that cannot block a merge. Reports are made by a checksum-pinned Allure tool, with trend history.
 - **Honest about flakiness:** a test that passes only on retry is reported as flaky; quarantined tests come back only after a person investigates.
 
 ```python
@@ -93,7 +95,7 @@ make e2e-down     # stop it
 | `E2E_RETRIES=1` | Up to 3 attempts per test; a fail-then-pass is reported as flaky |
 | `FRESH=1` | Delete the E2E database and secrets first |
 
-`make e2e-flaky` runs only the quarantined flaky tests, and `make test-infra` tests the framework itself. The E2E stack can run beside the development stack, but running one at a time uses less of your machine. Guide: [`tests/README.md`](tests/README.md). Design: [`docs/architecture/m4-e2e.md`](docs/architecture/m4-e2e.md) and [ADR 0021](docs/adr/0021-e2e-framework.md).
+`make e2e-flaky` runs only the quarantined flaky tests, `make e2e CANARY=1 ARGS="-k canary"` runs a test that fails on purpose to show what a failure leaves, and `make test-infra` tests the framework itself. The E2E stack can run beside the development stack, but running one at a time uses less of your machine. Guide: [`tests/README.md`](tests/README.md). Design: [`docs/architecture/m4-e2e.md`](docs/architecture/m4-e2e.md) and [ADR 0021](docs/adr/0021-e2e-framework.md).
 
 ## Architecture
 

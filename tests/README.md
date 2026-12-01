@@ -6,7 +6,7 @@ pytest and Playwright against a running stack: API tests in `api/`, browser test
 make e2e-setup           # once, and after a Playwright update: install the pinned Chromium
 make e2e-up              # start the isolated E2E stack; safe beside `make up`
 make e2e                 # the suite on 4 workers (WORKERS=N to change)
-make e2e E2E_RETRIES=1   # up to 3 attempts per test, as CI will; a fail-then-pass is "flaky"
+make e2e E2E_RETRIES=1   # up to 3 attempts per test, as CI does; a fail-then-pass is "flaky"
 make e2e FRESH=1         # delete the E2E database and secrets first, then start and run
 make e2e-flaky           # only the tests quarantined as flaky
 make e2e-down            # stop the E2E stack (FRESH=1 also deletes its data)
@@ -15,7 +15,17 @@ make test-infra          # unit tests of the framework itself: no stack, no brow
 
 The E2E stack is the Compose project `skyhaul-e2e` with its own ports (web UI on http://127.0.0.1:28080, API on http://127.0.0.1:28000), volumes and generated `.env.e2e`. It never touches the dev stack. Results go to `e2e-results/`, Allure data to `allure-results/`. `make e2e-up` rebuilds the images, so run it again after a change in `web/` or `services/`.
 
-The dependencies live in the `e2e` uv group, so `make test` and the unit CI job never collect `tests/`.
+The dependencies live in the `e2e` uv group, so `make test` never collects `tests/`.
+
+## In CI
+
+`.github/workflows/e2e.yml` runs the suite (`E2E main`) and the tests quarantined as flaky (`E2E flaky`, never on a pull request); the unit CI job runs `tests/infra_tests`. Nothing is uploaded unless `tools/upload_gate.py` passed. Details: the design note, section "CI".
+
+```sh
+make e2e CANARY=1 ARGS="-k canary"    # a test that fails on purpose, to see what a failure leaves
+make e2e-allure-cli e2e-report        # the HTML report of the last run (needs Java)
+make e2e-gate                         # check and stage what CI would upload (needs gitleaks)
+```
 
 ## Writing tests
 
@@ -51,6 +61,6 @@ PWDEBUG=1 E2E_TIMEOUT_MULTIPLIER=40 make e2e HEADED=1 WORKERS=1 ARGS="-k mission
 uv run --group e2e playwright show-trace <trace.zip>          # after a failure
 ```
 
-A failed test leaves, for each tab it used, a trace, a video and a screenshot, plus the browser log, in the Allure report and in `e2e-results/artifacts/main/<test>/attempt-N/` (cleared by the next `make e2e`). A passing test leaves nothing. All of it is scrubbed of tokens, cookies and passwords; if that cannot be shown for an artifact, a `... withheld` note replaces it and says why. The `signed_out_ui()` tab has only the browser log. Do not pass pytest-playwright's `--tracing`, `--video` or `--screenshot`: they are refused because they do not scrub. `HEADED=1` changes nothing about what is recorded.
+A failed test leaves, for each tab it used, a trace, a video and a screenshot, plus the browser log and the API and ingestor log lines of its requests, in the Allure report and in `e2e-results/artifacts/main/<test>/attempt-N/` (cleared by the next `make e2e`). A passing test leaves nothing. All of it is scrubbed of tokens, cookies and passwords; if that cannot be shown for an artifact, a `... withheld` note replaces it and says why. The `signed_out_ui()` tab has only the browser log. Do not pass pytest-playwright's `--tracing`, `--video` or `--screenshot`: they are refused because they do not scrub. `HEADED=1` changes nothing about what is recorded.
 
 A test that is flaky or must not run goes into [`quarantine.yaml`](quarantine.yaml) by hand, with a reason and a link. Only a person takes it out again.
