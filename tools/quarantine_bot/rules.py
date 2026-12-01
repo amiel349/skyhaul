@@ -8,7 +8,6 @@ an issue or the log is what one of the repository's own tests is called.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass
 from typing import Final
@@ -16,49 +15,21 @@ from typing import Final
 from tests.infra.policy.quarantine import QuarantineEntry, QuarantineState
 from tests.infra.policy.results import Outcome, ResultEntry
 from tests.infra.policy.selection import RunSet
+from tools.quarantine_bot.decision import (
+    MAX_CHANGES,
+    MAX_RUN_LINKS,
+    Addition,
+    Decision,
+    Move,
+    is_plain_test_id,
+)
 from tools.quarantine_bot.evidence import Observation
 
 FLAKY_RUNS_TO_QUARANTINE: Final = 3
 FAILED_RUNS_TO_SKIP: Final = 3
-# Nothing that could mention someone, break out of a code span or end an HTML comment.
-PLAIN_TEST_ID: Final = re.compile(
-    r"tests/(?:api|ui)/(?:\w+/)*\w+\.py(?:::\w+)+(?:\[[\w.\-]+\])?", re.ASCII
-)
 
 CountsFor = Callable[[str, str], bool]
 """(commit a run tested, test id of a result or of an entry) -> may the run count for it?"""
-
-
-@dataclass(frozen=True)
-class Addition:
-    """main -> flaky: a new entry."""
-
-    test: str
-    runs: tuple[int, ...]
-    """The runs in which it passed only after a rerun, newest first."""
-    failed_runs: int
-    """The runs in which it failed every attempt: for the person who reviews."""
-
-
-@dataclass(frozen=True)
-class Move:
-    """flaky -> skip, of an existing entry."""
-
-    test: str
-    runs: tuple[int, ...]
-    """The runs of the flaky job in which it failed, newest first."""
-    issue: str | None
-    """The issue the entry links to already, if it does."""
-
-
-@dataclass(frozen=True)
-class Decision:
-    additions: tuple[Addition, ...]
-    moves: tuple[Move, ...]
-    notes: tuple[str, ...]
-
-    def __bool__(self) -> bool:
-        return bool(self.additions or self.moves)
 
 
 @dataclass(frozen=True)
@@ -75,11 +46,15 @@ def decide(
     known_tests: Collection[str],
     counts_for: CountsFor,
 ) -> Decision:
-    accepted = frozenset(t for t in known_tests if PLAIN_TEST_ID.fullmatch(t))
+    accepted = frozenset(t for t in known_tests if is_plain_test_id(t))
     additions, main_notes = _additions(observations, entries, accepted, counts_for)
     moves, flaky_notes = _moves(observations, entries, accepted, counts_for)
     notes = [*_ignored(observations, accepted), *main_notes, *flaky_notes]
-    return Decision(tuple(additions), tuple(moves), tuple(notes))
+    kept_moves = moves[:MAX_CHANGES]
+    kept_additions = additions[: MAX_CHANGES - len(kept_moves)]
+    if waiting := len(moves) + len(additions) - len(kept_moves) - len(kept_additions):
+        notes.append(f"{waiting} more change(s) wait: one proposal holds {MAX_CHANGES}")
+    return Decision(tuple(kept_additions), tuple(kept_moves), tuple(notes))
 
 
 def _additions(
@@ -104,7 +79,7 @@ def _additions(
     additions, notes = [], []
     for test, runs in sorted(flaky.items()):
         if len(runs) >= FLAKY_RUNS_TO_QUARANTINE:
-            additions.append(Addition(test, _newest_first(runs), len(failed.get(test, ()))))
+            additions.append(Addition(test, _newest(runs), len(runs), len(failed.get(test, ()))))
         else:
             notes.append(
                 f"{test}: flaky in {len(runs)} run(s) of main, "
@@ -133,10 +108,12 @@ def _moves(
             seen.observation.run_id
             for seen in failures
             if entry.test in _keys(seen.result.test)
-            and counts_for(seen.observation.head_sha, entry.test)
+            # Asked about the case that was observed, which covers the entry too: a person's
+            # change of a case's own entry restarts that case, even under an entry for all.
+            and counts_for(seen.observation.head_sha, seen.result.test)
         }
         if len(runs) >= FAILED_RUNS_TO_SKIP:
-            moves.append(Move(entry.test, _newest_first(runs), entry.issue))
+            moves.append(Move(entry.test, _newest(runs), len(runs), entry.links))
         elif runs:
             notes.append(
                 f"{entry.test}: failed in {len(runs)} run(s) of the flaky job, "
@@ -186,5 +163,5 @@ def _ignored(observations: Collection[Observation], accepted: Collection[str]) -
     return notes
 
 
-def _newest_first(runs: Collection[int]) -> tuple[int, ...]:
-    return tuple(sorted(runs, reverse=True))
+def _newest(runs: Collection[int]) -> tuple[int, ...]:
+    return tuple(sorted(runs, reverse=True)[:MAX_RUN_LINKS])

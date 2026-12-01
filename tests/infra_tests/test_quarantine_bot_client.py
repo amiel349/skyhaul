@@ -13,13 +13,13 @@ import httpx
 import pytest
 
 from tests.infra_tests.conftest import REPOSITORY
+from tools.quarantine_bot.decision import PLAIN_TEST_ID
 from tools.quarantine_bot.github import (
     ArtifactTooLarge,
     GitHubError,
     PullRequestsNotAllowed,
     RestGitHub,
 )
-from tools.quarantine_bot.rules import PLAIN_TEST_ID
 
 API = "https://api.github.test"
 SINCE = datetime.datetime(2026, 12, 1, tzinfo=datetime.UTC)
@@ -59,9 +59,30 @@ def _paged(total: int, *pages: list[int]) -> Handler:
 
 
 def test_a_counted_list_is_read_to_its_last_page() -> None:
-    client = _client(_paged(3, [1, 2], [2, 3]))
+    client = _client(_paged(3, [1, 2], [3]))
 
     assert [a.id for a in client.artifacts(1)] == [1, 2, 3]
+
+
+def _totals(*totals: int) -> Handler:
+    """Two items a page; each page says its own total."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        page = int(request.url.params["page"])
+        found = [_artifact(2 * page - 1), _artifact(2 * page)]
+        return httpx.Response(200, json={"total_count": totals[page - 1], "artifacts": found})
+
+    return answer
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [_totals(5, 4), _totals(5, 6, 6), _paged(3, [1, 2], [2, 3]), _paged(1, [1, 2])],
+    ids=["total-shrinks", "total-grows", "an-item-repeats", "more-than-the-total"],
+)
+def test_pages_of_a_list_that_changed_while_it_was_read_raise(answer: Handler) -> None:
+    with pytest.raises(GitHubError, match="inconsistent pages"):
+        _client(answer).artifacts(1)
 
 
 @pytest.mark.parametrize(
@@ -155,12 +176,50 @@ def test_a_next_page_on_another_host_is_not_followed() -> None:
         client.open_pull_requests()
 
 
+def test_a_pull_request_is_looked_up_open_or_closed_by_its_head_and_base() -> None:
+    asked: list[dict[str, str]] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        asked.append(dict(request.url.params))
+        return httpx.Response(200, json=[])
+
+    assert _client(answer).pull_requests_for(head="o:bot/x", base="main") == []
+    assert asked == [{"state": "all", "head": "o:bot/x", "base": "main", "per_page": "100"}]
+
+
 def test_the_refusal_of_pull_requests_is_told_apart_and_the_answer_is_not_repeated() -> None:
     message = "GitHub Actions is not permitted to create or approve pull requests."
     client = _client(lambda r: httpx.Response(403, json={"message": message}))
 
     with pytest.raises(PullRequestsNotAllowed, match=r"HTTP 403\)$"):
         client.create_pull_request(title="t", head="h", base="main", body="b")
+
+
+def test_the_writer_imports_no_pytest_and_no_test_code_but_the_quarantine_reader() -> None:
+    """The job that can write imports its entry point in an interpreter of its own."""
+    script = "import sys, tools.quarantine_bot.propose\nprint('\\n'.join(sys.modules))"
+    done = subprocess.run(  # noqa: S603 - a fixed script
+        [sys.executable, "-c", script],
+        cwd=REPOSITORY,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    imported = set(done.stdout.split())
+    roots = {module.partition(".")[0] for module in imported}
+
+    assert "tools.quarantine_bot.delivery" in imported
+    assert roots.isdisjoint({"pytest", "_pytest", "pluggy", "conftest", "playwright"})
+    assert {m for m in imported if m.partition(".")[0] == "tests"} == {
+        "tests",
+        "tests.infra",
+        "tests.infra.policy",
+        "tests.infra.policy.quarantine",
+    }
+    # Nor the code that reads the evidence, which imports the results model and so pytest.
+    assert imported.isdisjoint(
+        {f"tools.quarantine_bot.{m}" for m in ("bot", "evidence", "rules", "__main__")}
+    )
 
 
 def test_every_real_e2e_test_id_is_one_the_bot_accepts() -> None:

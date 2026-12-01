@@ -7,7 +7,9 @@ and the HTTP status only: a URL may be a signed download link, and a header hold
 from __future__ import annotations
 
 import base64
+import contextlib
 import datetime
+import os
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any, Final, Protocol
@@ -24,6 +26,7 @@ MAX_FILTERED_RUNS: Final = 1000
 BOT_LOGIN: Final = "github-actions[bot]"
 """The author of everything written with a workflow's own token."""
 PR_REFUSED_BY_SETTING: Final = "not permitted to create"
+TIMEOUT_SECONDS: Final = 30.0
 
 
 class GitHubError(BotError):
@@ -90,10 +93,15 @@ class Head(BaseModel):
     repo: RepositoryId | None
 
 
+class Base(BaseModel):
+    ref: str
+
+
 class PullRequest(BaseModel):
     number: int
     html_url: str
     head: Head
+    base: Base
 
 
 @dataclass(frozen=True)
@@ -111,6 +119,8 @@ class GitHub(Protocol):
     def artifacts(self, run_id: int) -> list[Artifact]: ...
     def download_artifact(self, artifact_id: int, *, max_bytes: int) -> bytes: ...
     def open_pull_requests(self) -> list[PullRequest]: ...
+    def pull_requests_for(self, *, head: str, base: str) -> list[PullRequest]: ...
+    def issue(self, number: int) -> Issue: ...
     def bot_issues(self) -> list[Issue]: ...
     def read_file(self, path: str, *, ref: str) -> FileContent: ...
     def create_issue(self, title: str, body: str) -> Issue: ...
@@ -185,6 +195,17 @@ class RestGitHub:
             _parse(action, PullRequest, item)
             for item in self._linked(action, "/pulls", {"state": "open"})
         ]
+
+    def pull_requests_for(self, *, head: str, base: str) -> list[PullRequest]:
+        """Open and closed. ``head`` is ``owner:branch``."""
+        action = "looking up the pull request"
+        params = {"state": "all", "head": head, "base": base}
+        return [
+            _parse(action, PullRequest, item) for item in self._linked(action, "/pulls", params)
+        ]
+
+    def issue(self, number: int) -> Issue:
+        return self._get("reading an issue", f"/issues/{number}", Issue)
 
     def bot_issues(self) -> list[Issue]:
         """Open and closed issues that a workflow of this repository created. Anyone can open
@@ -278,8 +299,11 @@ class RestGitHub:
         *,
         limit: int | None = None,
     ) -> list[T]:
-        """A list whose pages say how long it is. Fewer items than that is an error."""
+        """A list whose pages say how long it is. It is returned only if every page says the
+        same length and the pages hold exactly that many different items. Anything else means
+        the list changed while it was read, or a page is missing."""
         found: dict[int, T] = {}
+        expected: int | None = None
         for page in range(1, MAX_PAGES + 1):
             query: dict[str, str | int] = {**params, "per_page": PAGE_SIZE, "page": page}
             document = _json(action, self._send(action, "GET", url, expect=200, params=query))
@@ -287,13 +311,19 @@ class RestGitHub:
                 total, items = int(document["total_count"]), list(document[key])
             except (KeyError, TypeError, ValueError):
                 raise GitHubError(action, "unexpected response") from None
+            if expected is not None and total != expected:
+                raise GitHubError(action, "inconsistent pages: the total changed")
+            expected = total
             if limit is not None and total > limit:
                 raise GitHubError(action, f"incomplete: more than {limit} results")
             for item in items:
                 parsed = _parse(action, model, item)
-                # By id: a new item moves the others to the next page, where they repeat.
+                if parsed.id in found:
+                    raise GitHubError(action, "inconsistent pages: an item repeats")
                 found[parsed.id] = parsed
-            if len(found) >= total:
+            if len(found) > total:
+                raise GitHubError(action, "inconsistent pages: more items than the total")
+            if len(found) == total:
                 return list(found.values())
             if not items:
                 break
@@ -316,6 +346,24 @@ class RestGitHub:
                 raise GitHubError(action, "the next page is on another host")
             url, query = following, None
         raise GitHubError(action, "incomplete: too many pages")
+
+
+@contextlib.contextmanager
+def connect(repository: str, token: str) -> Iterator[RestGitHub]:
+    """The API of ``repository``, with ``token``. GITHUB_API_URL is set by the runner."""
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "quarantine-bot",
+    }
+    api_url = os.environ.get("GITHUB_API_URL", "https://api.github.com")
+    with (
+        httpx.Client(base_url=api_url, headers=headers, timeout=TIMEOUT_SECONDS) as api,
+        # No headers of the API's: the download address is another host.
+        httpx.Client(timeout=TIMEOUT_SECONDS) as downloads,
+    ):
+        yield RestGitHub(repository, api, downloads)
 
 
 class _Object(BaseModel):

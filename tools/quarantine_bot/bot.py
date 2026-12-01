@@ -1,4 +1,5 @@
-"""One run of the bot: read, decide, and (unless it is a dry run) propose."""
+"""The job that decides: it reads, decides and puts the decision out. It writes nothing,
+and its token cannot. propose.py carries the decision out in another job."""
 
 from __future__ import annotations
 
@@ -7,17 +8,15 @@ import difflib
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
 
 from tests.infra.policy.quarantine import QuarantineError, load_quarantine
 from tools.quarantine_bot import evidence, messages
-from tools.quarantine_bot.delivery import Proposal, deliver
+from tools.quarantine_bot.decision import WINDOW_DAYS, Decision, encode
+from tools.quarantine_bot.delivery import Proposal, open_bot_pull_request
 from tools.quarantine_bot.errors import BotError
-from tools.quarantine_bot.github import GitHub, PullRequest, Repository
+from tools.quarantine_bot.github import GitHub
 from tools.quarantine_bot.history import QUARANTINE_PATH, GitHistory
-from tools.quarantine_bot.rules import Decision, decide
-
-WINDOW_DAYS: Final = 7
+from tools.quarantine_bot.rules import decide
 
 
 @dataclass(frozen=True)
@@ -30,15 +29,15 @@ class QuarantineBot:
     log: Callable[[str], None]
     now: datetime.datetime
 
-    def run(self, *, dry_run: bool, branch: str | None = None) -> None:
-        """``branch`` is the new branch to propose on; a dry run needs none."""
+    def run(self, *, dry_run: bool) -> str | None:
+        """The decision for the writer, encoded, or None if it has nothing to do."""
         repository = self.github.repository()
-        open_pr = self._open_bot_pull_request(repository)
+        open_pr = open_bot_pull_request(self.github, repository)
         if open_pr is not None:
-            already = f"the bot's pull request is already open: {open_pr.html_url}"
+            already = messages.already_open(open_pr)
             if not dry_run:
-                self.log(f"{already}. Nothing to do: nothing was written.")
-                return
+                self.log(f"{already}. Nothing to do.")
+                return None
             self.log(f"{already}. A real run would do nothing. The decision follows anyway.")
 
         history = GitHistory(self.root)
@@ -64,45 +63,32 @@ class QuarantineBot:
         )
         self._report(decision)
         if not decision:
-            return
-        proposal = Proposal(
-            repository, decision, self.root, history.head, self.now.date(), WINDOW_DAYS
-        )
+            return None
         if dry_run:
-            self._preview(proposal)
-            return
-        if branch is None:
-            raise BotError("no name for the new branch")
-        if self._open_bot_pull_request(repository) is not None:
-            self.log("a bot pull request was opened meanwhile. Nothing was written.")
-            return
-        opened = deliver(self.github, proposal, branch)
-        self.log(f"opened {opened.html_url}")
-        self.log("CI has not started: close and reopen the pull request to start it.")
-
-    def _open_bot_pull_request(self, repository: Repository) -> PullRequest | None:
-        return next(
-            (
-                pr
-                for pr in self.github.open_pull_requests()
-                # A fork's branch of the same name must not stop the bot.
-                if pr.head.repo is not None
-                and pr.head.repo.id == repository.id
-                and pr.head.ref.startswith(messages.BRANCH_PREFIX)
-            ),
-            None,
-        )
+            self._preview(
+                Proposal(
+                    repository, decision, self.root, history.head, self.now.date(), WINDOW_DAYS
+                )
+            )
+            return None
+        return encode(decision, history.head)
 
     def _report(self, decision: Decision) -> None:
         for note in decision.notes:
             self.log(note)
         for added in decision.additions:
             runs = ", ".join(map(str, added.runs))
-            self.log(f"DECISION main -> flaky: {added.test} (flaky in runs {runs})")
+            self.log(
+                f"DECISION main -> flaky: {added.test} "
+                f"(flaky in {added.run_count} runs; newest: {runs})"
+            )
         for move in decision.moves:
             runs = ", ".join(map(str, move.runs))
             issue = "keeps its issue" if move.issue else "needs an issue"
-            self.log(f"DECISION flaky -> skip: {move.test} (failed in runs {runs}; {issue})")
+            self.log(
+                f"DECISION flaky -> skip: {move.test} "
+                f"(failed in {move.run_count} runs; newest: {runs}; {issue})"
+            )
         if not decision:
             self.log("DECISION: no change")
 
@@ -118,4 +104,4 @@ class QuarantineBot:
         )
         for line in diff:
             self.log(line)
-        self.log("dry run: nothing was written")
+        self.log("dry run: nothing is written")

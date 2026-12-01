@@ -26,6 +26,7 @@ from tools.quarantine_bot.github import (
     WorkflowRun,
 )
 from tools.quarantine_bot.history import QUARANTINE_PATH
+from tools.quarantine_bot.propose import propose
 
 NAME = "example/skyhaul"
 REPOSITORY_ID = 100
@@ -146,6 +147,8 @@ class FakeGitHub:
         self.messages: list[str] = []
         self.pr_texts: list[str] = []
         self.refuse_pull_requests = False
+        self.lose_pull_request_answer: str | None = None
+        """"opened" or "not opened": what happened before the answer was lost."""
         self.failing: str | None = None
 
     # --- setting the scene -----------------------------------------------------------------
@@ -205,7 +208,7 @@ class FakeGitHub:
             self.run(run_id, **run)
             self.upload(run_id, results(outcomes, run_set), run_set=run_set)
 
-    def issue(self, number: int, title: str, state: str = "open", body: str = "") -> None:
+    def add_issue(self, number: int, title: str, state: str = "open", body: str = "") -> None:
         self.issues.append(
             Issue(
                 id=number,
@@ -217,13 +220,16 @@ class FakeGitHub:
             )
         )
 
-    def open_pull_request(self, ref: str, repository_id: int = REPOSITORY_ID) -> None:
+    def open_pull_request(
+        self, ref: str, repository_id: int = REPOSITORY_ID, base: str = "main"
+    ) -> None:
         self.pull_requests.append(
             PullRequest.model_validate(
                 {
                     "number": 5,
                     "html_url": f"https://github.com/{NAME}/pull/5",
                     "head": {"ref": ref, "repo": {"id": repository_id}},
+                    "base": {"ref": base},
                 }
             )
         )
@@ -260,6 +266,17 @@ class FakeGitHub:
     def open_pull_requests(self) -> list[PullRequest]:
         return self.pull_requests
 
+    def pull_requests_for(self, *, head: str, base: str) -> list[PullRequest]:
+        self._call("pull_requests_for")
+        owner, _, branch = head.partition(":")
+        assert owner == NAME.partition("/")[0]
+        return [p for p in self.pull_requests if (p.head.ref, p.base.ref) == (branch, base)]
+
+    def issue(self, number: int) -> Issue:
+        self._call("issue")
+        (found,) = [i for i in self.issues if i.number == number]
+        return found
+
     def bot_issues(self) -> list[Issue]:
         return self.issues
 
@@ -268,7 +285,7 @@ class FakeGitHub:
 
     def create_issue(self, title: str, body: str) -> Issue:
         self.writes.append("create_issue")
-        self.issue(40 + len(self.issues), title, body=body)
+        self.add_issue(40 + len(self.issues), title, body=body)
         return self.issues[-1]
 
     def create_branch(self, branch: str, *, sha: str) -> None:
@@ -289,9 +306,13 @@ class FakeGitHub:
         if self.refuse_pull_requests:
             raise PullRequestsNotAllowed("creating the pull request", "HTTP 403")
         assert base == "main"
+        if self.lose_pull_request_answer == "not opened":
+            raise GitHubError("creating the pull request", "ReadTimeout")
         self.writes.append("create_pull_request")
         self.pr_texts.append(f"{title}\n{body}")
         self.open_pull_request(head)
+        if self.lose_pull_request_answer == "opened":
+            raise GitHubError("creating the pull request", "ReadTimeout")
         return self.pull_requests[-1]
 
 
@@ -308,10 +329,28 @@ class Scene:
         known: Sequence[str] | frozenset[str] = KNOWN,
         branch: str = BRANCH,
     ) -> str:
-        """One run of the bot; returns everything it logged."""
-        bot = QuarantineBot(self.github, self.checkout.root, lambda: known, self.log.append, NOW)
-        bot.run(dry_run=dry_run, branch=None if dry_run else branch)
+        """One run of the workflow: the job that decides and, if it puts a decision out, the
+        job that writes. Only the encoded decision passes between them. Returns the log."""
+        decided = self.decide(dry_run=dry_run, known=known)
+        if decided is not None:
+            self.propose(decided, branch=branch)
         return "\n".join(self.log)
+
+    def decide(
+        self, *, dry_run: bool = False, known: Sequence[str] | frozenset[str] = KNOWN
+    ) -> str | None:
+        bot = QuarantineBot(self.github, self.checkout.root, lambda: known, self.log.append, NOW)
+        return bot.run(dry_run=dry_run)
+
+    def propose(self, decided: str, *, branch: str = BRANCH) -> None:
+        propose(
+            self.github,
+            self.checkout.root,
+            decided,
+            branch=branch,
+            today=NOW.date(),
+            log=self.log.append,
+        )
 
     @property
     def proposed(self) -> str:

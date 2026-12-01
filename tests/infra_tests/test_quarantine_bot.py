@@ -4,8 +4,10 @@ real git checkout. No network."""
 from __future__ import annotations
 
 import datetime
+import json
 from collections.abc import Collection
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -19,6 +21,7 @@ from tests.infra_tests.quarantine_bot_support import (
     NAME,
     NOW,
     ONE,
+    REPOSITORY_ID,
     TWO,
     Scene,
     entries,
@@ -60,7 +63,10 @@ def test_a_test_flaky_in_3_runs_is_added_and_a_consistently_failing_one_is_not(
     assert scene.proposed.startswith(EMPTY.removesuffix(" []\n") + "\n  - test: ")
     assert scene.github.writes == ["create_branch", "update_file", "create_pull_request"]
     assert scene.github.branches == {BRANCH: scene.checkout.head}
-    assert "Close this pull request and reopen it" in scene.github.pr_texts[0]
+    # GitHub holds the workflow runs of such a pull request until a person approves them.
+    for text in (scene.github.pr_texts[0], "\n".join(scene.log)):
+        assert '"Approve workflows to run"' in text
+        assert "reopen" not in text
 
 
 def test_a_flaky_entry_that_failed_in_3_runs_of_the_flaky_job_is_skipped_with_an_issue(
@@ -218,7 +224,7 @@ def test_after_a_person_removes_an_entry_only_newer_code_counts(tmp_path: Path) 
 
     scene.github.tested({ONE: "flaky"}, 6)
 
-    assert "(flaky in runs 6, 5, 4)" in scene.run()
+    assert "(flaky in 3 runs; newest: 6, 5, 4)" in scene.run()
 
 
 def test_a_change_to_an_entry_restarts_the_count_towards_skip(tmp_path: Path) -> None:
@@ -229,6 +235,37 @@ def test_a_change_to_an_entry_restarts_the_count_towards_skip(tmp_path: Path) ->
     scene.github.tested({ONE: "failed"}, 3, 4, run_set="flaky")
 
     assert "failed in 2 run(s) of the flaky job" in scene.run()
+    assert scene.github.writes == []
+
+
+def test_a_change_of_a_cases_own_entry_restarts_it_under_an_entry_for_all_cases(
+    tmp_path: Path,
+) -> None:
+    whole = CASE_A.partition("[")[0]
+    scene = Scene(tmp_path, entries(entry(whole), entry(CASE_A)))
+    with_the_case_entry = scene.checkout.head
+    scene.checkout.commit(entries(entry(whole)))  # a person releases the case
+    scene.github.tested({CASE_A: "failed"}, 1, 2, 3, run_set="flaky", head_sha=with_the_case_entry)
+    scene.github.tested({CASE_B: "failed"}, 4, 5, run_set="flaky")
+
+    assert f"{whole}: failed in 2 run(s) of the flaky job" in scene.run()
+    assert scene.github.writes == []
+
+
+def test_after_an_unreadable_version_of_the_file_only_newer_code_counts(tmp_path: Path) -> None:
+    scene = Scene(tmp_path)
+    before_the_gap = scene.checkout.head
+    # What happened to any entry in here cannot be told. The date does not exist.
+    scene.checkout.commit(entries(entry(ONE).replace("2026-11-01", "2026-13-01")))
+    in_the_gap = scene.checkout.head
+    scene.checkout.commit(EMPTY)
+    scene.github.tested({ONE: "flaky"}, 1, 2, head_sha=before_the_gap)
+    scene.github.tested({ONE: "flaky"}, 3, head_sha=in_the_gap)
+    scene.github.tested({ONE: "flaky", TWO: "flaky"}, 4, 5)
+
+    log = scene.run()
+
+    assert f"{ONE}: flaky in 2 run(s) of main" in log
     assert scene.github.writes == []
 
 
@@ -380,7 +417,7 @@ def test_missing_and_expired_results_are_reported_and_the_rest_still_counts(
 
     assert "run 1: no usable main results (the run ended as failure)" in log
     assert "run 2, main results of attempt 1: expired" in log
-    assert "(flaky in runs 5, 4, 3)" in log
+    assert "(flaky in 3 runs; newest: 5, 4, 3)" in log
 
 
 @pytest.mark.parametrize("call", ["workflow_runs", "artifacts", "download_artifact"])
@@ -403,16 +440,32 @@ def test_evidence_that_cannot_be_read_fails_the_run_and_changes_nothing(
 def test_with_a_bot_pull_request_open_nothing_is_read_or_written(tmp_path: Path) -> None:
     scene = Scene(tmp_path, entries(entry(ONE)))
     scene.github.tested({ONE: "failed"}, 1, 2, 3, run_set="flaky")
+    # Whoever opened it: after a failed run, a person opens it from the bot's branch.
     scene.github.open_pull_request("bot/e2e-quarantine-1-1")
 
-    assert "already open" in scene.run()
+    log = scene.run()
+
+    assert "pull request #5 from bot/e2e-quarantine-1-1 into main is already open" in log
     assert (scene.github.writes, scene.github.downloaded) == ([], [])
 
 
-def test_a_forks_branch_with_the_bots_name_does_not_stop_the_bot(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("branch", "repository", "base"),
+    [
+        ("bot/e2e-quarantine-1-1", FORK_ID, "main"),
+        ("bot/e2e-quarantine-1-1", REPOSITORY_ID, "feat/x"),
+        ("bot/e2e-quarantine-fix", REPOSITORY_ID, "main"),
+        ("bot/e2e-quarantine-1-1-by-hand", REPOSITORY_ID, "main"),
+        ("bot/e2e-quarantine-1", REPOSITORY_ID, "main"),
+    ],
+    ids=["fork", "other-base", "other-name", "longer-name", "shorter-name"],
+)
+def test_only_a_pull_request_of_the_bots_exact_branch_into_main_stops_the_bot(
+    tmp_path: Path, branch: str, repository: int, base: str
+) -> None:
     scene = Scene(tmp_path)
     scene.github.tested({ONE: "flaky"}, 1, 2, 3)
-    scene.github.open_pull_request("bot/e2e-quarantine-1-1", FORK_ID)
+    scene.github.open_pull_request(branch, repository, base)
 
     scene.run()
 
@@ -423,9 +476,9 @@ def test_a_forks_branch_with_the_bots_name_does_not_stop_the_bot(tmp_path: Path)
 def test_the_bots_earlier_issue_is_used_again_open_or_closed(tmp_path: Path, state: str) -> None:
     scene = Scene(tmp_path, entries(entry(ONE)))
     scene.github.tested({ONE: "failed"}, 1, 2, 3, run_set="flaky")
-    scene.github.issue(9, f"Skipped E2E test: {ONE}_other")
+    scene.github.add_issue(9, f"Skipped E2E test: {ONE}_other")
     # Renamed by a person; the marker still tells whose it is.
-    scene.github.issue(8, "Renamed", state, f"<!-- quarantine-bot test={ONE} -->\n")
+    scene.github.add_issue(8, "Renamed", state, f"<!-- quarantine-bot test={ONE} -->\n")
 
     scene.run()
 
@@ -437,11 +490,67 @@ def test_the_bots_earlier_issue_is_used_again_open_or_closed(tmp_path: Path, sta
 def test_an_entry_that_has_an_issue_gets_no_second_one(tmp_path: Path) -> None:
     scene = Scene(tmp_path, entries(entry(ONE, "flaky", ISSUE)))
     scene.github.tested({ONE: "failed"}, 1, 2, 3, run_set="flaky")
+    scene.github.add_issue(7, "A person's issue")
 
     scene.run()
 
     assert scene.github.writes == ["create_branch", "update_file", "create_pull_request"]
     assert _loaded(scene, scene.proposed)[ONE].links == (ISSUE,)
+
+
+@pytest.mark.parametrize("state", ["open", "closed"])
+def test_the_pull_request_says_when_the_issue_an_entry_links_to_is_closed(
+    tmp_path: Path, state: str
+) -> None:
+    scene = Scene(tmp_path, entries(entry(ONE, "flaky", "https://example.com/why", ISSUE)))
+    scene.github.tested({ONE: "failed"}, 1, 2, 3, run_set="flaky")
+    scene.github.add_issue(7, "A person's issue", state)
+
+    scene.run()
+
+    assert f"Issue: {ISSUE}" in scene.github.pr_texts[0]
+    assert ("(closed: reopen it" in scene.github.pr_texts[0]) is (state == "closed")
+
+
+def test_a_linked_issue_that_cannot_be_read_fails_before_anything_is_written(
+    tmp_path: Path,
+) -> None:
+    # The first move needs a new issue: it is not opened before the second one's is read.
+    scene = Scene(tmp_path, entries(entry(ONE), entry(TWO, "flaky", ISSUE)))
+    scene.github.tested({ONE: "failed", TWO: "failed"}, 1, 2, 3, run_set="flaky")
+    scene.github.failing = "issue"
+
+    with pytest.raises(BotError, match="HTTP 502"):
+        scene.run()
+
+    assert scene.github.writes == []
+
+
+# Finding 6
+@pytest.mark.parametrize(
+    ("happened", "lookup_fails", "said"),
+    [
+        ("opened", False, None),
+        ("not opened", False, "NO PULL REQUEST WAS OPENED"),
+        ("opened", True, "THE OUTCOME IS UNKNOWN"),
+    ],
+    ids=["found", "not-found", "unknown"],
+)
+def test_a_lost_answer_to_the_pull_request_is_settled_by_looking_it_up(
+    tmp_path: Path, happened: str, lookup_fails: bool, said: str | None
+) -> None:
+    scene = Scene(tmp_path)
+    scene.github.tested({ONE: "flaky"}, 1, 2, 3)
+    scene.github.lose_pull_request_answer = happened
+    scene.github.failing = "pull_requests_for" if lookup_fails else None
+
+    if said is None:
+        assert f"opened https://github.com/{NAME}/pull/5" in scene.run()
+        return
+    with pytest.raises(BotError, match=said) as failed:
+        scene.run()
+    assert BRANCH in str(failed.value)
+    assert ("NO PULL REQUEST" in str(failed.value)) is not lookup_fails
 
 
 def test_a_refused_pull_request_fails_clearly_and_the_next_run_recovers(tmp_path: Path) -> None:
@@ -471,8 +580,109 @@ def test_a_dry_run_prints_the_decision_and_writes_nothing(tmp_path: Path) -> Non
 
     log = scene.run(dry_run=True)
 
-    assert f"DECISION main -> flaky: {TWO} (flaky in runs 6, 5, 4)" in log
-    assert f"DECISION flaky -> skip: {ONE} (failed in runs 3, 2, 1; needs an issue)" in log
+    assert f"DECISION main -> flaky: {TWO} (flaky in 3 runs; newest: 6, 5, 4)" in log
+    skipped = "(failed in 3 runs; newest: 3, 2, 1; needs an issue)"
+    assert f"DECISION flaky -> skip: {ONE} {skipped}" in log
     assert "+    state: skip  # by a person" in log
     assert scene.github.writes == []
     assert scene.checkout.git("status", "--porcelain") == ""
+
+
+# --- between the job that decides and the job that writes ------------------------------------
+
+
+def _decided(scene: Scene) -> dict[str, Any]:
+    """An honest decision with one addition and one move, as the writer receives it."""
+    scene.github.tested({TWO: "flaky"}, 1, 2, 3)
+    scene.github.tested({ONE: "failed"}, 4, 5, 6, run_set="flaky")
+    decided = scene.decide()
+    assert decided is not None
+    loaded: dict[str, Any] = json.loads(decided)
+    return loaded
+
+
+def _forged(kind: str, honest: dict[str, Any]) -> str:
+    added, moved = honest["additions"][0], honest["moves"][0]
+    changes: dict[str, dict[str, Any]] = {
+        "free-text": {"additions": [added | {"reason": "FORGED @someone"}]},
+        "own-links": {"moves": [moved | {"links": ["https://evil.example/FORGED"]}]},
+        "mention-in-id": {"additions": [added | {"test": f"{TWO}[@FORGED]"}]},
+        "other-folder": {"additions": [added | {"test": "tests/infra_tests/x.py::test_x"}]},
+        "run-as-text": {"additions": [added | {"runs": ["FORGED"]}]},
+        "too-many-runs": {"additions": [added | {"runs": list(range(1, 7))}]},
+        "huge-count": {"additions": [added | {"run_count": 10**9}]},
+        "too-many-changes": {"additions": [added | {"test": f"{TWO}[{n}]"} for n in range(21)]},
+        "no-change": {"additions": [], "moves": []},
+        "other-version": {"version": 2},
+        "ref-as-base": {"base_sha": "refs/pull/1/head"},
+        "move-without-entry": {"moves": [moved | {"test": CASE_A}]},
+        "adds-a-listed-test": {"additions": [added | {"test": ONE}], "moves": []},
+        "unknown-test": {"additions": [added | {"test": f"{TWO}_gone"}]},
+    }
+    if kind == "too-long":
+        return json.dumps(honest) + " " * 64_000
+    if kind == "not-json":
+        return "FORGED"
+    return json.dumps(honest | changes[kind])
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "free-text",
+        "own-links",
+        "mention-in-id",
+        "other-folder",
+        "run-as-text",
+        "too-many-runs",
+        "huge-count",
+        "too-many-changes",
+        "no-change",
+        "other-version",
+        "ref-as-base",
+        "move-without-entry",
+        "adds-a-listed-test",
+        "unknown-test",
+        "too-long",
+        "not-json",
+    ],
+)
+def test_the_writer_takes_the_decision_as_untrusted_and_writes_nothing_of_a_forged_one(
+    tmp_path: Path, kind: str
+) -> None:
+    scene = Scene(tmp_path, entries(entry(ONE)))
+    forged = _forged(kind, _decided(scene))
+
+    with pytest.raises(BotError) as refused:
+        scene.propose(forged)
+
+    assert "FORGED" not in str(refused.value)
+    assert scene.github.writes == []
+
+
+def test_the_writer_refuses_a_checkout_that_is_not_the_base_of_the_decision(
+    tmp_path: Path,
+) -> None:
+    scene = Scene(tmp_path, entries(entry(ONE)))
+    honest = _decided(scene)
+    scene.checkout.commit()  # main moved between the two jobs
+
+    with pytest.raises(BotError, match="not the commit the decision was made for"):
+        scene.propose(json.dumps(honest))
+
+    assert scene.github.writes == []
+
+
+def test_a_decision_is_bounded_and_the_rest_waits_for_a_later_run(tmp_path: Path) -> None:
+    cases = [f"{CASE_A.partition('[')[0]}[{n:02}]" for n in range(23)]
+    scene = Scene(tmp_path)
+    scene.github.tested({case: "flaky" for case in cases}, *range(1, 9))
+
+    decided = scene.decide(known=cases)
+
+    assert decided is not None
+    assert "\n" not in decided
+    additions = json.loads(decided)["additions"]
+    assert len(additions) == 20
+    assert (additions[0]["runs"], additions[0]["run_count"]) == ([8, 7, 6, 5, 4], 8)
+    assert "3 more change(s) wait" in "\n".join(scene.log)

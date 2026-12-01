@@ -9,6 +9,9 @@ changes to tests/quarantine.yaml in a pull request that a person merges:
 
 It does nothing else: only a person removes or relaxes an entry.
 
+It runs as two jobs. The first (__main__.py) can only read and decides; the second
+(propose.py) can write, collects no test and takes the decision as untrusted data.
+
     github.py     the GitHub REST API: the only module that talks to the network
     evidence.py   which runs are trusted, and their results files, read as untrusted data
     history.py    git: what a person changed in the quarantine file, and when
@@ -17,5 +20,7 @@ It does nothing else: only a person removes or relaxes an entry.
     invariant.py  refuses any other change to the file; shares no code with the two above
     messages.py   the text of the reason, the issue, the commit and the pull request
     delivery.py   everything that is written to GitHub
-    bot.py        puts them together
+    decision.py   the decision, and the bounded form that passes between the jobs
+    bot.py        the job that decides
+    propose.py    the job that writes
 """

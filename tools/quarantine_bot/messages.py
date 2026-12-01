@@ -6,20 +6,37 @@ an issue when merged: a skipped test's issue stays open."""
 from __future__ import annotations
 
 import datetime
+import re
 from collections.abc import Collection, Mapping
 from typing import Final
 
-from tools.quarantine_bot.github import Issue
-from tools.quarantine_bot.rules import Decision, Move
+from tools.quarantine_bot.decision import Decision, Move
+from tools.quarantine_bot.github import Issue, PullRequest
 
 BRANCH_PREFIX: Final = "bot/e2e-quarantine-"
-MAX_RUN_LINKS: Final = 5
+BRANCH_NAME: Final = re.compile(re.escape(BRANCH_PREFIX) + r"[0-9]+-[0-9]+")
+"""Exactly the names the bot gives its branches: the workflow run and its attempt."""
+HOW_TO_START_CI: Final = 'someone with write access selects "Approve workflows to run" on it.'
+
+
+def log(line: str) -> None:
+    print(f"quarantine-bot: {line}", flush=True)
+
+
+def branch_name(run_id: str, attempt: str) -> str:
+    return f"{BRANCH_PREFIX}{run_id}-{attempt}"
+
+
+def already_open(pr: PullRequest) -> str:
+    """``pr`` is one whose branch name matched, so the name is safe to print."""
+    return (
+        f"pull request #{pr.number} from {pr.head.ref} into {pr.base.ref} is already open: "
+        f"{pr.html_url}"
+    )
 
 
 def run_links(repository: str, runs: Collection[int]) -> tuple[str, ...]:
-    """Links to the newest of ``runs``, which come newest first."""
-    newest = list(runs)[:MAX_RUN_LINKS]
-    return tuple(f"https://github.com/{repository}/actions/runs/{run}" for run in newest)
+    return tuple(f"https://github.com/{repository}/actions/runs/{run}" for run in runs)
 
 
 def entry_reason(runs: int, today: datetime.date, days: int) -> str:
@@ -46,7 +63,7 @@ def issue_body(repository: str, move: Move, today: datetime.date, days: int) -> 
     links = "".join(f"- {link}\n" for link in run_links(repository, move.runs))
     return (
         f"{issue_marker(move.test)}\n"
-        f"The quarantined test `{move.test}` failed in {len(move.runs)} runs of E2E flaky "
+        f"The quarantined test `{move.test}` failed in {move.run_count} runs of E2E flaky "
         f"in the {days} days to {today.isoformat()}.\n\n{links}\n"
         "The quarantine bot proposes to skip it, in a pull request that a person merges. "
         "A skipped test does not run at all. Only a person takes it out of quarantine, "
@@ -60,8 +77,8 @@ def pull_request_title(decision: Decision) -> str:
 
 
 def commit_message(decision: Decision) -> str:
-    lines = [f"add as flaky: {a.test} ({len(a.runs)} runs)" for a in decision.additions]
-    lines += [f"flaky to skip: {m.test} ({len(m.runs)} runs)" for m in decision.moves]
+    lines = [f"add as flaky: {a.test} ({a.run_count} runs)" for a in decision.additions]
+    lines += [f"flaky to skip: {m.test} ({m.run_count} runs)" for m in decision.moves]
     return pull_request_title(decision) + "\n\n" + "\n".join(lines) + "\n"
 
 
@@ -74,7 +91,7 @@ def pull_request_body(
     days: int,
 ) -> str:
     """``issues`` gives the issue of every moved test; ``closed_issues`` names the tests
-    whose reused issue is closed."""
+    whose issue is closed."""
     parts = [
         f"The quarantine bot's proposal from the runs of main in the {days} days to "
         f"{today.isoformat()}.\n"
@@ -89,7 +106,7 @@ def pull_request_body(
             else ""
         )
         parts.append(
-            f"- `{added.test}`: passed only after a rerun in {len(added.runs)} runs.{failed}\n"
+            f"- `{added.test}`: passed only after a rerun in {added.run_count} runs.{failed}\n"
             + _nested(run_links(repository, added.runs))
         )
     if decision.moves:
@@ -97,13 +114,13 @@ def pull_request_body(
     for move in decision.moves:
         state = " (closed: reopen it if work remains)" if move.test in closed_issues else ""
         parts.append(
-            f"- `{move.test}`: failed in {len(move.runs)} runs of the flaky job. "
+            f"- `{move.test}`: failed in {move.run_count} runs of the flaky job. "
             f"Issue: {issues[move.test]}{state}\n" + _nested(run_links(repository, move.runs))
         )
     parts.append(
         "\n## Before merging\n\n"
-        "- **CI has not run.** A pull request opened with a workflow's own token starts no "
-        "workflow. **Close this pull request and reopen it** to start the checks.\n"
+        "- **CI waits for approval.** The workflow runs of a pull request opened with a "
+        f"workflow's own token do not start by themselves: {HOW_TO_START_CI}\n"
         "- Only a person merges it. While it is open, the bot proposes nothing new.\n"
         "- The bot only adds entries or moves them from flaky to skip. Only a person removes "
         "or relaxes one. After such a change, results from before it never count again.\n"
