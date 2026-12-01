@@ -263,11 +263,12 @@ A run owns its stack for its whole duration: one run at a time per stack, and in
 | Rule | How |
 |---|---|
 | Up to 3 attempts per E2E test in CI (both jobs) | 2 reruns through pytest-rerunfailures. Off by default locally; `E2E_RETRIES=1` (or `--skyhaul-retries`) turns it on. Never applied to `tests/infra_tests`. Each attempt gets a new per-test namespace; a class's suite data is kept. |
-| A fail-then-pass is flaky, never passed | Listed in the terminal summary and, with `--skyhaul-results`, in a JSON file (`make e2e` writes `e2e-results/main.json`): every test's outcome (`passed`, `failed`, `skipped`, `flaky`), attempts, quarantine state and redacted first error. Only the xdist controller writes it, atomically. The later weekly bot reads it. |
+| A fail-then-pass is flaky, never passed | Listed in the terminal summary and, with `--skyhaul-results`, in a JSON file (`make e2e` writes `e2e-results/main.json`): every test's outcome (`passed`, `failed`, `skipped`, `flaky`), attempts, quarantine state and redacted first error. Only the xdist controller writes it, atomically. The weekly quarantine bot reads it. |
 | Quarantine | `tests/quarantine.yaml`: test id, state (`flaky` or `skip`), date, reason, links. A `skip` needs a GitHub issue link. A bad entry, a duplicate or an id that names no test stops the run with a message. |
 | Markers | `skyhaul_flaky(reason)` and `skyhaul_skip(reason, issue)`, registered with strict markers. The file applies them; they may also be written on a test. `skyhaul_skip` without a reason and issue link fails collection. |
 | What runs | `make e2e` skips both states, so each stays visible with its reason. `make e2e-flaky` runs only the flaky ones; an empty set passes. In CI the flaky job starts no stack for an empty set. A main run in which every test was skipped fails (exit code 5), so quarantining or skipping everything cannot turn it green. |
-| Leaving quarantine | Only a person removes an entry, in a reviewed pull request. No code writes the file, removes an entry or downgrades one. |
+| Changing the file | In a pull request that a person merges. Only [the quarantine bot](#the-quarantine-bot) writes it by itself, and only to add an entry or to move one from `flaky` to `skip`. No test run writes it. |
+| Leaving quarantine | Only a person removes or relaxes an entry, after investigating, in a reviewed pull request. |
 
 A `[case]` id is checked against the collected cases, except when the command line names single tests (`file.py::test`), because then not every case is collected. The file and function of every id are always checked, from the source.
 
@@ -384,6 +385,46 @@ The report embeds the attachments of failed tests, so copies of them also live a
 
 **The canary** (`tests/canary/`) fails on purpose after using the page and the API, to show that a failure leaves a trace, a video, a screenshot and filtered service logs that pass the gate. It runs only when asked for: the workflow's `canary` input (the run ends red, its artifacts are named `e2e-canary-...` and it saves no history), or locally `make e2e CANARY=1` (`ARGS="-k canary"` for it alone). Without `--skyhaul-canary` it is deselected even when pytest is aimed at all of `tests/`.
 
+### The quarantine bot
+
+`.github/workflows/e2e-quarantine.yml` runs `tools/quarantine_bot/` on Mondays, after the nightly run, and on demand (a manual run is a dry run unless `dry_run` is unticked; a dry run runs only the job that cannot write, and prints the decision and the change to the file). It reads the results JSON of the E2E workflow's runs created in the last 7 days. It has not run in CI yet.
+
+| Rule | Detail |
+|---|---|
+| One proposal | At most 20 changes, moves first. The log says how many wait for a later run. |
+| main to `flaky` | A test whose outcome is `flaky` (failed, then passed) in 3 runs is added, with links to up to 5 of them. A test that fails every attempt is not moved: it stays red. If an added test also failed outright, the pull request says so. A parametrized test is added case by case. |
+| `flaky` to `skip` | A `flaky` entry whose test `failed` in 3 runs of the flaky job moves to `skip`. An entry without `[case]` covers every case; a failure of a case counts for it only if it passes the decision rule below for that case too. A test that is flaky only by a marker on it is reported in the log and left to a person. |
+| One count per run | Of each run, the bot takes one results file per job: that of the earliest attempt with a usable one. Running it again by hand adds no second count and replaces nothing. |
+| Nothing else | Right before the commit, `invariant.py`, which shares no code with the rules or the editor, compares the old and new file: only new `flaky` entries at the end, and `flaky` to `skip` with at most one issue link of this repository added. No removal, no other edit, no lost comment. The new file must also load with `load_quarantine`. |
+| A person's decision sticks | From the history of the file along main's first parents, the bot knows the last commit that added, changed or removed each entry. A run counts for a test only if the commit it tested contains that change. So a run that started before a removal and finished after it, or is re-run later, counts for nothing. Releasing or relaxing the entry of one case restarts that case even under an entry for all cases. Commits decide, not clocks. A version of the file that cannot be read may hide such a change, so after one only runs of commits that contain the first readable version after it count, for every test; a history that ends unreadable is refused, and so are a shallow clone and a checkout that is not the tip of main. |
+
+**What it trusts.** Only runs of `e2e.yml` whose repository and head repository are this one (a fork's branch may be called `main` too), on `main`, started by `push`, `schedule` or `workflow_dispatch`, finished, for a commit in main's history. Of their artifacts, only those named `e2e-main-results-attempt-N` and `e2e-flaky-results-attempt-N`. Their content is untrusted data: downloaded into memory under a size limit, from the storage address by a client that holds no token; nothing is extracted or run; only `main.json` or `flaky.json` is read, under limits on size and zip entries; it must pass the results model strictly, with a known `schema_version`, the right run set and a finished test run. A test id counts only if it is exactly one that pytest collects from the checkout, `[case]` included (`load_quarantine` cannot check a case), and is made of plain characters. No other text from an artifact reaches the file, an issue, the pull request, the commit message, the branch name or the log. A refused artifact is reported and ignored; an expired or missing one is reported. A failed API call, a list with a missing page, or pages that do not agree (the total changes, an item repeats, more items than the total) fails the run with nothing changed.
+
+**Two jobs, so that nothing that installs the test dependencies or collects tests can write.**
+
+| Job | Token | Does |
+|---|---|---|
+| `decide` | `contents`, `actions`, `pull-requests`: read | Installs the `e2e` group, collects the tests, reads the evidence and the git history, decides. A dry run ends here. A real run with a change puts the decision out as a job output. |
+| `propose` | `contents`, `pull-requests`, `issues`: write | Only for a real run with a decision. A fresh runner that installs only the `quarantine-writer` group (`httpx`, `pydantic`, `pyyaml` and what they need, checked against the hashes in `uv.lock`; no project, no other group) and runs `python -m tools.quarantine_bot.propose`. It imports no pytest, `conftest.py` or plugin: of `tests/` only the reader of the quarantine file, which reads test files as text. A test imports the entry point in a fresh interpreter and checks this. |
+
+The decision is one line of JSON, and **the writer takes it as untrusted**: a strict schema with no other field and no free text; at most 20 changes, 5 run ids each and 64,000 characters; whole-number run ids and counts; plain test ids. A move names an entry only: the writer takes its links from its own checkout, and refuses a move of anything but a `flaky` entry. The writer checks out **the default branch, never a ref from the decision** (it runs what it checks out, and a commit id from the other job could be anyone's, a fork's pull request included). It then requires that checkout and main's tip to be exactly the base commit of the decision, and runs the invariant and `load_quarantine` there.
+
+*What a compromised `decide` job could still do.* Its token only reads. Through the decision it can make `propose` offer **only changes the invariant allows**, in a pull request that a person reviews: new `flaky` entries, or listed `flaky` entries to `skip` (with at most one issue each, which only such a move can open). It could invent the evidence: run numbers, counts, which tests, and a `[case]` that does not exist (the writer collects nothing, so it checks the function, not the case; after a merge, such an entry stops the E2E runs with its name). It could also hide changes, or put out nothing. So the reviewer opens the run links. Outside the decision, any job that runs on main can write to the repository's Actions cache whatever its permissions, as the jobs of `e2e.yml` can today; neither bot job restores a cache.
+
+**Delivery.** A pull request that a person merges, from a new branch `bot/e2e-quarantine-<run>-<attempt>`, made through the API: no git credential, no push to `main`, no merge, no force, no delete. **While such a pull request is open, the bot does nothing:** one from a branch of this repository named exactly like that, into the default branch. Its author is not asked, because after a failed run a person opens it from the bot's branch by hand, and that one must count. A fork's branch, another name or another base does not count. The log names the pull request that stopped the run.
+
+A `skip` needs an issue. An entry that already links to one keeps it; if it is an issue of this repository, the bot reads its state. Otherwise the bot uses its own earlier issue for that test, **open or closed** (found by its title or a hidden marker, among the issues that `github-actions[bot]` created, because anyone can open an issue in a public repository), and opens one only if there is none. That also recovers a run that opened the issue but no pull request. A closed issue, linked or reused, is not reopened: the pull request says it is closed, for the person to decide. Everything is read before the first issue is opened, so a failed read writes nothing.
+
+GitHub's answer to the pull request may be lost after it opened it. So after any failure but the refusal by the repository setting, the bot looks the pull request up, open or closed, by its exact branch and base. Found is success; not found is reported as not opened; if the lookup fails too, the outcome is reported as unknown, with the branch to inspect.
+
+**For the person.**
+
+- The repository setting "Allow GitHub Actions to create and approve pull requests" must be on. If GitHub refuses the pull request, the run fails and says so. The branch and any issue stay: open the pull request from the branch by hand, or turn the setting on and start a new run, which reuses the issues and makes a new branch. An unused branch blocks nothing and may be deleted. If the results have aged out by then, an issue stays open with no skip: close it.
+- The CI of the bot's pull request waits for approval: GitHub creates the workflow runs of a pull request that a workflow's own token opened, but someone with write access must select **Approve workflows to run** on it ([GitHub's documentation](https://docs.github.com/en/actions/concepts/security/github_token)).
+- Closing a bot pull request without merging changes nothing in the file, so the bot may propose the same again while 3 runs are still in the window.
+
+Both jobs run only on the default branch and keep no git credential, restore no cache and use no repository secret. In each, only the step that runs the bot is given the workflow's token; `checkout` fetches with it and keeps nothing, and `setup-uv` is told to take none.
+
 ## 8. Folder layout
 
 `(later)` marks what a later pull request adds.
@@ -391,7 +432,7 @@ The report embeds the attachments of failed tests, so copies of them also live a
 ```
 tests/
   conftest.py               # fixtures: the composition root
-  quarantine.yaml           # flaky and skipped tests; edited by people only
+  quarantine.yaml           # flaky and skipped tests; changed only by a merged pull request
   infra/
     settings.py             # Settings dataclass from env
     timeouts.py             # every timeout, and the multiplier
@@ -428,6 +469,7 @@ tools/e2e_stack.py          # the isolated E2E stack
 tools/upload_gate.py        # the gate before every upload
 tools/allure_report.py      # the pinned Allure tool and the report
 tools/flaky_quarantine.py   # is anything quarantined as flaky?
+tools/quarantine_bot/       # the weekly bot that proposes quarantine changes
 tools/safe_output.py        # checked printing into the public job log
 deploy/web/                 # the web UI's image for the E2E stack
 ```

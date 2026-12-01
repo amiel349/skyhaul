@@ -60,6 +60,14 @@ e2e = [
     "pyyaml>=6.0.3",
     "types-pyyaml>=6.0",
 ]
+# All that the quarantine bot's job with a write token installs (tools/quarantine_bot/
+# propose.py): `uv sync --locked --only-group quarantine-writer`, without the project or its
+# other groups, and verified against the hashes in uv.lock.
+quarantine-writer = [
+    "httpx>=0.28",
+    "pydantic>=2.11",
+    "pyyaml>=6.0.3",
+]
 
 [tool.ruff]
 line-length = 100
