@@ -6,6 +6,14 @@ updates:
     cooldown: { default-days: 7 }
     groups:
       python: { patterns: ["*"] }
+    # Held back until the work in issue #139 is done: remove each rule with its fix.
+    ignore:
+      # With pytest-xdist 3.8, pytest 9.2 silently ignores every xdist_group (pyproject.toml)
+      - dependency-name: pytest
+        versions: [">=9.2"]
+      # A major upgrade that services/mcp_sim does not work with yet
+      - dependency-name: mcp
+        versions: [">=2"]
 
   - package-ecosystem: npm
     directory: /web
