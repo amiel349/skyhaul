@@ -144,7 +144,7 @@ An `Account` is one signed-in user (`user`, `api`, `credentials`) and lives as l
 - **Switching actors signs nobody out.** Each actor has its own token and transport, and the transport keeps no cookies, so a sign-in never presents another session's refresh cookie (which the API would revoke).
 - A **new actor** is a new user, so nothing done to it can reach a shared one. It is deactivated at test teardown; a failure there is a teardown error beside the test's result.
 - **Long runs.** Access tokens live 15 minutes. The transport asks for the token on every request, and it signs in again 60 s before expiry (it does not use the single-use refresh cookie).
-- **Visitors are not here yet.** A separate pull request makes the visitor limits configurable first. A visitor will then be new for every test and never shared; `Actors` is where it joins. Nothing stands in for it until then.
+- **Visitors are not here yet.** The visitor limits are settings now (`VISITOR_LIMIT_PER_IP`, `VISITOR_DAILY_LIMIT_PER_IP`), which the E2E overlay raises with `SANDBOX_DAILY_PER_IP`; sandboxes are still off in that stack. A visitor will then be new for every test and never shared; `Actors` is where it joins. Nothing stands in for it until then.
 
 ### Drones
 
