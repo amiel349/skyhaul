@@ -8,6 +8,7 @@ that passed is approved here by its digest, so exactly those bytes may pass.
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import secrets
 from collections.abc import Callable
@@ -33,12 +34,29 @@ def safe_name(text: str) -> str:
     return f"{name[-MAX_NAME_LENGTH:]}-{digest}"
 
 
+def attempt_folder(base: Path, test_id: str, attempt: int) -> Path:
+    """Where the artifacts of one attempt of a test go. One folder per attempt: a rerun must
+    not overwrite why the first one failed."""
+    return base / safe_name(test_id) / f"attempt-{attempt}"
+
+
 class ApprovedBinaries:
-    def __init__(self) -> None:
+    """The digests of the binaries that passed their check in this process."""
+
+    def __init__(self, record: Path | None = None) -> None:
+        """``record`` is a folder that also gets each digest, in a file per process. It is how
+        the upload gate (tools/upload_gate.py), which runs after the tests, knows which bytes
+        were approved. It holds digests only and is never uploaded."""
         self._digests: set[bytes] = set()
+        self._record = record
 
     def approve(self, data: bytes) -> None:
-        self._digests.add(hashlib.sha256(data).digest())
+        digest = hashlib.sha256(data)
+        self._digests.add(digest.digest())
+        if self._record is not None:
+            self._record.mkdir(parents=True, exist_ok=True)
+            with (self._record / f"{os.getpid()}.sha256").open("a") as file:
+                file.write(f"{digest.hexdigest()}\n")
 
     def __contains__(self, data: bytes) -> bool:
         return hashlib.sha256(data).digest() in self._digests

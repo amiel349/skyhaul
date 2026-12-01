@@ -1,4 +1,4 @@
-"""The shape of the tests under tests/api and tests/ui. They stay free of plumbing (no
+"""The shape of the tests under tests/api, tests/ui and tests/canary. They stay free of plumbing (no
 wiring fixture, no framework class built), and every test sits in a suite: a ``Test...``
 class with no base class. Read from the source, so nothing has to run."""
 
@@ -138,7 +138,9 @@ def _is_test(node: ast.AST) -> bool:
 
 def _test_files() -> list[Path]:
     return sorted(
-        path for folder in ("api", "ui") for path in (REPOSITORY / "tests" / folder).rglob("*.py")
+        path
+        for folder in ("api", "ui", "canary")
+        for path in (REPOSITORY / "tests" / folder).rglob("*.py")
     )
 
 

@@ -4,6 +4,7 @@
   also be written on a test.
 - The main set skips both, so they stay visible in every report with their reason. The
   flaky set runs only the flaky ones.
+- The canary tests, which fail on purpose, run only when asked for.
 - With retries on, an E2E test gets up to 3 attempts.
 - An E2E test gets the E2E per-test timeout.
 - A class that uses ``suite_namespace`` or ``suite_actors`` stays on one xdist worker, so
@@ -32,6 +33,9 @@ TEST_ID_PROPERTY: Final = "skyhaul_test_id"
 SUITE_FIXTURES: Final = frozenset({"suite_namespace", "suite_actors"})
 RERUNS: Final = 2
 UNIT_TESTS: Final = "tests/infra_tests/"
+CANARY_TESTS: Final = "tests/canary/"
+"""They fail on purpose. Without --skyhaul-canary they are deselected, wherever pytest was
+aimed."""
 MARKERS: Final = (
     f"{FLAKY_MARKER}(reason): quarantined as flaky; runs only with --skyhaul-set=flaky",
     f"{SKIP_MARKER}(reason, issue): not run until a person removes it; needs an issue link",
@@ -52,11 +56,13 @@ class SelectionPlugin:
         *,
         retries: bool,
         test_timeout: float,
+        canary: bool,
     ) -> None:
         self._entries = entries
         self._run_set = run_set
         self._retries = retries
         self._test_timeout = test_timeout
+        self._canary = canary
 
     # tryfirst: all collected items are still here, before -k and -m deselect any.
     @pytest.hookimpl(tryfirst=True)
@@ -68,6 +74,8 @@ class SelectionPlugin:
             item.user_properties.append((TEST_ID_PROPERTY, item.nodeid))
             _check_skip_markers(item)
             _keep_suite_together(item)
+        if not self._canary:
+            _leave_out_canaries(config, items)
         self._select(config, items)
         for item in items:
             if not item.nodeid.startswith(UNIT_TESTS):
@@ -105,6 +113,13 @@ class SelectionPlugin:
         if self._retries:
             # pytest-rerunfailures' marker. A pass after a rerun is reported as flaky.
             item.add_marker(pytest.mark.flaky(reruns=RERUNS))
+
+
+def _leave_out_canaries(config: pytest.Config, items: list[pytest.Item]) -> None:
+    canaries = [item for item in items if item.nodeid.startswith(CANARY_TESTS)]
+    if canaries:
+        items[:] = [item for item in items if item not in canaries]
+        config.hook.pytest_deselected(items=canaries)
 
 
 def _mark(item: pytest.Item, entry: QuarantineEntry) -> None:
