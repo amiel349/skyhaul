@@ -40,6 +40,10 @@ services:
       LOGIN_LIMIT_PER_IP_EMAIL: "1000"
       LOGIN_LIMIT_PER_IP: "1000"
       SESSION_LIMIT_PER_IP: "1000"
+      # Used once sandboxes are on here: all workers share one address.
+      VISITOR_LIMIT_PER_IP: "1000"
+      VISITOR_DAILY_LIMIT_PER_IP: "100000"
+      SANDBOX_DAILY_PER_IP: "100000"
     ports: !override
       - "127.0.0.1:28000:8000"
 
