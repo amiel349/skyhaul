@@ -51,7 +51,7 @@ def wait_for_heartbeats(
     """Wait until every drone was heard; returns the ones that were not (empty: all heard)."""
     wanted = set(drone_ids)
     deadline = clock() + timeout_s
-    pubsub = client.pubsub()  # type: ignore[no-untyped-call]
+    pubsub = client.pubsub()
     try:
         pubsub.subscribe(EVENTS_CHANNEL)
         # Read the hashes only once the server confirmed the subscription, so a heartbeat is
