@@ -23,7 +23,8 @@ cannot be shown to be clean refuses the whole upload:
   for the stack's secrets.
 - A symlink or other special file, an unknown kind, an unreadable or damaged file fails.
 
-Last, gitleaks scans every text that passed, the members of the traces included.
+Last, gitleaks scans every text that passed, the members of the traces included, and the
+printable parts of every approved binary. It does not unpack what is compressed inside one.
 
 The output names files and rules only, never what was found.
 """
@@ -35,6 +36,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -57,6 +59,7 @@ TEXT_SUFFIXES: Final = frozenset(
 )
 PICTURE_KINDS: Final = {".png": b"\x89PNG\r\n\x1a\n", ".webm": b"\x1a\x45\xdf\xa3"}
 APPROVED_SUFFIXES: Final = frozenset({*PICTURE_KINDS, ".zip"})
+PRINTABLE_RUN: Final = re.compile(rb"[\x20-\x7e\t\r\n]{8,}")
 HIDDEN_NAME: Final = "<a path that holds a secret>"
 GITLEAKS_ENVIRONMENT: Final = ("PATH", "HOME", "TMPDIR")
 LEAKS_FOUND: Final = 3
@@ -114,6 +117,11 @@ class _Scratch:
         name = f"file-{len(self.labels):06d}{suffix}"
         (self.folder / name).write_bytes(data)
         self.labels[name] = label
+
+    def add_printable(self, label: str, data: bytes) -> None:
+        """The readable parts of a binary: gitleaks cannot be given the bytes as they are."""
+        if runs := PRINTABLE_RUN.findall(data):
+            self.add(label, ".txt", b"\n".join(runs))
 
 
 class UploadGate:
@@ -220,6 +228,8 @@ class UploadGate:
             yield from self._zip_rules(label, data, scratch)
         elif suffix in TEXT_SUFFIXES:
             scratch.add(label, suffix, data)
+        else:
+            scratch.add_printable(label, data)
 
     def _zip_rules(self, label: str, data: bytes, scratch: _Scratch) -> Iterator[Problem]:
         try:
@@ -240,7 +250,9 @@ class UploadGate:
             member = f"{label}!{name}"
             if found := self._leak_check.problem_in(content):
                 yield Problem(member, f"holds {found}")
-            elif not content.startswith(BINARY_KINDS):
+            elif content.startswith(BINARY_KINDS):
+                scratch.add_printable(member, content)
+            else:
                 if _is_text(content):
                     scratch.add(member, PurePosixPath(name).suffix.lower(), content)
                 else:

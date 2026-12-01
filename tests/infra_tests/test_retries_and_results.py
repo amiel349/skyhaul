@@ -147,3 +147,29 @@ def test_only_e2e_tests_get_the_e2e_timeout(
     result = project.run("-s")
 
     result.stdout.fnmatch_lines([f"*timeout marker: {expected}*"])
+
+
+@XDIST
+def test_a_main_run_in_which_every_test_is_skipped_does_not_pass(
+    project: Project, workers: list[str]
+) -> None:
+    project.write(
+        "tests/api/test_left_out.py",
+        """
+import pytest
+
+@pytest.mark.skyhaul_flaky(reason="quarantined")
+def test_flaky():
+    pass
+
+@pytest.mark.skip(reason="skipped")
+def test_skipped():
+    pass
+""",
+    )
+
+    result = project.run(*workers, "--skyhaul-results=out/results.json")
+
+    assert result.ret == pytest.ExitCode.NO_TESTS_COLLECTED
+    document = read_json(project.root / "out" / "results.json", RunResults)
+    assert document.exit_status == pytest.ExitCode.NO_TESTS_COLLECTED

@@ -265,3 +265,8 @@ def test_the_stacks_secrets_are_its_generated_values_and_its_logs_are_the_two_se
     (command,) = commands
     assert command[:4] == ["docker", "compose", "-p", "skyhaul-e2e"]
     assert command[-2:] == ["api", "ingestor"]
+
+
+@pytest.mark.parametrize("path", ["scripts/seed.py", "scripts/test_seed.py"])
+def test_a_change_to_a_script_that_pytest_collects_runs_the_python_job(path: str) -> None:
+    assert {"python", "compose"} <= _jobs(path)

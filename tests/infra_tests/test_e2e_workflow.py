@@ -125,3 +125,21 @@ def test_the_canary_is_off_unless_a_person_switches_it_on() -> None:
 
     assert (canary["type"], canary["default"]) == ("boolean", False)
     assert document["jobs"]["main"]["env"]["CANARY"] == "${{ inputs.canary && '1' || '' }}"
+
+
+@pytest.mark.parametrize("name", ["ci.yml", "e2e.yml"])
+def test_gitleaks_is_checked_against_a_digest_pinned_in_the_repository(name: str) -> None:
+    text = (REPOSITORY / ".github/workflows" / name).read_text()
+
+    assert re.search(r"GITLEAKS_SHA256: [0-9a-f]{64}\n", text)
+    assert "checksums.txt" not in text
+    downloads = text.count('curl -sSfLO "$base/$file"')
+    assert downloads == text.count('echo "$GITLEAKS_SHA256  $file" | sha256sum -c -') > 0
+
+
+@pytest.mark.parametrize("name", ["ci.yml", "e2e.yml"])
+def test_a_failed_diff_fails_the_step_that_decides_which_jobs_run(name: str) -> None:
+    document = yaml.safe_load((REPOSITORY / ".github/workflows" / name).read_text())
+    (step,) = [s for s in document["jobs"]["changes"]["steps"] if s.get("id") == "f"]
+
+    assert step["run"].startswith("set -o pipefail\n")

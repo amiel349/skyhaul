@@ -15,6 +15,9 @@ concurrency:
 
 env:
   GITLEAKS_VERSION: 8.30.1
+  # Of the linux_x64 tarball. Pinned here: the release's own checksum file could be replaced
+  # together with it. Change it with the version.
+  GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
 
 jobs:
   secrets:
@@ -30,7 +33,7 @@ jobs:
           base="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
           file="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
           curl -sSfLO "$base/$file"
-          curl -sSfL "$base/gitleaks_${GITLEAKS_VERSION}_checksums.txt" | grep " $file\$" | sha256sum -c -
+          echo "$GITLEAKS_SHA256  $file" | sha256sum -c -
           tar -xzf "$file" gitleaks
       - name: Scan full history
         run: ./gitleaks git --redact --no-banner -v .
@@ -58,6 +61,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
+          set -o pipefail
           if [ "$EVENT" = "pull_request" ]; then
             git diff --name-only "$BASE_SHA" HEAD | tee /dev/stderr | scripts/ci-changes.sh >> "$GITHUB_OUTPUT"
           else
@@ -90,7 +94,7 @@ jobs:
           file="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
           cd "$RUNNER_TEMP"
           curl -sSfLO "$base/$file"
-          curl -sSfL "$base/gitleaks_${GITLEAKS_VERSION}_checksums.txt" | grep " $file\$" | sha256sum -c -
+          echo "$GITLEAKS_SHA256  $file" | sha256sum -c -
           tar -xzf "$file" gitleaks
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - run: uv sync --locked --group e2e

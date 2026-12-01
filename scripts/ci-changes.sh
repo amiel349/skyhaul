@@ -27,6 +27,8 @@ while IFS= read -r f; do
       python=true compose=true e2e=true ;;
     scripts/gen-env.sh) # generates the E2E stack's secrets
       compose=true e2e=true ;;
+    scripts/*.py) # pytest collects scripts/ in the python job
+      python=true compose=true ;;
     scripts/*)
       compose=true ;;
     .dockerignore) # decides what goes into the images

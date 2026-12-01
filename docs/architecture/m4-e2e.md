@@ -266,7 +266,7 @@ A run owns its stack for its whole duration: one run at a time per stack, and in
 | A fail-then-pass is flaky, never passed | Listed in the terminal summary and, with `--skyhaul-results`, in a JSON file (`make e2e` writes `e2e-results/main.json`): every test's outcome (`passed`, `failed`, `skipped`, `flaky`), attempts, quarantine state and redacted first error. Only the xdist controller writes it, atomically. The later weekly bot reads it. |
 | Quarantine | `tests/quarantine.yaml`: test id, state (`flaky` or `skip`), date, reason, links. A `skip` needs a GitHub issue link. A bad entry, a duplicate or an id that names no test stops the run with a message. |
 | Markers | `skyhaul_flaky(reason)` and `skyhaul_skip(reason, issue)`, registered with strict markers. The file applies them; they may also be written on a test. `skyhaul_skip` without a reason and issue link fails collection. |
-| What runs | `make e2e` skips both states, so each stays visible with its reason. `make e2e-flaky` runs only the flaky ones; an empty set passes. In CI the flaky job starts no stack for an empty set. |
+| What runs | `make e2e` skips both states, so each stays visible with its reason. `make e2e-flaky` runs only the flaky ones; an empty set passes. In CI the flaky job starts no stack for an empty set. A main run in which every test was skipped fails (exit code 5), so quarantining or skipping everything cannot turn it green. |
 | Leaving quarantine | Only a person removes an entry, in a reviewed pull request. No code writes the file, removes an entry or downgrades one. |
 
 A `[case]` id is checked against the collected cases, except when the command line names single tests (`file.py::test`), because then not every case is collected. The file and function of every id are always checked, from the source.
@@ -372,7 +372,7 @@ Nothing unscrubbed is uploaded. `tools/upload_gate.py` is the one way out: it re
 | The report tool's assets | byte for byte a file of the report made by the same verified tool from no results, so it cannot hold anything of the run; still searched for the stack's secrets |
 | Anything else: another suffix, a symlink or special file, an unreadable file, a name that holds a secret | never |
 
-Then gitleaks scans every text that passed, the members of the traces unpacked, under names of the gate's own, ignoring `gitleaks:allow` comments. A gitleaks that is missing or fails refuses the upload too. The gate prints file names and rules, never values. The approvals hold digests only and are not uploaded. Container logs and `.env.e2e` are never sources. If the stack does not start, `tools/safe_output.py` prints the last lines of its containers only after redaction and the leak check; otherwise it prints that they are withheld.
+Then gitleaks scans every text that passed, the members of the traces unpacked, and the printable parts of binaries, under names of the gate's own, ignoring `gitleaks:allow` comments. A gitleaks that is missing or fails refuses the upload too. The gate prints file names and rules, never values. The approvals hold digests only and are not uploaded. Container logs and `.env.e2e` are never sources. If the stack does not start, `tools/safe_output.py` prints the last lines of its containers only after redaction and the leak check; otherwise it prints that they are withheld.
 
 | Artifact (`N` is the run attempt) | Main | Flaky |
 |---|---|---|

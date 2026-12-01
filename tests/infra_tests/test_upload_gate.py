@@ -276,3 +276,24 @@ def test_the_gate_accepts_exactly_the_bytes_the_framework_published(tmp_path: Pa
     kept = (tmp_path / "kept" / "tab-video.webm").read_bytes()
     digests = upload_gate.approved_digests([tmp_path / "approvals"])
     assert digests == {hashlib.sha256(kept).hexdigest()}
+
+
+@pytest.mark.parametrize("place", ["a picture", "a picture inside a trace"])
+def test_gitleaks_also_reads_the_text_inside_an_approved_binary(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], place: str
+) -> None:
+    run = Run(tmp_path)
+    token = _github_token()
+    planted = PNG + f"\ntoken: {token}\n".encode()
+    if place == "a picture":
+        run.picture("planted.png", planted)
+    else:
+        run.trace("planted.zip", {"resources/planted.png": planted})
+
+    assert run.gate() == 1
+
+    assert not run.staging.exists()
+    output = capsys.readouterr()
+    assert "planted" in output.err
+    assert "gitleaks" in output.err
+    assert token not in output.out + output.err
