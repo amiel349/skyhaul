@@ -3,6 +3,7 @@ is removed with that namespace; tests never handle ids, namespaces or timeouts."
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Final
 
 from tests.infra.api.domains.alerts import AlertsApi
@@ -125,6 +126,16 @@ class DroneFactory:
             lambda current: _is_away(current, metres),
             description=f"{drone.id} to be {metres:g} m from home",
             timeout=self._launch_timeout,
+        )
+
+    def wait_for_flight[T](
+        self, probe: Callable[[], T], condition: Callable[[T], bool], *, description: str
+    ) -> T:
+        """Until what ``probe`` sees of a flight meets ``condition``, for what has no method
+        of its own, such as a marker moving on the map. A flight takes real time, so the
+        limit is that of every slow operation."""
+        return self._waiter.wait_until(
+            probe, condition, description=description, timeout=self._launch_timeout
         )
 
     def wait_until_landed_at_home(self, drone: Drone) -> None:
