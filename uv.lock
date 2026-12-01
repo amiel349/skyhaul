@@ -2457,6 +2457,11 @@ e2e = [
     { name = "redis" },
     { name = "types-pyyaml" },
 ]
+quarantine-writer = [
+    { name = "httpx" },
+    { name = "pydantic" },
+    { name = "pyyaml" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -2495,6 +2500,11 @@ e2e = [
     { name = "pyyaml", specifier = ">=6.0.3" },
     { name = "redis", specifier = ">=8.1.0" },
     { name = "types-pyyaml", specifier = ">=6.0" },
+]
+quarantine-writer = [
+    { name = "httpx", specifier = ">=0.28" },
+    { name = "pydantic", specifier = ">=2.11" },
+    { name = "pyyaml", specifier = ">=6.0.3" },
 ]
 
 [[package]]

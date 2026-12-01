@@ -1,0 +1,112 @@
+name: E2E quarantine bot
+
+# Once a week, proposes changes to tests/quarantine.yaml from the results of the E2E
+# workflow's runs of main (tools/quarantine_bot/, docs/architecture/m4-e2e.md, "The
+# quarantine bot"). It only proposes, in a pull request that a person merges: it never
+# pushes to main and never merges.
+#
+# Two jobs, so that no job that installs the test dependencies or collects tests can write:
+#
+# - decide: can only read. Installs the test dependencies, collects the tests, reads the
+#   results (untrusted data) and puts out a bounded decision. A dry run is this job alone.
+# - propose: can write, and runs only for a real run with a decision. A fresh runner that
+#   installs the few locked packages the writer imports, collects nothing, and takes the
+#   decision as untrusted data. It checks out the default branch, never a commit the decision
+#   names, and writes only if that checkout is the commit the decision was made for.
+#
+# Both run only on the default branch, restore no cache, use no repository secret and keep no
+# git credential. Of each job's steps only the bot's is given the workflow's token (checkout
+# fetches with it).
+#
+# propose needs the repository setting "Allow GitHub Actions to create and approve pull
+# requests". The workflow runs of its pull request wait until someone with write access
+# selects "Approve workflows to run" on it.
+
+on:
+  schedule:
+    # Mondays, after the nightly E2E run.
+    - cron: "37 6 * * 1"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Only print the decision; write nothing
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+# One bot at a time. A running one is never cancelled halfway through its writes.
+concurrency:
+  group: e2e-quarantine-bot
+  cancel-in-progress: false
+
+env:
+  # `uv sync` must use the lock file as it is.
+  UV_LOCKED: "1"
+
+jobs:
+  decide:
+    name: Decide
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      decision: ${{ steps.decide.outputs.decision }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The tip of the branch, not the commit of the event, and its whole history: what
+          # people changed in the quarantine file is read from it.
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          # Other workflows can fill the cache: this one takes nothing from it.
+          enable-cache: false
+          # The action takes the workflow's token unless told otherwise. It needs none.
+          github-token: ""
+      - run: uv sync --locked --group e2e
+      - name: Decide
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # Empty on the schedule, which is never a dry run.
+          DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
+        run: uv run --no-sync --group e2e python -m tools.quarantine_bot ${DRY_RUN:+--dry-run}
+
+  propose:
+    name: Propose
+    needs: decide
+    if: >-
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      !inputs.dry_run && needs.decide.outputs.decision != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Never a ref from the decision: this job runs what it checks out.
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+          github-token: ""
+      - run: uv sync --locked --only-group quarantine-writer
+      - name: Propose the decision in a pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # Untrusted: passed as data, and parsed strictly.
+          DECISION: ${{ needs.decide.outputs.decision }}
+        run: uv run --no-sync python -m tools.quarantine_bot.propose
