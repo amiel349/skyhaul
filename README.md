@@ -26,7 +26,7 @@ It is built to show three things end to end:
 | M6 | AI test intelligence: failure triage | Planned |
 | M7 | Public demo deployment | Planned |
 
-**M4 so far:** an isolated test stack, clients and fixtures, the Playwright layer, a fake drone and a live event listener, the first suites, retries and test quarantine, and the CI workflow for the suite with Allure reports and a gate before every upload. Still to come: the weekly flaky-test job.
+**M4 so far:** an isolated test stack, clients and fixtures, the Playwright layer, a fake drone and a live event listener, the first suites, retries and test quarantine, the CI workflow for the suite with Allure reports and a gate before every upload, and a weekly quarantine bot (tested against a fake GitHub; it has not run in CI yet).
 
 ## What you can do in the app
 
@@ -50,7 +50,7 @@ Every check sits at the lowest layer that can prove it.
 | Integration | Real RabbitMQ, PostgreSQL and Redis | pytest, Testcontainers | 178 |
 | Web unit | Stores and logic | Vitest | 119 |
 | Web components | One test file per component, in a real browser | Vitest browser mode | 254 |
-| Test infrastructure | The E2E framework's own code and CI tools | pytest | 501 |
+| Test infrastructure | The E2E framework's own code and CI tools | pytest | 582 |
 | End to end | Critical and happy flows on the whole stack | pytest, Playwright | 23 |
 
 \* As of 1 December 2026, counted by local runs. CI is set up for all six: the first five in the [CI workflow](.github/workflows/ci.yml), end to end in the [E2E workflow](.github/workflows/e2e.yml). The canary, a test that fails on purpose, is not counted.
@@ -65,7 +65,7 @@ Every check sits at the lowest layer that can prove it.
 - **Safe artifacts:** on failure it keeps a trace, video, screenshot and logs, including the API and ingestor lines of that test's requests. Traces and logs are scrubbed of secrets and checked; what cannot be proven clean is not attached.
 - **Gated uploads:** CI uploads only what one tool has checked again, file by file, with the stack's own secrets and gitleaks, traces opened. If one file fails, nothing is uploaded.
 - **In CI:** the suite runs on a fresh stack with 4 workers; tests quarantined as flaky run in a separate job that cannot block a merge. Reports are made by a checksum-pinned Allure tool, with trend history.
-- **Honest about flakiness:** a test that passes only on retry is reported as flaky; quarantined tests come back only after a person investigates.
+- **Honest about flakiness:** a test that passes only on retry is reported as flaky. A weekly bot reads those results and proposes quarantine changes in a pull request that a person merges: it can only add a test or move it from flaky to skip. Only a person removes or relaxes an entry, after investigating.
 
 ```python
 courier = skyhaul.drones.fake()

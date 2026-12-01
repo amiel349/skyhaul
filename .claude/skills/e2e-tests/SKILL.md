@@ -550,7 +550,7 @@ The server answers every dead session the same way, so the audit log's reason is
 
 ## Quarantine
 
-`tests/quarantine.yaml` (state `flaky` or `skip`, date, reason, links; a `skip` needs an issue). The markers `skyhaul_flaky(reason)` and `skyhaul_skip(reason, issue)` mean the same on a test. **Only a person takes a test out of quarantine**, in a reviewed pull request; an agent never removes or weakens an entry. A pass on a rerun is reported as flaky, never as passed.
+`tests/quarantine.yaml` (state `flaky` or `skip`, date, reason, links; a `skip` needs an issue). The markers `skyhaul_flaky(reason)` and `skyhaul_skip(reason, issue)` mean the same on a test. The file changes only in a pull request that a person merges. The weekly quarantine bot (`tools/quarantine_bot/`; design note, "The quarantine bot") may add a `flaky` entry or move one from `flaky` to `skip`; nothing else writes it by itself. **Only a person takes a test out of quarantine or relaxes an entry**, after investigating, in a reviewed pull request; an agent never removes or weakens an entry. Keep `entries:` a block list. A pass on a rerun is reported as flaky, never as passed.
 
 ## Run and debug
 

@@ -1,7 +1,10 @@
 # Quarantined E2E tests (docs/architecture/m4-e2e.md, "Retries and quarantine").
 #
-# Only a person adds or removes an entry, in a reviewed pull request. No code writes this file:
-# a test leaves quarantine only when someone removes its entry.
+# This file changes only in a pull request that a person merges. The weekly quarantine bot
+# (tools/quarantine_bot/) may propose two changes: a new `flaky` entry, or an existing entry
+# from `flaky` to `skip`. Only a person removes or relaxes an entry, after investigating;
+# the bot then counts nothing that was tested before that change. No test run writes this
+# file. Keep `entries:` a block list (or `[]`), so that the bot can add to it.
 #
 #  - test: tests/api/test_commands.py::test_name   # pytest node id; [case] limits it to one case
 #    state: flaky                                  # flaky: runs only in `make e2e-flaky`
