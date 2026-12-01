@@ -63,7 +63,7 @@ class EventFanout:
                 self._redis_url, socket_connect_timeout=2, health_check_interval=30
             )
             try:
-                pubsub = client.pubsub(ignore_subscribe_messages=True)  # type: ignore[no-untyped-call]
+                pubsub = client.pubsub(ignore_subscribe_messages=True)
                 pubsub.subscribe(EVENTS_CHANNEL)
                 self._subscribed.set()
                 backoff = 0.5
