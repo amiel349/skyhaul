@@ -3,6 +3,7 @@ counting the ignored ones, events only after the commit, and the sweeper's moves
 
 from __future__ import annotations
 
+import logging
 import uuid
 from collections import Counter
 from collections.abc import Iterator
@@ -125,7 +126,7 @@ def test_flush_applies_a_reply_once_ignores_unknown_and_mismatched_and_counts_th
 
 
 def test_a_failed_commit_publishes_no_event_and_acks_nothing(
-    known_commands: dict[uuid.UUID, Command],
+    known_commands: dict[uuid.UUID, Command], caplog: pytest.LogCaptureFixture
 ) -> None:
     mine = uuid.uuid4()
     known_commands[mine] = command(mine, CommandStatus.SENT)
@@ -135,9 +136,37 @@ def test_a_failed_commit_publishes_no_event_and_acks_nothing(
     flusher = Flusher(sessions, RegistryCache(), state, Counter())  # type: ignore[arg-type]
     batch = Batch()
     batch.add(Pending(1, DRONE, handle(ack(mine), NOW)), now=0.0)
+    caplog.set_level(logging.INFO, logger="skyhaul_ingestor")
     with pytest.raises(OperationalError):
         flusher.flush(batch, lambda tag: log.append(f"ack {tag}"))
     assert (log, state.published, batch.events, len(batch.items)) == ([], [], [], 1)
+    # Nothing was changed, so no line says that something was.
+    assert "command updated" not in caplog.messages
+
+
+def test_a_committed_reply_is_logged_under_the_command_s_correlation_id(
+    known_commands: dict[uuid.UUID, Command], caplog: pytest.LogCaptureFixture
+) -> None:
+    mine, unknown = uuid.uuid4(), uuid.uuid4()
+    known_commands[mine] = command(mine, CommandStatus.SENT)
+    log: list[str] = []
+    flusher = Flusher(Sessions(log), RegistryCache(), State(log), Counter())  # type: ignore[arg-type]
+    batch = Batch()
+    stray = ack(unknown)
+    for tag, msg in enumerate([ack(mine), stray], start=1):
+        batch.add(Pending(tag, msg.drone_id, handle(msg, NOW)), now=0.0)
+    caplog.set_level(logging.INFO, logger="skyhaul_ingestor")
+
+    flusher.flush(batch, lambda _tag: None)
+
+    found = {
+        r.getMessage(): (vars(r)["correlation_id"], vars(r)["command_msg_id"])
+        for r in caplog.records
+    }
+    assert found == {
+        "command updated": (str(known_commands[mine].correlation_id), str(mine)),
+        "reply ignored": (stray.correlation_id, str(unknown)),
+    }
 
 
 def test_the_sweeper_moves_are_forward_moves_of_the_transition_table() -> None:

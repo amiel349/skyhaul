@@ -38,6 +38,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from skyhaul_ingestor import store
+from skyhaul_ingestor.logs import log_command_updates
 from skyhaul_ingestor.state import StateWriter
 
 RETENTION_INTERVAL_S: Final = 3600.0
@@ -118,6 +119,7 @@ class CommandSweeper:
         except SQLAlchemyError as exc:
             log.warning("command sweep failed (%s), retrying", type(exc).__name__)
             return 0
+        log_command_updates(log, events)
         _publish(self._state, events, "command sweep")
         if moved or failed:
             log.info("command sweep", extra={"moved": len(moved), "missions_failed": len(failed)})

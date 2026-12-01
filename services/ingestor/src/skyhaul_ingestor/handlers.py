@@ -5,7 +5,7 @@ link watchdog (HEARTBEAT)."""
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Final
 
@@ -47,6 +47,8 @@ class Reply:
     replied_at: datetime
     nack_reason: str | None = None
     nack_detail: str | None = None
+    # The reply's own, for the log of a reply that changes nothing. Not part of its meaning.
+    correlation_id: str | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -131,7 +133,13 @@ def _reply(msg: Message[BaseModel], payload: dict[str, Any], received_at: dateti
         return None
     command_id = uuid.UUID(payload["command_msg_id"])
     if msg.type is MessageType.ACK:
-        return Reply(command_id, msg.drone_id, CommandStatus.ACKED, received_at)
+        return Reply(
+            command_id,
+            msg.drone_id,
+            CommandStatus.ACKED,
+            received_at,
+            correlation_id=msg.correlation_id,
+        )
     return Reply(
         command_id,
         msg.drone_id,
@@ -140,6 +148,7 @@ def _reply(msg: Message[BaseModel], payload: dict[str, Any], received_at: dateti
         # Plain text data, stored as is and never interpreted.
         nack_reason=payload["reason"],
         nack_detail=payload["detail"],
+        correlation_id=msg.correlation_id,
     )
 
 
