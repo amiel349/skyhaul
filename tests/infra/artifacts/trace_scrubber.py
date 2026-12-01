@@ -35,7 +35,7 @@ from tests.infra.artifacts.leak_check import (
 )
 from tests.infra.artifacts.redaction import PLACEHOLDER, Redactor
 
-_BINARY_KINDS: Final = (
+BINARY_KINDS: Final = (
     b"\xff\xd8\xff",  # JPEG: the screencast frames
     b"\x89PNG\r\n\x1a\n",
     b"GIF8",
@@ -84,7 +84,7 @@ class TraceScrubber:
             members = {name: source.read(name) for name in names}
         texts: dict[str, str] = {}
         for name, data in members.items():
-            if data.startswith(_BINARY_KINDS):
+            if data.startswith(BINARY_KINDS):
                 continue
             try:
                 texts[name] = data.decode()

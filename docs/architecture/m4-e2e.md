@@ -144,7 +144,7 @@ An `Account` is one signed-in user (`user`, `api`, `credentials`) and lives as l
 - **Switching actors signs nobody out.** Each actor has its own token and transport, and the transport keeps no cookies, so a sign-in never presents another session's refresh cookie (which the API would revoke).
 - A **new actor** is a new user, so nothing done to it can reach a shared one. It is deactivated at test teardown; a failure there is a teardown error beside the test's result.
 - **Long runs.** Access tokens live 15 minutes. The transport asks for the token on every request, and it signs in again 60 s before expiry (it does not use the single-use refresh cookie).
-- **Visitors are not here yet.** A separate pull request makes the visitor limits configurable first. A visitor will then be new for every test and never shared; `Actors` is where it joins. Nothing stands in for it until then.
+- **Visitors are not here yet.** The visitor limits are settings now (`VISITOR_LIMIT_PER_IP`, `VISITOR_DAILY_LIMIT_PER_IP`), which the E2E overlay raises with `SANDBOX_DAILY_PER_IP`; sandboxes are still off in that stack. A visitor will then be new for every test and never shared; `Actors` is where it joins. Nothing stands in for it until then.
 
 ### Drones
 
@@ -191,7 +191,7 @@ The most reliable way to put the system in a state is to use the entrances produ
 |---|---|---|
 | API setup | Registers drones, sends commands, creates missions, acknowledges and removes alerts over HTTP. | Every precondition that has an endpoint. Never drive the UI to set up a test. |
 | `FakeDrone` | Publishes contract-valid telemetry through `skyhaul_contracts.Codec`, sends a heartbeat every second while it is on, and answers commands as scripted: ACK (the default), NACK, no reply, or either of the first two later. Sets battery, flight state and position at once, raises any alert and reports a mission. | Most UI tests: alerts, battery, command results, positions, mission launch. Exact and instant. |
-| Real simulator | Spawned drones with real flight, battery drain and injected faults through its control API. | A small `@pytest.mark.real_sim` set: live movement on the map, one command journey (arm and take off), one fault (link loss), a mission flown to its end and one aborted back home. Later: visitor sandboxes and a journey per remaining fault. `make test-infra` refuses a suite that launches a simulated drone without the marker. |
+| Real simulator | Spawned drones with real flight, battery drain and injected faults through its control API. | A small `@pytest.mark.real_sim` set: live movement on the map, one command journey (arm and take off), one fault (link loss), a command sent during that outage that ends TIMED_OUT (API level), a mission flown to its end and one aborted back home. Later: visitor sandboxes and a journey per remaining fault. `make test-infra` refuses a suite that launches a simulated drone without the marker. |
 
 Everything still flows through the real ingestor, database, Redis and Socket.IO, so a `FakeDrone` test is still end to end. Only the drone is replaced, and it is a separate system behind the message contract anyway. Database writes are not a way to set tests up: they would skip the code under test and fight parallel workers.
 
@@ -243,7 +243,7 @@ Python has no Playwright runner of its own, so parallelism comes from two layers
 
 **pytest is capped below 9.2.** pytest 9.2 renamed the attribute that pytest-xdist 3.8 sets for a group, so `--dist loadgroup` silently ignored every `xdist_group` and spread the group over all workers. Lift the cap when an xdist release supports 9.2; `tests/infra_tests/test_suite_fixtures.py` fails if grouping stops working. Group suffixes (`@group`) are left out of the results file, so its ids match `quarantine.yaml`.
 
-Start with one CI job at four workers. Add shards when the job passes about eight minutes.
+CI is one job at four workers. Add shards when the job passes about eight minutes.
 
 ### One stack per run
 
@@ -262,12 +262,13 @@ A run owns its stack for its whole duration: one run at a time per stack, and in
 
 | Rule | How |
 |---|---|
-| Up to 3 attempts per E2E test in CI | 2 reruns through pytest-rerunfailures. Off by default locally; `E2E_RETRIES=1` (or `--skyhaul-retries`) turns it on. Never applied to `tests/infra_tests`. Each attempt gets a new per-test namespace; a class's suite data is kept. |
-| A fail-then-pass is flaky, never passed | Listed in the terminal summary and, with `--skyhaul-results`, in a JSON file (`make e2e` writes `e2e-results/main.json`): every test's outcome (`passed`, `failed`, `skipped`, `flaky`), attempts, quarantine state and redacted first error. Only the xdist controller writes it, atomically. The later weekly bot reads it. |
+| Up to 3 attempts per E2E test in CI (both jobs) | 2 reruns through pytest-rerunfailures. Off by default locally; `E2E_RETRIES=1` (or `--skyhaul-retries`) turns it on. Never applied to `tests/infra_tests`. Each attempt gets a new per-test namespace; a class's suite data is kept. |
+| A fail-then-pass is flaky, never passed | Listed in the terminal summary and, with `--skyhaul-results`, in a JSON file (`make e2e` writes `e2e-results/main.json`): every test's outcome (`passed`, `failed`, `skipped`, `flaky`), attempts, quarantine state and redacted first error. Only the xdist controller writes it, atomically. The weekly quarantine bot reads it. |
 | Quarantine | `tests/quarantine.yaml`: test id, state (`flaky` or `skip`), date, reason, links. A `skip` needs a GitHub issue link. A bad entry, a duplicate or an id that names no test stops the run with a message. |
 | Markers | `skyhaul_flaky(reason)` and `skyhaul_skip(reason, issue)`, registered with strict markers. The file applies them; they may also be written on a test. `skyhaul_skip` without a reason and issue link fails collection. |
-| What runs | `make e2e` skips both states, so each stays visible with its reason. `make e2e-flaky` runs only the flaky ones; an empty set passes. |
-| Leaving quarantine | Only a person removes an entry, in a reviewed pull request. No code writes the file, removes an entry or downgrades one. |
+| What runs | `make e2e` skips both states, so each stays visible with its reason. `make e2e-flaky` runs only the flaky ones; an empty set passes. In CI the flaky job starts no stack for an empty set. A main run in which every test was skipped fails (exit code 5), so quarantining or skipping everything cannot turn it green. |
+| Changing the file | In a pull request that a person merges. Only [the quarantine bot](#the-quarantine-bot) writes it by itself, and only to add an entry or to move one from `flaky` to `skip`. No test run writes it. |
+| Leaving quarantine | Only a person removes or relaxes an entry, after investigating, in a reviewed pull request. |
 
 A `[case]` id is checked against the collected cases, except when the command line names single tests (`file.py::test`), because then not every case is collected. The file and function of every id are always checked, from the source.
 
@@ -299,7 +300,7 @@ Every timeout is a field of the frozen `Timeouts` (`infra/timeouts.py`), part of
 | `http` | 10 s | One network call: HTTP, the browser's sign-in, a database or Redis query |
 | `event` | 10 s | A pushed event |
 | `poll` | 10 s | `Waiter` |
-| `slow_operation` | 30 s | A wait known to be slow, such as a new drone's first telemetry, a take-off or a link loss being noticed, and a page navigation |
+| `slow_operation` | 30 s | A wait known to be slow, such as a new drone's first telemetry, a take-off, anything a flight has to do (`drones.wait_for_flight`) or a link loss being noticed, and a page navigation |
 | `test` | 90 s | One E2E test with its fixtures. Applied to E2E tests only; the other suites keep their 30 s default. A test's own `timeout` marker wins. |
 
 `E2E_TIMEOUT_MULTIPLIER` (default 1.0, must be positive) scales all of them for a slow machine.
@@ -319,9 +320,11 @@ The E2E overlay alone shortens the ingestor's `COMMAND_TIMEOUT_S` from 10 s to 3
 | Screenshot | kept on failure | Full page, one per tab, taken before anything closes, with password fields masked. |
 | Browser log | attached on failure | Console errors, uncaught exceptions, failed requests and error answers, with the API's correlation id. |
 | Framework log | always, attached on failure | Every API call, broker message, awaited event and browser API call with the correlation id, method, path, status and duration. Never headers, cookies, tokens or passwords. |
-| Service logs | attached on failure | API and ingestor lines filtered by the test's correlation ids (PR 6). |
+| Service logs | attached on failure | API and ingestor lines filtered by the test's correlation ids (below). |
 
 Artifacts go to the Allure report and, with `--skyhaul-artifacts=DIR` (`make e2e` uses `e2e-results/artifacts/main`), to `DIR/<test>/attempt-N/`. A rerun does not overwrite why the first attempt failed. A test whose only failure is in the teardown of a fixture that closes after the tabs keeps no browser artifacts.
+
+**Service logs** (`artifacts/service_logs.py`). At the first failed phase of an attempt, the API and ingestor log lines are read from a little before the test started. A line is kept only if its `correlation_id` or `request_id` is one the framework log recorded for this attempt, and only its allowlisted fields with plain values; other tests' lines, lines that are not JSON and unknown fields are dropped. Every string, `msg` and `exc` included, is redacted with the stack's secrets registered, then the leak check reads the result: if it finds anything, the log is withheld. A failure to read the logs, a timeout included, leaves a note and never changes the test's result. The tests know nothing of this: `make e2e` tells the run where the logs are (`E2E_SERVICE_LOGS`, set by `tools/e2e_stack.py run`), and only that tool knows about Docker. Today the ingestor puts a correlation id on almost none of its lines, so in practice the lines are the API's.
 
 **Why not trace chunks.** A chunk of a long tracing run carries the whole network log since tracing started. On a shared context, one failed test's trace would hold the requests, tokens and answers of every test before it, and grow all run.
 
@@ -342,7 +345,85 @@ Artifacts go to the Allure report and, with `--skyhaul-artifacts=DIR` (`make e2e
 
 **Sign-out** is proven against the server: the browser's refresh credentials are copied before it (registered with the redactor as they are read) and presented afterwards. The refusal must be 401 `session_invalid` with the audit reason `revoked`, and the same question about the user's other session must be accepted (`api/session_probe.py`).
 
-Allure shows steps, attachments and history in one page. CI credentials are generated for each run and the stack is thrown away afterwards, so a trace never leaks a usable secret. Artifacts are uploaded only on failure and kept for a few days.
+Allure shows steps, attachments and history in one page. CI credentials are generated for each run and the stack is thrown away afterwards, which limits what a missed secret could be used for; it does not replace scrubbing, because the repository is public.
+
+## CI
+
+`.github/workflows/e2e.yml`, with `contents: read`, no repository secret, actions pinned by commit and checkouts that keep no credentials.
+
+| Job | Runs on | Does |
+|---|---|---|
+| E2E main | pull requests that `scripts/ci-changes.sh` marks `e2e` (services, web, contracts, deploy, tests, tools, dependency files, `Makefile`, `.github`, and anything it does not know), every push to `main`, nightly, on demand | a fresh stack with images built from the checkout, the pinned Chromium, the suite on 4 workers with up to 3 attempts; 25 minute limit |
+| E2E flaky | `main`, nightly, on demand; never a pull request, so it cannot block a merge, and a failure does not turn the run of `main` red | `tools/flaky_quarantine.py` collects with `--skyhaul-set=flaky` (the file and markers both count). With nothing selected, no stack starts. Otherwise as above, with the flaky set |
+
+The unit CI job (`ci.yml`) type-checks `tests/` and `tools/` and runs `tests/infra_tests` whenever tests, tools, deploy, dependency files or the E2E skill change.
+
+**After the run**, in both jobs: the Allure report, the gate, the uploads, the history, and `make e2e-down` whatever happened. The same steps run locally: `make e2e-allure-cli e2e-report e2e-gate SET=main` (Java and gitleaks needed).
+
+**The report** (`tools/allure_report.py`) is made by the Allure command line tool 2.46.2, downloaded and refused unless it has the pinned SHA-256. It runs without the job's environment, and what it prints is redacted and leak-checked first. Its trend history is the `history` folder of the previous report, kept in the Actions cache: restored by any run, saved only by runs of `main` (never a pull request or a canary run), and only as a copy of what the gate staged. Main and flaky keep separate histories. There is no GitHub Pages: download the report artifact and open it with `allure open`.
+
+### Upload safety
+
+Nothing unscrubbed is uploaded. `tools/upload_gate.py` is the one way out: it removes the old staging folder, checks each file of the results JSON, the report, the failure artifacts and the history, and writes `e2e-results/upload` only if every one passed, from the very bytes it checked. Upload steps run only if the gate step succeeded and read only that folder.
+
+| File | Passes only if |
+|---|---|
+| Text (`.json`, `.txt`, `.html`, `.js`, `.css`, `.csv`, `.properties`, `.xml`, `.svg`) | UTF-8 without NUL, and clean for the leak check with the stack's generated secrets as known values |
+| Screenshot, video, trace | its SHA-256 is in the run's approvals (`e2e-results/approved/<set>`, written by the framework as it approves a binary: a trace after scrubbing and verification, a picture only of a tab no password was typed into), its bytes are of the kind its suffix says, and they are clean for the leak check. A trace is opened: no duplicate, damaged or encrypted member, every member a known picture or font or clean text |
+| The report tool's assets | byte for byte a file of the report made by the same verified tool from no results, so it cannot hold anything of the run; still searched for the stack's secrets |
+| Anything else: another suffix, a symlink or special file, an unreadable file, a name that holds a secret | never |
+
+Then gitleaks scans every text that passed, the members of the traces unpacked, and the printable parts of binaries, under names of the gate's own, ignoring `gitleaks:allow` comments. A gitleaks that is missing or fails refuses the upload too. The gate prints file names and rules, never values. The approvals hold digests only and are not uploaded. Container logs and `.env.e2e` are never sources. If the stack does not start, `tools/safe_output.py` prints the last lines of its containers only after redaction and the leak check; otherwise it prints that they are withheld.
+
+| Artifact (`N` is the run attempt) | Main | Flaky |
+|---|---|---|
+| `e2e-main-results-attempt-N` / `e2e-flaky-results-attempt-N` (the results JSON) | 14 days | 30 days |
+| `e2e-main-report-attempt-N` / `e2e-flaky-report-attempt-N` (the Allure report) | 14 days | 30 days |
+| `e2e-main-failures-attempt-N` / `e2e-flaky-failures-attempt-N` (every failed attempt, a flaky test's first one included) | 7 days | 30 days |
+
+The report embeds the attachments of failed tests, so copies of them also live as long as the report.
+
+**The canary** (`tests/canary/`) fails on purpose after using the page and the API, to show that a failure leaves a trace, a video, a screenshot and filtered service logs that pass the gate. It runs only when asked for: the workflow's `canary` input (the run ends red, its artifacts are named `e2e-canary-...` and it saves no history), or locally `make e2e CANARY=1` (`ARGS="-k canary"` for it alone). Without `--skyhaul-canary` it is deselected even when pytest is aimed at all of `tests/`.
+
+### The quarantine bot
+
+`.github/workflows/e2e-quarantine.yml` runs `tools/quarantine_bot/` on Mondays, after the nightly run, and on demand (a manual run is a dry run unless `dry_run` is unticked; a dry run runs only the job that cannot write, and prints the decision and the change to the file). It reads the results JSON of the E2E workflow's runs created in the last 7 days. It has not run in CI yet.
+
+| Rule | Detail |
+|---|---|
+| One proposal | At most 20 changes, moves first. The log says how many wait for a later run. |
+| main to `flaky` | A test whose outcome is `flaky` (failed, then passed) in 3 runs is added, with links to up to 5 of them. A test that fails every attempt is not moved: it stays red. If an added test also failed outright, the pull request says so. A parametrized test is added case by case. |
+| `flaky` to `skip` | A `flaky` entry whose test `failed` in 3 runs of the flaky job moves to `skip`. An entry without `[case]` covers every case; a failure of a case counts for it only if it passes the decision rule below for that case too. A test that is flaky only by a marker on it is reported in the log and left to a person. |
+| One count per run | Of each run, the bot takes one results file per job: that of the earliest attempt with a usable one. Running it again by hand adds no second count and replaces nothing. |
+| Nothing else | Right before the commit, `invariant.py`, which shares no code with the rules or the editor, compares the old and new file: only new `flaky` entries at the end, and `flaky` to `skip` with at most one issue link of this repository added. No removal, no other edit, no lost comment. The new file must also load with `load_quarantine`. |
+| A person's decision sticks | From the history of the file along main's first parents, the bot knows the last commit that added, changed or removed each entry. A run counts for a test only if the commit it tested contains that change. So a run that started before a removal and finished after it, or is re-run later, counts for nothing. Releasing or relaxing the entry of one case restarts that case even under an entry for all cases. Commits decide, not clocks. A version of the file that cannot be read may hide such a change, so after one only runs of commits that contain the first readable version after it count, for every test; a history that ends unreadable is refused, and so are a shallow clone and a checkout that is not the tip of main. |
+
+**What it trusts.** Only runs of `e2e.yml` whose repository and head repository are this one (a fork's branch may be called `main` too), on `main`, started by `push`, `schedule` or `workflow_dispatch`, finished, for a commit in main's history. Of their artifacts, only those named `e2e-main-results-attempt-N` and `e2e-flaky-results-attempt-N`. Their content is untrusted data: downloaded into memory under a size limit, from the storage address by a client that holds no token; nothing is extracted or run; only `main.json` or `flaky.json` is read, under limits on size and zip entries; it must pass the results model strictly, with a known `schema_version`, the right run set and a finished test run. A test id counts only if it is exactly one that pytest collects from the checkout, `[case]` included (`load_quarantine` cannot check a case), and is made of plain characters. No other text from an artifact reaches the file, an issue, the pull request, the commit message, the branch name or the log. A refused artifact is reported and ignored; an expired or missing one is reported. A failed API call, a list with a missing page, or pages that do not agree (the total changes, an item repeats, more items than the total) fails the run with nothing changed.
+
+**Two jobs, so that nothing that installs the test dependencies or collects tests can write.**
+
+| Job | Token | Does |
+|---|---|---|
+| `decide` | `contents`, `actions`, `pull-requests`: read | Installs the `e2e` group, collects the tests, reads the evidence and the git history, decides. A dry run ends here. A real run with a change puts the decision out as a job output. |
+| `propose` | `contents`, `pull-requests`, `issues`: write | Only for a real run with a decision. A fresh runner that installs only the `quarantine-writer` group (`httpx`, `pydantic`, `pyyaml` and what they need, checked against the hashes in `uv.lock`; no project, no other group) and runs `python -m tools.quarantine_bot.propose`. It imports no pytest, `conftest.py` or plugin: of `tests/` only the reader of the quarantine file, which reads test files as text. A test imports the entry point in a fresh interpreter and checks this. |
+
+The decision is one line of JSON, and **the writer takes it as untrusted**: a strict schema with no other field and no free text; at most 20 changes, 5 run ids each and 64,000 characters; whole-number run ids and counts; plain test ids. A move names an entry only: the writer takes its links from its own checkout, and refuses a move of anything but a `flaky` entry. The writer checks out **the default branch, never a ref from the decision** (it runs what it checks out, and a commit id from the other job could be anyone's, a fork's pull request included). It then requires that checkout and main's tip to be exactly the base commit of the decision, and runs the invariant and `load_quarantine` there.
+
+*What a compromised `decide` job could still do.* Its token only reads. Through the decision it can make `propose` offer **only changes the invariant allows**, in a pull request that a person reviews: new `flaky` entries, or listed `flaky` entries to `skip` (with at most one issue each, which only such a move can open). It could invent the evidence: run numbers, counts, which tests, and a `[case]` that does not exist (the writer collects nothing, so it checks the function, not the case; after a merge, such an entry stops the E2E runs with its name). It could also hide changes, or put out nothing. So the reviewer opens the run links. Outside the decision, any job that runs on main can write to the repository's Actions cache whatever its permissions, as the jobs of `e2e.yml` can today; neither bot job restores a cache.
+
+**Delivery.** A pull request that a person merges, from a new branch `bot/e2e-quarantine-<run>-<attempt>`, made through the API: no git credential, no push to `main`, no merge, no force, no delete. **While such a pull request is open, the bot does nothing:** one from a branch of this repository named exactly like that, into the default branch. Its author is not asked, because after a failed run a person opens it from the bot's branch by hand, and that one must count. A fork's branch, another name or another base does not count. The log names the pull request that stopped the run.
+
+A `skip` needs an issue. An entry that already links to one keeps it; if it is an issue of this repository, the bot reads its state. Otherwise the bot uses its own earlier issue for that test, **open or closed** (found by its title or a hidden marker, among the issues that `github-actions[bot]` created, because anyone can open an issue in a public repository), and opens one only if there is none. That also recovers a run that opened the issue but no pull request. A closed issue, linked or reused, is not reopened: the pull request says it is closed, for the person to decide. Everything is read before the first issue is opened, so a failed read writes nothing.
+
+GitHub's answer to the pull request may be lost after it opened it. So after any failure but the refusal by the repository setting, the bot looks the pull request up, open or closed, by its exact branch and base. Found is success; not found is reported as not opened; if the lookup fails too, the outcome is reported as unknown, with the branch to inspect.
+
+**For the person.**
+
+- The repository setting "Allow GitHub Actions to create and approve pull requests" must be on. If GitHub refuses the pull request, the run fails and says so. The branch and any issue stay: open the pull request from the branch by hand, or turn the setting on and start a new run, which reuses the issues and makes a new branch. An unused branch blocks nothing and may be deleted. If the results have aged out by then, an issue stays open with no skip: close it.
+- The CI of the bot's pull request waits for approval: GitHub creates the workflow runs of a pull request that a workflow's own token opened, but someone with write access must select **Approve workflows to run** on it ([GitHub's documentation](https://docs.github.com/en/actions/concepts/security/github_token)).
+- Closing a bot pull request without merging changes nothing in the file, so the bot may propose the same again while 3 runs are still in the window.
+
+Both jobs run only on the default branch and keep no git credential, restore no cache and use no repository secret. In each, only the step that runs the bot is given the workflow's token; `checkout` fetches with it and keeps nothing, and `setup-uv` is told to take none.
 
 ## 8. Folder layout
 
@@ -351,7 +432,7 @@ Allure shows steps, attachments and history in one page. CI credentials are gene
 ```
 tests/
   conftest.py               # fixtures: the composition root
-  quarantine.yaml           # flaky and skipped tests; edited by people only
+  quarantine.yaml           # flaky and skipped tests; changed only by a merged pull request
   infra/
     settings.py             # Settings dataclass from env
     timeouts.py             # every timeout, and the multiplier
@@ -376,18 +457,24 @@ tests/
       pages/ panels/ widgets/
     artifacts/              # redaction, logs, Allure writer; trace scrubber, leak check,
                             # publishing, browser recording
-    policy/                 # quarantine, selection and retries, flaky results
+    policy/                 # quarantine, selection, retries and the canary, flaky results
     utils/                  # one module per topic, only what is used (json_files)
     events/                 # Mailbox (blocking buffer), Socket.IO EventListener, Events
     flows/                  # (later) multi-step UI journeys built from page objects
   api/                      # API end-to-end tests (no browser)
   ui/                       # browser tests
+  canary/                   # fails on purpose; runs only when asked for
   infra_tests/              # unit tests of the test infrastructure itself (fakes, no stack)
 tools/e2e_stack.py          # the isolated E2E stack
+tools/upload_gate.py        # the gate before every upload
+tools/allure_report.py      # the pinned Allure tool and the report
+tools/flaky_quarantine.py   # is anything quarantined as flaky?
+tools/quarantine_bot/       # the weekly bot that proposes quarantine changes
+tools/safe_output.py        # checked printing into the public job log
 deploy/web/                 # the web UI's image for the E2E stack
 ```
 
-`make e2e-up` starts the isolated stack with the simulator and the web UI, and `make e2e-setup` installs the Chromium that the locked Playwright expects. `make e2e` checks that the stack is ready, passes its settings to pytest and runs `tests/api` and `tests/ui` on 4 workers. The suite stays out of `make test` (the pytest `testpaths` do not include `tests/`), and its dependencies live in the separate `e2e` uv group. `make test-infra` runs `tests/infra_tests`: no stack, no browser and about fifteen seconds, so `make check` includes it, and `make typecheck` checks `tests/` and `tools/` with mypy strict. CI runs both from PR 6.
+`make e2e-up` starts the isolated stack with the simulator and the web UI, and `make e2e-setup` installs the Chromium that the locked Playwright expects. `make e2e` checks that the stack is ready, passes its settings to pytest and runs `tests/api` and `tests/ui` on 4 workers. The suite stays out of `make test` (the pytest `testpaths` do not include `tests/`), and its dependencies live in the separate `e2e` uv group. `make test-infra` runs `tests/infra_tests`: no stack, no browser and about twenty seconds, so `make check` includes it, and `make typecheck` checks `tests/` and `tools/` with mypy strict. The unit CI job runs both (gitleaks is needed for the gate's tests).
 
 ## 9. Build plan
 
@@ -400,7 +487,8 @@ Small pull requests, each green on its own. They keep their numbers; the browser
 | 4 | The web UI in the E2E stack, browser lifecycle, actors' `ui`, pages, panels and widgets, browser artifacts with scrubbing | UI against the real simulator: session, the live fleet, commands acked, an alert raised, acknowledged and removed, a mission launched and one aborted; canary tests for every artifact |
 | 3 | `FakeDrone` and `EventListener` | Command ACK, NACK and timeout seen on the socket |
 | 5 | Real-simulator set | A visitor sandbox, one journey per remaining fault |
-| 6 | CI workflow, Allure report, flaky reporting | A deliberately failing test leaves a trace, video and logs |
+| 6a | E2E in CI: the workflow, Allure report and history, service logs, the upload gate, the canary | The canary leaves a trace, video and filtered logs that pass the gate |
+| 6b | The weekly quarantine bot, which reads the results artifacts | Its own pull request |
 | 7 | Deferred items from issue #19 that belong at this layer | One test per item |
 
 Issues #100 to #103 from the earlier plan are replaced by these.

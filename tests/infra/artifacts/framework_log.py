@@ -22,13 +22,23 @@ class FrameworkLog:
         self._redactor = redactor
         self._now = now
         self._lines: list[str] = []
+        self._correlation_ids: set[str] = set()
+
+    @property
+    def correlation_ids(self) -> frozenset[str]:
+        """Every correlation id recorded since the last ``clear``: the ids under which the
+        services logged what this test did."""
+        return frozenset(self._correlation_ids)
 
     def record(self, event: str, **fields: object) -> None:
+        if correlation_id := fields.get("correlation_id"):
+            self._correlation_ids.add(str(correlation_id))
         entry = {"ts": self._now().isoformat(timespec="milliseconds"), "event": event, **fields}
         self._lines.append(self._redactor.redact(json.dumps(entry, default=str)))
 
     def clear(self) -> None:
         self._lines.clear()
+        self._correlation_ids.clear()
 
     def text(self) -> str:
         # Redacted again: a secret may have been registered after a line was written.

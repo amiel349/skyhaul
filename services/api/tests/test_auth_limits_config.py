@@ -1,4 +1,4 @@
-"""The login and session limits come from settings; the defaults are today's values."""
+"""The login, session and visitor limits come from settings; the defaults are today's values."""
 
 from __future__ import annotations
 
@@ -13,7 +13,13 @@ from skyhaul_api.config import Config, load_config
 from skyhaul_api.realtime import stop_realtime
 from skyhaul_fleet_core.settings import SettingsError
 
-LIMIT_VARS = ("LOGIN_LIMIT_PER_IP_EMAIL", "LOGIN_LIMIT_PER_IP", "SESSION_LIMIT_PER_IP")
+LIMIT_VARS = (
+    "LOGIN_LIMIT_PER_IP_EMAIL",
+    "LOGIN_LIMIT_PER_IP",
+    "SESSION_LIMIT_PER_IP",
+    "VISITOR_LIMIT_PER_IP",
+    "VISITOR_DAILY_LIMIT_PER_IP",
+)
 
 
 class RecordingLimiter:
@@ -54,13 +60,17 @@ def test_unset_limits_are_todays_values_and_set_ones_are_read(
     config = load_config()
     assert (config.login_limit_per_ip_email, config.login_limit_per_ip) == (5, 20)
     assert config.session_limit_per_ip == 30
+    assert (config.visitor_limit_per_ip, config.visitor_daily_limit_per_ip) == (5, 30)
 
     monkeypatch.setenv("LOGIN_LIMIT_PER_IP_EMAIL", "50")
     monkeypatch.setenv("LOGIN_LIMIT_PER_IP", "500")
     monkeypatch.setenv("SESSION_LIMIT_PER_IP", "600")
+    monkeypatch.setenv("VISITOR_LIMIT_PER_IP", "70")
+    monkeypatch.setenv("VISITOR_DAILY_LIMIT_PER_IP", "800")
     config = load_config()
     assert (config.login_limit_per_ip_email, config.login_limit_per_ip) == (50, 500)
     assert config.session_limit_per_ip == 600
+    assert (config.visitor_limit_per_ip, config.visitor_daily_limit_per_ip) == (70, 800)
 
 
 def test_a_limit_below_one_is_refused_by_name(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -83,7 +93,10 @@ def test_the_limiter_gets_the_configured_values(monkeypatch: pytest.MonkeyPatch)
         login_limit_per_ip_email=51,
         login_limit_per_ip=52,
         session_limit_per_ip=53,
+        visitor_limit_per_ip=54,
+        visitor_daily_limit_per_ip=55,
     )
     app = create_app(config, publisher=CommandPublisher(lambda: None))
     stop_realtime(app)
-    assert {"51/minute", "52/minute", "53/minute"} <= set(RecordingLimiter.limits)
+    expected = {"51/minute", "52/minute", "53/minute", "54/minute", "55/day"}
+    assert expected <= set(RecordingLimiter.limits)

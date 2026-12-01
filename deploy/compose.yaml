@@ -155,6 +155,9 @@ services:
       LOGIN_LIMIT_PER_IP_EMAIL: ${LOGIN_LIMIT_PER_IP_EMAIL:-}
       LOGIN_LIMIT_PER_IP: ${LOGIN_LIMIT_PER_IP:-}
       SESSION_LIMIT_PER_IP: ${SESSION_LIMIT_PER_IP:-}
+      # Visitor sessions per address (ADR 0019). Empty keeps 5 a minute and 30 a day.
+      VISITOR_LIMIT_PER_IP: ${VISITOR_LIMIT_PER_IP:-}
+      VISITOR_DAILY_LIMIT_PER_IP: ${VISITOR_DAILY_LIMIT_PER_IP:-}
       # The demo simulator by default. Local UI work only: SANDBOX_SIM_URL=http://drone-sim:8100
       # in .env.dev lets the test profile's simulator (make sim) serve the sandboxes next to the
       # seeded dev drones, so only one simulator consumes commands. Never run drone-sim and

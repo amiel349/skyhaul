@@ -1,0 +1,288 @@
+name: E2E
+
+# The end-to-end suite on a fresh stack of its own (docs/architecture/m4-e2e.md, "CI").
+#
+# "E2E main" runs on pull requests that touch what the stack or the suite depends on
+# (scripts/ci-changes.sh), on every push to main, nightly and on demand.
+# "E2E flaky" runs the tests quarantined as flaky. It never runs for a pull request, so it
+# cannot block a merge.
+#
+# Nothing here uses a repository secret: the stack's secrets are generated on the runner and
+# go away with it. Nothing is uploaded or cached unless the upload gate passed
+# (tools/upload_gate.py), and only from the folder it staged.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+    inputs:
+      canary:
+        description: Also run the canary test, which fails on purpose (the run ends red)
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+# A newer push to a pull request cancels the older run. Every other run is in a group of its
+# own, so that every push to main is run.
+concurrency:
+  group: e2e-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  GITLEAKS_VERSION: 8.30.1
+  # Of the linux_x64 tarball. Pinned here: the release's own checksum file could be replaced
+  # together with it. Change it with the version.
+  GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+  # `uv run` must use the lock file as it is, also inside make.
+  UV_LOCKED: "1"
+
+jobs:
+  changes:
+    name: E2E changed paths
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      e2e: ${{ steps.f.outputs.e2e }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: f
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -o pipefail
+          if [ "$EVENT" = "pull_request" ]; then
+            git diff --name-only "$BASE_SHA" HEAD | scripts/ci-changes.sh >> "$GITHUB_OUTPUT"
+          else
+            echo "e2e=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  main:
+    name: E2E main
+    needs: changes
+    if: needs.changes.outputs.e2e == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      # A canary run fails on purpose: it gets names of its own, so that nobody reads it as
+      # the suite's result, and it leaves the report's history alone.
+      PREFIX: ${{ inputs.canary && 'e2e-canary' || 'e2e-main' }}
+      CANARY: ${{ inputs.canary && '1' || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+      - name: Install gitleaks (checksum verified)
+        run: |
+          base="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
+          file="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          cd "$RUNNER_TEMP"
+          curl -sSfLO "$base/$file"
+          echo "$GITLEAKS_SHA256  $file" | sha256sum -c -
+          tar -xzf "$file" gitleaks
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - run: uv sync --locked --group e2e
+      - name: Install the pinned Chromium
+        run: uv run --group e2e playwright install --with-deps chromium
+
+      - name: Start a fresh E2E stack
+        id: stack
+        run: make e2e-up
+      - name: Container logs of a stack that did not start (checked before they are printed)
+        if: failure() && steps.stack.outcome == 'failure'
+        run: python3 -m tools.safe_output stack-logs
+
+      - name: Run the suite
+        id: tests
+        run: make e2e E2E_RETRIES=1 WORKERS=4 CANARY="$CANARY"
+
+      - name: Restore the report history
+        if: always() && steps.tests.outcome != 'skipped'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: e2e-results/history-cache
+          key: allure-history-main-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: allure-history-main-
+      - name: Make the Allure report
+        if: always() && steps.tests.outcome != 'skipped'
+        run: make e2e-allure-cli e2e-report SET=main
+
+      # The one gate before anything leaves the runner. A failed or skipped gate uploads and
+      # caches nothing.
+      - name: Check and stage everything to be uploaded
+        id: gate
+        if: always() && steps.tests.outcome != 'skipped'
+        run: make e2e-gate SET=main
+
+      - name: Upload the results
+        if: always() && steps.gate.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.PREFIX }}-results-attempt-${{ github.run_attempt }}
+          path: e2e-results/upload/results
+          retention-days: 14
+          if-no-files-found: warn
+      - name: Upload the Allure report
+        if: always() && steps.gate.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.PREFIX }}-report-attempt-${{ github.run_attempt }}
+          path: e2e-results/upload/report
+          retention-days: 14
+          if-no-files-found: warn
+      - name: Upload the artifacts of failed attempts
+        if: always() && steps.gate.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.PREFIX }}-failures-attempt-${{ github.run_attempt }}
+          path: e2e-results/upload/failures
+          retention-days: 7
+          if-no-files-found: ignore
+
+      # Only runs of main write the history, and only from what passed the gate.
+      - name: Keep the gated history
+        id: history
+        if: >-
+          always() && steps.gate.outcome == 'success' && github.ref == 'refs/heads/main' &&
+          github.event_name != 'pull_request' && !inputs.canary
+        run: |
+          if [ -d e2e-results/upload/history ]; then
+            rm -rf e2e-results/history-cache
+            cp -R e2e-results/upload/history e2e-results/history-cache
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Save the report history
+        if: always() && steps.history.outputs.found == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: e2e-results/history-cache
+          key: allure-history-main-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Stop the stack
+        if: always()
+        run: make e2e-down
+
+  flaky:
+    name: E2E flaky
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    # Quarantined tests are expected to fail now and then: the job shows it, and the run of
+    # main is not turned red by it.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+      - run: uv sync --locked --group e2e
+      # Asks the framework's own quarantine code: the file and markers on tests. With nothing
+      # quarantined, every later step is skipped and no stack starts.
+      - name: Is any test quarantined as flaky?
+        id: quarantine
+        run: |
+          answer="$(uv run --group e2e python -m tools.flaky_quarantine)"
+          echo "$answer" >> "$GITHUB_OUTPUT"
+
+      - name: Install gitleaks (checksum verified)
+        if: steps.quarantine.outputs.any == 'true'
+        run: |
+          base="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
+          file="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          cd "$RUNNER_TEMP"
+          curl -sSfLO "$base/$file"
+          echo "$GITLEAKS_SHA256  $file" | sha256sum -c -
+          tar -xzf "$file" gitleaks
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Install the pinned Chromium
+        if: steps.quarantine.outputs.any == 'true'
+        run: uv run --group e2e playwright install --with-deps chromium
+
+      - name: Start a fresh E2E stack
+        id: stack
+        if: steps.quarantine.outputs.any == 'true'
+        run: make e2e-up
+      - name: Container logs of a stack that did not start (checked before they are printed)
+        if: failure() && steps.stack.outcome == 'failure'
+        run: python3 -m tools.safe_output stack-logs
+
+      - name: Run the quarantined flaky tests
+        id: tests
+        if: steps.quarantine.outputs.any == 'true'
+        run: make e2e-flaky E2E_RETRIES=1 WORKERS=4
+
+      - name: Restore the report history
+        if: always() && steps.tests.outcome != 'skipped'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: e2e-results/history-cache
+          key: allure-history-flaky-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: allure-history-flaky-
+      - name: Make the Allure report
+        if: always() && steps.tests.outcome != 'skipped'
+        run: make e2e-allure-cli e2e-report SET=flaky
+
+      - name: Check and stage everything to be uploaded
+        id: gate
+        if: always() && steps.tests.outcome != 'skipped'
+        run: make e2e-gate SET=flaky
+
+      - name: Upload the results
+        if: always() && steps.gate.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-flaky-results-attempt-${{ github.run_attempt }}
+          path: e2e-results/upload/results
+          retention-days: 30
+          if-no-files-found: warn
+      - name: Upload the Allure report
+        if: always() && steps.gate.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-flaky-report-attempt-${{ github.run_attempt }}
+          path: e2e-results/upload/report
+          retention-days: 30
+          if-no-files-found: warn
+      - name: Upload the artifacts of failed attempts
+        if: always() && steps.gate.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-flaky-failures-attempt-${{ github.run_attempt }}
+          path: e2e-results/upload/failures
+          retention-days: 30
+          if-no-files-found: ignore
+
+      - name: Keep the gated history
+        id: history
+        if: >-
+          always() && steps.gate.outcome == 'success' && github.ref == 'refs/heads/main'
+        run: |
+          if [ -d e2e-results/upload/history ]; then
+            rm -rf e2e-results/history-cache
+            cp -R e2e-results/upload/history e2e-results/history-cache
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Save the report history
+        if: always() && steps.history.outputs.found == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: e2e-results/history-cache
+          key: allure-history-flaky-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Stop the stack
+        if: always() && steps.stack.outcome != 'skipped'
+        run: make e2e-down

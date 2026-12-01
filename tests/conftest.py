@@ -35,7 +35,6 @@ from tests.infra.artifacts.browser_artifacts import BrowserArtifacts
 from tests.infra.artifacts.browser_log import BrowserLog
 from tests.infra.artifacts.framework_log import FrameworkLog
 from tests.infra.artifacts.outcome import has_failed
-from tests.infra.artifacts.publishing import TestArtifacts, safe_name
 from tests.infra.artifacts.redaction import Redactor
 from tests.infra.db.postgres_db import PostgresDb, read_only_connector
 from tests.infra.db.redis_db import RedisDb
@@ -345,20 +344,12 @@ def role_sessions(session_factory: SessionFactory) -> Iterator[RoleSessions]:
 
 @pytest.fixture
 def browser_artifacts(
-    pytestconfig: pytest.Config,
     request: pytest.FixtureRequest,
     redactor: Redactor,
     framework_log: FrameworkLog,
     artifacts_workspace: Path,
 ) -> BrowserArtifacts:
-    folder: Path | None = pytestconfig.getoption("--skyhaul-artifacts")
-    if folder is not None:
-        # One folder per attempt: a rerun must not overwrite why the first one failed.
-        attempt = getattr(request.node, "execution_count", 1)
-        folder = folder / safe_name(request.node.nodeid) / f"attempt-{attempt}"
-    artifacts = TestArtifacts(
-        redactor, pytestconfig.stash[plugins.ARTIFACTS].approved, folder, artifacts_workspace
-    )
+    artifacts = plugins.item_artifacts(request.node, artifacts_workspace)
     browser_log = BrowserLog(redactor, framework_log)
     return BrowserArtifacts(request.node.nodeid, artifacts, browser_log, artifacts_workspace)
 

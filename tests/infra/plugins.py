@@ -17,9 +17,11 @@ import pytest
 from tests.infra.artifacts.allure_redaction import install_allure_redaction
 from tests.infra.artifacts.framework_log import FrameworkLog
 from tests.infra.artifacts.plugin import ArtifactsPlugin
-from tests.infra.artifacts.publishing import ApprovedBinaries
+from tests.infra.artifacts.publishing import ApprovedBinaries, TestArtifacts, attempt_folder
 from tests.infra.artifacts.recordings import WORKER_INPUT, RecordingsPlugin, RunRecordings
 from tests.infra.artifacts.redaction import Redactor
+from tests.infra.artifacts.service_logs import ServiceLogCollector
+from tests.infra.artifacts.stack_logs import E2EStackLogs
 from tests.infra.policy.quarantine import QuarantineError, load_quarantine
 from tests.infra.policy.results import ResultsLedger, ResultsPlugin
 from tests.infra.policy.selection import (
@@ -29,6 +31,7 @@ from tests.infra.policy.selection import (
     default_quarantine_file,
 )
 from tests.infra.timeouts import Timeouts
+from tools.e2e_stack import SERVICE_LOGS_E2E_STACK, SERVICE_LOGS_VARIABLE, Stack
 
 RETRIES_VARIABLE: Final = "E2E_RETRIES"
 
@@ -71,6 +74,22 @@ def add_options(parser: pytest.Parser) -> None:
         help="Also copy the artifacts of failed browser tests into this folder.",
     )
     group.addoption(
+        "--skyhaul-approvals",
+        type=Path,
+        help="Record the digests of approved binaries in this folder, for the upload gate.",
+    )
+    group.addoption(
+        "--skyhaul-service-logs",
+        choices=[SERVICE_LOGS_E2E_STACK],
+        default=os.environ.get(SERVICE_LOGS_VARIABLE) or None,
+        help="Where a failed test's API and ingestor log lines are read from (make e2e sets it).",
+    )
+    group.addoption(
+        "--skyhaul-canary",
+        action="store_true",
+        help="Also run tests/canary, which fails on purpose to show what a failure leaves.",
+    )
+    group.addoption(
         "--skyhaul-quarantine", type=Path, help="Quarantine file (default tests/quarantine.yaml)."
     )
 
@@ -86,9 +105,9 @@ def install(config: pytest.Config) -> None:
             )
     redactor = Redactor()
     recordings = _recordings(config)
-    run = RunArtifacts(redactor, FrameworkLog(redactor), ApprovedBinaries(), recordings)
+    approved = ApprovedBinaries(config.getoption("--skyhaul-approvals"))
+    run = RunArtifacts(redactor, FrameworkLog(redactor), approved, recordings)
     config.stash[ARTIFACTS] = run
-    config.pluginmanager.register(ArtifactsPlugin(redactor, run.log), "skyhaul-artifacts")
     if report_dir := config.getoption("allure_report_dir", default=None):
         # Cleanups run last first: this one runs before Allure's.
         config.add_cleanup(install_allure_redaction(report_dir, redactor, run.approved))
@@ -101,7 +120,20 @@ def install(config: pytest.Config) -> None:
         timeouts = Timeouts.from_env(os.environ)
     except (QuarantineError, ValueError) as exc:
         raise pytest.UsageError(str(exc)) from None
-    selection = SelectionPlugin(entries, run_set, retries=retries, test_timeout=timeouts.test)
+    artifacts = ArtifactsPlugin(
+        redactor,
+        run.log,
+        _service_logs(config, redactor, timeouts),
+        lambda item: item_artifacts(item, run.recordings.directory),
+    )
+    config.pluginmanager.register(artifacts, "skyhaul-artifacts")
+    selection = SelectionPlugin(
+        entries,
+        run_set,
+        retries=retries,
+        test_timeout=timeouts.test,
+        canary=bool(config.getoption("--skyhaul-canary")),
+    )
     config.pluginmanager.register(selection, "skyhaul-selection")
     if not hasattr(config, "workerinput"):  # not an xdist worker: see policy/results.py
         results = ResultsPlugin(
@@ -111,6 +143,24 @@ def install(config: pytest.Config) -> None:
             path=config.getoption("--skyhaul-results"),
         )
         config.pluginmanager.register(results, "skyhaul-results")
+
+
+def item_artifacts(item: pytest.Item, workspace: Path) -> TestArtifacts:
+    """The artifacts of the running attempt of ``item``."""
+    run = item.config.stash[ARTIFACTS]
+    folder: Path | None = item.config.getoption("--skyhaul-artifacts")
+    if folder is not None:
+        # pytest-rerunfailures counts the attempts from 1.
+        folder = attempt_folder(folder, item.nodeid, getattr(item, "execution_count", 1))
+    return TestArtifacts(run.redactor, run.approved, folder, workspace)
+
+
+def _service_logs(
+    config: pytest.Config, redactor: Redactor, timeouts: Timeouts
+) -> ServiceLogCollector | None:
+    if config.getoption("--skyhaul-service-logs") is None:
+        return None
+    return ServiceLogCollector(E2EStackLogs(Stack(), timeout=timeouts.http), redactor)
 
 
 def _recordings(config: pytest.Config) -> RunRecordings:

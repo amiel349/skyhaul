@@ -27,7 +27,7 @@ The public demo must let a stranger try the dispatcher UI in one click, without 
 **Visitor role and session**
 - `POST /auth/visitor` (`@public`) creates a `users` row with role `visitor`, a synthetic address `visitor-<uuid>@visitor.invalid` and no password (`password_hash` becomes nullable, with a check constraint that only visitors may lack one), then starts an ADR 0018 refresh family. `refresh_ttl(visitor)` is 2 hours absolute; `access_claims` adds `ns`. Visitor rows are deleted by the reaper once their family has expired (cascade).
 - Permissions: viewer plus `command:send`, `mission:write`, `alert:ack`, `alert:remove` ([ADR 0020](0020-alert-removal.md)), `sandbox:use`, all inside the own namespace. Never `drone:admin`, `user:admin` or `audit:read`. `sandbox:use` is held by visitor and admin (amendment below), never by dispatcher or viewer. The manager registers drones as the system actor `system:sandbox`, not as the visitor.
-- New sandboxes per client IP are capped per day (`SANDBOX_DAILY_PER_IP`, 10) and visitor sessions too (30/day). The IP comes from the trusted tunnel's header only (M7); until then, `request.remote_addr`.
+- New sandboxes per client IP are capped per day (`SANDBOX_DAILY_PER_IP`, 10) and visitor sessions too (30/day). The visitor session limits are settings (`VISITOR_LIMIT_PER_IP`, 5 a minute; `VISITOR_DAILY_LIMIT_PER_IP`, 30 a day), which only the E2E stack raises. The IP comes from the trusted tunnel's header only (M7); until then, `request.remote_addr`.
 
 **Sandbox manager**
 - Inside the fleet API, the only holder of `SIM_CONTROL_TOKEN`. The simulator runs in the demo deployment with its control API on the internal network, not published; nothing else may reach it (network policy in M7).

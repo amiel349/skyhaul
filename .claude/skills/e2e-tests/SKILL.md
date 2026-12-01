@@ -253,7 +253,8 @@ class TestStaffSession:
 | UI state | `expect(...)`, used directly |
 | REST, Postgres, Redis or simulator state | `skyhaul.waiter.wait_until(probe, condition, description=...)` |
 | A flight: a mission reaching a state, a drone far from home or landed on it | `skyhaul.missions.wait_for(id, state)`, `skyhaul.drones.wait_until_away_from_home(drone, metres)`, `wait_until_landed_at_home(drone)`. They allow `slow_operation`, because the simulator flies in real time. Keep routes short and low |
-| Screen geometry that `expect` cannot say, such as a marker moving | A page object method that measures, polled with `skyhaul.waiter` |
+| Screen geometry that `expect` cannot say | A page object method that measures, polled with `skyhaul.waiter` |
+| Anything else a flight has to bring about, such as a marker moving on the map | `skyhaul.drones.wait_for_flight(probe, condition, description=...)`: a flight takes real time, so never the plain `Waiter` limit |
 | A pushed event with no UI | `skyhaul.events.listen(actor, drone)`, then `wait_for_command_end` or `wait_for`. It blocks until notified |
 | A command reaching a fake drone | `fake.wait_for_command(type)`. It blocks until notified |
 
@@ -540,6 +541,8 @@ The server answers every dead session the same way, so the audit log's reason is
 
 - A failed test attaches traces, videos, screenshots and logs by itself, all scrubbed. Do not attach your own files or call Playwright's tracing, and do not pass `--tracing`, `--video` or `--screenshot` (refused: they do not scrub).
 - Passwords and tokens travel as `Secret`. Reveal one only at the call that sends it, and never print or log it, a header or a cookie.
+- The API and ingestor log lines of a failed test are attached too, filtered by the test's correlation ids. A test does nothing for this and never reads a service's log.
+- CI uploads only what `tools/upload_gate.py` staged. A new kind of artifact must pass it: give it a check there and a planted-secret test, never an exception. A binary must be approved by `tests/infra/artifacts/publishing.py`.
 - Recordings nobody has checked live in the run's private directory (`artifacts/recordings.py`), Playwright's temporary files included. Write nothing unchecked anywhere else.
 - What the redactor cannot check is withheld, not published. If you add a new source of artifacts, it goes through `tests/infra/artifacts` with a canary test.
 - Never read `.env` files. Settings come from the environment through `Settings` only.
@@ -547,7 +550,7 @@ The server answers every dead session the same way, so the audit log's reason is
 
 ## Quarantine
 
-`tests/quarantine.yaml` (state `flaky` or `skip`, date, reason, links; a `skip` needs an issue). The markers `skyhaul_flaky(reason)` and `skyhaul_skip(reason, issue)` mean the same on a test. **Only a person takes a test out of quarantine**, in a reviewed pull request; an agent never removes or weakens an entry. A pass on a rerun is reported as flaky, never as passed.
+`tests/quarantine.yaml` (state `flaky` or `skip`, date, reason, links; a `skip` needs an issue). The markers `skyhaul_flaky(reason)` and `skyhaul_skip(reason, issue)` mean the same on a test. The file changes only in a pull request that a person merges. The weekly quarantine bot (`tools/quarantine_bot/`; design note, "The quarantine bot") may add a `flaky` entry or move one from `flaky` to `skip`; nothing else writes it by itself. **Only a person takes a test out of quarantine or relaxes an entry**, after investigating, in a reviewed pull request; an agent never removes or weakens an entry. Keep `entries:` a block list. A pass on a rerun is reported as flaky, never as passed.
 
 ## Run and debug
 
@@ -560,11 +563,14 @@ make e2e HEADED=1 SLOWMO=300 WORKERS=1 ARGS="-k mission"                        
 PWDEBUG=1 E2E_TIMEOUT_MULTIPLIER=40 make e2e HEADED=1 WORKERS=1 ARGS="-k mission"  # step through
 uv run --group e2e playwright show-trace <trace.zip>
 make e2e-flaky                    # the quarantined flaky tests only
+make e2e CANARY=1 ARGS="-k canary"  # a failure on purpose: see what one leaves
+make e2e-allure-cli e2e-report    # the HTML report of the last run, as CI makes it (needs Java)
+make e2e-gate                     # check and stage what CI would upload (needs gitleaks)
 make e2e-down                     # stop it; FRESH=1 also deletes its data
 make test-infra                   # the framework's own tests: no stack, no browser
 ```
 
-Never use `make up`, `make down`, `make down-volumes`, `make sim` or `make seed` for E2E work: they act on the developer's own stack. A failed test's artifacts are in the Allure data and in `e2e-results/artifacts/main/<test>/attempt-N/`.
+Never use `make up`, `make down`, `make down-volumes`, `make sim` or `make seed` for E2E work: they act on the developer's own stack. CI (`.github/workflows/e2e.yml`) runs the suite with retries; `tests/canary` runs there only when a person switches the workflow's `canary` input on. A failed test's artifacts are in the Allure data and in `e2e-results/artifacts/main/<test>/attempt-N/`.
 
 To show that a suite's tests are independent, run each alone (`ARGS="-k <test name>"`) and check the suite passes.
 

@@ -29,7 +29,7 @@ skyhaul-mcp-sim = { workspace = true }
 [dependency-groups]
 dev = [
     # Its output is committed, so the generator is pinned exactly (ADR 0005).
-    "datamodel-code-generator==0.91.0",
+    "datamodel-code-generator==0.101.0",
     "jsonschema>=4.26",
     "mypy>=1.18",
     "pip-audit>=2.10.1",
@@ -59,6 +59,14 @@ e2e = [
     "redis>=8.1.0",
     "pyyaml>=6.0.3",
     "types-pyyaml>=6.0",
+]
+# All that the quarantine bot's job with a write token installs (tools/quarantine_bot/
+# propose.py): `uv sync --locked --only-group quarantine-writer`, without the project or its
+# other groups, and verified against the hashes in uv.lock.
+quarantine-writer = [
+    "httpx>=0.28",
+    "pydantic>=2.11",
+    "pyyaml>=6.0.3",
 ]
 
 [tool.ruff]

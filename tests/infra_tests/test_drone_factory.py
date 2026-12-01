@@ -144,3 +144,12 @@ def test_raising_an_alert_returns_the_new_one_not_an_earlier_one_of_the_same_cod
 
     drone.raise_alert.assert_called_once_with("LOW_BATTERY")
     assert raised.id == "new"
+
+
+def test_a_wait_for_a_flight_gets_the_slow_operation_timeout() -> None:
+    clock = FakeClock()
+
+    with pytest.raises(WaitTimeout, match="the marker to move"):
+        _factory(Mock(), clock).wait_for_flight(lambda: 0, bool, description="the marker to move")
+
+    assert clock.now == pytest.approx(30)
