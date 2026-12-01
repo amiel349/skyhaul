@@ -22,6 +22,10 @@ Safety rules, each covered by tests/infra_tests/test_e2e_stack.py:
 - Before anything starts, the resolved config must publish only the E2E ports, on 127.0.0.1,
   every volume and network must belong to this project, and an image it builds under a name of
   its own must be an E2E one.
+- The visitor sandboxes are on here and nowhere else (ADR 0021): the API's manager reaches the
+  stack's own simulator by its service name, with the one generated control token, and the demo
+  simulator, which would consume the same command queue, is not part of the config. Messages
+  name the setting, never its value.
 
 Runs with the system python3 (standard library only). It never prints a secret.
 """
@@ -60,6 +64,21 @@ E2E_PORTS: Final = frozenset(
     {API_PORT, POSTGRES_PORT, RABBITMQ_PORT, REDIS_PORT, SIM_PORT, WEB_PORT}
 )
 DEV_PORTS: Final = frozenset({8000, 5432, 5672, 15672, 6379, 8100, 5173})
+PUBLISHED_PORTS: Final = {
+    "api": API_PORT,
+    "postgres": POSTGRES_PORT,
+    "rabbitmq": RABBITMQ_PORT,
+    "redis": REDIS_PORT,
+    "drone-sim": SIM_PORT,
+    "web": WEB_PORT,
+}
+"""The one host port each service may publish. Any other service publishes nothing."""
+
+SIM_SERVICE: Final = "drone-sim"
+DEMO_SIM_SERVICE: Final = "drone-sim-demo"
+SIM_CONTROL_URL: Final = f"http://{SIM_SERVICE}:8100"
+"""Where the API's sandbox manager reaches the simulator: on the project's default network,
+by service name. Not a host port, and never the demo simulator on its private network."""
 
 BROKER_PASSWORD_KEY: Final = "E2E_AMQP_DRONE_PASSWORD"  # noqa: S105 - a variable name
 DRONE_USER: Final = "skyhaul_e2e_drone"
@@ -150,6 +169,39 @@ def isolation_problems(config: Mapping[str, Any]) -> list[str]:
     return problems
 
 
+def _environment(service: Mapping[str, Any]) -> Mapping[str, Any]:
+    return service.get("environment") or {}
+
+
+def sandbox_problems(config: Mapping[str, Any]) -> list[str]:
+    """Why the visitor sandboxes of a resolved config are not set up as the E2E stack needs
+    them. A message names the setting and never holds its value: the control token is in the
+    config, and the URL could carry a password."""
+    problems: list[str] = []
+    services: Mapping[str, Any] = config.get("services", {})
+    api = _environment(services.get("api", {}))
+    simulator = _environment(services.get(SIM_SERVICE, {}))
+    if api.get("SANDBOX_ENABLED") != "true":
+        problems.append("the API has the visitor sandboxes off, and the visitor tests need them")
+    if api.get("SIM_CONTROL_URL") != SIM_CONTROL_URL:
+        problems.append(f"the API's SIM_CONTROL_URL is not the E2E simulator ({SIM_CONTROL_URL})")
+    if SIM_SERVICE not in services:
+        problems.append(f"there is no {SIM_SERVICE} service for the sandboxes to run on")
+    if DEMO_SIM_SERVICE in services:
+        problems.append(f"{DEMO_SIM_SERVICE} would consume the commands of {SIM_SERVICE}")
+    token = api.get("SIM_CONTROL_TOKEN")
+    if not token or token != simulator.get("SIM_CONTROL_TOKEN"):
+        problems.append("the API and the simulator do not share one SIM_CONTROL_TOKEN")
+    for name, service in services.items():
+        runs_sandboxes = str(_environment(service).get("SANDBOX_ENABLED", "")).lower() == "true"
+        if name != "api" and runs_sandboxes:
+            problems.append(f"{name} has the visitor sandboxes on: only the API runs them")
+        for port in service.get("ports", []):
+            if int(port.get("published") or 0) != PUBLISHED_PORTS.get(name):
+                problems.append(f"{name} publishes a port that is not its own E2E port")
+    return problems
+
+
 def isolation_summary(config: Mapping[str, Any]) -> str:
     """The isolation-relevant part of a resolved config. Holds no environment values."""
     lines = [f"project: {config.get('name')}"]
@@ -162,6 +214,10 @@ def isolation_summary(config: Mapping[str, Any]) -> str:
         lines.append(f"{kind}: {', '.join(names)}")
     images = sorted({s["image"] for s in config.get("services", {}).values() if "image" in s})
     lines.append(f"named images: {', '.join(images)}")
+    services: Mapping[str, Any] = config.get("services", {})
+    on = _environment(services.get("api", {})).get("SANDBOX_ENABLED") == "true"
+    simulators = sorted(name for name in services if name.startswith(SIM_SERVICE))
+    lines.append(f"sandboxes: {'on' if on else 'off'}, simulators: {', '.join(simulators)}")
     return "\n".join(lines)
 
 
@@ -300,7 +356,7 @@ class Stack:
         memory and never printed."""
         command = compose_command("--profile", "e2e-admin", "config", "--format", "json")
         config: dict[str, Any] = json.loads(self._run(command, capture=True).stdout)
-        problems = isolation_problems(config)
+        problems = [*isolation_problems(config), *sandbox_problems(config)]
         if problems:
             raise StackError("the E2E stack is not isolated: " + "; ".join(problems))
         return config
