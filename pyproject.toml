@@ -29,14 +29,14 @@ skyhaul-mcp-sim = { workspace = true }
 [dependency-groups]
 dev = [
     # Its output is committed, so the generator is pinned exactly (ADR 0005).
-    "datamodel-code-generator==0.91.0",
+    "datamodel-code-generator==0.101.0",
     "jsonschema>=4.26",
     "mypy>=1.18",
     "pip-audit>=2.10.1",
     # Below 9.2: it renamed the attribute pytest-xdist 3.8 sets, so `--dist loadgroup` silently
     # ignores every xdist_group and spreads the group over all workers. Lift the cap with an
     # xdist release that supports 9.2; tests/infra_tests/test_suite_fixtures.py fails if broken.
-    "pytest>=8.4,<9.2",
+    "pytest>=8.4,<9.3",
     "pytest-cov>=7.0",
     "pytest-timeout>=2.4",
     "python-socketio[client]>=5.14",
