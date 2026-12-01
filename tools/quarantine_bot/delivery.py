@@ -129,7 +129,8 @@ def deliver(github: GitHub, proposal: Proposal, branch: str) -> PullRequest:
         why = (
             f"The repository setting {ALLOW_SETTING} is off (Settings, Actions, General). "
             if isinstance(error, PullRequestsNotAllowed)
-            else ""
+            # GitHub's wording may change: the likeliest cause is named either way.
+            else f"Check that the repository setting {ALLOW_SETTING} is on. "
         )
         raise BotError(
             f"{error}. NO PULL REQUEST WAS OPENED. {why}The branch {branch} and any issue "
