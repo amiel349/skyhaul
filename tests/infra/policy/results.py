@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Final
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from tests.infra.policy.selection import QUARANTINE_PROPERTY, TEST_ID_PROPERTY, RunSet
 from tests.infra.utils.json_files import write_json
@@ -33,6 +33,8 @@ class Outcome(StrEnum):
 
 
 class ResultEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     test: str
     outcome: Outcome
     attempts: int
@@ -41,6 +43,8 @@ class ResultEntry(BaseModel):
 
 
 class RunResults(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     schema_version: int
     run_set: RunSet
     retries_enabled: bool
