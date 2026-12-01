@@ -32,6 +32,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from skyhaul_ingestor import store
 from skyhaul_ingestor.battery import BATTERY_CODES, Key, OpenBatteryAlerts
 from skyhaul_ingestor.handlers import Handled, MissionUpdate, Reply
+from skyhaul_ingestor.logs import log_command_updates
 from skyhaul_ingestor.registry import RegistryCache
 from skyhaul_ingestor.state import StateWriter
 
@@ -104,6 +105,7 @@ class Flusher:
             events, alerts = self._apply(session, batch, known, applied)
             cleared, open_battery = self._clear_battery(session, batch, known, alerts)
         # Only once committed: a failed flush is retried with the same events and open set.
+        log_command_updates(log, events)
         batch.events.extend(events + cleared)
         self._battery.replace(open_battery)
         updates = [
@@ -177,7 +179,14 @@ class Flusher:
     ) -> list[dict[str, Any]]:
         command = store.apply_reply(session, reply)
         if command is None:
-            log.info("reply ignored", extra={"command_msg_id": str(reply.command_id)})
+            log.info(
+                "reply ignored",
+                extra={
+                    "correlation_id": reply.correlation_id,
+                    "command_msg_id": str(reply.command_id),
+                    "drone_id": reply.drone_id,
+                },
+            )
             return []
         applied["replies"] += 1
         events = [{"event": COMMAND_UPDATED, "data": command_json(command)}]
