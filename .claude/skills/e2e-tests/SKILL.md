@@ -576,6 +576,7 @@ To show that a suite's tests are independent, run each alone (`ARGS="-k <test na
 
 ## Review checklist
 
+- [ ] Each new or changed E2E test has an entry in the [domain test plans](../../../docs/architecture/e2e-plans/README.md) explaining its proof, layer, setup cost and timing risks.
 - [ ] No lower layer can prove this, and it is a happy path or a critical flow.
 - [ ] In a `Test...` class with no base, grouped with the tests that share its setup; the name says the behaviour.
 - [ ] Passes alone and in any order, and on a rerun: it changes only drones, alerts and missions of its own.

@@ -4,6 +4,8 @@ Playwright (Python) and pytest, with pytest-xdist for parallel runs and Allure f
 
 ## 1. Test shape
 
+For the proof, cost and planned additions for each journey, see the [domain test plans](e2e-plans/README.md).
+
 One facade object per test, setup through fixtures, page objects that expose locators, Playwright's `expect` for assertions. Four rules keep it safe in parallel:
 
 - No global clearing (`db.clear_alerts()`). Each test owns its drones and checks only those.
