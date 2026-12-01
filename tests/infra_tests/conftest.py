@@ -46,6 +46,7 @@ class Project:
 def project(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch) -> Project:
     monkeypatch.setenv("PYTHONPATH", str(REPOSITORY))
     # Whatever the outer run sets must not change what these runs prove.
-    for name in ("E2E_RETRIES", "E2E_TIMEOUT_MULTIPLIER", "PYTEST_ADDOPTS"):
+    outer = ("E2E_RETRIES", "E2E_TIMEOUT_MULTIPLIER", "E2E_SERVICE_LOGS", "PYTEST_ADDOPTS")
+    for name in outer:
         monkeypatch.delenv(name, raising=False)
     return Project(pytester)

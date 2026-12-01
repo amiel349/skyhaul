@@ -69,7 +69,7 @@ class TestRealFlight:
             {**target.model_dump(), "altitude_m": 15, "speed_mps": CRUISE_MPS},
         )
 
-        skyhaul.waiter.wait_until(
+        skyhaul.drones.wait_for_flight(
             lambda: live_map.pixels_north_of_home(courier.id, courier.name),
             lambda pixels: pixels is not None and pixels - start_px >= MIN_RISE_PX,
             description=f"the marker of {courier.id} to be drawn further north of its home",

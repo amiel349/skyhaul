@@ -8,6 +8,10 @@
     e2e_stack.py check    print what the resolved config publishes and creates (no secrets)
     e2e_stack.py run -- CMD...   run CMD with the E2E_* settings of the running stack
 
+For the test framework and the CI tools it also reads the services' logs and lists the
+stack's secrets, as methods only: no command prints either. Output of a container that could
+hold a secret is printed only through tools/safe_output.py.
+
 Safety rules, each covered by tests/infra_tests/test_e2e_stack.py:
 
 - The compose project is the constant ``skyhaul-e2e``, passed with ``-p``, which beats both the
@@ -26,6 +30,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.error
@@ -84,6 +89,12 @@ PASSTHROUGH: Final = (
     "XDG_RUNTIME_DIR",
     "XDG_CONFIG_HOME",
 )
+SERVICE_LOGS_VARIABLE: Final = "E2E_SERVICE_LOGS"
+"""Set by ``run``, so that the test run knows it may read this stack's logs."""
+SERVICE_LOGS_E2E_STACK: Final = "e2e-stack"
+LOGGED_SERVICES: Final = ("api", "ingestor")
+"""The services whose log lines a failed test gets."""
+_SECRET_NAME: Final = re.compile(r"(PASSWORD|SECRET|TOKEN|API_KEY)$")
 USAGE: Final = "usage: e2e_stack.py up|down|fresh|check|run -- COMMAND..."
 
 Runner = Callable[..., "subprocess.CompletedProcess[str]"]
@@ -221,12 +232,43 @@ class Stack:
         self.verify()
         self._run(compose_command("up", "-d", "--build", "--wait"))
         # A run, not part of `up --wait`: --wait treats a one-shot that exited as a failure.
-        self._run(compose_command("--profile", "e2e-admin", "run", "--rm", "e2e-admin"))
+        self._create_admin()
         self.ensure_drone_user()
         print(
             f"The E2E stack is up: project {PROJECT}, web UI on http://127.0.0.1:{WEB_PORT}, "
             f"API on http://127.0.0.1:{API_PORT}."
         )
+
+    def _create_admin(self) -> None:
+        # Captured: it runs with the admin's password, so what it prints is checked first.
+        command = compose_command("--profile", "e2e-admin", "run", "--rm", "e2e-admin")
+        done = self._run(command, capture=True, check=False)
+        if done.returncode != 0:
+            _print_checked(f"{done.stdout}\n{done.stderr}", self.secret_values())
+            raise StackError(f"command failed ({done.returncode}): {' '.join(command)}")
+
+    def secret_values(self) -> tuple[str, ...]:
+        """Every generated secret of this stack, for redactors and leak checks. Never print."""
+        self.require_env_file()
+        values = parse_env_file(self.env_file.read_text())
+        return tuple(v for name, v in values.items() if v and _SECRET_NAME.search(name))
+
+    def service_logs(self, since: str, timeout: float) -> str:
+        """The raw, unchecked log lines of the API and the ingestor since ``since``."""
+        self.require_env_file()
+        command = compose_command(
+            "logs", "--no-color", "--no-log-prefix", "--since", since, *LOGGED_SERVICES
+        )
+        done = self._run(command, capture=True, timeout=timeout)
+        # The API logs to stdout and the ingestor to stderr; compose keeps them apart.
+        return f"{done.stdout}\n{done.stderr}"
+
+    def all_logs(self, lines: int) -> str:
+        """The raw, unchecked last lines of every container, for a stack that did not start."""
+        self.require_env_file()
+        command = compose_command("logs", "--no-color", "--tail", str(lines))
+        done = self._run(command, capture=True)
+        return f"{done.stdout}\n{done.stderr}"
 
     def ensure_drone_user(self) -> None:
         """Create the fake drones' broker user, or give it the current password. RabbitMQ
@@ -293,21 +335,38 @@ class Stack:
         return bool(done.stdout.strip())
 
     def _run(
-        self, command: Sequence[str], *, capture: bool = False, stdin: str | None = None
+        self,
+        command: Sequence[str],
+        *,
+        capture: bool = False,
+        stdin: str | None = None,
+        check: bool = True,
+        timeout: float | None = None,
     ) -> subprocess.CompletedProcess[str]:
         done = self._runner(
             list(command),
             cwd=self._root,
             env=self._env,
             text=True,
+            errors="replace",
             capture_output=capture,
             input=stdin,
             check=False,
+            timeout=timeout,
         )
-        if done.returncode != 0:
+        if check and done.returncode != 0:
             # Only the words of the command: no argument ever holds a secret.
             raise StackError(f"command failed ({done.returncode}): {' '.join(command)}")
         return done
+
+
+def _print_checked(text: str, secrets: Sequence[str]) -> None:
+    # Imported here: only this path needs it, and the script's own folder is not the root.
+    if str(ROOT) not in sys.path:
+        sys.path.append(str(ROOT))
+    from tools.safe_output import print_checked
+
+    print_checked(text, secrets)
 
 
 def require_ready(*urls: str) -> None:
@@ -335,7 +394,8 @@ def main(argv: Sequence[str]) -> int:
             settings = stack.settings()
             require_ready(f"{settings['E2E_API_URL']}/readyz", settings["E2E_WEB_URL"])
             # The stack's settings win over anything the shell exported.
-            os.execvpe(rest[1], rest[1:], {**os.environ, **settings})  # noqa: S606
+            logs = {SERVICE_LOGS_VARIABLE: SERVICE_LOGS_E2E_STACK}
+            os.execvpe(rest[1], rest[1:], {**os.environ, **settings, **logs})  # noqa: S606
         if action not in actions or rest:
             print(USAGE, file=sys.stderr)
             return 2

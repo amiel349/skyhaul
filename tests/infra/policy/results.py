@@ -141,6 +141,11 @@ class ResultsPlugin:
         nothing_to_run = exitstatus == pytest.ExitCode.NO_TESTS_COLLECTED and not results
         if self._run_set is RunSet.FLAKY and nothing_to_run:
             session.exitstatus = exitstatus = pytest.ExitCode.OK
+        # The opposite for the main set: a run in which every test was skipped, for example
+        # all of them quarantined, proved nothing and must not pass.
+        all_skipped = bool(results) and all(r.outcome is Outcome.SKIPPED for r in results)
+        if self._run_set is RunSet.MAIN and exitstatus == pytest.ExitCode.OK and all_skipped:
+            session.exitstatus = exitstatus = pytest.ExitCode.NO_TESTS_COLLECTED
         if self._path is None:
             return
         document = RunResults(
