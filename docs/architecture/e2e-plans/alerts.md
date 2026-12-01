@@ -4,25 +4,25 @@
 
 **UI · fake drone.** Filter the open page to an owned drone, raise GEOFENCE_BREACH and wait for the identified row. Acknowledge it there and check acknowledged_by through REST. This exercises ingest, live delivery and the authenticated write. The helper waits for the new alert ID, avoiding stale rows with the same code.
 
-[test_alert_a_drone_raises_reaches_the_open_page_and_the_dispatcher_acknowledges_it](../../../tests/ui/test_alerts.py#L16)
+[test_alert_a_drone_raises_reaches_the_open_page_and_the_dispatcher_acknowledges_it](../../../tests/ui/test_alerts.py)
 
 ## Filtered removal reaches a colleague
 
 **UI · fake drone.** Show the owned alert in two independent actors’ pages. Establish a positive sighting on the colleague’s page and the filtered total before removal. Verify both pages empty without reload and REST returns no alerts for that drone. Two sessions are the cost required to catch a change applied only to the initiating client.
 
-[test_removed_alert_leaves_the_server_and_a_colleagues_open_page](../../../tests/ui/test_alerts.py#L33)
+[test_removed_alert_leaves_the_server_and_a_colleagues_open_page](../../../tests/ui/test_alerts.py)
 
 ## Battery recovery clears an open alert
 
 **UI · fake drone.** Raise LOW_BATTERY on an owned drone at 18%, observe the open row, then report 90%. Wait for the new battery value and the row’s disappearance and check cleared_at through REST. This proves that a real ingestor decision reaches the open browser. A fake makes the recovery immediate and repeatable.
 
-[test_low_battery_alert_leaves_the_open_alerts_once_the_battery_recovers](../../../tests/ui/test_alerts.py#L53)
+[test_low_battery_alert_leaves_the_open_alerts_once_the_battery_recovers](../../../tests/ui/test_alerts.py)
 
 ## A simulator outage raises a visible alert
 
 **UI · real simulator.** Launch a private drone, open the filtered page and cut the link. Match the alert’s ID and LINK_LOST code on the page and through REST. Only actual simulator silence exercises the fault and the ingestor watchdog together. Launch and the silence threshold dominate the cost. The namespace reset clears the injected fault.
 
-[test_link_loss_injected_into_a_simulated_drone_raises_an_alert_on_the_open_page](../../../tests/ui/test_alerts.py#L74)
+[test_link_loss_injected_into_a_simulated_drone_raises_an_alert_on_the_open_page](../../../tests/ui/test_alerts.py)
 
 ## Deferred single-alert removal
 

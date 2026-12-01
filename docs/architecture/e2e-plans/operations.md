@@ -4,7 +4,7 @@
 
 **Opt-in UI and API · fake drone.** Send ARM from the page, wait for ACKED, then send RETURN_HOME through the dispatcher API and deliberately fail. The intended outcome is a failed test whose trace, video, screenshot and correlated service logs survive scrubbing and the upload gate. Scrubber unit tests cannot exercise recording and CI publication together. Run only on explicit canary selection and inspect the gated artifacts.
 
-[test_canary_fails_on_purpose_after_commands_from_the_page_and_the_api](../../../tests/canary/test_canary.py#L18)
+[test_canary_fails_on_purpose_after_commands_from_the_page_and_the_api](../../../tests/canary/test_canary.py)
 
 ## Deferred deployed HTTP probes
 

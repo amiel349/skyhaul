@@ -1,6 +1,6 @@
 # Visitor sandboxes
 
-Both journeys are planned in [issue #145](https://github.com/amiel349/skyhaul/issues/145). The visitor stack and actor described below are prerequisites.
+Both journeys and the stack and actor below are proposals awaiting approval in [issue #145](https://github.com/amiel349/skyhaul/issues/145). The [current design](../m4-e2e.md#6-parallel-runs) assigns visitor sandboxes to one xdist worker in the session group.
 
 ## A visitor commands, restarts and stops a simulation (5a)
 
@@ -12,9 +12,9 @@ Capture the old namespace and establish that the run produced fleet rows and Red
 
 **UI · two real sandbox fleets.** Open two independent visitor contexts and identify each run’s drone IDs. Wait for a positive sighting and a live update in each context, then verify the other visitor’s IDs are absent on both pages. Restart one run. Verify its new drone appears there and the untouched visitor keeps receiving its own updates without reload or foreign rows. This catches browser sessions or socket rooms crossing tenants. The route-by-route authorization matrix and synchronized start/stop races already have integration tests. Exercise distinct users starting against the shared capacity limit at that layer.
 
-Use one fresh visitor per actor per attempt, with idempotent teardown that stops its live sandbox on failure before closing the context. Only the manager creates or resets reserved `sb` namespaces. The two tests need roughly 15 drones together, within the shared limit of 40; the overlay raises per-IP quotas. There is no need for a serial visitor group at this size. Preserve four-worker coverage and watch the manager pool and first-heartbeat waits. [Namespace integration](../../../services/api/tests/integration/test_namespace_isolation.py) · [Race tests](../../../services/api/tests/integration/test_sandbox_races.py)
+Use one fresh visitor per actor per attempt, with idempotent teardown that stops its live sandbox on failure before closing the context. Only the manager creates or resets reserved `sb` namespaces. The two tests need roughly 15 drones together, within the shared limit of 40; the overlay raises per-IP quotas. Issue #145 proposes trying these bounded journeys without a serial group. Validate capacity, the manager pool and first-heartbeat waits on four workers before changing the current design. [Namespace integration](../../../services/api/tests/integration/test_namespace_isolation.py) · [Race tests](../../../services/api/tests/integration/test_sandbox_races.py)
 
-## Stack and evidence
+## Proposed stack and evidence in #145
 
 Use one stack per CI job. Keep the staff job on the test profile for real flights, namespace resets and control-only faults. The visitor job on its own runner enables `SANDBOX_ENABLED` and points the API’s `SIM_CONTROL_URL` at `http://drone-sim-demo:8100`. Only the manager is a client of that private control API. Exclude the staff simulator, published control port and control credentials from visitor test access. Both simulators consume the same command queue. Run configurations sequentially on one local host, stopping the stack between them and keeping database credentials paired with their volumes.
 
