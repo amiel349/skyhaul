@@ -14,7 +14,7 @@ from tests.infra_tests.conftest import REPOSITORY
 WIRING_FIXTURES = frozenset(
     {
         "settings",
-        "namespace",
+        "staff_workspace",
         "redactor",
         "framework_log",
         "api_sessions",
@@ -26,7 +26,6 @@ WIRING_FIXTURES = frozenset(
         "namespace_factory",
         "namespaces",
         "drone_factory_for",
-        "own_drones",
         "live_events",
         "codec",
         "browser_host",
@@ -202,7 +201,7 @@ def test_the_check_finds_the_files() -> None:
     "source",
     [
         "def test_x(skyhaul, settings): pass",
-        "def test_x(namespace): pass",
+        "def test_x(staff_workspace): pass",
         "class TestX:\n    def courier(self, simulator): pass",
         "@pytest.mark.usefixtures('settings')\ndef test_x(): pass",
         "def test_x(request):\n    request.getfixturevalue('shared_actors')",

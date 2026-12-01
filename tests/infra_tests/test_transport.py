@@ -109,3 +109,16 @@ def test_one_sign_in_serves_every_request_and_the_token_is_registered(
     assert paths.count("/api/v1/auth/login") == 1
     assert redactor.redact(f"leak {_canary('Session')}") != f"leak {_canary('Session')}"
     assert "Canary" not in log.text() + repr(credentials)
+
+
+@pytest.mark.parametrize("status", [202, 204])
+def test_a_request_may_accept_either_of_two_statuses(status: int, log: FrameworkLog) -> None:
+    with _client(lambda _: httpx.Response(status)) as client:
+        HttpTransport(client, log).request("DELETE", "/x", expect=(202, 204))
+
+
+def test_a_status_outside_the_accepted_ones_is_an_error(log: FrameworkLog) -> None:
+    with _client(lambda _: httpx.Response(200, json={})) as client:
+        transport = HttpTransport(client, log)
+        with pytest.raises(ApiError, match="-> 200"):
+            transport.request("DELETE", "/x", expect=(202, 204))

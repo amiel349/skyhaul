@@ -7,13 +7,16 @@ from playwright.sync_api import Locator, Page
 
 from tests.infra.ui.pages.base import BasePage
 from tests.infra.ui.panels.alerts import AlertsPanel
+from tests.infra.ui.panels.break_something import BreakSomethingPanel
 from tests.infra.ui.panels.command_form import CommandForm
 from tests.infra.ui.panels.command_log import CommandLog
 from tests.infra.ui.panels.fleet_list import FleetListPanel
 from tests.infra.ui.panels.fleet_map import FleetMapPanel
 from tests.infra.ui.panels.missions import MissionsPanel
+from tests.infra.ui.panels.simulation import SimulationPanel
 from tests.infra.ui.panels.user_menu import UserMenu
 from tests.infra.ui.widgets.confirm_dialog import ConfirmDialog
+from tests.infra.ui.widgets.new_simulation_dialog import NewSimulationDialog
 
 
 class FleetPageLocators:
@@ -51,6 +54,16 @@ class FleetPageLocators:
         return self._page.get_by_role("form", name="Send a command")
 
     @property
+    def simulation(self) -> Locator:
+        """A visitor's own simulation, in the top bar."""
+        return self._page.get_by_role("group", name="Your simulation", exact=True)
+
+    @property
+    def break_something(self) -> Locator:
+        """The faults a visitor may inject into the selected drone of their simulation."""
+        return self._page.get_by_role("region", name="Break something", exact=True)
+
+    @property
     def command_log(self) -> Locator:
         return self._page.get_by_role("region", name="Command log")
 
@@ -85,6 +98,12 @@ class FleetPage(BasePage):
             remove_filtered_dialog=self._dialog("Remove filtered alerts?"),
         )
         self.command_form = CommandForm(self.locators.command_form)
+        self.break_something = BreakSomethingPanel(self.locators.break_something)
+        self.simulation = SimulationPanel(
+            self.locators.simulation,
+            new_dialog=NewSimulationDialog(self.locators.dialog("New simulation")),
+            stop_dialog=self._dialog("Stop the simulation?"),
+        )
         self.command_log = CommandLog(self.locators.command_log)
         self.missions = MissionsPanel(
             self.locators.missions, abort_dialog=self._dialog("Abort the mission?")

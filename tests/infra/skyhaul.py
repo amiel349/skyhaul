@@ -16,7 +16,9 @@ from tests.infra.events.hub import Events
 from tests.infra.missions import MissionWaits
 from tests.infra.sim.control import ScopedSimulator
 from tests.infra.ui.actor_ui import ActorUi
+from tests.infra.visitor import Visitor, Visitors
 from tests.infra.waiting import Waiter
+from tests.infra.workspace import StaffWorkspace
 
 
 @dataclass(frozen=True)
@@ -27,7 +29,9 @@ class Databases:
 
 class Skyhaul:
     """One test's view of the system. It starts as the admin; the other actors sign in when
-    first used. Every part is injected (design note, section 2)."""
+    first used, and a visitor is new every time. Every part is injected (design note,
+    section 2). The staff side (``drones``, ``sim``) is opened by its first use, so a visitor's
+    test never resets a staff namespace."""
 
     def __init__(
         self,
@@ -35,8 +39,8 @@ class Skyhaul:
         actors: Actors,
         browser: ActorBrowser,
         db: Databases,
-        drones: DroneFactory,
-        sim: ScopedSimulator,
+        workspace: StaffWorkspace,
+        visitors: Visitors,
         waiter: Waiter,
         sessions: SessionProbe,
         missions: MissionWaits,
@@ -45,11 +49,9 @@ class Skyhaul:
         self._actors = actors
         self._browser = browser
         self._shared: dict[StaffRole, Actor] = {}
+        self._workspace = workspace
+        self._visitors = visitors
         self.db = db
-        self.drones = drones
-        """Drones in this test's namespace."""
-        self.sim = sim
-        """Limited to this test's namespace."""
         self.waiter = waiter
         self.sessions = sessions
         """Whether the server still accepts a session kept from a browser."""
@@ -57,6 +59,17 @@ class Skyhaul:
         """Waits for what a mission becomes. Create and read missions through ``api``."""
         self.events = events
         """The live events: ``events.listen(actor, drone)``, closed with the test."""
+
+    @property
+    def drones(self) -> DroneFactory:
+        """Drones in this test's namespace. The first use opens the namespace."""
+        return self._workspace.drones
+
+    @property
+    def sim(self) -> ScopedSimulator:
+        """The simulator's control, limited to this test's namespace. Staff tests only: a
+        visitor has no such handle."""
+        return self._workspace.sim
 
     @property
     def admin(self) -> Actor:
@@ -91,10 +104,21 @@ class Skyhaul:
         a browser context of its own. Signing it out ends only this session."""
         return Actor(account, self._browser, shared_as=None)
 
+    def new_visitor(self) -> Visitor:
+        """An anonymous visitor of the public demo: a browser context of its own with no
+        password and no session yet, and an API client for the session the app starts when
+        the visitor's page opens. New for every call, so never shared or reused by a rerun.
+        Whatever simulation it still runs is stopped when the test ends."""
+        return self._visitors.new()
+
     def signed_out_ui(self) -> ActorUi:
         """A tab with no session that records no artifacts: the only place a test may type a
         password. Take the user from ``new_actor`` or ``suite_actors``."""
         return self._browser.signed_out()
+
+    def close(self) -> None:
+        """Called by the fixture when the test ends, before any browser context closes."""
+        self._visitors.end_simulations()
 
     def _shared_actor(self, role: StaffRole) -> Actor:
         if role not in self._shared:

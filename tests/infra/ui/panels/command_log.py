@@ -43,6 +43,9 @@ class CommandLogLocators:
     def latest_row(self) -> Locator:
         return self.rows.first
 
+    def row(self, command_id: str) -> Locator:
+        return self._root.get_by_test_id(f"command-row-{command_id}")
+
 
 class CommandLog:
     """The selected drone's commands, newest first."""
@@ -53,3 +56,7 @@ class CommandLog:
     @property
     def latest(self) -> CommandRow:
         return CommandRow(self.locators.latest_row)
+
+    def row(self, command_id: str) -> CommandRow:
+        """The command by the id the API gave it: a drone's log holds others too."""
+        return CommandRow(self.locators.row(command_id))

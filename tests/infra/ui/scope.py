@@ -12,6 +12,7 @@ from tests.infra.api.models import StaffRole
 from tests.infra.artifacts.browser_artifacts import BrowserArtifacts, TabRecording
 from tests.infra.ui.actor_ui import ActorUi
 from tests.infra.ui.sessions import BrowserSession, RoleSessions, SessionFactory, Tab
+from tests.infra.ui.visitor_access import VisitorAccess
 
 
 @dataclass(frozen=True)
@@ -21,6 +22,12 @@ class _Open:
     recording: TabRecording
     shared_as: StaffRole | None
     """The role whose worker-lived context this is; None for a context of this test only."""
+
+
+@dataclass(frozen=True)
+class VisitorBrowser:
+    ui: ActorUi
+    access: VisitorAccess
 
 
 class BrowserScope:
@@ -47,6 +54,14 @@ class BrowserScope:
         """A new tab with no session, in a context that records nothing."""
         return self._new_ui(self._factory.signed_out(), None, "signed-out")
 
+    def visitor(self) -> VisitorBrowser:
+        """A new tab in a new context of its own with no session. Opening the fleet page makes
+        the app start the visitor's session. The context records no trace, video or
+        screenshot, and is closed with the test."""
+        session, access = self._factory.visitor()
+        ui = self._new_ui(session, None, "visitor", may_type_password=False)
+        return VisitorBrowser(ui, access)
+
     def close(self, *, failed: bool) -> None:
         """Close the tabs and this test's own contexts, and keep their artifacts if the test
         failed. A shared context stays open, unless the test failed. Every step runs; what
@@ -67,7 +82,14 @@ class BrowserScope:
         if failures:
             raise ExceptionGroup("closing the browser tabs failed", failures)
 
-    def _new_ui(self, session: BrowserSession, shared_as: StaffRole | None, name: str) -> ActorUi:
+    def _new_ui(
+        self,
+        session: BrowserSession,
+        shared_as: StaffRole | None,
+        name: str,
+        *,
+        may_type_password: bool | None = None,
+    ) -> ActorUi:
         self._names[name] += 1
         if self._names[name] > 1:
             name = f"{name}-{self._names[name]}"
@@ -85,7 +107,9 @@ class BrowserScope:
         self._open.append(_Open(session, tab, recording, shared_as))
         return ActorUi(
             tab.page,
-            may_type_password=not session.recorded,
+            may_type_password=not session.recorded
+            if may_type_password is None
+            else may_type_password,
             keep_session=partial(session.keep, tab),
         )
 

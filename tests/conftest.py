@@ -16,8 +16,8 @@ from __future__ import annotations
 import os
 import secrets
 import shutil
-from collections.abc import Callable, Iterator
-from contextlib import AbstractContextManager, contextmanager
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -52,7 +52,9 @@ from tests.infra.skyhaul import Databases, Skyhaul
 from tests.infra.ui.browser import BrowserHost, playwright_with_temp_files_in
 from tests.infra.ui.scope import BrowserScope
 from tests.infra.ui.sessions import RoleSessions, SessionFactory
+from tests.infra.visitor import Visitors
 from tests.infra.waiting import Waiter
+from tests.infra.workspace import DroneFactories, StaffWorkspace
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -202,9 +204,6 @@ def codec() -> Codec:
     return Codec()  # thread-safe: one for the worker
 
 
-type DroneFactories = Callable[[Namespace], AbstractContextManager[DroneFactory]]
-
-
 @pytest.fixture(scope="session")
 def drone_factory_for(
     skyhaul_api: SkyhaulApi,
@@ -249,10 +248,16 @@ def drone_factory_for(
 
 
 @pytest.fixture
-def namespace(namespaces: Namespaces) -> Iterator[Namespace]:
-    """New for every test and every rerun; emptied afterwards even when the test failed."""
-    with namespaces.owned() as fresh:
-        yield fresh
+def staff_workspace(
+    namespaces: Namespaces, drone_factory_for: DroneFactories, simulator: SimulatorControl
+) -> Iterator[StaffWorkspace]:
+    """``skyhaul.drones`` and ``skyhaul.sim``: a namespace new for every test and every
+    rerun, opened by the first use and emptied afterwards even when the test failed. A test
+    that does not use them (a visitor's) resets and cleans nothing. Torn down after the
+    browser tabs and the live events, so a page never watches its drones being removed."""
+    workspace = StaffWorkspace(namespaces, drone_factory_for, simulator)
+    yield workspace
+    workspace.close()
 
 
 @pytest.fixture(scope="class")
@@ -271,14 +276,6 @@ def suite_drones(
         yield drones
 
 
-@pytest.fixture
-def own_drones(namespace: Namespace, drone_factory_for: DroneFactories) -> Iterator[DroneFactory]:
-    """``skyhaul.drones``. Left before the namespace is emptied, so a fake drone is silent
-    before it is removed, and a fake that failed fails the test here."""
-    with drone_factory_for(namespace) as drones:
-        yield drones
-
-
 # --- the live events ----------------------------------------------------------------------
 
 
@@ -290,7 +287,7 @@ def live_events(
     # Not used here: set up first, so a listener is closed before its actor is retired and
     # its drones are removed.
     actors: Actors,
-    namespace: Namespace,
+    staff_workspace: StaffWorkspace,
 ) -> Iterator[Events]:
     events = Events(
         settings.api_url, log=framework_log, redact=redactor.redact, timeouts=settings.timeouts
@@ -363,8 +360,7 @@ def browser_scope(
     # Not used here. Asking for them sets them up first, so they are torn down after the
     # tabs: a page never watches its own drones or user being removed, or going silent.
     actors: Actors,
-    namespace: Namespace,
-    own_drones: DroneFactory,
+    staff_workspace: StaffWorkspace,
 ) -> Iterator[BrowserScope]:
     scope = BrowserScope(role_sessions, session_factory, browser_artifacts)
     yield scope
@@ -378,26 +374,29 @@ def browser_scope(
 def skyhaul(
     actors: Actors,
     skyhaul_db: Databases,
-    simulator: SimulatorControl,
-    namespace: Namespace,
-    own_drones: DroneFactory,
+    staff_workspace: StaffWorkspace,
     live_events: Events,
     waiter: Waiter,
     browser_scope: BrowserScope,
     api_sessions: ApiSessions,
     skyhaul_api: SkyhaulApi,
     settings: Settings,
-) -> Skyhaul:
-    return Skyhaul(
+) -> Iterator[Skyhaul]:
+    facade = Skyhaul(
         actors=actors,
         browser=browser_scope,
         db=skyhaul_db,
-        drones=own_drones,
+        workspace=staff_workspace,
+        visitors=Visitors(
+            browser_scope, api_sessions, waiter, timeout=settings.timeouts.slow_operation
+        ),
         events=live_events,
-        sim=ScopedSimulator(simulator, namespace.name),
         waiter=waiter,
         sessions=api_sessions.session_probe(),
         missions=MissionWaits(
             skyhaul_api.missions, waiter, timeout=settings.timeouts.slow_operation
         ),
     )
+    yield facade
+    # Before the browser scope closes the visitors' contexts, and after a failure too.
+    facade.close()
