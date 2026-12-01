@@ -44,6 +44,9 @@ class Config:
     login_limit_per_ip_email: int = 5
     login_limit_per_ip: int = 20
     session_limit_per_ip: int = 30
+    # Visitor sessions per address, per minute and per day (ADR 0019). Raised like the above.
+    visitor_limit_per_ip: int = 5
+    visitor_daily_limit_per_ip: int = 30
     # Not environment settings: tests shorten them.
     sandbox_reaper_s: float = 30.0
     sandbox_heartbeat_timeout_s: float = 15.0
@@ -68,12 +71,14 @@ def load_config() -> Config:
         login_limit_per_ip_email=_limit("LOGIN_LIMIT_PER_IP_EMAIL", 5),
         login_limit_per_ip=_limit("LOGIN_LIMIT_PER_IP", 20),
         session_limit_per_ip=_limit("SESSION_LIMIT_PER_IP", 30),
+        visitor_limit_per_ip=_limit("VISITOR_LIMIT_PER_IP", 5),
+        visitor_daily_limit_per_ip=_limit("VISITOR_DAILY_LIMIT_PER_IP", 30),
         **_sandbox_settings(),
     )
 
 
 def _limit(name: str, default: int) -> int:
-    """A per-minute request limit: a positive integer."""
+    """A request limit: a positive integer."""
     value = optional_int(name, default)
     if value < 1:
         raise SettingsError(f"{name} must be at least 1")

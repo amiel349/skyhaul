@@ -55,8 +55,7 @@ ALERT_REMOVE_LIMITS: Final = {
 }
 # Visitor sessions (ADR 0019). Not counted while sandboxes are off, so the route stays a 404.
 VISITOR_ENDPOINT: Final = "auth.start_visitor_session"
-VISITOR_PER_IP: Final = "5/minute"
-VISITOR_PER_IP_DAILY: Final = "30/day"
+# The counts are Config's (VISITOR_LIMIT_PER_IP, VISITOR_DAILY_LIMIT_PER_IP): 5 and 30.
 # Sandboxes (ADR 0019): New simulation 5/hour per user and SANDBOX_DAILY_PER_IP per ip and
 # day, counting only starts that were accepted; a sandbox's mission writes 20/min. Its
 # command counter (30/min) is the one above, keyed by the namespace. Keys of a sandbox carry
@@ -149,6 +148,8 @@ def init_rate_limits(app: Flask, config: Config) -> Limiter:
     login_per_ip = f"{config.login_limit_per_ip}/minute"
     login_per_ip_email = f"{config.login_limit_per_ip_email}/minute"
     session_per_ip = f"{config.session_limit_per_ip}/minute"
+    visitor_per_ip = f"{config.visitor_limit_per_ip}/minute"
+    visitor_per_ip_daily = f"{config.visitor_daily_limit_per_ip}/day"
     limiter = Limiter(
         ip_key,
         app=app,
@@ -173,9 +174,9 @@ def init_rate_limits(app: Flask, config: Config) -> Limiter:
         view: Any = app.view_functions[endpoint]
         app.view_functions[endpoint] = limiter.limit(session_per_ip, key_func=ip_key)(view)
     visitor: Any = app.view_functions[VISITOR_ENDPOINT]
-    visitor = limiter.limit(VISITOR_PER_IP, key_func=ip_key, exempt_when=_sandbox_off)(visitor)
+    visitor = limiter.limit(visitor_per_ip, key_func=ip_key, exempt_when=_sandbox_off)(visitor)
     visitor = limiter.limit(
-        VISITOR_PER_IP_DAILY,
+        visitor_per_ip_daily,
         key_func=ip_key,
         exempt_when=_sandbox_off,
         on_breach=_visitor_daily_limit,
