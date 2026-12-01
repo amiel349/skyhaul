@@ -82,6 +82,22 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run mypy
       - run: uv run pytest -m "not integration" --cov --cov-report=term-missing
+      # The E2E framework's own tests (no stack, no browser), with its dependency group. The
+      # upload gate's tests run the real gitleaks.
+      - name: Install gitleaks (checksum verified)
+        run: |
+          base="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
+          file="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          cd "$RUNNER_TEMP"
+          curl -sSfLO "$base/$file"
+          curl -sSfL "$base/gitleaks_${GITLEAKS_VERSION}_checksums.txt" | grep " $file\$" | sha256sum -c -
+          tar -xzf "$file" gitleaks
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - run: uv sync --locked --group e2e
+      - name: Types of the E2E framework and the tools
+        run: uv run --locked --group e2e mypy tests tools
+      - name: E2E framework tests
+        run: uv run --locked --group e2e pytest tests/infra_tests
 
   contracts:
     needs: changes

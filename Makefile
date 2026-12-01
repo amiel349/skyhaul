@@ -4,7 +4,7 @@ SKYHAUL_ENV ?= dev
 DEV_ENV_FILE := $(if $(filter dev,$(SKYHAUL_ENV)),$(wildcard .env.dev))
 COMPOSE := docker compose --env-file .env $(addprefix --env-file ,$(DEV_ENV_FILE)) -f deploy/compose.yaml
 
-.PHONY: help setup env up web sim seed down down-volumes logs ps lint typecheck test web-components web-tests-check test-integration test-infra e2e-setup e2e-up e2e e2e-flaky e2e-down contracts contracts-check openapi openapi-check migrate check secrets
+.PHONY: help setup env up web sim seed down down-volumes logs ps lint typecheck test web-components web-tests-check test-integration test-infra e2e-setup e2e-up e2e e2e-flaky e2e-allure-cli e2e-report e2e-gate e2e-down contracts contracts-check openapi openapi-check migrate check secrets
 
 help: ## Show this help
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-17s %s\n", $$1, $$2}'
@@ -79,8 +79,16 @@ WORKERS ?= 4
 # The per-test timeout comes from tests/infra/timeouts.py. To watch the browser while debugging:
 # make e2e HEADED=1 SLOWMO=300 WORKERS=1 ARGS="-k sign_in"
 E2E_BROWSER = $(if $(filter 1,$(HEADED)),--headed) $(if $(SLOWMO),--slowmo $(SLOWMO))
+# CANARY=1 adds tests/canary, which fails on purpose to show what a failure leaves behind.
+E2E_CANARY = $(if $(filter 1,$(CANARY)),tests/canary --skyhaul-canary)
 E2E_PYTEST = uv run --group e2e pytest tests/api tests/ui -n $(WORKERS) --dist loadgroup $(E2E_BROWSER) $(ARGS)
 E2E_FRESH = $(filter 1,$(FRESH))
+# What one run of a set (main or flaky) writes. It is removed first, so nothing of an earlier run
+# is reported or uploaded as this one's.
+e2e_outputs = e2e-results/artifacts/$(1) e2e-results/approved/$(1) e2e-results/$(1).json allure-results/$(1)
+e2e_options = --skyhaul-set=$(1) --skyhaul-artifacts=e2e-results/artifacts/$(1) \
+	--skyhaul-approvals=e2e-results/approved/$(1) --skyhaul-results=e2e-results/$(1).json \
+	--alluredir=allure-results/$(1) --clean-alluredir
 
 e2e-setup: ## Install the Chromium that the E2E suite pins (once, and after a Playwright update)
 	uv run --group e2e playwright install chromium
@@ -91,14 +99,33 @@ e2e-up: ## Start the isolated E2E stack beside the dev stack (FRESH=1 empties it
 
 e2e: ## Run the E2E suite, 4 workers (FRESH=1: new stack first; E2E_RETRIES=1: up to 3 attempts)
 	$(if $(E2E_FRESH),$(E2E_STACK) fresh && $(E2E_STACK) up)
-	rm -rf e2e-results/artifacts/main
-	$(E2E_STACK) run -- $(E2E_PYTEST) --skyhaul-set=main --skyhaul-artifacts=e2e-results/artifacts/main \
-		--skyhaul-results=e2e-results/main.json --alluredir=allure-results/main --clean-alluredir
+	rm -rf $(call e2e_outputs,main)
+	$(E2E_STACK) run -- $(E2E_PYTEST) $(E2E_CANARY) $(call e2e_options,main)
 
 e2e-flaky: ## Run only the tests quarantined as flaky
-	rm -rf e2e-results/artifacts/flaky
-	$(E2E_STACK) run -- $(E2E_PYTEST) --skyhaul-set=flaky --skyhaul-artifacts=e2e-results/artifacts/flaky \
-		--skyhaul-results=e2e-results/flaky.json --alluredir=allure-results/flaky --clean-alluredir
+	rm -rf $(call e2e_outputs,flaky)
+	$(E2E_STACK) run -- $(E2E_PYTEST) $(call e2e_options,flaky)
+
+# What CI does after a run, in the same words. SET is the run to report on: main or flaky.
+SET ?= main
+ALLURE_HOME ?= e2e-results/allure-cli
+E2E_REPORT = e2e-results/report/$(SET)
+E2E_REFERENCE = e2e-results/report-reference/$(SET)
+E2E_HISTORY = e2e-results/history-cache
+E2E_UPLOAD = e2e-results/upload
+
+e2e-allure-cli: ## Download the pinned Allure command line tool (checksum verified; needs Java to run)
+	python3 -m tools.allure_report install $(ALLURE_HOME)
+
+e2e-report: ## Make the HTML report of the last run (SET=main|flaky; make e2e-allure-cli once)
+	python3 -m tools.allure_report report --cli $(ALLURE_HOME) --results allure-results/$(SET) \
+		--out $(E2E_REPORT) --reference $(E2E_REFERENCE) --history $(E2E_HISTORY)
+
+e2e-gate: ## Check everything CI would upload and stage it in e2e-results/upload (needs gitleaks)
+	uv run --group e2e python -m tools.upload_gate --staging $(E2E_UPLOAD) \
+		--approvals e2e-results/approved/$(SET) --reference $(E2E_REFERENCE) \
+		results=e2e-results/$(SET).json report=$(E2E_REPORT) \
+		failures=e2e-results/artifacts/$(SET) history=$(E2E_REPORT)/history
 
 e2e-down: ## Stop the E2E stack (FRESH=1 also deletes its database and secrets)
 	$(E2E_STACK) $(if $(E2E_FRESH),fresh,down)
