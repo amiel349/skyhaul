@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import stat
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -61,18 +62,25 @@ def test_a_run_without_xdist_removes_its_own_directory(project: Project) -> None
     assert not Path(notes.read_text()).exists()
 
 
-def test_a_worker_gets_a_folder_inside_the_controllers_directory_and_never_removes_it() -> None:
+@pytest.fixture
+def controller() -> Iterator[RunRecordings]:
+    """The controller's recordings; its directory is removed after the test, also a failed one."""
     controller = RunRecordings()
-    worker = RunRecordings(inherited=controller.directory)
-    try:
-        folder = worker.folder_for("gw1")
-        worker.remove()
+    yield controller
+    controller.remove()
 
-        assert folder.parent == controller.directory
-        assert folder.name.startswith("gw1-")
-        assert stat.S_IMODE(folder.stat().st_mode) == 0o700
-    finally:
-        controller.remove()
+
+def test_a_worker_gets_a_folder_inside_the_controllers_directory_and_never_removes_it(
+    controller: RunRecordings,
+) -> None:
+    worker = RunRecordings(inherited=controller.directory)
+    folder = worker.folder_for("gw1")
+    worker.remove()
+
+    assert folder.parent == controller.directory
+    assert folder.name.startswith("gw1-")
+    assert stat.S_IMODE(folder.stat().st_mode) == 0o700
+    controller.remove()
     assert not folder.exists()
 
 

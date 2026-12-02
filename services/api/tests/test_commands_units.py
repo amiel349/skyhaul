@@ -6,7 +6,8 @@ from __future__ import annotations
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from typing import Any
 
 import pika
@@ -182,9 +183,17 @@ def test_a_valid_command_gets_a_fresh_msg_id_and_the_request_correlation_id() ->
     assert codec.decode(body) == first
 
 
-def test_a_broker_that_never_confirms_resolves_expired_within_the_deadline_and_sends_no_more() -> (
-    None
-):
+@dataclass
+class HangingBroker:
+    """A started publisher whose broker never confirms, and the connections it opened."""
+
+    publisher: CommandPublisher
+    channel: FakeChannel
+    connections: list[FakeConnection]
+
+
+@pytest.fixture
+def hanging_broker() -> Iterator[HangingBroker]:
     channel = FakeChannel([HANG])
     connections: list[FakeConnection] = []
 
@@ -194,13 +203,23 @@ def test_a_broker_that_never_confirms_resolves_expired_within_the_deadline_and_s
 
     publisher = CommandPublisher(connect, deadline_s=0.3, timer=fake_timer, abort=fake_abort)
     publisher.start()
-    try:
-        started = time.monotonic()
-        outcome = publisher.submit(*takeoff()).result(timeout=publisher.deadline_s + 1)
-        elapsed = time.monotonic() - started
-        time.sleep(0.6)  # past the deadline: no retry, no reconnect-and-resend
-    finally:
-        publisher.stop()
+    yield HangingBroker(publisher, channel, connections)
+    publisher.stop()
+
+
+def test_a_broker_that_never_confirms_resolves_expired_within_the_deadline_and_sends_no_more(
+    hanging_broker: HangingBroker,
+) -> None:
+    publisher, channel, connections = (
+        hanging_broker.publisher,
+        hanging_broker.channel,
+        hanging_broker.connections,
+    )
+    started = time.monotonic()
+    outcome = publisher.submit(*takeoff()).result(timeout=publisher.deadline_s + 1)
+    elapsed = time.monotonic() - started
+    time.sleep(0.6)  # past the deadline: no retry, no reconnect-and-resend
+    publisher.stop()
 
     assert outcome is Outcome.EXPIRED  # the service maps it to FAILED and 503
     assert elapsed < publisher.deadline_s + 0.5

@@ -2,7 +2,9 @@
 publishes, and the stop event shuts everything down."""
 
 import threading
+from collections.abc import Iterator
 
+import pytest
 from sim_support.config import sim_config
 from sim_support.fakes import FakeBroker, FakeConnection
 from sim_support.messages import DRONE, command
@@ -22,6 +24,16 @@ def encoded_set_speed() -> tuple[str, bytes]:
     return f"drone.{DRONE}.SET_SPEED", Codec().encode(command("SET_SPEED"))
 
 
+@pytest.fixture
+def main_thread_is_the_consumer() -> Iterator[None]:
+    """Name the calling thread "consumer", as __main__ does, and restore its name after."""
+    me = threading.current_thread()
+    name, me.name = me.name, "consumer"
+    yield
+    me.name = name
+
+
+@pytest.mark.usefixtures("main_thread_is_the_consumer")
 def test_running_simulator_has_exactly_four_threads() -> None:
     consumers, publishers = FakeBroker(), FakeBroker()
     sim = Simulator(
@@ -40,14 +52,9 @@ def test_running_simulator_has_exactly_four_threads() -> None:
         connection.on_poll = poll
 
     consumers.prepare = prepare
-    me = threading.current_thread()
-    name, me.name = me.name, "consumer"  # as __main__ does
     before = set(threading.enumerate())
     before_names = {t.name for t in before}
-    try:
-        assert sim.run() == EXIT_OK
-    finally:
-        me.name = name
+    assert sim.run() == EXIT_OK
 
     (during,) = seen
     assert during == before_names | {"scheduler", "publisher", "control-http"}

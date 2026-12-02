@@ -7,13 +7,13 @@ from __future__ import annotations
 
 import secrets
 import time
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 
 import pytest
 from api_support.skyhaul_client import SkyhaulClient
-from skyhaul_api import create_app
-from skyhaul_api.commands.routes import PUBLISHER_KEY
+from flask import Flask
 from skyhaul_api.config import Config
-from skyhaul_api.realtime import stop_realtime
 from testcontainers.community.postgres import PostgresContainer
 from testcontainers.community.rabbitmq import RabbitMqContainer
 from testcontainers.community.redis import RedisContainer
@@ -36,8 +36,18 @@ def _checks_become(client: SkyhaulClient, expected: dict[str, bool], timeout_s: 
         time.sleep(0.2)
 
 
-@pytest.mark.timeout(180)
-def test_readyz_is_200_when_dependencies_answer_and_503_naming_the_one_that_does_not() -> None:
+@dataclass
+class Dependencies:
+    """The API and the three containers it depends on, which the test stops one by one."""
+
+    client: SkyhaulClient
+    postgres: PostgresContainer
+    redis: RedisContainer
+    rabbit: RabbitMqContainer
+
+
+@pytest.fixture
+def dependencies(make_app: Callable[[Config], Flask]) -> Iterator[Dependencies]:
     redis_password, amqp_password = secrets.token_hex(16), secrets.token_hex(16)
     postgres = PostgresContainer(POSTGRES_IMAGE, password=secrets.token_hex(16), driver="psycopg")
     redis = RedisContainer(REDIS_IMAGE, password=redis_password)
@@ -45,7 +55,7 @@ def test_readyz_is_200_when_dependencies_answer_and_503_naming_the_one_that_does
     with postgres, redis, rabbit:
         redis_host = redis.get_container_host_ip()
         redis_port = redis.get_exposed_port(6379)
-        app = create_app(
+        app = make_app(
             Config(
                 database_url=postgres.get_connection_url(),
                 redis_url=f"redis://:{redis_password}@{redis_host}:{redis_port}/0",
@@ -56,34 +66,29 @@ def test_readyz_is_200_when_dependencies_answer_and_503_naming_the_one_that_does
                 rabbitmq_password=amqp_password,
             )
         )
-        client = SkyhaulClient(app)
-        try:
-            # Up: the command publisher connects in the background.
-            _checks_become(client, {"db": True, "redis": True, "publisher": True})
-            assert client.health.readiness(versioned=True).status_code == 200
+        yield Dependencies(SkyhaulClient(app), postgres, redis, rabbit)
 
-            # The broker goes away: the publisher's connection drops and the API is unready.
-            rabbit.get_wrapped_container().stop()
-            _checks_become(client, {"db": True, "redis": True, "publisher": False})
-            response = client.health.readiness()
-            assert (response.status_code, response.get_json()["status"]) == (503, "not_ready")
 
-            redis.get_wrapped_container().stop()
-            response = client.health.readiness()
-            assert response.status_code == 503
-            assert response.get_json()["checks"] == {
-                "db": True,
-                "redis": False,
-                "publisher": False,
-            }
+@pytest.mark.timeout(180)
+def test_readyz_is_200_when_dependencies_answer_and_503_naming_the_one_that_does_not(
+    dependencies: Dependencies,
+) -> None:
+    client = dependencies.client
+    # Up: the command publisher connects in the background.
+    _checks_become(client, {"db": True, "redis": True, "publisher": True})
+    assert client.health.readiness(versioned=True).status_code == 200
 
-            postgres.get_wrapped_container().stop()
-            response = client.health.readiness()
-            assert response.get_json()["checks"] == {
-                "db": False,
-                "redis": False,
-                "publisher": False,
-            }
-        finally:
-            app.extensions[PUBLISHER_KEY].stop()
-            stop_realtime(app)
+    # The broker goes away: the publisher's connection drops and the API is unready.
+    dependencies.rabbit.get_wrapped_container().stop()
+    _checks_become(client, {"db": True, "redis": True, "publisher": False})
+    response = client.health.readiness()
+    assert (response.status_code, response.get_json()["status"]) == (503, "not_ready")
+
+    dependencies.redis.get_wrapped_container().stop()
+    response = client.health.readiness()
+    assert response.status_code == 503
+    assert response.get_json()["checks"] == {"db": True, "redis": False, "publisher": False}
+
+    dependencies.postgres.get_wrapped_container().stop()
+    response = client.health.readiness()
+    assert response.get_json()["checks"] == {"db": False, "redis": False, "publisher": False}

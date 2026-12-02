@@ -78,6 +78,28 @@ def _messages(codec: Codec, worker: int) -> list[Message[BaseModel]]:
     return [codec.new(t, drone, p, c) for t, p, c in payloads]
 
 
+def _round_trip_worker(
+    codec: Codec,
+    n: int,
+    start: threading.Barrier,
+    mismatches: list[tuple[int, int]],
+    raised: list[BaseException],
+    lock: threading.Lock,
+) -> None:
+    """One thread's round trips. A failure is recorded in `raised`, for the test to assert."""
+    inputs = _messages(codec, n)
+    try:
+        start.wait(timeout=10)
+        for i in range(ROUND_TRIPS):
+            msg = inputs[i % len(inputs)]
+            if codec.decode(codec.encode(msg)) != msg:
+                with lock:
+                    mismatches.append((n, i))
+    except BaseException as exc:  # recorded and asserted by the test
+        with lock:
+            raised.append(exc)
+
+
 def test_16_threads_x_1000_round_trips_on_one_codec_all_equal_and_none_raise() -> None:
     codec = Codec()
     start = threading.Barrier(THREADS)
@@ -85,21 +107,13 @@ def test_16_threads_x_1000_round_trips_on_one_codec_all_equal_and_none_raise() -
     raised: list[BaseException] = []
     lock = threading.Lock()
 
-    def worker(n: int) -> None:
-        inputs = _messages(codec, n)
-        try:
-            start.wait(timeout=10)
-            for i in range(ROUND_TRIPS):
-                msg = inputs[i % len(inputs)]
-                if codec.decode(codec.encode(msg)) != msg:
-                    with lock:
-                        mismatches.append((n, i))
-        except BaseException as exc:  # recorded and asserted below
-            with lock:
-                raised.append(exc)
-
     threads = [
-        threading.Thread(target=worker, args=(n,), name=f"codec-{n}") for n in range(THREADS)
+        threading.Thread(
+            target=_round_trip_worker,
+            args=(codec, n, start, mismatches, raised, lock),
+            name=f"codec-{n}",
+        )
+        for n in range(THREADS)
     ]
     for t in threads:
         t.start()

@@ -3,6 +3,8 @@ failing tick or job never stops it."""
 
 import logging
 import threading
+from collections.abc import Iterator
+from dataclasses import dataclass
 
 import pytest
 from sim_support.drones import board_with
@@ -80,17 +82,17 @@ def test_scheduler_tick_with_an_empty_board_puts_nothing() -> None:
     assert drain(run_scheduler(board_with(), FakeClock(), until=2.0)) == []
 
 
-def test_raising_job_is_logged_outside_the_lock_and_other_jobs_keep_emitting(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    clock = FakeClock()
+@dataclass
+class SpiedBoard:
+    """A board, and whether it was locked at each scheduler log record."""
+
+    board: JobsBoard
+    locked_while_logging: list[bool]
+
+
+@pytest.fixture
+def spied_board() -> Iterator[SpiedBoard]:
     board = board_with()
-
-    def broken(drone: Drone, job: Job, now: float) -> object:
-        raise ZeroDivisionError("render bug")
-
-    board.upsert(Job("main-d001", "BATTERY", 1.0, 1.0, render=broken))  # type: ignore[arg-type]
-    board.upsert(Job("main-d002", "HEARTBEAT", 1.0, 1.0, render=render_minimal))
     locked_while_logging: list[bool] = []
 
     class Spy(logging.Handler):
@@ -99,11 +101,24 @@ def test_raising_job_is_logged_outside_the_lock_and_other_jobs_keep_emitting(
 
     spy = Spy()
     logging.getLogger("skyhaul_drone_sim.scheduler").addHandler(spy)
-    try:
-        with caplog.at_level(logging.ERROR):
-            emitted = drain(run_scheduler(board, clock, until=3.05))
-    finally:
-        logging.getLogger("skyhaul_drone_sim.scheduler").removeHandler(spy)
+    yield SpiedBoard(board, locked_while_logging)
+    logging.getLogger("skyhaul_drone_sim.scheduler").removeHandler(spy)
+
+
+def test_raising_job_is_logged_outside_the_lock_and_other_jobs_keep_emitting(
+    caplog: pytest.LogCaptureFixture, spied_board: SpiedBoard
+) -> None:
+    clock = FakeClock()
+    board, locked_while_logging = spied_board.board, spied_board.locked_while_logging
+
+    def broken(drone: Drone, job: Job, now: float) -> object:
+        raise ZeroDivisionError("render bug")
+
+    board.upsert(Job("main-d001", "BATTERY", 1.0, 1.0, render=broken))  # type: ignore[arg-type]
+    board.upsert(Job("main-d002", "HEARTBEAT", 1.0, 1.0, render=render_minimal))
+
+    with caplog.at_level(logging.ERROR):
+        emitted = drain(run_scheduler(board, clock, until=3.05))
 
     assert [out.message.drone_id for out in emitted] == ["main-d002"] * 3
     failures = [r for r in caplog.records if r.message == "job failed"]

@@ -69,57 +69,54 @@ def _channel(params: pika.ConnectionParameters) -> tuple[Any, Any]:
     return connection, connection.channel()
 
 
+@pytest.fixture
+def channel(broker: Broker) -> Iterator[Any]:
+    """A channel on its own connection, closed after the test, also a failed one."""
+    connection, channel = _channel(broker.params)
+    yield channel
+    connection.close()
+
+
 @pytest.mark.timeout(180)
 def test_declaring_topology_twice_succeeds_with_the_same_arguments(
-    broker: Broker,
+    broker: Broker, channel: Any
 ) -> None:
     for _ in range(2):  # two separate connections, as two services would
-        connection, channel = _channel(broker.params)
-        topology.declare_topology(channel)
-        topology.declare_ingestor_queue(channel)
-        topology.declare_debug_tap(channel)
+        connection, other = _channel(broker.params)
+        topology.declare_topology(other)
+        topology.declare_ingestor_queue(other)
+        topology.declare_debug_tap(other)
         connection.close()
 
-    connection, channel = _channel(broker.params)
-    try:
-        for name in (
-            topology.SIM_COMMAND_QUEUE,
-            topology.DEAD_LETTER_QUEUE,
-            topology.INGESTOR_QUEUE,
-        ):
-            channel.queue_declare(name, passive=True)
-        for name in (
-            topology.COMMAND_EXCHANGE,
-            topology.TELEMETRY_EXCHANGE,
-            topology.DEAD_LETTER_EXCHANGE,
-        ):
-            channel.exchange_declare(name, passive=True)
-    finally:
-        connection.close()
+    for name in (
+        topology.SIM_COMMAND_QUEUE,
+        topology.DEAD_LETTER_QUEUE,
+        topology.INGESTOR_QUEUE,
+    ):
+        channel.queue_declare(name, passive=True)
+    for name in (
+        topology.COMMAND_EXCHANGE,
+        topology.TELEMETRY_EXCHANGE,
+        topology.DEAD_LETTER_EXCHANGE,
+    ):
+        channel.exchange_declare(name, passive=True)
 
 
 @pytest.mark.timeout(180)
-def test_command_queue_really_is_quorum_so_a_classic_redeclare_is_refused(
-    broker: Broker,
-) -> None:
-    connection, channel = _channel(broker.params)
+def test_command_queue_really_is_quorum_so_a_classic_redeclare_is_refused(channel: Any) -> None:
     topology.declare_topology(channel)
-    try:
-        with pytest.raises(ChannelClosedByBroker) as exc:
-            channel.queue_declare(topology.SIM_COMMAND_QUEUE, durable=True)
-        assert exc.value.reply_code == 406  # PRECONDITION_FAILED: arguments differ
-    finally:
-        connection.close()
+
+    with pytest.raises(ChannelClosedByBroker) as exc:
+        channel.queue_declare(topology.SIM_COMMAND_QUEUE, durable=True)
+    assert exc.value.reply_code == 406  # PRECONDITION_FAILED: arguments differ
 
 
 @pytest.mark.timeout(180)
-def test_command_and_dead_letter_queues_are_length_bounded_on_the_broker(broker: Broker) -> None:
-    connection, channel = _channel(broker.params)
-    try:
-        topology.declare_topology(channel)
-        topology.declare_ingestor_queue(channel)
-    finally:
-        connection.close()
+def test_command_and_dead_letter_queues_are_length_bounded_on_the_broker(
+    broker: Broker, channel: Any
+) -> None:
+    topology.declare_topology(channel)
+    topology.declare_ingestor_queue(channel)
 
     command = _queue_arguments(broker, topology.SIM_COMMAND_QUEUE)
     dead = _queue_arguments(broker, topology.DEAD_LETTER_QUEUE)

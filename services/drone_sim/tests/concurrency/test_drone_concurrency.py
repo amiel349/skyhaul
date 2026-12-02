@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass
 from itertools import pairwise
 
@@ -42,9 +43,16 @@ def send(board: JobsBoard, msg_type: str, payload: object = None, now: float = 0
     assert [r.message.type for r in result.replies][:1] == [MessageType.ACK]
 
 
-def test_goto_b_while_moving_to_a_means_no_later_tick_moves_toward_a(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+@dataclass
+class Flight:
+    """A board whose drone is armed and taking off, a thread ticking it, and every tick seen."""
+
+    board: JobsBoard
+    steps: list[Step]
+
+
+@pytest.fixture
+def flight(monkeypatch: pytest.MonkeyPatch) -> Iterator[Flight]:
     steps: list[Step] = []
     real_tick = behaviors.flight_tick
 
@@ -69,23 +77,26 @@ def test_goto_b_while_moving_to_a_means_no_later_tick_moves_toward_a(
 
     ticker = threading.Thread(target=ticks)
     ticker.start()
-    try:
-        while True:  # climb to hovering on the ticker's thread
-            drone = board.drone(DRONE)
-            assert drone is not None
-            if drone.state is FlightState.HOVERING:
-                break
-            time.sleep(YIELD_S)
-        marks = []
-        for _ in range(ROUNDS):
-            send(board, "GOTO", goto(NORTH))
-            wait_for_steps(steps, len(steps) + 5)  # some ticks toward A
-            send(board, "GOTO", goto(SOUTH))
-            marks.append(len(steps))  # every step from here on is after GOTO B
-            wait_for_steps(steps, len(steps) + 5)
-    finally:
-        stop.set()
-        ticker.join()
+    yield Flight(board, steps)
+    stop.set()
+    ticker.join()
+
+
+def test_goto_b_while_moving_to_a_means_no_later_tick_moves_toward_a(flight: Flight) -> None:
+    board, steps = flight.board, flight.steps
+    while True:  # climb to hovering on the ticker's thread
+        drone = board.drone(DRONE)
+        assert drone is not None
+        if drone.state is FlightState.HOVERING:
+            break
+        time.sleep(YIELD_S)
+    marks = []
+    for _ in range(ROUNDS):
+        send(board, "GOTO", goto(NORTH))
+        wait_for_steps(steps, len(steps) + 5)  # some ticks toward A
+        send(board, "GOTO", goto(SOUTH))
+        marks.append(len(steps))  # every step from here on is after GOTO B
+        wait_for_steps(steps, len(steps) + 5)
 
     for mark in marks:
         for step in steps[mark:]:

@@ -1,6 +1,7 @@
 """Jobs board invariants under many threads. Threads start together on a barrier."""
 
 import dataclasses
+import functools
 import random
 import threading
 from collections.abc import Callable
@@ -39,6 +40,14 @@ def run_together(workers: list[Callable[[], None]]) -> None:
     assert not [thread for thread in threads if thread.is_alive()], "a worker did not finish"
     if errors:
         raise errors[0]
+
+
+def run_together_then_signal(done: threading.Event, workers: list[Callable[[], None]]) -> None:
+    """`run_together`, then set `done`, also when a worker failed, so a waiting thread stops."""
+    try:
+        run_together(workers)
+    finally:
+        done.set()
 
 
 def make_job(drone_id: str, type: str, next_due: float = 1.0, **values: int) -> Job:
@@ -122,11 +131,9 @@ def test_at_most_one_job_per_drone_and_type_after_16_threads_of_1000_upserts_and
 
         return work
 
-    def all_churners() -> None:
-        try:
-            run_together([churn(seed) for seed in range(16)])
-        finally:
-            churn_done.set()
+    all_churners = functools.partial(
+        run_together_then_signal, churn_done, [churn(seed) for seed in range(16)]
+    )
 
     def scheduler() -> None:
         nonlocal due_calls

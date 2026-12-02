@@ -480,6 +480,15 @@ def _unchanged(
     assert other.drone not in {drone for drone, _ in faults}
 
 
+def _walk_every_operation(world: World) -> None:
+    """Run every isolation check, naming the contract operation whose check failed."""
+    for operation, check in WALK.items():
+        try:
+            check(world)
+        except AssertionError as failure:
+            raise AssertionError(f"{operation}: {failure}") from failure
+
+
 CALLERS = [
     (Role.VISITOR, True),
     (Role.VISITOR, False),
@@ -509,11 +518,7 @@ def test_nobody_sees_or_changes_another_users_sandbox_on_any_contract_path(
 
     other = tenant(Role.VISITOR, True)
     world = World(me=tenant(role, with_sandbox), other=other)
-    for operation, check in WALK.items():
-        try:
-            check(world)
-        except AssertionError as failure:
-            raise AssertionError(f"{operation}: {failure}") from failure
+    _walk_every_operation(world)
     sandboxes.settle()
 
     _unchanged(

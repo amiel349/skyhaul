@@ -7,7 +7,7 @@ import logging
 import re
 import secrets
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import jwt
@@ -415,9 +415,9 @@ def test_only_a_unique_violation_on_drone_insert_is_a_409(
         assert response.status_code == status, type(cause).__name__
 
 
-def test_the_last_active_admin_cannot_be_demoted_or_deactivated(
-    admin: Actor, make_user: MakeUser, db_session: Session
-) -> None:
+@pytest.fixture
+def only_active_admin(admin: Actor, db_session: Session) -> Iterator[Actor]:
+    """The admin, with every other admin deactivated until the test is over, also a failed one."""
     others = list(
         db_session.scalars(
             select(User).where(User.role == Role.ADMIN, User.id != admin.user.id, User.is_active)
@@ -426,13 +426,18 @@ def test_the_last_active_admin_cannot_be_demoted_or_deactivated(
     for other in others:
         other.is_active = False
     db_session.commit()
-    try:
-        for change in ({"role": "dispatcher"}, {"is_active": False}):
-            response = admin.client.user.update(admin.user.id, change)
-            assert (response.status_code, response.get_json()["error"]) == (409, "last_admin")
-        make_user(Role.ADMIN)
-        assert admin.client.user.update(admin.user.id, {"role": "viewer"}).status_code == 200
-    finally:
-        for other in others:
-            other.is_active = True
-        db_session.commit()
+    yield admin
+    for other in others:
+        other.is_active = True
+    db_session.commit()
+
+
+def test_the_last_active_admin_cannot_be_demoted_or_deactivated(
+    only_active_admin: Actor, make_user: MakeUser
+) -> None:
+    admin = only_active_admin
+    for change in ({"role": "dispatcher"}, {"is_active": False}):
+        response = admin.client.user.update(admin.user.id, change)
+        assert (response.status_code, response.get_json()["error"]) == (409, "last_admin")
+    make_user(Role.ADMIN)
+    assert admin.client.user.update(admin.user.id, {"role": "viewer"}).status_code == 200
