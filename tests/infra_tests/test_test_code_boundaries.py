@@ -115,7 +115,9 @@ def try_problems_in(source: str) -> list[str]:
     return [
         f"{node.name} has try/except/finally"
         for node in ast.walk(ast.parse(source))
-        if _is_test(node) and any(isinstance(inner, ast.Try) for inner in ast.walk(node))
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+        and node.name.startswith("test_")
+        and any(isinstance(inner, ast.Try) for inner in ast.walk(node))
     ]
 
 
