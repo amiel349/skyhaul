@@ -122,6 +122,22 @@ def api_app(stack: Stack) -> Iterator[Flask]:
     stop_realtime(app)
 
 
+@pytest.fixture
+def make_app() -> Iterator[Callable[[Config], Flask]]:
+    """Builds an API app from a config; every app is stopped after the test, also a failed one."""
+    apps: list[Flask] = []
+
+    def make(config: Config) -> Flask:
+        app = create_app(config)
+        apps.append(app)
+        return app
+
+    yield make
+    for app in apps:
+        app.extensions[PUBLISHER_KEY].stop()
+        stop_realtime(app)
+
+
 @pytest.fixture(autouse=True)
 def _flush_rate_limits(request: pytest.FixtureRequest) -> None:
     if "stack" in request.fixturenames:

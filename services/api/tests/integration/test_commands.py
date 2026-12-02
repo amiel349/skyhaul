@@ -24,9 +24,8 @@ import pika
 import pytest
 from api_support.skyhaul_client import Actor, SkyhaulClient
 from flask import Flask
-from skyhaul_api import create_app
 from skyhaul_api.commands.routes import PUBLISHER_KEY
-from skyhaul_api.realtime import stop_realtime
+from skyhaul_api.config import Config
 from skyhaul_contracts.codec import Codec
 from skyhaul_contracts.topology import COMMAND_EXCHANGE, TELEMETRY_EXCHANGE
 from skyhaul_contracts.types import MessageType
@@ -308,7 +307,10 @@ def test_no_reply_times_out_and_a_late_reply_wins_while_duplicates_and_strangers
 
 
 def test_an_unroutable_or_unreachable_broker_is_503_command_not_sent_and_failed(
-    stack: Stack, make_user: Callable[[Role], User], password: str
+    stack: Stack,
+    make_user: Callable[[Role], User],
+    password: str,
+    make_app: Callable[[Config], Flask],
 ) -> None:
     # A vhost with the command exchange but no queue: mandatory returns the message.
     vhost = f"empty-{secrets.token_hex(3)}"
@@ -325,19 +327,14 @@ def test_an_unroutable_or_unreachable_broker_is_503_command_not_sent_and_failed(
     dispatcher = make_user(Role.DISPATCHER)
     unreachable = stack.config(rabbitmq_port=1)
     for config in (stack.config(rabbitmq_vhost=vhost), unreachable):
-        app = create_app(config)
-        try:
-            client = SkyhaulClient(app)
-            drone_id = f"f{secrets.token_hex(3)}-d001"
-            with Session(create_engine(stack.database_url)) as session:
-                session.add(Drone(id=drone_id, name="Test drone", home_lat=32.0, home_lon=34.8))
-                session.commit()
-                client.sign_in(dispatcher.email, password)
-                response = client.drone.send(drone_id, {"type": "ARM"})
-                assert response.status_code == 503
-                assert response.json["error"] == "command_not_sent"
-                rows = session.scalars(select(Command).where(Command.drone_id == drone_id)).all()
-                assert [r.status.value for r in rows] == ["FAILED"]
-        finally:
-            app.extensions[PUBLISHER_KEY].stop()
-            stop_realtime(app)
+        client = SkyhaulClient(make_app(config))
+        drone_id = f"f{secrets.token_hex(3)}-d001"
+        with Session(create_engine(stack.database_url)) as session:
+            session.add(Drone(id=drone_id, name="Test drone", home_lat=32.0, home_lon=34.8))
+            session.commit()
+            client.sign_in(dispatcher.email, password)
+            response = client.drone.send(drone_id, {"type": "ARM"})
+            assert response.status_code == 503
+            assert response.json["error"] == "command_not_sent"
+            rows = session.scalars(select(Command).where(Command.drone_id == drone_id)).all()
+            assert [r.status.value for r in rows] == ["FAILED"]
