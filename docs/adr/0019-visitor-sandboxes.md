@@ -12,7 +12,7 @@ The public demo must let a stranger try the dispatcher UI in one click, without 
 
 **Shape**
 - Opening the site starts a simulation owned by the visitor: 5 drones by default, 1 to 10, random positions inside `contracts/geo/demo-area.v1.json` or points picked on the map, patrol missions optional. At most `SANDBOX_MAX_DRONES_TOTAL` (40) drones across all sandboxes. There is no shared live fleet and no anonymous viewer. Staff (admin, dispatcher, viewer) keep the normal login and see every namespace except the sandboxes; an admin may also run a sandbox of their own and then sees that one (amendment below).
-- Off unless `SANDBOX_ENABLED=true`. The dev and test stacks leave it off.
+- Off unless `SANDBOX_ENABLED=true`. The dev stack leaves it off. The E2E stack turns it on, on the test profile's simulator (ADR 0021, decision 19).
 
 **Namespaces**
 - A sandbox namespace is `sb` plus 10 random base32 characters (lowercase), new for every simulation, never reused. The `sb` prefix is reserved: the test namespace fixture and the seed script refuse it. Because ids are `<ns>-dNNN`, the namespace is a pure function of a drone id.
@@ -49,7 +49,7 @@ The public demo must let a stranger try the dispatcher UI in one click, without 
 
 **Socket.IO** (amends ADR 0014): rooms `ns:<namespace>` for a visitor and `all` for staff replace the role-wide `fleet` room; `role:dispatcher` and `role:admin` stay for `command.updated`. The fan-out derives the room from the event's `drone_id` (validated with `DRONE_ID_RE`; events come from the ingestor and the API over Redis, never from a client) and emits to `ns:<prefix>` and `all`. Events without a drone (`sandbox.updated`) carry an explicit `namespace`. When a visitor's sandbox changes namespace, the server disconnects their sockets; the client reconnects into the new room.
 
-**Unaffected**: M2 tests and the simulator's own tests. Sandboxes are off in the test stack, test namespaces never start with `sb`, staff roles are unscoped, and existing rows get their namespace from their id. The isolation test turns sandboxes on with a fake control client.
+**Unaffected**: M2 tests and the simulator's own tests. Sandboxes are off in the dev stack (the E2E stack turns them on), test namespaces never start with `sb`, staff roles are unscoped, and existing rows get their namespace from their id. The isolation test turns sandboxes on with a fake control client.
 
 ## Amendment: admins run sandboxes, and staff never see another user's (#111, 2026-11-29)
 
