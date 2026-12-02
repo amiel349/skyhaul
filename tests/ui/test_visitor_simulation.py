@@ -121,6 +121,29 @@ class TestVisitorSimulation:
         expect(fleet_page.fleet_list.row(drone_id).locators.flight_state).to_have_text(FLIGHT_STATE)
         expect(old_row.locators.root).to_have_count(0)
 
+    def test_restart_delivers_live_updates_for_the_new_drone(self, visit: Visit) -> None:
+        visitor, fleet_page, first = visit
+
+        # Landed, so that the page can show the drone arming: a patrolling one is armed already.
+        fleet_page.simulation.restart(drones=1, patrols=False)
+
+        second = visitor.wait_for_simulation(SandboxState.RUNNING, other_than=first.namespace)
+        (drone_id,) = second.drone_ids
+        fleet_page.fleet_list.row(drone_id).select()
+        expect(fleet_page.locators.live_connection).to_be_visible()
+        # The page read "No" over REST (it loads the fleet when the new run is RUNNING and
+        # when the socket joins). Nothing reads it again while the run is RUNNING: it only
+        # polls GET /sandbox while STARTING or STOPPING (stores/sandbox.ts `schedulePoll`).
+        # So "Yes" can arrive only as a `drone.state` event from the new room of the socket
+        # (stores/fleet.ts `applyState`), which a polling page with a broken socket never gets.
+        expect(fleet_page.drone_panel.locators.armed).to_have_text("No")
+        fleet_page.command_form.send("ARM")
+
+        expect(fleet_page.drone_panel.locators.armed).to_have_text("Yes")
+        expect(fleet_page.command_log.latest.status.locators.text).to_have_text("ACKED")
+        (sent,) = visitor.api.drones.commands(drone_id)
+        assert (sent.type, sent.status) == ("ARM", CommandStatus.ACKED)
+
     def test_stop_ends_the_simulation_and_removes_its_rows(
         self, skyhaul: Skyhaul, visit: Visit
     ) -> None:

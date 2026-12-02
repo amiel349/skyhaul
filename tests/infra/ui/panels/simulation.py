@@ -41,11 +41,11 @@ class SimulationPanel:
         self._new_dialog = new_dialog
         self._stop_dialog = stop_dialog
 
-    def restart(self, drones: int) -> None:
-        """Replace the running simulation with a new one of ``drones`` drones. What happens
-        next is for the test to assert."""
+    def restart(self, drones: int, *, patrols: bool = True) -> None:
+        """Replace the running simulation with a new one of ``drones`` drones, patrolling or
+        (``patrols=False``) landed. What happens next is for the test to assert."""
         self.locators.new_button.click()
-        self._new_dialog.start(drones)
+        self._new_dialog.start(drones, patrols=patrols)
 
     def stop(self) -> None:
         """End the simulation and confirm the question."""
