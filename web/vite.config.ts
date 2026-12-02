@@ -28,5 +28,15 @@ export default defineConfig({
     include: ["src/**/*.test.ts", "scripts/**/*.test.ts"],
     exclude: ["src/{components,views}/[A-Z]*.test.ts", "src/App.test.ts", "node_modules/**"],
     setupFiles: ["./tests/setup-unit.ts"],
+    // `pnpm test:coverage`. Logic only: components and views are measured by the browser project
+    // (vitest.browser.config.ts). The thresholds sit a little below what is measured; raise them
+    // with the coverage, and say why in the PR before lowering one.
+    coverage: {
+      provider: "v8",
+      reporter: ["text-summary", "text"],
+      include: ["src/**/*.ts"],
+      exclude: ["src/**/*.test.ts", "src/main.ts", "src/env.d.ts", "src/{components,views}/**"],
+      thresholds: { statements: 79, branches: 67, functions: 86, lines: 83 },
+    },
   },
 });

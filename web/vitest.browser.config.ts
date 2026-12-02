@@ -20,6 +20,15 @@ export default defineConfig({
   test: {
     include: ["src/{components,views}/[A-Z]*.test.ts", "src/App.test.ts"],
     setupFiles: ["./tests/setup-browser.ts"],
+    // `pnpm test:components:coverage`. Components and views; the logic around them is measured by
+    // the unit project (vite.config.ts). Thresholds: see there.
+    coverage: {
+      provider: "v8",
+      reporter: ["text-summary", "text"],
+      include: ["src/{components,views}/**", "src/App.vue"],
+      exclude: ["src/**/*.test.ts"],
+      thresholds: { statements: 93, branches: 88, functions: 95, lines: 94 },
+    },
     browser: {
       enabled: true,
       headless: true,
