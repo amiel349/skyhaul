@@ -44,11 +44,8 @@ export interface components {
     schemas: {
         Message: {
             text: string;
-            /**
-             * @description The visitor acknowledged the Google data notice and confirmed age 18 or older.
-             * @default false
-             */
-            adult_notice_accepted: boolean;
+            /** @description The visitor acknowledged the Google data notice and confirmed age 18 or older. Omission means false. */
+            adult_notice_accepted?: boolean;
         };
         TextReply: {
             /** @constant */
@@ -190,7 +187,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Accepted steps in order and the first failure, if any. Later steps were skipped. Acceptance precedes drone ACK. */
+            /** @description Execution started. Return every accepted step in order and the first failed step, if any, including a fleet API outage during execution. Skip subsequent steps. Acceptance precedes drone ACK. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -235,7 +232,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Chat unavailable. Redis or the fleet API could not be reached. */
+            /** @description Redis or the fleet API was unavailable before execution began. No steps were attempted. */
             503: {
                 headers: {
                     [name: string]: unknown;

@@ -71,6 +71,11 @@ def test_accepts_supported_intents(action_schema: dict[str, Any], actions: list[
         [],
         [ANSWER] * 4,
         [FLIGHT | {"lat": 32.0}],
+        [{"type": "fly_to", "place_id": "azrieli-towers"}],
+        [{"type": "return_home"}],
+        [{"type": "land"}],
+        [{"type": "plan_mission", "place_ids": ["azrieli-towers"]}],
+        [{"type": "plan_mission", "drone_id": DRONE}],
         [{"type": "fly_to", "drone_id": DRONE}],
         [{"type": "plan_mission", "drone_id": DRONE, "place_ids": []}],
         [FLIGHT | {"type": "takeoff"}],
@@ -163,29 +168,101 @@ def confirm_validator(
     return api_schema.evolve(schema={"$ref": "urn:skyhaul:copilot:v1" + ref})
 
 
-def test_confirmation_can_report_a_partial_failure(confirm_validator: Draft202012Validator) -> None:
+@pytest.fixture
+def accepted_abort() -> dict[str, Any]:
+    return {
+        "step": {"operation": "abort_return_home", "drone_id": DRONE, "description": "End patrol"},
+        "status": "accepted",
+        "command_ids": ["00000000-0000-4000-8000-000000000002"],
+    }
+
+
+@pytest.fixture
+def failed_flight() -> dict[str, Any]:
+    return {
+        "step": {"operation": "goto", "drone_id": DRONE, "description": "Fly to Azrieli Towers"},
+        "status": "failed",
+        "reason": "Fleet API unavailable",
+    }
+
+
+def test_confirmation_can_report_a_partial_failure(
+    confirm_validator: Draft202012Validator,
+    accepted_abort: dict[str, Any],
+    failed_flight: dict[str, Any],
+) -> None:
     confirm_validator.validate(
         {
-            "text": "Patrol ended. The flight request failed.",
+            "text": "Patrol ended. Flight failed.",
+            "accepted": [accepted_abort],
+            "failed": failed_flight,
+        }
+    )
+
+
+def test_confirmation_requires_accepted_list(
+    confirm_validator: Draft202012Validator, failed_flight: dict[str, Any]
+) -> None:
+    assert not confirm_validator.is_valid({"text": "Flight failed.", "failed": failed_flight})
+
+
+def test_accepted_movement_requires_command_ids(
+    confirm_validator: Draft202012Validator, accepted_abort: dict[str, Any]
+) -> None:
+    step = {k: v for k, v in accepted_abort.items() if k != "command_ids"}
+    assert not confirm_validator.is_valid({"text": "Patrol ended.", "accepted": [step]})
+
+
+@pytest.mark.parametrize(
+    "operation", ["goto", "land", "return_home", "abort_return_home", "create_and_start_mission"]
+)
+def test_dispatched_command_must_be_trackable(
+    confirm_validator: Draft202012Validator, accepted_abort: dict[str, Any], operation: str
+) -> None:
+    step = accepted_abort | {
+        "step": accepted_abort["step"] | {"operation": operation},
+        "command_ids": [],
+    }
+    assert not confirm_validator.is_valid({"text": "Accepted.", "accepted": [step]})
+
+
+def test_planning_a_mission_can_succeed_without_dispatch(
+    confirm_validator: Draft202012Validator,
+) -> None:
+    confirm_validator.validate(
+        {
+            "text": "Mission planned.",
             "accepted": [
                 {
                     "step": {
-                        "operation": "abort_return_home",
+                        "operation": "create_mission",
                         "drone_id": DRONE,
-                        "description": "End patrol",
+                        "description": "Plan mission",
                     },
                     "status": "accepted",
-                    "command_ids": ["00000000-0000-4000-8000-000000000002"],
+                    "command_ids": [],
                 }
             ],
-            "failed": {
-                "step": {
-                    "operation": "goto",
-                    "drone_id": DRONE,
-                    "description": "Fly to Azrieli Towers",
-                },
-                "status": "failed",
-                "reason": "Fleet API unavailable",
-            },
         }
     )
+
+
+def test_confirmation_requires_failure_reason(
+    confirm_validator: Draft202012Validator, failed_flight: dict[str, Any]
+) -> None:
+    failed = {k: v for k, v in failed_flight.items() if k != "reason"}
+    assert not confirm_validator.is_valid(
+        {"text": "Flight failed.", "accepted": [], "failed": failed}
+    )
+
+
+def test_confirmation_cannot_succeed_without_an_accepted_step(
+    confirm_validator: Draft202012Validator,
+) -> None:
+    assert not confirm_validator.is_valid({"text": "Done.", "accepted": []})
+
+
+def test_first_step_can_fail_before_any_step_is_accepted(
+    confirm_validator: Draft202012Validator, failed_flight: dict[str, Any]
+) -> None:
+    confirm_validator.validate({"text": "Flight failed.", "accepted": [], "failed": failed_flight})

@@ -111,7 +111,7 @@
         "x-permission": "sandbox:use",
         "responses": {
           "200": {
-            "description": "Accepted steps in order and the first failure, if any. Later steps were skipped. Acceptance precedes drone ACK.",
+            "description": "Execution started. Return every accepted step in order and the first failed step, if any, including a fleet API outage during execution. Skip subsequent steps. Acceptance precedes drone ACK.",
             "content": {
               "application/json": {
                 "schema": {
@@ -141,7 +141,7 @@
             }
           },
           "503": {
-            "description": "Chat unavailable. Redis or the fleet API could not be reached.",
+            "description": "Redis or the fleet API was unavailable before execution began. No steps were attempted.",
             "content": {
               "application/json": {
                 "schema": {
@@ -205,8 +205,7 @@
           },
           "adult_notice_accepted": {
             "type": "boolean",
-            "default": false,
-            "description": "The visitor acknowledged the Google data notice and confirmed age 18 or older."
+            "description": "The visitor acknowledged the Google data notice and confirmed age 18 or older. Omission means false."
           }
         },
         "required": [
@@ -336,7 +335,25 @@
           "step",
           "status",
           "command_ids"
-        ]
+        ],
+        "if": {
+          "properties": {
+            "step": {
+              "properties": {
+                "operation": {
+                  "const": "create_mission"
+                }
+              }
+            }
+          }
+        },
+        "else": {
+          "properties": {
+            "command_ids": {
+              "minItems": 1
+            }
+          }
+        }
       },
       "FailedStep": {
         "type": "object",
@@ -381,7 +398,21 @@
         "required": [
           "text",
           "accepted"
-        ]
+        ],
+        "if": {
+          "not": {
+            "required": [
+              "failed"
+            ]
+          }
+        },
+        "then": {
+          "properties": {
+            "accepted": {
+              "minItems": 1
+            }
+          }
+        }
       },
       "Error": {
         "type": "object",
