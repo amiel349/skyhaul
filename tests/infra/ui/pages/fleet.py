@@ -10,6 +10,7 @@ from tests.infra.ui.panels.alerts import AlertsPanel
 from tests.infra.ui.panels.break_something import BreakSomethingPanel
 from tests.infra.ui.panels.command_form import CommandForm
 from tests.infra.ui.panels.command_log import CommandLog
+from tests.infra.ui.panels.drone_panel import DronePanel
 from tests.infra.ui.panels.fleet_list import FleetListPanel
 from tests.infra.ui.panels.fleet_map import FleetMapPanel
 from tests.infra.ui.panels.missions import MissionsPanel
@@ -48,6 +49,11 @@ class FleetPageLocators:
     @property
     def alerts(self) -> Locator:
         return self._page.get_by_role("region", name="Alerts", exact=True)
+
+    @property
+    def drone_panel(self) -> Locator:
+        """The selected drone's facts."""
+        return self._page.get_by_role("region", name="Drone", exact=True)
 
     @property
     def command_form(self) -> Locator:
@@ -97,6 +103,7 @@ class FleetPage(BasePage):
             self.locators.alerts,
             remove_filtered_dialog=self._dialog("Remove filtered alerts?"),
         )
+        self.drone_panel = DronePanel(self.locators.drone_panel)
         self.command_form = CommandForm(self.locators.command_form)
         self.break_something = BreakSomethingPanel(self.locators.break_something)
         self.simulation = SimulationPanel(
