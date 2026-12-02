@@ -1,6 +1,6 @@
 # End-to-end test plans
 
-The regular suite has 8 API tests and 17 UI tests (25 in all). One API test and six UI tests use real simulator drones. Each existing case below names the test and links to its source file and explains the assertion, the boundary it exercises and the cost or timing risk. The intentional failure canary runs separately.
+The regular suite has 8 API tests and 20 UI tests (28 in all). One API test and nine UI tests use real simulator drones. Each existing case below names the test and links to its source file and explains the assertion, the boundary it exercises and the cost or timing risk. The intentional failure canary runs separately.
 
 | Domain | Existing API / UI | Next decision |
 |---|---:|---|
@@ -9,7 +9,7 @@ The regular suite has 8 API tests and 17 UI tests (25 in all). One API test and 
 | [Alerts](alerts.md) | 0 / 4 | Distinguish single-row removal from the existing filtered removal. |
 | [Missions](missions.md) | 0 / 3 | Reserve an additional flight for the active-mission outage criterion. |
 | [Staff sessions](sessions.md) | 0 / 3 | Keep rotation and replay timing in service integration. |
-| [Visitor sandboxes](visitors.md) | 0 / 1 | Add visitor isolation (5b). |
+| [Visitor sandboxes](visitors.md) | 0 / 4 | Add visitor isolation (5b). |
 | [Deployment and failure evidence](operations.md) | Opt-in canary | Evaluate deployed HTTP probes for PR 7. |
 
 ## Change and cost

@@ -51,7 +51,7 @@ Every check sits at the lowest layer that can prove it.
 | Web unit | Stores and logic | Vitest | 119 |
 | Web components | One test file per component, in a real browser | Vitest browser mode | 254 |
 | Test infrastructure | The E2E framework's own code and CI tools | pytest | 692 |
-| End to end | Critical and happy flows on the whole stack | pytest, Playwright | 25 |
+| End to end | Critical and happy flows on the whole stack | pytest, Playwright | 28 |
 
 \* As of 1 December 2026, counted by local runs. CI is set up for all six: the first five in the [CI workflow](.github/workflows/ci.yml), end to end in the [E2E workflow](.github/workflows/e2e.yml). The canary, a test that fails on purpose, is not counted.
 

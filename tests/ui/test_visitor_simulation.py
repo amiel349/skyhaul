@@ -1,6 +1,9 @@
 """A visitor of the public demo runs their own simulation: it starts by itself, takes a
 command, is restarted and stopped.
 
+One behaviour per test, so that a failure early on does not hide what comes after it. Each
+test has a visitor and a simulation of its own, as a test that changes a simulation must.
+
 The visitor's browser context records nothing: the access, refresh and CSRF secrets of a
 visitor are issued inside the browser, where no scrubber has yet been shown to remove them
 from a trace or a video. A failure leaves the redacted browser log and service log lines.
@@ -14,12 +17,16 @@ from typing import NamedTuple
 import pytest
 from playwright.sync_api import expect
 
-from tests.infra.api.models import CommandStatus, SandboxState
+from tests.infra.api.models import CommandStatus, Sandbox, SandboxState
 from tests.infra.skyhaul import Databases, Skyhaul
+from tests.infra.ui.pages.fleet import FleetPage
+from tests.infra.visitor import Visitor
 
 FLIGHT_STATE = re.compile(r"^[A-Z_]+$")
 """Any flight state in words. Which one a patrolling drone is in depends on the moment."""
 SPEED_MPS = 10
+FIRST_FLEET_SIZE = 5
+"""What the app starts by itself."""
 
 
 class Footprint(NamedTuple):
@@ -49,30 +56,54 @@ def footprint_of(db: Databases, namespace: str) -> Footprint:
     )
 
 
+class Visit(NamedTuple):
+    """A visitor whose page is open and whose first fleet is patrolling."""
+
+    visitor: Visitor
+    page: FleetPage
+    first: Sandbox
+
+
 @pytest.mark.real_sim
 class TestVisitorSimulation:
-    def test_visitor_starts_commands_restarts_and_stops_a_simulation_and_stop_removes_its_data(
+    @pytest.fixture
+    def visit(self, skyhaul: Skyhaul) -> Visit:
+        """The way in that the tests below start from, as a person would: open the page and
+        wait until the patrol is ACTIVE, so a fault set up afterwards cannot be spent on one
+        of the drone's own start commands. New for every test: it changes its simulation."""
+        visitor = skyhaul.new_visitor()
+        page = visitor.ui.fleet.open()
+        first = visitor.wait_for_simulation(SandboxState.RUNNING)
+        visitor.wait_until_patrolling(first.drone_ids[0])
+        return Visit(visitor, page, first)
+
+    def test_opening_the_page_starts_a_five_drone_simulation_that_patrols(
         self, skyhaul: Skyhaul
     ) -> None:
         visitor = skyhaul.new_visitor()
 
-        # Open the page: the app starts the visitor's session and a patrolling fleet by itself.
         fleet_page = visitor.ui.fleet.open()
-        simulation = fleet_page.simulation
-        expect(simulation.locators.state).to_have_text("Running")
-        expect(simulation.locators.drone_count).to_have_text("5 drones")
+
+        expect(fleet_page.simulation.locators.state).to_have_text("Running")
+        expect(fleet_page.simulation.locators.drone_count).to_have_text("5 drones")
         first = visitor.wait_for_simulation(SandboxState.RUNNING)
-        assert (first.drone_count, len(first.drone_ids)) == (5, 5)
+        assert (first.drone_count, len(first.drone_ids)) == (FIRST_FLEET_SIZE, FIRST_FLEET_SIZE)
         courier_id = first.drone_ids[0]
         visitor.wait_until_patrolling(courier_id)
         courier = fleet_page.fleet_list.row(courier_id)
         expect(courier.locators.flight_state).to_have_text(FLIGHT_STATE)
 
-        # Break something: the drone's next command is refused, and the page shows it.
-        courier.select()
+    def test_command_after_the_reject_next_fault_is_shown_nacked_with_the_injected_reason(
+        self, visit: Visit
+    ) -> None:
+        visitor, fleet_page, first = visit
+        courier_id = first.drone_ids[0]
+
+        fleet_page.fleet_list.row(courier_id).select()
         fleet_page.break_something.reject_next_command()
         expect(fleet_page.break_something.locators.done).not_to_be_empty()
         fleet_page.command_form.send("SET_SPEED", {"speed_mps": SPEED_MPS})
+
         expect(fleet_page.command_log.latest.locators.type).to_have_text("SET_SPEED")
         sent = visitor.api.drones.commands(courier_id)[0]
         refused = fleet_page.command_log.row(sent.id)
@@ -86,8 +117,15 @@ class TestVisitorSimulation:
         )
         assert stored.requested_by == visitor.user.id
 
-        # Restart with one drone: a new namespace, and its fleet is live.
+    def test_restart_with_one_drone_replaces_the_fleet_with_a_new_live_one(
+        self, visit: Visit
+    ) -> None:
+        visitor, fleet_page, first = visit
+        simulation = fleet_page.simulation
+        old_row = fleet_page.fleet_list.row(first.drone_ids[0])
+
         simulation.restart(drones=1)
+
         second = visitor.wait_for_simulation(SandboxState.RUNNING, other_than=first.namespace)
         assert (second.drone_count, len(second.drone_ids)) == (1, 1)
         (drone_id,) = second.drone_ids
@@ -95,18 +133,27 @@ class TestVisitorSimulation:
         visitor.wait_until_live(drone_id)
         expect(simulation.locators.drone_count).to_have_text("1 drone")
         expect(fleet_page.fleet_list.row(drone_id).locators.flight_state).to_have_text(FLIGHT_STATE)
-        expect(courier.locators.root).to_have_count(0)
+        expect(old_row.locators.root).to_have_count(0)
 
-        # Stop: what the second run held was there, and is gone once it is STOPPED.
-        held = footprint_of(skyhaul.db, second.namespace)
-        assert (held.drones, held.missions, held.drone_state_keys) == (1, 1, 1)
+    def test_stop_ends_the_simulation_and_removes_its_rows_and_keys(
+        self, skyhaul: Skyhaul, visit: Visit
+    ) -> None:
+        visitor, fleet_page, first = visit
+        courier_id = first.drone_ids[0]
+        # What the simulation held was there: its drones, the patrol, commands and live state.
+        held = footprint_of(skyhaul.db, first.namespace)
+        assert held.drones == FIRST_FLEET_SIZE
+        assert held.missions > 0
         assert held.commands > 0
-        assert skyhaul.db.redis.live_state(drone_id) is not None
-        simulation.stop()
+        assert held.drone_state_keys > 0
+        assert skyhaul.db.redis.live_state(courier_id) is not None
+
+        fleet_page.simulation.stop()
+
         visitor.wait_for_simulation(SandboxState.STOPPED)
-        expect(simulation.locators.state).to_have_text("Stopped")
-        assert footprint_of(skyhaul.db, second.namespace) == NOTHING
-        assert skyhaul.db.redis.live_state(drone_id) is None
-        ended = skyhaul.db.postgres.sandbox(second.namespace)
+        expect(fleet_page.simulation.locators.state).to_have_text("Stopped")
+        assert footprint_of(skyhaul.db, first.namespace) == NOTHING
+        assert skyhaul.db.redis.live_state(courier_id) is None
+        ended = skyhaul.db.postgres.sandbox(first.namespace)
         assert ended is not None
-        assert (ended.state, ended.drone_count) == ("STOPPED", 1)
+        assert (ended.state, ended.drone_count) == ("STOPPED", FIRST_FLEET_SIZE)
