@@ -86,6 +86,11 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run mypy
       - run: uv run pytest -m "not integration" --cov --cov-report=term-missing
+      # Per-package floors (scripts/coverage_floors.toml): prints the table, fails below a floor.
+      - name: Coverage gate
+        run: |
+          uv run coverage json
+          uv run python scripts/check_coverage.py
       # The E2E framework's own tests (no stack, no browser), with its dependency group. The
       # upload gate's tests run the real gitleaks.
       - name: Install gitleaks (checksum verified)
@@ -172,10 +177,12 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm typecheck
-      - run: pnpm test
-      # Component tests run in real Chromium (Vitest browser mode, one test file per .vue file).
+      # Unit tests with their coverage thresholds (vite.config.ts). Numbers go to the log only.
+      - run: pnpm test:coverage
+      # Component tests run in real Chromium (Vitest browser mode, one test file per .vue file),
+      # with their own coverage thresholds (vitest.browser.config.ts).
       - run: pnpm exec playwright install --with-deps chromium
-      - run: pnpm test:components
+      - run: pnpm test:components:coverage
       - run: pnpm check:tests
       - run: pnpm build
 

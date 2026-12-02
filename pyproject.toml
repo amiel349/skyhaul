@@ -141,3 +141,28 @@ pythonpath = [
 ]
 markers = ["integration: needs Docker (Testcontainers); run with `make test-integration`"]
 timeout = 30
+
+# Source only: tests, conftest and the generated contract models are not measured. Per-package
+# floors live in scripts/coverage_floors.toml and are enforced by scripts/check_coverage.py.
+[tool.coverage.run]
+# Listed, not globbed: coverage.py does not expand patterns in `source`. A new service must be
+# added here and in scripts/coverage_floors.toml (the check fails if either is missing).
+source = [
+    "contracts/src",
+    "services/api/src",
+    "services/drone_sim/src",
+    "services/fleet_core/src",
+    "services/ingestor/src",
+    "services/mcp_sim/src",
+]
+omit = [
+    "*/tests/*",
+    "*/conftest.py",
+    "contracts/src/skyhaul_contracts/v1/_generated/*",
+]
+
+[tool.coverage.report]
+exclude_also = [
+    "if TYPE_CHECKING:",
+    "raise NotImplementedError",
+]

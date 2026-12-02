@@ -58,12 +58,14 @@ typecheck: ## Type-check Python and web code
 	uv run --group e2e mypy tests tools
 	cd web && pnpm typecheck
 
-test: ## Run unit, contract and concurrency tests
-	uv run pytest -m "not integration"
-	cd web && pnpm test
+test: ## Run unit, contract and concurrency tests with the coverage gates (scripts/coverage_floors.toml)
+	uv run pytest -m "not integration" --cov --cov-report=term-missing
+	uv run coverage json
+	uv run python scripts/check_coverage.py
+	cd web && pnpm test:coverage
 
 web-components: ## Run the web component tests in headless Chromium (pnpm exec playwright install chromium once)
-	cd web && pnpm test:components
+	cd web && pnpm test:components:coverage
 
 web-tests-check: ## Fail if a web .vue file has no sibling test file
 	cd web && pnpm check:tests

@@ -47,3 +47,4 @@ traces/
 
 # Claude Code agent worktrees
 .claude/worktrees/
+coverage.json

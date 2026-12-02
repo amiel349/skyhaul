@@ -31,12 +31,12 @@ Folders appear when their milestone starts. Today `contracts/` exists, plus `ser
 make setup      # uv sync, pnpm install, pre-commit install
 make env        # create .env with generated secrets (never commit it)
 make up         # start postgres, rabbitmq, redis, api (ports on 127.0.0.1)
-make check      # lint, typecheck, tests, contracts drift check, secret scan: what CI runs
+make check      # lint, typecheck, tests, coverage gates, contracts drift check, secret scan: what CI runs
 make contracts  # regenerate Pydantic models and TS types after changing contracts/schemas
 make test-integration  # Testcontainers tests (needs Docker); `make test` skips them
 ```
 
-Python: `uv run pytest`, `uv run ruff check .`, `uv run mypy`. Web (in `web/`): `pnpm lint`, `pnpm typecheck`, `pnpm test` (unit, jsdom), `pnpm test:components` (real browser; see `.claude/skills/web-component-tests/`), `pnpm check:tests`.
+Python: `uv run pytest` (per-package coverage floors: `scripts/coverage_floors.toml`), `uv run ruff check .`, `uv run mypy`. Web (in `web/`): `pnpm lint`, `pnpm typecheck`, `pnpm test` (unit, jsdom), `pnpm test:components` (real browser; see `.claude/skills/web-component-tests/`), `pnpm test:coverage` and `pnpm test:components:coverage` (the same with the coverage thresholds CI enforces), `pnpm check:tests`.
 
 ## Key design rules
 

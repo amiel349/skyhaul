@@ -53,6 +53,8 @@ Every check sits at the lowest layer that can prove it.
 | Test infrastructure | The E2E framework's own code and CI tools | pytest | 731 |
 | End to end | Critical and happy flows on the whole stack | pytest, Playwright | 34 |
 
+**Coverage gates:** CI fails a Python package below its floor (unit tests, source only; floors in [`scripts/coverage_floors.toml`](scripts/coverage_floors.toml), checked by `scripts/check_coverage.py`) and a web project below its Vitest thresholds ([`web/vite.config.ts`](web/vite.config.ts) for unit, [`web/vitest.browser.config.ts`](web/vitest.browser.config.ts) for components). Floors only go up; the ratchet policy is in the floors file. Nothing is uploaded.
+
 \* As of 1 December 2026, counted by local runs. CI is set up for all six: the first five in the [CI workflow](.github/workflows/ci.yml), end to end in the [E2E workflow](.github/workflows/e2e.yml). The canary, a test that fails on purpose, is not counted.
 
 **What the end-to-end framework does**
@@ -129,7 +131,7 @@ Requirements: Docker, [uv](https://docs.astral.sh/uv/), Node 26, pnpm, gitleaks,
 make setup   # dependencies and git hooks
 make env     # .env with generated secrets
 make up      # local stack on 127.0.0.1
-make check   # lint, types, tests, secret scan
+make check   # lint, types, tests, coverage gates, secret scan
 ```
 
 `make up` runs two one-shots before the API and the ingestor start: `migrate` (Alembic, as the schema owner `skyhaul_owner`) and `broker-init` (creates the broker users `skyhaul_api` and `skyhaul_ingestor` and declares the whole RabbitMQ topology). Every service then connects with its own least-privilege Postgres role and broker user (ADR 0013). The API serves REST on `127.0.0.1:8000/api/v1` and Socket.IO namespace `/fleet` on the same port; clients pass the access token as `auth: {token}`.

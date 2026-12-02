@@ -10,7 +10,9 @@
     "lint": "eslint .",
     "typecheck": "vue-tsc --noEmit",
     "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
     "test:components": "vitest run --config vitest.browser.config.ts",
+    "test:components:coverage": "vitest run --config vitest.browser.config.ts --coverage",
     "test:components:watch": "VITEST_SLOWMO=600 vitest --watch --config vitest.browser.config.ts --browser.headless=false",
     "check:tests": "node scripts/check-component-tests.mjs"
   },
@@ -28,6 +30,7 @@
     "@types/leaflet": "^1.9.22",
     "@vitejs/plugin-vue": "^6.0.11",
     "@vitest/browser-playwright": "5.1.1",
+    "@vitest/coverage-v8": "5.1.1",
     "@vue/eslint-config-typescript": "^14.9.0",
     "@vue/test-utils": "^2.6.0",
     "@vue/tsconfig": "^0.9.1",

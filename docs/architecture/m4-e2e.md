@@ -486,6 +486,8 @@ deploy/web/                 # the web UI's image for the E2E stack
 
 `make e2e-up` starts the isolated stack with the simulator and the web UI, and `make e2e-setup` installs the Chromium that the locked Playwright expects. `make e2e` checks that the stack is ready, passes its settings to pytest and runs `tests/api` and `tests/ui` on 4 workers. The suite stays out of `make test` (the pytest `testpaths` do not include `tests/`), and its dependencies live in the separate `e2e` uv group. `make test-infra` runs `tests/infra_tests`: no stack, no browser and about twenty seconds, so `make check` includes it, and `make typecheck` checks `tests/` and `tools/` with mypy strict. The unit CI job runs both (gitleaks is needed for the gate's tests).
 
+Coverage gates (unit tests, source only, nothing uploaded): the Python job fails a package below its floor in `scripts/coverage_floors.toml` (`scripts/check_coverage.py`, which also fails on a package with a floor and no data, or data and no floor); the web job runs both Vitest projects with `--coverage` and their thresholds. `make test` and `make web-components` run the same, so `make check` matches CI. Floors only rise; the ratchet policy is in the floors file.
+
 ## 9. Build plan
 
 Small pull requests, each green on its own. They keep their numbers; the browser (PR 4) was moved ahead of the fake drone (PR 3), so the rows are in the order they were built.
