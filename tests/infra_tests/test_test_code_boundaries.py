@@ -109,6 +109,16 @@ def suite_problems_in(source: str) -> list[str]:
     return problems
 
 
+def try_problems_in(source: str) -> list[str]:
+    """Tests with a ``try`` statement in their body. Setup and cleanup belong in a fixture
+    (``yield``), and an expected error in ``pytest.raises``."""
+    return [
+        f"{node.name} has try/except/finally"
+        for node in ast.walk(ast.parse(source))
+        if _is_test(node) and any(isinstance(inner, ast.Try) for inner in ast.walk(node))
+    ]
+
+
 NEEDS_THE_SIMULATOR = frozenset({"launch", "reserve", "take_off", "lose_link"})
 """What only a simulated drone does."""
 
@@ -152,6 +162,39 @@ def test_e2e_test_code_holds_no_plumbing(path: Path) -> None:
 @pytest.mark.parametrize("path", _test_files(), ids=lambda p: str(p.relative_to(REPOSITORY)))
 def test_every_e2e_test_sits_in_a_suite(path: Path) -> None:
     assert suite_problems_in(path.read_text()) == []
+
+
+@pytest.mark.parametrize("path", _test_files(), ids=lambda p: str(p.relative_to(REPOSITORY)))
+def test_no_e2e_test_has_a_try_statement(path: Path) -> None:
+    assert try_problems_in(path.read_text()) == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "try:\n            x = 1\n        finally:\n            x = 2",
+        "try:\n            x = 1\n        except ValueError:\n            x = 2",
+        "if True:\n            try:\n                x = 1\n            except Exception:\n"
+        "                x = 2",
+    ],
+    ids=["finally", "except", "nested"],
+)
+def test_the_check_finds_a_try_in_a_test(body: str) -> None:
+    source = f"class TestX:\n    def test_a(self, skyhaul):\n        {body}"
+
+    assert try_problems_in(source) == ["test_a has try/except/finally"]
+
+
+def test_the_check_allows_a_try_in_a_fixture_or_a_helper() -> None:
+    source = (
+        "class TestX:\n"
+        "    @pytest.fixture\n"
+        "    def tidy(self):\n"
+        "        try:\n            yield\n        finally:\n            pass\n"
+        "    def test_a(self, tidy): pass"
+    )
+
+    assert try_problems_in(source) == []
 
 
 @pytest.mark.parametrize("path", _test_files(), ids=lambda p: str(p.relative_to(REPOSITORY)))

@@ -274,9 +274,23 @@ def test_abort_sends_land_and_the_mission_is_aborted_by_the_final_status(
     assert final["ended_at"] is not None
 
 
-@pytest.mark.usefixtures("sim")
+@pytest.fixture
+def link_cutter(sim: ControlClient) -> Iterator[Callable[[str], None]]:
+    """Cuts a drone's link for a minute. Every fault it set is cleared after the test, also
+    when the test failed."""
+    cut: list[str] = []
+
+    def cut_link(drone_id: str) -> None:
+        assert sim.inject_fault(drone_id, {"kind": "LINK_LOSS", "duration_s": 60}).status == 201
+        cut.append(drone_id)
+
+    yield cut_link
+    for drone_id in cut:
+        sim.call("DELETE", f"/drones/{drone_id}/faults")
+
+
 def test_a_mission_stays_active_when_its_drone_loses_the_link(
-    dispatcher: Actor, sim: ControlClient
+    dispatcher: Actor, link_cutter: Callable[[str], None]
 ) -> None:
     wait_landed(dispatcher.client, MUTE)
     body = {"drone_id": MUTE, "waypoints": [waypoint(3000, 50)], "start": True}
@@ -290,20 +304,17 @@ def test_a_mission_stays_active_when_its_drone_loses_the_link(
 
     wait_for(away_from_home, f"{MUTE} airborne and away from home")
 
-    try:
-        assert sim.inject_fault(MUTE, {"kind": "LINK_LOSS", "duration_s": 60}).status == 201
+    link_cutter(MUTE)
 
-        def link_lost() -> list[dict[str, Any]] | None:
-            query = {"open": "true", "drone_id": MUTE}
-            items = dispatcher.client.alert.list(query=query).json["items"]
-            return [alert for alert in items if alert["code"] == "LINK_LOST"] or None
+    def link_lost() -> list[dict[str, Any]] | None:
+        query = {"open": "true", "drone_id": MUTE}
+        items = dispatcher.client.alert.list(query=query).json["items"]
+        return [alert for alert in items if alert["code"] == "LINK_LOST"] or None
 
-        wait_for(link_lost, f"an open LINK_LOST alert for {MUTE}")
+    wait_for(link_lost, f"an open LINK_LOST alert for {MUTE}")
 
-        # The outage is confirmed, and the mission is still the drone's own business.
-        assert dispatcher.client.mission.get(mission_id).json["state"] == "ACTIVE"
-    finally:
-        sim.call("DELETE", f"/drones/{MUTE}/faults")
+    # The outage is confirmed, and the mission is still the drone's own business.
+    assert dispatcher.client.mission.get(mission_id).json["state"] == "ACTIVE"
 
 
 def test_bad_or_too_many_waypoints_are_422_and_an_unknown_drone_or_mission_is_404(

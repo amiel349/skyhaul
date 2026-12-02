@@ -13,6 +13,7 @@ The single source for how E2E tests are written here. Whether a check belongs at
 2. **A panel gets a root `Locator`, never the `Page`**, and never reaches it through `root.page`. A widget that lies over the page (a modal dialog) is created by the page and injected into the panel that opens it.
 3. **Every test is in a class** under `tests/ui` and `tests/api`. The class has no base class.
 4. **A suite shares its expensive setup** through class-scoped fixtures. A suite's setup is expensive, so group related tests that share it; a single-test suite is fine when nothing is worth sharing. Each test passes alone and in any order. Tests are never chained.
+   **No `try`/`except`/`finally` in a test body.** Anything that must be undone after the test (a fault injected, a setting changed, a drone started) goes in a fixture that `yield`s, so it is cleaned up when the test fails too and the test reads as what it proves. An expected error is `pytest.raises`. `make test-infra` enforces it for `tests/api`, `tests/ui` and `tests/canary`.
    **A test is one behaviour, and short.** A long journey that fails at its first step loses all the coverage after it. Split it into several tests of the same class, each with its own check. What a test needs before its own step (a page open, a patrol running, a mission launched) comes from a **fixture**, not from the test before it. A test that changes what the fixture made takes a function-scoped fixture of its own; one that only observes can share a class-scoped one. The test that proves the setup step itself does not use the fixture for it, or a broken start would show as an error in the others and not as a failure of its own.
 5. **E2E is for happy paths and critical flows only.** No component-level checks.
 
@@ -606,6 +607,7 @@ To show that a suite's tests are independent, run each alone (`ARGS="-k <test na
 - [ ] No lower layer can prove this, and it is a happy path or a critical flow.
 - [ ] In a `Test...` class with no base, grouped with the tests that share its setup; the name says the behaviour.
 - [ ] One behaviour and short: a journey is several tests whose setup comes from fixtures, so an early failure hides nothing after it. The test of a setup step does not use the fixture for it.
+- [ ] No `try`, `except` or `finally` in a test: setup and cleanup are a fixture with `yield` (it runs after a failure too), an expected error is `pytest.raises`. `make test-infra` fails on a `try` in a test of `tests/api`, `tests/ui` or `tests/canary`.
 - [ ] Passes alone and in any order, and on a rerun: it changes only drones, alerts and missions of its own.
 - [ ] Set up through the API and the simulator; the outcome checked in the UI **and** on the server.
 - [ ] Locators only in `...Locators` classes; panels get a root; dialogs injected by the page.
