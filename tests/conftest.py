@@ -29,6 +29,7 @@ from skyhaul_contracts.codec import Codec
 from tests.infra import plugins
 from tests.infra.actors import ActorFactory, Actors, SharedActors
 from tests.infra.api.client import ApiSessions, Credentials, SkyhaulApi
+from tests.infra.api.edge import EdgeProbes
 from tests.infra.api.models import Drone, StaffRole
 from tests.infra.api.transport import ApiError, HttpTransport, StaticToken, TransportError
 from tests.infra.artifacts.browser_artifacts import BrowserArtifacts
@@ -112,6 +113,19 @@ def api_sessions(
                 pytrace=False,
             )
         yield sessions
+
+
+@pytest.fixture(scope="session")
+def edge_probes(
+    settings: Settings, framework_log: FrameworkLog, redactor: Redactor
+) -> Iterator[EdgeProbes]:
+    """The two origins, each with its own connection pool, closed with the worker."""
+    timeout = settings.timeouts.http
+    with (
+        httpx.Client(base_url=settings.api_url, timeout=timeout) as api_origin,
+        httpx.Client(base_url=settings.web_url, timeout=timeout) as web_origin,
+    ):
+        yield EdgeProbes(api_origin, web_origin, framework_log)
 
 
 @pytest.fixture(scope="session")
@@ -380,6 +394,7 @@ def skyhaul(
     browser_scope: BrowserScope,
     api_sessions: ApiSessions,
     skyhaul_api: SkyhaulApi,
+    edge_probes: EdgeProbes,
     settings: Settings,
 ) -> Iterator[Skyhaul]:
     facade = Skyhaul(
@@ -393,6 +408,7 @@ def skyhaul(
         events=live_events,
         waiter=waiter,
         sessions=api_sessions.session_probe(),
+        edge=edge_probes,
         missions=MissionWaits(
             skyhaul_api.missions, waiter, timeout=settings.timeouts.slow_operation
         ),

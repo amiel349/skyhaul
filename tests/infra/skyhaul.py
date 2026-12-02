@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from tests.infra.actor import Actor, ActorBrowser
 from tests.infra.actors import Actors
 from tests.infra.api.client import Account, SkyhaulApi
+from tests.infra.api.edge import EdgeProbes
 from tests.infra.api.models import StaffRole
 from tests.infra.api.session_probe import SessionProbe
 from tests.infra.db.postgres_db import PostgresDb
@@ -45,6 +46,7 @@ class Skyhaul:
         sessions: SessionProbe,
         missions: MissionWaits,
         events: Events,
+        edge: EdgeProbes,
     ) -> None:
         self._actors = actors
         self._browser = browser
@@ -59,6 +61,9 @@ class Skyhaul:
         """Waits for what a mission becomes. Create and read missions through ``api``."""
         self.events = events
         """The live events: ``events.listen(actor, drone)``, closed with the test."""
+        self.edge = edge
+        """Fixed probes of the deployed HTTP edge: the API's own origin and the web origin's
+        proxy."""
 
     @property
     def drones(self) -> DroneFactory:

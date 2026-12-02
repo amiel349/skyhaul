@@ -122,13 +122,13 @@ Tests and their suites use only these:
 
 | Fixture | Scope | Gives |
 |---|---|---|
-| `skyhaul` | function | The facade: actors, visitors, drones in this test's namespace (opened by their first use), mission waits, the session probe, simulator, databases, waiter. |
+| `skyhaul` | function | The facade: actors, visitors, drones in this test's namespace (opened by their first use), mission waits, the session probe, the HTTP edge probes (`edge`), simulator, databases, waiter. |
 | `skyhaul_api` | session (per worker) | The worker admin's `SkyhaulApi`, for class and module setup and server-side checks. |
 | `skyhaul_db` | session (per worker) | `postgres` and `redis` named queries (`skyhaul.db` is the same object). |
 | `suite_drones` | class | A `DroneFactory` bound to the class's own namespace (`suite_namespace`). |
 | `suite_actors` | class | Users the class owns (`new(role)`), retired with the class. |
 
-The rest is wiring: `settings` (fails fast and names every missing variable), `api_sessions` (fails fast if the stack is not ready), `waiter`, `actor_factory`, `shared_actors`, `actors`, `simulator`, `namespaces`, `codec`, `drone_factory_for`, `staff_workspace` (`skyhaul.drones` and `skyhaul.sim`: the test's namespace, drones and simulator control, all opened by the first use) and `live_events` (`skyhaul.events`); for the browser, `browser_host`, `session_factory`, `role_sessions` and `artifacts_workspace` per worker, and `browser_artifacts` and `browser_scope` per test. A test takes no Playwright fixture (`page`, `context`, `browser`) and imports only `expect` from Playwright; the same check refuses both, and any fixed sleep or `networkidle` wait.
+The rest is wiring: `settings` (fails fast and names every missing variable), `api_sessions` (fails fast if the stack is not ready), `edge_probes`, `waiter`, `actor_factory`, `shared_actors`, `actors`, `simulator`, `namespaces`, `codec`, `drone_factory_for`, `staff_workspace` (`skyhaul.drones` and `skyhaul.sim`: the test's namespace, drones and simulator control, all opened by the first use) and `live_events` (`skyhaul.events`); for the browser, `browser_host`, `session_factory`, `role_sessions` and `artifacts_workspace` per worker, and `browser_artifacts` and `browser_scope` per test. A test takes no Playwright fixture (`page`, `context`, `browser`) and imports only `expect` from Playwright; the same check refuses both, and any fixed sleep or `networkidle` wait.
 
 ### Actors
 
@@ -499,6 +499,6 @@ Small pull requests, each green on its own. They keep their numbers; the browser
 | 5 | Real-simulator set | 5a (done): sandboxes on in the E2E stack, the visitor actor and the visitor lifecycle test. 5b (done): two visitors see only their own fleet, and live updates reach the page after a restart. Then one journey per remaining fault |
 | 6a | E2E in CI: the workflow, Allure report and history, service logs, the upload gate, the canary | The canary leaves a trace, video and filtered logs that pass the gate |
 | 6b | The weekly quarantine bot, which reads the results artifacts | Its own pull request |
-| 7 | [Deployed HTTP probes from #19](e2e-plans/operations.md) (planned) | Public API liveness, proxied JSON 404 with response request ID, and the deployed JSON body limit |
+| 7 | [Deployed HTTP probes from #19](e2e-plans/operations.md) (done) | Public API liveness, proxied JSON 404 with response request ID, and the deployed JSON body limit, through `skyhaul.edge`. Two service-integration assertions from the same plan (the mission that stays ACTIVE in an outage, the first acknowledgement's audit row) are in the same PR |
 
 Issues #100 to #103 from the earlier plan are replaced by these.

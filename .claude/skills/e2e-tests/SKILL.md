@@ -217,7 +217,7 @@ Tests and suites ask only for these. Everything else in `tests/conftest.py` is w
 
 | Fixture | Scope | For |
 |---|---|---|
-| `skyhaul` | test | The facade: actors, `api`, `ui`, `signed_out_ui()`, `as_user(account)`, `new_visitor()`, `drones`, `events`, `missions`, `sessions`, `sim`, `db`, `waiter`. `drones` and `sim` open the test's namespace on their first use |
+| `skyhaul` | test | The facade: actors, `api`, `ui`, `signed_out_ui()`, `as_user(account)`, `new_visitor()`, `drones`, `events`, `missions`, `sessions`, `edge` (fixed probes of the deployed HTTP edge), `sim`, `db`, `waiter`. `drones` and `sim` open the test's namespace on their first use |
 | `skyhaul_api` | session (per worker) | The admin's `SkyhaulApi`, for class and module setup |
 | `skyhaul_db` | session (per worker) | `postgres` and `redis` named queries, for class and module setup or a test that needs only them |
 | `suite_drones` | class | A `DroneFactory` in the class's own namespace: `register()`, `fake()`, `launch()`, `reserve(n)` |

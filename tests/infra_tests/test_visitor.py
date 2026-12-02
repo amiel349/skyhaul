@@ -452,6 +452,7 @@ def test_the_facade_stops_the_visitors_when_the_test_ends() -> None:
         sessions=Mock(),
         missions=Mock(),
         events=Mock(),
+        edge=Mock(),
     )
 
     facade.new_visitor()
@@ -526,6 +527,8 @@ def actors(): return Mock()
 def skyhaul_db(): return Mock()
 @pytest.fixture(scope="session")
 def skyhaul_api(): return Mock()
+@pytest.fixture(scope="session")
+def edge_probes(): return Mock()
 @pytest.fixture
 def staff_workspace(): return Mock()
 @pytest.fixture
