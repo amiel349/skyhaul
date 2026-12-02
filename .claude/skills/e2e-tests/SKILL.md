@@ -26,6 +26,7 @@ The single source for how E2E tests are written here. Whether a check belongs at
 | A removed alert disappears from a colleague's open page without a reload | UI E2E |
 | A mission planned on the page becomes ACTIVE | UI E2E |
 | A mission is flown to COMPLETED; an aborted one brings the drone home | UI E2E |
+| A visitor's simulation starts by itself, takes an injected NACK, is restarted and stopped | UI E2E |
 | A signed-out session is refused by the server | UI E2E |
 | A sent command is stored and audited under its request id | API E2E |
 | A viewer is offered no Acknowledge button | component (`AlertList.test.ts`) |
@@ -107,7 +108,7 @@ The real suites are in `tests/ui/test_missions.py`.
 | A mission to reach the drone and be reported | a fake: `report_mission` |
 | Real movement, a mission flown or aborted, the drone arming itself, an injected fault | `skyhaul.drones.launch()` or a reserve, in a class marked `@pytest.mark.real_sim` |
 
-The `real_sim` set stays small: live movement, one command journey, one fault, mission completion, return home. `make e2e ARGS="-m real_sim"` runs it; `-m "not real_sim"` the rest. `make test-infra` refuses an unmarked class that calls `launch`, `reserve`, `take_off` or `lose_link`.
+The `real_sim` set stays small: live movement, one command journey, one fault, mission completion, return home, a visitor's simulation. `make e2e ARGS="-m real_sim"` runs it; `-m "not real_sim"` the rest. `make test-infra` refuses an unmarked class that calls `launch`, `reserve`, `take_off` or `lose_link`.
 
 ```python
 class TestDispatcherCommands:
@@ -215,7 +216,7 @@ Tests and suites ask only for these. Everything else in `tests/conftest.py` is w
 
 | Fixture | Scope | For |
 |---|---|---|
-| `skyhaul` | test | The facade: actors, `api`, `ui`, `signed_out_ui()`, `as_user(account)`, `drones`, `events`, `missions`, `sessions`, `sim`, `db`, `waiter` |
+| `skyhaul` | test | The facade: actors, `api`, `ui`, `signed_out_ui()`, `as_user(account)`, `new_visitor()`, `drones`, `events`, `missions`, `sessions`, `sim`, `db`, `waiter`. `drones` and `sim` open the test's namespace on their first use |
 | `skyhaul_api` | session (per worker) | The admin's `SkyhaulApi`, for class and module setup |
 | `skyhaul_db` | session (per worker) | `postgres` and `redis` named queries, for class and module setup or a test that needs only them |
 | `suite_drones` | class | A `DroneFactory` in the class's own namespace: `register()`, `fake()`, `launch()`, `reserve(n)` |
@@ -244,6 +245,29 @@ class TestStaffSession:
 - `skyhaul` starts as the admin (`skyhaul.api`, `skyhaul.ui`). `skyhaul.dispatcher` and `skyhaul.viewer` are **shared by the worker: never sign them out or change their users**.
 - To end or change a session, use your own: `skyhaul.new_actor(role)` (a new user, retired with the test) or `skyhaul.as_user(account)` (a session of your own on a suite user).
 - **A password is typed only in `skyhaul.signed_out_ui()`**, which records nothing.
+
+### A visitor of the public demo
+
+`skyhaul.new_visitor()` is an anonymous visitor: a browser context of its own for every call (never shared, never reused by a rerun), no password and no session yet. **Opening `/` makes the app start the session by itself** and, with it, a five-drone patrol. `visitor.api` is that same session (the framework takes the access token the browser was given: no second login and no copied refresh cookie), `visitor.ui` is its tab, `visitor.user` the user the server made.
+
+```python
+from tests.infra.api.models import SandboxState
+
+visitor = skyhaul.new_visitor()
+fleet_page = visitor.ui.fleet.open()  # the app starts the session and the simulation
+expect(fleet_page.simulation.locators.state).to_have_text("Running")
+first = visitor.wait_for_simulation(SandboxState.RUNNING)  # the server names the namespace
+# Its start commands are taken once the patrol is ACTIVE: a fault is safe from then on.
+visitor.wait_until_patrolling(first.drone_ids[0])
+```
+
+- **A visitor has no simulator or control handle**, and nothing in a test or the framework creates, resets or names an `sb` namespace: the server's sandbox manager allocates them and `visitor.api.sandbox.current()` reports them. `make test-infra` fails on a visitor that gains a simulator or namespace import, and on an `sb...` namespace written in `tests/`. Faults are the three fixed buttons of the page.
+- A visitor's test that never asks for `skyhaul.drones` or `skyhaul.sim` opens no staff namespace.
+- The simulation is stopped at teardown through the visitor's own API (`DELETE /sandbox`), also after a failure, before its context closes. A test that stops it itself is fine: the call is idempotent.
+- **The visitor's context records nothing** (no trace, video or screenshot): its access, refresh and CSRF secrets are issued in the browser, where no scrubber has been shown to remove them. A failure keeps the redacted browser log and service log lines. Never type or read a visitor's token or cookie; do not call `keep_session()` on its tab.
+- Wait on state, never on idleness: no sleeps, never through the 10-minute idle expiry, and polling the visitor's API is no proof of inactivity (it counts as activity, issue #123). Starting, patrolling and stopping take real time: the visitor's waits allow `slow_operation`.
+- After a stop or a restart, prove what is gone with the named queries `skyhaul.db.postgres.namespace_rows(ns)`, `.sandbox(ns)` and `skyhaul.db.redis.sandbox_keys(ns)`, only after the first has shown that data existed and the simulation reached STOPPED (a restart's old namespace may keep drone-state keys briefly; see the plan).
+- **A stranger at `/` is a visitor in this stack.** To see the login form, open `/login` (`ui.login.visit()`).
 - Set failures up through the simulator (`lose_link`) or as a fake drone's own behaviour (`on_command`), never by publishing into the message broker yourself. Never write to the database to set a test up.
 
 ## Waiting
@@ -583,7 +607,7 @@ To show that a suite's tests are independent, run each alone (`ARGS="-k <test na
 - [ ] Set up through the API and the simulator; the outcome checked in the UI **and** on the server.
 - [ ] Locators only in `...Locators` classes; panels get a root; dialogs injected by the page.
 - [ ] `expect` or `wait_until`; no sleeps, no new timeout numbers, no added retries.
-- [ ] No global counts; shared actors untouched; passwords only in `signed_out_ui()`.
+- [ ] No global counts; shared actors untouched; passwords only in `signed_out_ui()`; a visitor has no simulator handle and no test names an `sb` namespace.
 - [ ] A fake drone unless the drone's own behaviour is under test; every class with a simulated drone is `real_sim`.
 - [ ] Only members that a test uses were added.
 - [ ] The test can fail: it would not pass if the feature were removed.
