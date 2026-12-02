@@ -47,11 +47,39 @@ class AuditRow:
     request_id: str | None
 
 
+@dataclass(frozen=True)
+class NamespaceRows:
+    """How many rows a namespace owns in the tables that hold a simulation's data, deleted
+    ones included."""
+
+    drones: int
+    missions: int
+    commands: int
+    alerts: int
+
+
+@dataclass(frozen=True)
+class SandboxRow:
+    state: str
+    drone_count: int
+
+
 _DRONE: Final = """
     SELECT id, name, namespace, deleted_at IS NOT NULL AS deleted FROM drones WHERE id = %s
 """
 _LIVE_DRONES: Final = """
     SELECT id FROM drones WHERE namespace = %s AND deleted_at IS NULL ORDER BY id
+"""
+_NAMESPACE_ROWS: Final = """
+    SELECT
+        (SELECT count(*) FROM drones WHERE namespace = n.name) AS drones,
+        (SELECT count(*) FROM missions WHERE namespace = n.name) AS missions,
+        (SELECT count(*) FROM commands WHERE namespace = n.name) AS commands,
+        (SELECT count(*) FROM alerts WHERE namespace = n.name) AS alerts
+    FROM (SELECT %s::text AS name) AS n
+"""
+_SANDBOX: Final = """
+    SELECT state::text, drone_count FROM sandboxes WHERE namespace = %s
 """
 _COMMAND: Final = """
     SELECT status::text, correlation_id::text, requested_by::text FROM commands WHERE id = %s
@@ -94,6 +122,17 @@ class PostgresDb:
     def live_drone_ids(self, namespace: str) -> tuple[str, ...]:
         """The namespace's drones that are not soft-deleted (namespace cleanup)."""
         return tuple(row["id"] for row in self._query("live_drone_ids", _LIVE_DRONES, namespace))
+
+    def namespace_rows(self, namespace: str) -> NamespaceRows:
+        """What a namespace still owns: every row counts, soft-deleted ones too. All zero
+        for a namespace that never existed, so check that data existed first."""
+        (row,) = self._query("namespace_rows", _NAMESPACE_ROWS, namespace)
+        return NamespaceRows(**row)
+
+    def sandbox(self, namespace: str) -> SandboxRow | None:
+        """The simulation's own row. It stays, in a final state, after the simulation ends."""
+        rows = self._query("sandbox", _SANDBOX, namespace)
+        return SandboxRow(**rows[0]) if rows else None
 
     def command(self, command_id: str) -> CommandRow | None:
         rows = self._query("command", _COMMAND, command_id)

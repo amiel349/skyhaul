@@ -6,12 +6,14 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
+from typing import Final
 
 from tests.infra.api.client import Account
 from tests.infra.api.models import StaffRole
 from tests.infra.artifacts.browser_artifacts import BrowserArtifacts, TabRecording
 from tests.infra.ui.actor_ui import ActorUi
 from tests.infra.ui.sessions import BrowserSession, RoleSessions, SessionFactory, Tab
+from tests.infra.ui.visitor_access import VisitorAccess
 
 
 @dataclass(frozen=True)
@@ -23,6 +25,18 @@ class _Open:
     """The role whose worker-lived context this is; None for a context of this test only."""
 
 
+VISITOR_LOG_WITHHELD: Final = (
+    "the credentials a visitor was given could not be read in full, so a value of them "
+    "may be in what the browser reported"
+)
+
+
+@dataclass(frozen=True)
+class VisitorBrowser:
+    ui: ActorUi
+    access: VisitorAccess
+
+
 class BrowserScope:
     def __init__(
         self, roles: RoleSessions, factory: SessionFactory, artifacts: BrowserArtifacts
@@ -31,6 +45,7 @@ class BrowserScope:
         self._factory = factory
         self._artifacts = artifacts
         self._open: list[_Open] = []
+        self._visitors: list[VisitorAccess] = []
         self._names: Counter[str] = Counter()
 
     def signed_in(self, account: Account, shared_as: StaffRole | None) -> ActorUi:
@@ -46,6 +61,15 @@ class BrowserScope:
     def signed_out(self) -> ActorUi:
         """A new tab with no session, in a context that records nothing."""
         return self._new_ui(self._factory.signed_out(), None, "signed-out")
+
+    def visitor(self) -> VisitorBrowser:
+        """A new tab in a new context of its own with no session. Opening the fleet page makes
+        the app start the visitor's session. The context records no trace, video or
+        screenshot, and is closed with the test."""
+        session, access = self._factory.visitor()
+        ui = self._new_ui(session, None, "visitor", may_type_password=False)
+        self._visitors.append(access)
+        return VisitorBrowser(ui, access)
 
     def close(self, *, failed: bool) -> None:
         """Close the tabs and this test's own contexts, and keep their artifacts if the test
@@ -63,11 +87,21 @@ class BrowserScope:
                 _attempt(failures, item.session.close)
             elif failed:
                 _attempt(failures, partial(self._roles.discard, item.shared_as))
-        _attempt(failures, partial(self._artifacts.finish, keep=failed))
+        # The browser log is shared by the tabs of the test: if a visitor's credentials could
+        # not be read in full, none of it is shown.
+        withheld = VISITOR_LOG_WITHHELD if any(v.capture_failed for v in self._visitors) else None
+        _attempt(failures, partial(self._artifacts.finish, keep=failed, withheld=withheld))
         if failures:
             raise ExceptionGroup("closing the browser tabs failed", failures)
 
-    def _new_ui(self, session: BrowserSession, shared_as: StaffRole | None, name: str) -> ActorUi:
+    def _new_ui(
+        self,
+        session: BrowserSession,
+        shared_as: StaffRole | None,
+        name: str,
+        *,
+        may_type_password: bool | None = None,
+    ) -> ActorUi:
         self._names[name] += 1
         if self._names[name] > 1:
             name = f"{name}-{self._names[name]}"
@@ -85,7 +119,9 @@ class BrowserScope:
         self._open.append(_Open(session, tab, recording, shared_as))
         return ActorUi(
             tab.page,
-            may_type_password=not session.recorded,
+            may_type_password=not session.recorded
+            if may_type_password is None
+            else may_type_password,
             keep_session=partial(session.keep, tab),
         )
 

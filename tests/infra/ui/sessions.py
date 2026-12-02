@@ -27,6 +27,7 @@ from tests.infra.artifacts.redaction import Redactor
 from tests.infra.timeouts import Timeouts
 from tests.infra.ui.network import stay_on_origin
 from tests.infra.ui.session_secrets import BrowserSecrets, PasswordSentinel
+from tests.infra.ui.visitor_access import VisitorAccess
 
 LOGIN_PATH: Final = "/api/v1/auth/login"
 AUTH_PATH: Final = "/api/v1/auth/"
@@ -165,6 +166,7 @@ class SessionFactory:
         self._browser = browser
         self._web_url = web_url
         self._timeouts = timeouts
+        self._redactor = redactor
         self._secrets = BrowserSecrets(redactor)
         self._video_dir = video_dir
 
@@ -181,6 +183,18 @@ class SessionFactory:
     def signed_out(self) -> BrowserSession:
         """A context with no session that records nothing, for the login form."""
         return self._open(recorded=False)
+
+    def visitor(self) -> tuple[BrowserSession, VisitorAccess]:
+        """A new context with no session and no recording, never shared. The app starts the
+        visitor's session itself when the page opens; ``VisitorAccess`` hears its answers.
+
+        Unrecorded because a visitor's access, refresh and CSRF secrets are issued inside the
+        browser, where no scrubber has been shown to remove them from a trace or a video.
+        What the browser and the services logged is still kept on failure, redacted."""
+        session = self._open(recorded=False)
+        access = VisitorAccess(self._redactor)
+        access.watch(session.context)
+        return session, access
 
     def _open(self, *, recorded: bool) -> BrowserSession:
         context = self._browser().new_context(

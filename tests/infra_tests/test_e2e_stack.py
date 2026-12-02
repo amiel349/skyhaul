@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 from collections.abc import Sequence
@@ -224,3 +225,198 @@ def test_an_incomplete_env_file_says_how_to_regenerate_it() -> None:
 @pytest.mark.parametrize("argv", [[], ["destroy"], ["down", "-p", "skyhaul"], ["fresh", "skyhaul"]])
 def test_the_command_line_takes_no_project_or_extra_argument(argv: list[str]) -> None:
     assert e2e_stack.main(argv) == 2
+
+
+# --- the visitor sandboxes (ADR 0021) ----------------------------------------------------
+
+TOKEN = "planted-control-token-0123456789abcdef"  # noqa: S105 - a stand-in, never a real token
+OTHER_TOKEN = "another-planted-token-0123456789abcd"  # noqa: S105
+
+
+def _published(
+    port: int, target: int, *, host_ip: str = "127.0.0.1", protocol: str = "tcp"
+) -> list[dict[str, Any]]:
+    return [{"host_ip": host_ip, "published": str(port), "target": target, "protocol": protocol}]
+
+
+def _sandbox_config(**changes: Any) -> dict[str, Any]:
+    """The resolved config as `docker compose config --format json` shows the E2E stack."""
+    services: dict[str, Any] = {
+        "api": {
+            "image": "skyhaul-e2e-api:local",
+            "environment": {
+                "SANDBOX_ENABLED": "true",
+                "SIM_CONTROL_URL": e2e_stack.SIM_CONTROL_URL,
+                "SIM_CONTROL_TOKEN": TOKEN,
+            },
+            "ports": _published(e2e_stack.API_PORT, 8000),
+        },
+        "drone-sim": {
+            "environment": {"SIM_CONTROL_TOKEN": TOKEN},
+            "ports": _published(e2e_stack.SIM_PORT, 8100),
+        },
+        "postgres": {"ports": _published(e2e_stack.POSTGRES_PORT, 5432)},
+        "web": {"ports": _published(e2e_stack.WEB_PORT, 8080)},
+        "ingestor": {"environment": {"COMMAND_TIMEOUT_S": "3"}},
+    }
+    return {"name": "skyhaul-e2e", "services": services | changes}
+
+
+def _with_ports(**ports: list[dict[str, Any]]) -> dict[str, Any]:
+    services = _sandbox_config()["services"]
+    return _sandbox_config(**{name: services[name] | {"ports": ps} for name, ps in ports.items()})
+
+
+def _with_api(**environment: str) -> dict[str, Any]:
+    api = _sandbox_config()["services"]["api"]
+    return _sandbox_config(api=api | {"environment": api["environment"] | environment})
+
+
+def test_a_stack_with_sandboxes_on_and_served_by_its_own_simulator_has_no_sandbox_problems() -> (
+    None
+):
+    assert e2e_stack.sandbox_problems(_sandbox_config()) == []
+
+
+@pytest.mark.parametrize(
+    ("config", "problem"),
+    [
+        (_with_api(SANDBOX_ENABLED="false"), "sandboxes off"),
+        (_with_api(SIM_CONTROL_URL="http://drone-sim-demo:8100"), "not the E2E simulator"),
+        (_with_api(SIM_CONTROL_URL="http://127.0.0.1:28100"), "not the E2E simulator"),
+        (_with_api(SIM_CONTROL_URL="http://user:pw@drone-sim:8100"), "not the E2E simulator"),
+        (_with_api(SIM_CONTROL_TOKEN=""), "do not share one SIM_CONTROL_TOKEN"),
+        (_with_api(SIM_CONTROL_TOKEN=OTHER_TOKEN), "do not share one SIM_CONTROL_TOKEN"),
+        (
+            _sandbox_config(**{"drone-sim-demo": {"environment": {"SIM_CONTROL_TOKEN": TOKEN}}}),
+            "would consume the commands",
+        ),
+        (
+            _sandbox_config(ingestor={"environment": {"SANDBOX_ENABLED": "true"}}),
+            "ingestor has the visitor sandboxes on",
+        ),
+        (
+            _sandbox_config(ingestor={"ports": _published(28001, 1)}),
+            "ingestor does not publish exactly",
+        ),
+        (
+            _sandbox_config(redis={"ports": _published(e2e_stack.API_PORT, 6379)}),
+            "redis does not publish exactly",
+        ),
+        # A mapping that is nearly right: the host port alone is not enough.
+        (_with_ports(api=_published(e2e_stack.API_PORT, 9999)), "api does not publish exactly"),
+        (
+            _with_ports(api=[*_published(e2e_stack.API_PORT, 8000), *_published(28002, 22)]),
+            "api does not publish exactly",
+        ),
+        (
+            _with_ports(
+                api=[
+                    *_published(e2e_stack.API_PORT, 8000),
+                    *_published(e2e_stack.API_PORT, 8000, protocol="udp"),
+                ]
+            ),
+            "api does not publish exactly",
+        ),
+        (
+            _with_ports(api=_published(e2e_stack.API_PORT, 8000, host_ip="0.0.0.0")),  # noqa: S104
+            "api does not publish exactly",
+        ),
+        (_with_ports(**{"drone-sim": []}), "drone-sim does not publish exactly"),
+        (
+            _with_ports(api=[{"published": "not-a-port", "target": 8000}]),
+            "api has a port mapping that cannot be read",
+        ),
+        (
+            _sandbox_config(ingestor={"environment": {"SANDBOX_ENABLED": " TRUE "}}),
+            "ingestor has the visitor sandboxes on",
+        ),
+    ],
+)
+def test_a_stack_whose_sandboxes_are_not_set_up_for_the_e2e_simulator_is_refused(
+    config: dict[str, Any], problem: str
+) -> None:
+    problems = e2e_stack.sandbox_problems(config)
+
+    assert any(problem in line for line in problems), problems
+
+
+def test_the_expected_port_mappings_are_the_ones_of_the_overlay() -> None:
+    """The tool's table and the overlay say the same: a service, its host port and the port it
+    serves on."""
+    overlay = (e2e_stack.ROOT / "deploy/compose.e2e.yaml").read_text()
+    found: dict[str, tuple[int, int]] = {}
+    service = ""
+    for line in overlay.splitlines():
+        if re.fullmatch(r"  [a-z-]+:", line):
+            service = line.strip().removesuffix(":")
+        elif '"127.0.0.1:' in line:
+            _, host, target = line.strip(' -"').split(":")
+            found[service] = (int(host), int(target))
+
+    assert found == e2e_stack.PUBLISHED_PORTS
+
+
+def test_a_stack_without_its_simulator_is_refused() -> None:
+    config = _sandbox_config()
+    del config["services"]["drone-sim"]
+
+    assert any("no drone-sim service" in p for p in e2e_stack.sandbox_problems(config))
+
+
+def test_no_message_or_summary_of_the_guard_holds_a_setting_value() -> None:
+    config = _with_api(SIM_CONTROL_URL="http://user:planted-password@drone-sim-demo:8100")
+    config["services"]["web"]["environment"] = {"SANDBOX_ENABLED": "true"}
+    config["services"]["drone-sim"]["environment"]["SIM_CONTROL_TOKEN"] = OTHER_TOKEN
+
+    shown = "\n".join([*e2e_stack.sandbox_problems(config), e2e_stack.isolation_summary(config)])
+
+    assert shown
+    for value in ("planted-password", OTHER_TOKEN, TOKEN, "user:"):
+        assert value not in shown
+
+
+def test_the_summary_says_whether_the_sandboxes_are_on_and_which_simulators_exist() -> None:
+    summary = e2e_stack.isolation_summary(_sandbox_config())
+
+    assert "sandboxes: on, simulators: drone-sim" in summary.splitlines()
+
+
+def test_verify_refuses_to_start_a_stack_whose_sandboxes_are_off(tmp_path: Path) -> None:
+    config = _with_api(SANDBOX_ENABLED="false")
+
+    def docker(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        shown = json.dumps(config) if "config" in command else ""
+        return subprocess.CompletedProcess(command, 0, stdout=shown)
+
+    with pytest.raises(StackError, match="visitor sandboxes off") as refused:
+        Stack(root=tmp_path, runner=docker, env={}).verify()
+
+    assert TOKEN not in str(refused.value)
+
+
+def test_the_overlay_turns_the_sandboxes_on_for_the_e2e_simulator_and_nothing_else() -> None:
+    services = _overlay()["services"]
+    api = services["api"]
+
+    assert api["environment"]["SANDBOX_ENABLED"] == "true"
+    assert api["environment"]["SIM_CONTROL_URL"] == e2e_stack.SIM_CONTROL_URL
+    # The token is the stack's generated one, from compose.yaml: the overlay has no copy.
+    assert "SIM_CONTROL_TOKEN" not in api["environment"]
+    assert e2e_stack.SIM_SERVICE in api["depends_on"]
+    assert e2e_stack.DEMO_SIM_SERVICE not in services
+
+
+def test_only_the_e2e_overlay_turns_the_sandboxes_on() -> None:
+    """Dev, the demo and a plain `docker compose up` read compose.yaml: it keeps them off."""
+    base = yaml.safe_load((e2e_stack.ROOT / "deploy/compose.yaml").read_text())
+    api = base["services"]["api"]["environment"]
+    turned_on = {
+        path.name
+        for path in (e2e_stack.ROOT / "deploy").glob("compose*.yaml")
+        if re.search(r"SANDBOX_ENABLED:\s*\"?true", path.read_text())
+    }
+
+    assert api["SANDBOX_ENABLED"] == "${SANDBOX_ENABLED:-false}"
+    assert api["SIM_CONTROL_URL"] == "${SANDBOX_SIM_URL:-http://drone-sim-demo:8100}"
+    assert turned_on == {"compose.e2e.yaml"}

@@ -13,6 +13,7 @@ The single source for how E2E tests are written here. Whether a check belongs at
 2. **A panel gets a root `Locator`, never the `Page`**, and never reaches it through `root.page`. A widget that lies over the page (a modal dialog) is created by the page and injected into the panel that opens it.
 3. **Every test is in a class** under `tests/ui` and `tests/api`. The class has no base class.
 4. **A suite shares its expensive setup** through class-scoped fixtures. A suite's setup is expensive, so group related tests that share it; a single-test suite is fine when nothing is worth sharing. Each test passes alone and in any order. Tests are never chained.
+   **A test is one behaviour, and short.** A long journey that fails at its first step loses all the coverage after it. Split it into several tests of the same class, each with its own check. What a test needs before its own step (a page open, a patrol running, a mission launched) comes from a **fixture**, not from the test before it. A test that changes what the fixture made takes a function-scoped fixture of its own; one that only observes can share a class-scoped one. The test that proves the setup step itself does not use the fixture for it, or a broken start would show as an error in the others and not as a failure of its own.
 5. **E2E is for happy paths and critical flows only.** No component-level checks.
 
 `make test-infra` enforces rules 1 to 3 (`test_locator_boundaries.py`, `test_test_code_boundaries.py`), including an action taken straight on a row locator instead of through its row object. Grouping, independence and rule 5 are for the author and the reviewer.
@@ -26,6 +27,7 @@ The single source for how E2E tests are written here. Whether a check belongs at
 | A removed alert disappears from a colleague's open page without a reload | UI E2E |
 | A mission planned on the page becomes ACTIVE | UI E2E |
 | A mission is flown to COMPLETED; an aborted one brings the drone home | UI E2E |
+| A visitor's simulation starts by itself, takes an injected NACK, is restarted and stopped | UI E2E |
 | A signed-out session is refused by the server | UI E2E |
 | A sent command is stored and audited under its request id | API E2E |
 | A viewer is offered no Acknowledge button | component (`AlertList.test.ts`) |
@@ -107,7 +109,7 @@ The real suites are in `tests/ui/test_missions.py`.
 | A mission to reach the drone and be reported | a fake: `report_mission` |
 | Real movement, a mission flown or aborted, the drone arming itself, an injected fault | `skyhaul.drones.launch()` or a reserve, in a class marked `@pytest.mark.real_sim` |
 
-The `real_sim` set stays small: live movement, one command journey, one fault, mission completion, return home. `make e2e ARGS="-m real_sim"` runs it; `-m "not real_sim"` the rest. `make test-infra` refuses an unmarked class that calls `launch`, `reserve`, `take_off` or `lose_link`.
+The `real_sim` set stays small: live movement, one command journey, one fault, mission completion, return home, a visitor's simulation. `make e2e ARGS="-m real_sim"` runs it; `-m "not real_sim"` the rest. `make test-infra` refuses an unmarked class that calls `launch`, `reserve`, `take_off` or `lose_link`.
 
 ```python
 class TestDispatcherCommands:
@@ -215,7 +217,7 @@ Tests and suites ask only for these. Everything else in `tests/conftest.py` is w
 
 | Fixture | Scope | For |
 |---|---|---|
-| `skyhaul` | test | The facade: actors, `api`, `ui`, `signed_out_ui()`, `as_user(account)`, `drones`, `events`, `missions`, `sessions`, `sim`, `db`, `waiter` |
+| `skyhaul` | test | The facade: actors, `api`, `ui`, `signed_out_ui()`, `as_user(account)`, `new_visitor()`, `drones`, `events`, `missions`, `sessions`, `sim`, `db`, `waiter`. `drones` and `sim` open the test's namespace on their first use |
 | `skyhaul_api` | session (per worker) | The admin's `SkyhaulApi`, for class and module setup |
 | `skyhaul_db` | session (per worker) | `postgres` and `redis` named queries, for class and module setup or a test that needs only them |
 | `suite_drones` | class | A `DroneFactory` in the class's own namespace: `register()`, `fake()`, `launch()`, `reserve(n)` |
@@ -232,6 +234,7 @@ class TestStaffSession:
         return suite_actors.new(StaffRole.DISPATCHER)
 ```
 
+- **Steps of one journey** are separate tests that start from a fixture. A fixture that opens the page and waits for a state is function-scoped (`@pytest.fixture` in the class, asking for `skyhaul`), and returns what the test needs, for example a `NamedTuple`. See `tests/ui/test_visitor_simulation.py`.
 - A rerun (`E2E_RETRIES=1`) does **not** set the class up again. So a test must find its suite data as the first attempt did.
 - A class that uses `suite_namespace` (also through `suite_drones`) or `suite_actors` stays on one xdist worker (`--dist loadgroup`).
 
@@ -244,6 +247,29 @@ class TestStaffSession:
 - `skyhaul` starts as the admin (`skyhaul.api`, `skyhaul.ui`). `skyhaul.dispatcher` and `skyhaul.viewer` are **shared by the worker: never sign them out or change their users**.
 - To end or change a session, use your own: `skyhaul.new_actor(role)` (a new user, retired with the test) or `skyhaul.as_user(account)` (a session of your own on a suite user).
 - **A password is typed only in `skyhaul.signed_out_ui()`**, which records nothing.
+
+### A visitor of the public demo
+
+`skyhaul.new_visitor()` is an anonymous visitor: a browser context of its own for every call (never shared, never reused by a rerun), no password and no session yet. **Opening `/` makes the app start the session by itself** and, with it, a five-drone patrol. `visitor.api` is that same session (the framework takes the access token the browser was given: no second login and no copied refresh cookie), `visitor.ui` is its tab, `visitor.user` the user the server made.
+
+```python
+from tests.infra.api.models import SandboxState
+
+visitor = skyhaul.new_visitor()
+fleet_page = visitor.ui.fleet.open()  # the app starts the session and the simulation
+expect(fleet_page.simulation.locators.state).to_have_text("Running")
+first = visitor.wait_for_simulation(SandboxState.RUNNING)  # the server names the namespace
+# Its start commands are taken once the patrol is ACTIVE: a fault is safe from then on.
+visitor.wait_until_patrolling(first.drone_ids[0])
+```
+
+- **A visitor has no simulator or control handle**, and nothing in a test or the framework creates, resets or names an `sb` namespace: the server's sandbox manager allocates them and `visitor.api.sandbox.current()` reports them. `make test-infra` fails on a visitor that gains a simulator or namespace import, and on an `sb...` namespace written in `tests/`. Faults are the three fixed buttons of the page.
+- A visitor's test that never asks for `skyhaul.drones` or `skyhaul.sim` opens no staff namespace.
+- The simulation is stopped at teardown through the visitor's own API (`DELETE /sandbox`), also after a failure, before its context closes. A test that stops it itself is fine: the call is idempotent.
+- **The visitor's context records nothing** (no trace, video or screenshot): its access, refresh and CSRF secrets are issued in the browser, where no scrubber has been shown to remove them. A failure keeps the redacted browser log and service log lines. Never type or read a visitor's token or cookie; do not call `keep_session()` on its tab.
+- Wait on state, never on idleness: no sleeps, never through the 10-minute idle expiry, and polling the visitor's API is no proof of inactivity (it counts as activity, issue #123). Starting, patrolling and stopping take real time: the visitor's waits allow `slow_operation`.
+- After a stop, prove the **rows** are gone with `skyhaul.db.postgres.namespace_rows(ns)` and `.sandbox(ns)`, only after they showed that data existed and the simulation reached STOPPED. Do not assert Redis keys right after a stop or a restart: telemetry queued before the reset can still be written (issue #149), so it races the ingestor. Prove key deletion where nothing else writes, in the API integration test. `skyhaul.db.redis.sandbox_keys(ns)` is for what exists *before* the stop.
+- **A stranger at `/` is a visitor in this stack.** To see the login form, open `/login` (`ui.login.visit()`).
 - Set failures up through the simulator (`lose_link`) or as a fake drone's own behaviour (`on_command`), never by publishing into the message broker yourself. Never write to the database to set a test up.
 
 ## Waiting
@@ -579,11 +605,12 @@ To show that a suite's tests are independent, run each alone (`ARGS="-k <test na
 - [ ] Each new or changed E2E test has an entry in the [domain test plans](../../../docs/architecture/e2e-plans/README.md) explaining its proof, layer, setup cost and timing risks.
 - [ ] No lower layer can prove this, and it is a happy path or a critical flow.
 - [ ] In a `Test...` class with no base, grouped with the tests that share its setup; the name says the behaviour.
+- [ ] One behaviour and short: a journey is several tests whose setup comes from fixtures, so an early failure hides nothing after it. The test of a setup step does not use the fixture for it.
 - [ ] Passes alone and in any order, and on a rerun: it changes only drones, alerts and missions of its own.
 - [ ] Set up through the API and the simulator; the outcome checked in the UI **and** on the server.
 - [ ] Locators only in `...Locators` classes; panels get a root; dialogs injected by the page.
 - [ ] `expect` or `wait_until`; no sleeps, no new timeout numbers, no added retries.
-- [ ] No global counts; shared actors untouched; passwords only in `signed_out_ui()`.
+- [ ] No global counts; shared actors untouched; passwords only in `signed_out_ui()`; a visitor has no simulator handle and no test names an `sb` namespace.
 - [ ] A fake drone unless the drone's own behaviour is under test; every class with a simulated drone is `real_sim`.
 - [ ] Only members that a test uses were added.
 - [ ] The test can fail: it would not pass if the feature were removed.

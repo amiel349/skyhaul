@@ -15,6 +15,7 @@ from tests.infra.api.domains.commands import CommandsApi
 from tests.infra.api.domains.drones import DronesApi
 from tests.infra.api.domains.health import HealthApi
 from tests.infra.api.domains.missions import MissionsApi
+from tests.infra.api.domains.sandbox import SandboxApi
 from tests.infra.api.domains.users import UsersApi
 from tests.infra.api.models import User
 from tests.infra.api.session_probe import SessionProbe
@@ -77,6 +78,7 @@ class SkyhaulApi:
         self.drones = DronesApi(transport)
         self.commands = CommandsApi(transport)
         self.missions = MissionsApi(transport)
+        self.sandbox = SandboxApi(transport)
 
 
 @dataclass(frozen=True)
@@ -112,6 +114,11 @@ class ApiSessions:
 
     def health(self) -> HealthApi:
         return HealthApi(HttpTransport(self._client, self._log))
+
+    def acting_with(self, token: TokenSource) -> SkyhaulApi:
+        """A client that uses a session somebody else holds, such as a browser's. It never
+        signs in, so it cannot start a second session or touch the first one's cookie."""
+        return SkyhaulApi(HttpTransport(self._client, self._log, token=token))
 
     def sign_in(self, credentials: Credentials) -> Account:
         """A new session with a token of its own."""

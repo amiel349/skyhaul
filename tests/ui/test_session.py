@@ -53,7 +53,9 @@ class TestStaffSession:
         ui.fleet.user_menu.sign_out()
 
         expect(ui.login.locators.form).to_be_visible()
-        ui.fleet.visit()
+        # With sandboxes on, a stranger at "/" becomes a visitor. A signed-in browser is sent
+        # from the login page to the fleet, so the form shows only if the session is gone.
+        ui.login.visit()
         expect(ui.login.locators.form).to_be_visible()
         # A browser that only forgot its cookies would pass all of the above.
         refused = skyhaul.sessions.refresh(signed_out)

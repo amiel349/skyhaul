@@ -41,6 +41,14 @@ class MissionState(StrEnum):
     CANCELLED = "CANCELLED"
 
 
+class SandboxState(StrEnum):
+    STARTING = "STARTING"
+    RUNNING = "RUNNING"
+    STOPPING = "STOPPING"
+    STOPPED = "STOPPED"
+    FAILED = "FAILED"
+
+
 class ApiModel(BaseModel):
     # A validation error must not quote the response: a login response holds a token.
     model_config = ConfigDict(frozen=True, extra="ignore", hide_input_in_errors=True)
@@ -122,3 +130,12 @@ class Alert(ApiModel):
     severity: str
     acknowledged_by: str | None
     cleared_at: str | None
+
+
+class Sandbox(ApiModel):
+    """A visitor's own simulation. The server names its namespace; no test ever does."""
+
+    namespace: str
+    state: SandboxState
+    drone_count: int
+    drone_ids: tuple[str, ...]

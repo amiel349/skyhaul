@@ -4,7 +4,9 @@
 # cannot touch dev data. tools/e2e_stack.py refuses to start if the resolved config differs.
 #
 # It also raises the auth rate limits, because every test worker signs in from one address. The
-# limits themselves stay covered by the API integration tests. Never use it for dev or the demo.
+# limits themselves stay covered by the API integration tests. And it turns the visitor
+# sandboxes (ADR 0019) on, served by this stack's one simulator: the visitor tests run in the
+# same stack and job as the staff tests. Never use it for dev or the demo.
 # `ports: !override` replaces the base list (a plain list would be appended). Compose 2.24+.
 name: skyhaul-e2e
 
@@ -40,12 +42,22 @@ services:
       LOGIN_LIMIT_PER_IP_EMAIL: "1000"
       LOGIN_LIMIT_PER_IP: "1000"
       SESSION_LIMIT_PER_IP: "1000"
-      # Used once sandboxes are on here: all workers share one address.
+      # Visitor sandboxes, on in this stack only (ADR 0021). The manager is served by the
+      # test profile's simulator, reached on the project's default network: nothing new is
+      # published. The control token is the stack's generated one (compose.yaml), the same
+      # that the framework's simulator control uses. The demo profile's simulator is not
+      # used here: never run both on one broker.
+      SANDBOX_ENABLED: "true"
+      SIM_CONTROL_URL: http://drone-sim:8100
+      # All workers share one address.
       VISITOR_LIMIT_PER_IP: "1000"
       VISITOR_DAILY_LIMIT_PER_IP: "100000"
       SANDBOX_DAILY_PER_IP: "100000"
     ports: !override
       - "127.0.0.1:28000:8000"
+    # A visitor's first request starts drones: the simulator is up before the API takes any.
+    depends_on:
+      drone-sim: { condition: service_healthy }
 
   # A command nobody answers becomes TIMED_OUT after 3 s here (10 s everywhere else), so
   # the suite proves that outcome without a long wait. A reply takes well under a second.

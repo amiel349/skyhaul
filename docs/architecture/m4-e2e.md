@@ -105,6 +105,7 @@ The API limits sign-ins to 5 a minute per user and 20 a minute per address, and 
 | BrowserContext of a shared role | one per worker per role, made on first use | Signs in once through the context's own request client against the web origin, so its cookie jar holds a live session. Storage state is never saved, copied or shared. Never signed out. Replaced after a failed test, so a broken session cannot fail the tests after it. |
 | BrowserContext of `new_actor` | the test | Its own user and session, so logout and session tests cannot touch the shared ones. |
 | BrowserContext of `signed_out_ui()` | the test | No session and no recording: the only place a password may be typed (`LoginPage.sign_in` refuses elsewhere). |
+| BrowserContext of `new_visitor()` | the test, and never reused by a rerun | No session and no password: the app starts the visitor's session by itself when its page opens. **Unrecorded** (no trace, video or screenshot): a visitor's access, refresh and CSRF secrets are issued inside the browser, where no scrubber has been shown to remove them from a recording. A failure still keeps the redacted browser log and the service log lines of the visitor's requests. |
 | Page | one per test per actor used | A clean tab. An init script empties `localStorage` and `sessionStorage` at the tab's first load and not on a reload, so a toggle left on by one test cannot leak into the next. Cookies stay. |
 
 The browser is started by the framework (`ui/browser.py`), not by pytest-playwright's `browser` fixture: that one adds a `[chromium]` suffix to test ids and cannot be asked for lazily with a defined teardown. `--headed` and `--slowmo` still come from the plugin.
@@ -121,13 +122,13 @@ Tests and their suites use only these:
 
 | Fixture | Scope | Gives |
 |---|---|---|
-| `skyhaul` | function | The facade: actors, drones in this test's namespace, mission waits, the session probe, simulator, databases, waiter. |
+| `skyhaul` | function | The facade: actors, visitors, drones in this test's namespace (opened by their first use), mission waits, the session probe, simulator, databases, waiter. |
 | `skyhaul_api` | session (per worker) | The worker admin's `SkyhaulApi`, for class and module setup and server-side checks. |
 | `skyhaul_db` | session (per worker) | `postgres` and `redis` named queries (`skyhaul.db` is the same object). |
 | `suite_drones` | class | A `DroneFactory` bound to the class's own namespace (`suite_namespace`). |
 | `suite_actors` | class | Users the class owns (`new(role)`), retired with the class. |
 
-The rest is wiring: `settings` (fails fast and names every missing variable), `api_sessions` (fails fast if the stack is not ready), `waiter`, `actor_factory`, `shared_actors`, `actors`, `simulator`, `namespaces`, `namespace`, `codec`, `drone_factory_for`, `own_drones` (`skyhaul.drones`) and `live_events` (`skyhaul.events`); for the browser, `browser_host`, `session_factory`, `role_sessions` and `artifacts_workspace` per worker, and `browser_artifacts` and `browser_scope` per test. A test takes no Playwright fixture (`page`, `context`, `browser`) and imports only `expect` from Playwright; the same check refuses both, and any fixed sleep or `networkidle` wait.
+The rest is wiring: `settings` (fails fast and names every missing variable), `api_sessions` (fails fast if the stack is not ready), `waiter`, `actor_factory`, `shared_actors`, `actors`, `simulator`, `namespaces`, `codec`, `drone_factory_for`, `staff_workspace` (`skyhaul.drones` and `skyhaul.sim`: the test's namespace, drones and simulator control, all opened by the first use) and `live_events` (`skyhaul.events`); for the browser, `browser_host`, `session_factory`, `role_sessions` and `artifacts_workspace` per worker, and `browser_artifacts` and `browser_scope` per test. A test takes no Playwright fixture (`page`, `context`, `browser`) and imports only `expect` from Playwright; the same check refuses both, and any fixed sleep or `networkidle` wait.
 
 ### Actors
 
@@ -139,6 +140,7 @@ An `Account` is one signed-in user (`user`, `api`, `credentials`) and lives as l
 | `skyhaul.dispatcher`, `skyhaul.viewer` | The worker's actor of that role | The worker |
 | `skyhaul.new_actor(role)` | A new user with its own session and context, for logout and session tests | The test |
 | `skyhaul.as_user(account)` | A session and context of the test's own on a suite user (`suite_actors`). Signing it out ends only that session. | The session: the test; the user: the class |
+| `skyhaul.new_visitor()` | An anonymous visitor of the public demo: `ui`, `api`, `user`, and waits for its own simulation. No password, no staff user. | The test; never shared or reused by a rerun |
 
 `skyhaul.signed_out_ui()` is not an actor: it is a tab with no session for the login form, used with a new actor's `credentials`.
 
@@ -146,11 +148,12 @@ An `Account` is one signed-in user (`user`, `api`, `credentials`) and lives as l
 - **Switching actors signs nobody out.** Each actor has its own token and transport, and the transport keeps no cookies, so a sign-in never presents another session's refresh cookie (which the API would revoke).
 - A **new actor** is a new user, so nothing done to it can reach a shared one. It is deactivated at test teardown; a failure there is a teardown error beside the test's result.
 - **Long runs.** Access tokens live 15 minutes. The transport asks for the token on every request, and it signs in again 60 s before expiry (it does not use the single-use refresh cookie).
-- **Visitors are not here yet.** The visitor limits are settings now (`VISITOR_LIMIT_PER_IP`, `VISITOR_DAILY_LIMIT_PER_IP`), which the E2E overlay raises with `SANDBOX_DAILY_PER_IP`; sandboxes are still off in that stack. A visitor will then be new for every test and never shared; `Actors` is where it joins. Nothing stands in for it until then.
+- **A visitor** (`infra/visitor.py`) is new for every call and never shared. Its tab is a context of its own with no session; opening `/` makes the app start the session by itself (`POST /auth/visitor`) and, with it, the default five-drone patrol. Its `api` is the same session: `VisitorAccess` (`ui/visitor_access.py`) hears the access token in the answers the context receives (`/auth/visitor`, `/auth/refresh`), registers it with the redactor and hands the newest one to the API client. There is no second login, no copied refresh cookie and no password. It has **no simulator control handle**, and nothing in the framework creates, resets or names an `sb` namespace: the server's sandbox manager allocates them and `visitor.api.sandbox.current()` reports them (`make test-infra` fails on a visitor that gains a simulator or namespace import, and on any `sb...` namespace written in `tests/infra`, `tests/api` or `tests/ui`). Teardown stops the visitor's simulation through the visitor's own API (`DELETE /sandbox`, idempotent), also after a failure, and only then closes the context. The visitor limits (`VISITOR_LIMIT_PER_IP`, `VISITOR_DAILY_LIMIT_PER_IP`, `SANDBOX_DAILY_PER_IP`) are raised by the E2E overlay, which also turns the sandboxes on (below).
+- **Staff setup is lazy.** The test's own namespace, its drones and the simulator control (`skyhaul.drones`, `skyhaul.sim`) are opened by their first use (`infra/workspace.py`). A visitor's test touches none of them, so it resets and cleans no staff namespace and never calls the simulator's control API.
 
 ### Drones
 
-`skyhaul.drones` is a `DroneFactory` bound to the test's namespace. `register()` adds a drone that nobody simulates. `launch()` spawns one in the simulator, registers it and returns it once it is live (the API shows it landed). It waits up to the slow-operation timeout, which a test may override with `launch(timeout=...)`. `take_off(drone)` returns once it hovers; a landed drone reports no position, so it is not on the map before that. `lose_link(drone)` injects a link loss through the simulator and returns the `LINK_LOST` alert the system raises. `reserve(n)` is for a suite whose tests change their drones: it launches `n` together, so the slow first telemetry is waited for once, and `take()` gives each out only once. When the reserve is empty, as on a rerun, it launches another. A reserve drone's link is cut with `reserve.lose_link(drone)`, because the test's own simulator access is limited to the test's namespace. `fake()` registers a drone that the test plays itself (section 5) and returns it once the API shows it landed with its battery; `raise_alert(fake, code)` has it raise one and returns the stored `Alert`, whose id addresses the page's row.
+`skyhaul.drones` is a `DroneFactory` bound to the test's namespace, which is reset and opened by the first use (a test that never asks, such as a visitor's, opens none). `register()` adds a drone that nobody simulates. `launch()` spawns one in the simulator, registers it and returns it once it is live (the API shows it landed). It waits up to the slow-operation timeout, which a test may override with `launch(timeout=...)`. `take_off(drone)` returns once it hovers; a landed drone reports no position, so it is not on the map before that. `lose_link(drone)` injects a link loss through the simulator and returns the `LINK_LOST` alert the system raises. `reserve(n)` is for a suite whose tests change their drones: it launches `n` together, so the slow first telemetry is waited for once, and `take()` gives each out only once. When the reserve is empty, as on a rerun, it launches another. A reserve drone's link is cut with `reserve.lose_link(drone)`, because the test's own simulator access is limited to the test's namespace. `fake()` registers a drone that the test plays itself (section 5) and returns it once the API shows it landed with its battery; `raise_alert(fake, code)` has it raise one and returns the stored `Alert`, whose id addresses the page's row.
 
 ### Suite setup and teardown
 
@@ -193,7 +196,7 @@ The most reliable way to put the system in a state is to use the entrances produ
 |---|---|---|
 | API setup | Registers drones, sends commands, creates missions, acknowledges and removes alerts over HTTP. | Every precondition that has an endpoint. Never drive the UI to set up a test. |
 | `FakeDrone` | Publishes contract-valid telemetry through `skyhaul_contracts.Codec`, sends a heartbeat every second while it is on, and answers commands as scripted: ACK (the default), NACK, no reply, or either of the first two later. Sets battery, flight state and position at once, raises any alert and reports a mission. | Most UI tests: alerts, battery, command results, positions, mission launch. Exact and instant. |
-| Real simulator | Spawned drones with real flight, battery drain and injected faults through its control API. | A small `@pytest.mark.real_sim` set: live movement on the map, one command journey (arm and take off), one fault (link loss), a command sent during that outage that ends TIMED_OUT (API level), a mission flown to its end and one aborted back home. Later: visitor sandboxes and a journey per remaining fault. `make test-infra` refuses a suite that launches a simulated drone without the marker. |
+| Real simulator | Spawned drones with real flight, battery drain and injected faults through its control API. | A small `@pytest.mark.real_sim` set: live movement on the map, one command journey (arm and take off), one fault (link loss), a command sent during that outage that ends TIMED_OUT (API level), a mission flown to its end and one aborted back home, and a visitor's own simulation (it starts by itself, takes an injected NACK, is restarted and stopped; the simulator is the E2E stack's own, driven by the API's sandbox manager, never by the test). Later: a journey per remaining fault. `make test-infra` refuses a suite that launches a simulated drone without the marker. |
 
 Everything still flows through the real ingestor, database, Redis and Socket.IO, so a `FakeDrone` test is still end to end. Only the drone is replaced, and it is a separate system behind the message contract anyway. Database writes are not a way to set tests up: they would skip the code under test and fight parallel workers.
 
@@ -201,7 +204,7 @@ Everything still flows through the real ingestor, database, Redis and Socket.IO,
 
 `PostgresDb` (`postgres_db.py`, a session opened read-only, as the API's database role, which has no DELETE or TRUNCATE) and `RedisDb` (`redis_db.py`) are injected like every other client and reached as `skyhaul.db.postgres` and `skyhaul.db.redis`. They expose named queries (for example "the audit entry for this alert" or "the live state of this drone"), never raw SQL in a test.
 
-- **Read to verify** what the API does not show: audit rows, soft deletes, telemetry rows, Redis live state and keys left behind after a sandbox stops.
+- **Read to verify** what the API does not show: audit rows, soft deletes, telemetry rows, Redis live state and what a sandbox left behind when it stopped (`namespace_rows` counts a namespace's drones, missions, commands and alerts, deleted ones too; `sandbox` is its terminal row; `sandbox_keys` lists its drone-state and rate-limiter keys, by one `SCAN` each, for a sandbox namespace only). Rows are asserted after the stop; the keys only before it: telemetry queued before the simulator reset can be written once the stop has deleted them ([issue #149](https://github.com/amiel349/skyhaul/issues/149)), so their deletion is proven in the API integration test of the stop.
 - **Write only** where nothing else can create the state (for example ageing a row to test expiry), only on rows of the test's own namespace, and with a comment saying why.
 - **Never clear tables or flush Redis**: other workers are using them.
 - Connection settings come from `Settings` (`E2E_DATABASE_URL`, `E2E_REDIS_URL`) with no defaults; passwords are never logged.
@@ -241,7 +244,7 @@ Python has no Playwright runner of its own, so parallelism comes from two layers
 |---|---|---|
 | Workers on one machine | `pytest -n 4 --dist loadgroup` | Shared stack. Each test owns a fresh namespace and asserts only on its own drones and alerts. |
 | CI shards | A matrix of jobs, each with its own stack; tests split by recorded duration (pytest-split) | Separate machines and stacks, nothing shared. |
-| Serial group | `@pytest.mark.xdist_group("session")` | Visitor sandboxes run on one worker, because their limits are per address. Login and logout tests need no group: each has its own user and context, and the E2E stack raises the auth limits. |
+| Serial group | none | Visitor sandboxes need no group. Their limits are per address, but the E2E overlay raises them like the auth limits; each visitor's namespace, session and context are its own; and the visitor tests together need about 15 sandbox drones at most, under the cap of 40 (5 by default, 10 per run at most). The address, the API's worker pool, the broker and the capacity are shared: capacity at the boundary is covered by a real-database integration test, not here. Login and logout tests need no group either. |
 
 **pytest is capped below 9.2.** pytest 9.2 renamed the attribute that pytest-xdist 3.8 sets for a group, so `--dist loadgroup` silently ignored every `xdist_group` and spread the group over all workers. Lift the cap when an xdist release supports 9.2; `tests/infra_tests/test_suite_fixtures.py` fails if grouping stops working. Group suffixes (`@group`) are left out of the results file, so its ids match `quarantine.yaml`.
 
@@ -255,6 +258,8 @@ The E2E stack is its own Compose project, `skyhaul-e2e`: its own containers, vol
 - Compose runs with a clean environment, because a shell that exports the dev `.env` would otherwise override the E2E env file.
 - Before starting, the resolved config must publish only E2E ports on 127.0.0.1 and own all its volumes, networks and named images.
 - Secrets are generated by `scripts/gen-env.sh` into the git-ignored `.env.e2e` and never printed. The first admin is created from it by a one-shot `e2e-admin` service.
+- **The visitor sandboxes are on in this stack and nowhere else.** The overlay sets `SANDBOX_ENABLED=true` and points the API's `SIM_CONTROL_URL` at `http://drone-sim:8100`, the stack's one simulator, on the project's default network, with the stack's generated control token (`SIM_CONTROL_TOKEN`, the one the framework's simulator control also uses). Nothing new is published, the demo profile's simulator (`drone-sim-demo`, which would consume the same command queue) is not part of the config, and dev, the demo and a plain `docker compose up` read `compose.yaml`, where they stay off. The guard checks it in the resolved config: sandboxes on only in the API, the control URL is exactly the E2E simulator, one control token shared by the API and the simulator, no `drone-sim-demo`, and every service publishes only its own E2E port. Its messages name a setting and never its value. Not covered: the demo simulator's private network, which is a property of `compose.yaml` and the M7 deployment, not of this stack.
+- **A stranger at `/` is a visitor here.** With the sandboxes on, the app creates a visitor session for a browser with no session instead of showing the login form, as the demo does. A test that wants the login form opens `/login` (`LoginPage.visit()`), which never creates a visitor and sends a signed-in browser to the fleet.
 
 A run owns its stack for its whole duration: one run at a time per stack, and in CI a new stack for every job. Locally the stack is kept between runs, so tests must pass against a used database (fresh namespaces and users). `make e2e FRESH=1` first deletes the E2E volumes and secrets (and only those), then starts a new stack. `make e2e-down` keeps the database; `make e2e-down FRESH=1` does not.
 
@@ -442,6 +447,8 @@ tests/
     skyhaul.py              # the facade
     actor.py                # Actor: an account, its api and its ui, in one test
     actors.py               # ActorFactory, SharedActors, the accounts of one test
+    visitor.py              # Visitor and Visitors: the anonymous visitor, stopped at teardown
+    workspace.py            # StaffWorkspace: the test's namespace and drones, opened on first use
     namespace.py            # namespaces per test and per class, cleanup
     plugins.py              # wires the pytest plugins
     api/                    # HttpTransport, ApiSessions, domain clients
@@ -454,6 +461,7 @@ tests/
       sessions.py           #   contexts: sign-in, tabs, one per shared role
       scope.py              #   the tabs of one test
       session_secrets.py    #   credentials received, passwords typed
+      visitor_access.py     #   the access token a visitor's browser was given, for its API client
       network.py            #   nothing leaves the web origin
       actor_ui.py           #   the app in one tab: its pages
       pages/ panels/ widgets/
@@ -488,7 +496,7 @@ Small pull requests, each green on its own. They keep their numbers; the browser
 | 2 | Settings, `HttpTransport`, API clients, fixtures, artifact hooks, framework unit tests | API smoke: register a drone, send a command |
 | 4 | The web UI in the E2E stack, browser lifecycle, actors' `ui`, pages, panels and widgets, browser artifacts with scrubbing | UI against the real simulator: session, the live fleet, commands acked, an alert raised, acknowledged and removed, a mission launched and one aborted; canary tests for every artifact |
 | 3 | `FakeDrone` and `EventListener` | Command ACK, NACK and timeout seen on the socket |
-| 5 | Real-simulator set | A visitor sandbox, one journey per remaining fault |
+| 5 | Real-simulator set | 5a (done): sandboxes on in the E2E stack, the visitor actor and the visitor lifecycle test. 5b: two visitors see only their own fleet. Then one journey per remaining fault |
 | 6a | E2E in CI: the workflow, Allure report and history, service logs, the upload gate, the canary | The canary leaves a trace, video and filtered logs that pass the gate |
 | 6b | The weekly quarantine bot, which reads the results artifacts | Its own pull request |
 | 7 | Deferred items from issue #19 that belong at this layer | One test per item |

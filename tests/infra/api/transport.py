@@ -78,7 +78,7 @@ class HttpTransport:
         method: str,
         path: str,
         *,
-        expect: int,
+        expect: int | tuple[int, ...],
         body: Mapping[str, object] | None = None,
         secret_headers: Mapping[str, Secret] | None = None,
     ) -> Any:
@@ -109,7 +109,7 @@ class HttpTransport:
             # Sessions are bearer tokens only; no cookie may carry over to the next request.
             self._client.cookies.clear()
         answer = _decode(response)
-        failed = response.status_code != expect
+        failed = response.status_code not in ((expect,) if isinstance(expect, int) else expect)
         code = str(answer.get("error", "")) if failed and isinstance(answer, dict) else ""
         self._record(
             method, path, correlation_id, started, status=response.status_code, error=code or None

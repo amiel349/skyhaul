@@ -24,5 +24,5 @@ class ApiBase:
     def _patch(self, path: str, body: Mapping[str, object], *, expect: int = 200) -> Any:
         return self._transport.request("PATCH", self.prefix + path, expect=expect, body=body)
 
-    def _delete(self, path: str, *, expect: int = 204) -> Any:
+    def _delete(self, path: str, *, expect: int | tuple[int, ...] = 204) -> Any:
         return self._transport.request("DELETE", self.prefix + path, expect=expect)

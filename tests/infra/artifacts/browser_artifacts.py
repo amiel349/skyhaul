@@ -146,6 +146,11 @@ class BrowserArtifacts:
             self._workspace,
         )
 
-    def finish(self, *, keep: bool) -> None:
+    def finish(self, *, keep: bool, withheld: str | None = None) -> None:
+        """Attach the browser log of a failed test, or, with ``withheld``, only a note that
+        says why it is not: a credential of a visitor may have gone unregistered."""
         if keep and (log := self._browser_log.text()):
-            self._artifacts.text("browser log", log)
+            if withheld is None:
+                self._artifacts.text("browser log", log)
+            else:
+                self._artifacts.withhold("browser log", withheld)
