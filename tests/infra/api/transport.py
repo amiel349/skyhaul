@@ -54,6 +54,23 @@ class StaticToken:
         return self.token
 
 
+@dataclass(frozen=True)
+class ProbeAnswer:
+    """What a probe may know of a response: no headers, cookies or body are kept."""
+
+    status: int
+    media_type: str
+    error: str
+    """The API's error code, empty when the body has none."""
+    state: str
+    """The ``status`` of a status body (``ok``), empty when it has none."""
+    body_request_id: str
+    """The ``request_id`` of the JSON error body, empty when it has none."""
+    header_request_id: str
+    """The ``X-Request-ID`` the server returned."""
+    sent_request_id: str
+
+
 def _new_correlation_id() -> str:
     return str(uuid.uuid4())
 
@@ -118,6 +135,42 @@ class HttpTransport:
             detail = str(answer.get("detail", "")) if isinstance(answer, dict) else ""
             raise ApiError(method, path, response.status_code, code, detail, correlation_id)
         return answer
+
+    def probe(self, method: str, path: str, *, content: bytes | None = None) -> ProbeAnswer:
+        """One request whose answer is the point, whatever its status. Never raises for a
+        status. Logs method, URL (no query), status and correlation id only."""
+        correlation_id = self._new_correlation_id()
+        headers = {CORRELATION_HEADER: correlation_id}
+        if content is not None:
+            headers["Content-Type"] = "application/json"
+        if self._token is not None:
+            headers["Authorization"] = f"Bearer {self._token.bearer().reveal()}"
+        started = time.monotonic()
+        try:
+            response = self._client.request(method, path, headers=headers, content=content)
+        except httpx.HTTPError as exc:
+            failure = type(exc).__name__
+            self._record(method, path, correlation_id, started, error=failure)
+            raise TransportError(
+                f"{method} {path} failed: {failure} (correlation_id={correlation_id})"
+            ) from None
+        finally:
+            self._client.cookies.clear()
+        answer = _decode(response)
+        fields = answer if isinstance(answer, dict) else {}
+        error = str(fields.get("error", ""))
+        self._record(
+            method, path, correlation_id, started, status=response.status_code, error=error or None
+        )
+        return ProbeAnswer(
+            status=response.status_code,
+            media_type=response.headers.get("content-type", "").split(";")[0].strip().lower(),
+            error=error,
+            state=str(fields.get("status", "")),
+            body_request_id=str(fields.get("request_id", "")),
+            header_request_id=response.headers.get(CORRELATION_HEADER, ""),
+            sent_request_id=correlation_id,
+        )
 
     def _record(
         self, method: str, path: str, correlation_id: str, started: float, **result: object

@@ -50,7 +50,7 @@ make e2e-gate                         # check and stage what CI would upload (ne
 | `ui/test_missions.py` | plan and launch reaches the drone and becomes ACTIVE; (real) flown to COMPLETED; abort with return home to landed at home |
 | `ui/test_visitor_simulation.py` | (real) opening the page starts a visitor's own five-drone simulation; an injected NACK is shown; a restart with one drone gives a new live fleet; a restart delivers live updates for the new drone; a stop leaves no rows. One test for each |
 | `ui/test_visitor_isolation.py` | (real) two visitors at once: each sees only their own drones on the page and the API answers 404 for the other's; one visitor's restart leaves the other's live updates and fleet untouched |
-| `api/` | smoke: registered drones and commands across the deployed stack; ACKED, NACKED and TIMED_OUT heard on the live events; (real) a command sent while the link is cut is accepted and ends TIMED_OUT |
+| `api/` | smoke: registered drones and commands across the deployed stack; ACKED, NACKED and TIMED_OUT heard on the live events; (real) a command sent while the link is cut is accepted and ends TIMED_OUT; the deployed HTTP edge (`skyhaul.edge`): public liveness, a proxied JSON 404 with its request id, the body limit through nginx |
 
 The E2E stack has the visitor sandboxes on, served by its own simulator; `skyhaul.new_visitor()` is an anonymous visitor with an unrecorded browser context, no password and no simulator handle. Most tests play the drone themselves with a fake drone. Those marked `real_sim` (marked "real" above) need the simulator: `make e2e ARGS="-m real_sim"`.
 

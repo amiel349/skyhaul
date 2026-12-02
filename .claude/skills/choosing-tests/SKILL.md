@@ -62,6 +62,7 @@ If a behaviour seems to need layer 7, first ask whether layers 3 plus 6 already 
 - **A UI E2E test needs a written reason** it cannot live lower. Keep the suite near 15 journeys.
 - **Mock only the boundary you do not own.** Component tests fake the HTTP API; unit tests fake nothing they can build; integration tests do not mock the database.
 - **Faults come from the simulator**, not from patched code, in E2E: `LINK_LOSS`, `NACK_NEXT`, `REPLY_DELAY`, `BATTERY_DRAIN`, `GPS_DRIFT`.
+- **No `try`/`except`/`finally` in a test body, at any layer.** Cleanup (a fault, a thread, a temporary setting) is a fixture with `yield`, which also runs after a failure; an expected error is `pytest.raises`. The E2E suites enforce it in `make test-infra`; older tests under `services/` and `contracts/` that still have one are cleaned up as they are touched.
 - **Light mode (see CLAUDE.md):** one test per promised behaviour, one happy path per feature at the E2E layer, extras go to issue #19.
 - **If the right layer does not exist yet** (the AI evals start in M5): write the lowest test that can exist now, and add the missing higher-layer test to the "Deferred to #19" list of the PR.
 

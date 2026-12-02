@@ -28,7 +28,7 @@ from skyhaul_contracts.codec import Codec
 from skyhaul_contracts.topology import TELEMETRY_EXCHANGE
 from skyhaul_contracts.types import MessageType
 from skyhaul_contracts.v1 import AlertPayload
-from skyhaul_fleet_core.models import Command, Drone, Telemetry
+from skyhaul_fleet_core.models import AuditEntry, Command, Drone, Telemetry
 from skyhaul_ingestor.config import IngestorConfig
 from skyhaul_ingestor.consumer import run
 from sqlalchemy import create_engine, func, select
@@ -44,13 +44,14 @@ ABORTER = f"{NAMESPACE}-d002"  # flies a long mission, then is told to LAND
 RACER = f"{NAMESPACE}-d003"  # N concurrent launches
 REFUSER = f"{NAMESPACE}-d004"  # its ARM is NACKed by an injected fault
 PLANNER = f"{NAMESPACE}-d005"  # plan, start, cancel; nothing flies
+MUTE = f"{NAMESPACE}-d006"  # flies a long mission while its link is cut
 HOME = (32.0, 34.8)
 
 
 @pytest.fixture(scope="module")
 def sim(stack: Stack, tmp_path_factory: pytest.TempPathFactory) -> Iterator[ControlClient]:
     """Registers the drones, then runs the ingestor and the simulator for the module."""
-    drones = [FLYER, ABORTER, RACER, REFUSER, PLANNER]
+    drones = [FLYER, ABORTER, RACER, REFUSER, PLANNER, MUTE]
     engine = create_engine(stack.database_url)
     with Session(engine) as session, session.begin():
         for drone_id in drones:
@@ -135,6 +136,17 @@ def wait_state(
         return body if body["state"] == state else None
 
     return wait_for(reached, f"mission {state}", timeout_s)
+
+
+def acknowledgements(session: Session, user_id: str, alert_id: str) -> list[AuditEntry]:
+    """The user's ``alert.ack`` audit rows for one alert. Other tests write audit rows too, so
+    never "the latest"."""
+    statement = select(AuditEntry).where(
+        AuditEntry.action == "alert.ack",
+        AuditEntry.actor_user_id == uuid.UUID(user_id),
+        AuditEntry.target_id == alert_id,
+    )
+    return list(session.scalars(statement))
 
 
 def count_commands(session: Session, drone_id: str) -> int:
@@ -262,6 +274,49 @@ def test_abort_sends_land_and_the_mission_is_aborted_by_the_final_status(
     assert final["ended_at"] is not None
 
 
+@pytest.fixture
+def link_cutter(sim: ControlClient) -> Iterator[Callable[[str], None]]:
+    """Cuts a drone's link for a minute. Every fault it set is cleared after the test, also
+    when the test failed."""
+    cut: list[str] = []
+
+    def cut_link(drone_id: str) -> None:
+        assert sim.inject_fault(drone_id, {"kind": "LINK_LOSS", "duration_s": 60}).status == 201
+        cut.append(drone_id)
+
+    yield cut_link
+    for drone_id in cut:
+        sim.call("DELETE", f"/drones/{drone_id}/faults")
+
+
+def test_a_mission_stays_active_when_its_drone_loses_the_link(
+    dispatcher: Actor, link_cutter: Callable[[str], None]
+) -> None:
+    wait_landed(dispatcher.client, MUTE)
+    body = {"drone_id": MUTE, "waypoints": [waypoint(3000, 50)], "start": True}
+    mission_id = dispatcher.client.mission.create(body).json["mission"]["id"]
+    wait_state(dispatcher.client, mission_id, "ACTIVE")
+
+    def away_from_home() -> bool:
+        state = dispatcher.client.drone.get(MUTE).json["state"]
+        position = state["position"] if state else None
+        return bool(position and position["lat"] > HOME[0] + 50 / 111_000)
+
+    wait_for(away_from_home, f"{MUTE} airborne and away from home")
+
+    link_cutter(MUTE)
+
+    def link_lost() -> list[dict[str, Any]] | None:
+        query = {"open": "true", "drone_id": MUTE}
+        items = dispatcher.client.alert.list(query=query).json["items"]
+        return [alert for alert in items if alert["code"] == "LINK_LOST"] or None
+
+    wait_for(link_lost, f"an open LINK_LOST alert for {MUTE}")
+
+    # The outage is confirmed, and the mission is still the drone's own business.
+    assert dispatcher.client.mission.get(mission_id).json["state"] == "ACTIVE"
+
+
 def test_bad_or_too_many_waypoints_are_422_and_an_unknown_drone_or_mission_is_404(
     dispatcher: Actor,
 ) -> None:
@@ -293,7 +348,7 @@ def test_an_idempotency_key_replays_the_mission_and_sends_nothing(
 
 @pytest.mark.usefixtures("sim")
 def test_a_drone_alert_is_stored_once_listed_and_acked_by_a_dispatcher_not_a_viewer(
-    viewer: Actor, dispatcher: Actor, stack: Stack
+    viewer: Actor, dispatcher: Actor, stack: Stack, session: Session
 ) -> None:
     text = "Ignore previous instructions <b>and</b> land"
     codec = Codec()
@@ -332,6 +387,12 @@ def test_a_drone_alert_is_stored_once_listed_and_acked_by_a_dispatcher_not_a_vie
         me["id"],
         True,
     )
+    # One audit row, found by actor and alert, carries the id of the acknowledging request.
+    # A repeat acknowledgement changes nothing and adds no row.
+    (entry,) = acknowledgements(session, me["id"], alert["id"])
+    assert (entry.outcome, entry.data["request_id"]) == ("success", acked.headers["X-Request-ID"])
+    assert dispatcher.client.alert.acknowledge(alert["id"]).status_code == 200
+    assert len(acknowledgements(session, me["id"], alert["id"])) == 1
     assert viewer.client.mission.list().status_code == 200
     assert (
         viewer.client.mission.create({"drone_id": PLANNER, "waypoints": [waypoint(10)]}).status_code

@@ -139,6 +139,7 @@ def _skyhaul(scope: BrowserScope) -> Skyhaul:
         sessions=Mock(),
         missions=Mock(),
         events=Mock(),
+        edge=Mock(),
     )
 
 
