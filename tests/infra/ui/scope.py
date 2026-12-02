@@ -6,6 +6,7 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
+from typing import Final
 
 from tests.infra.api.client import Account
 from tests.infra.api.models import StaffRole
@@ -24,6 +25,12 @@ class _Open:
     """The role whose worker-lived context this is; None for a context of this test only."""
 
 
+VISITOR_LOG_WITHHELD: Final = (
+    "the credentials a visitor was given could not be read in full, so a value of them "
+    "may be in what the browser reported"
+)
+
+
 @dataclass(frozen=True)
 class VisitorBrowser:
     ui: ActorUi
@@ -38,6 +45,7 @@ class BrowserScope:
         self._factory = factory
         self._artifacts = artifacts
         self._open: list[_Open] = []
+        self._visitors: list[VisitorAccess] = []
         self._names: Counter[str] = Counter()
 
     def signed_in(self, account: Account, shared_as: StaffRole | None) -> ActorUi:
@@ -60,6 +68,7 @@ class BrowserScope:
         screenshot, and is closed with the test."""
         session, access = self._factory.visitor()
         ui = self._new_ui(session, None, "visitor", may_type_password=False)
+        self._visitors.append(access)
         return VisitorBrowser(ui, access)
 
     def close(self, *, failed: bool) -> None:
@@ -78,7 +87,10 @@ class BrowserScope:
                 _attempt(failures, item.session.close)
             elif failed:
                 _attempt(failures, partial(self._roles.discard, item.shared_as))
-        _attempt(failures, partial(self._artifacts.finish, keep=failed))
+        # The browser log is shared by the tabs of the test: if a visitor's credentials could
+        # not be read in full, none of it is shown.
+        withheld = VISITOR_LOG_WITHHELD if any(v.capture_failed for v in self._visitors) else None
+        _attempt(failures, partial(self._artifacts.finish, keep=failed, withheld=withheld))
         if failures:
             raise ExceptionGroup("closing the browser tabs failed", failures)
 

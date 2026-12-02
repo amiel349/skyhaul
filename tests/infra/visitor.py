@@ -19,7 +19,7 @@ of inactivity (issue 123).
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Protocol
+from typing import Final, Protocol
 
 from tests.infra.api.client import ApiSessions, SkyhaulApi
 from tests.infra.api.models import Drone, Mission, MissionState, Sandbox, SandboxState, User
@@ -27,6 +27,10 @@ from tests.infra.ui.actor_ui import ActorUi
 from tests.infra.ui.scope import VisitorBrowser
 from tests.infra.ui.visitor_access import VisitorAccess
 from tests.infra.waiting import Waiter
+
+LIVE: Final = frozenset({SandboxState.STARTING, SandboxState.RUNNING, SandboxState.STOPPING})
+SETTLED_LOOKS: Final = 2
+"""Reads of the same ended state, one after the other, that show nothing is on its way."""
 
 
 class VisitorBrowsers(Protocol):
@@ -98,10 +102,34 @@ class Visitor:
         )
 
     def end_simulation(self) -> None:
-        """Stop the visitor's live simulation through the visitor's own API. Idempotent:
-        nothing to do when there is none, or when the page was never opened."""
-        if self._access.entered:
-            self._api.sandbox.stop()
+        """Until nothing of this visitor is live: stop what runs through the visitor's own API
+        and wait for it to end. Idempotent: nothing to do when the page was never opened.
+
+        A stop answers at once and the simulation is STOPPING until the simulator is reset. And
+        a start or a restart that the browser sent may still be on its way: a restart stops the
+        old run inside its request and only then adds the new one, so a stop sent in between
+        finds nothing, or the old run, and the new run appears after it. So the visitor counts
+        as finished only when the same ended simulation, or none, is read twice in a row."""
+        if not self._access.entered:
+            return
+        looks: list[str | None] = []
+
+        def settle() -> bool:
+            current = self._api.sandbox.current()
+            if current is not None and current.state in LIVE:
+                looks.clear()
+                if current.state is not SandboxState.STOPPING:
+                    self._api.sandbox.stop()
+                return False
+            looks.append(None if current is None else current.namespace)
+            return len(looks) >= SETTLED_LOOKS and len(set(looks[-SETTLED_LOOKS:])) == 1
+
+        self._waiter.wait_until(
+            settle,
+            bool,
+            description="the visitor's simulation to be over",
+            timeout=self._timeout,
+        )
 
 
 class Visitors:

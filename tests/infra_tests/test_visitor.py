@@ -21,7 +21,7 @@ from playwright.sync_api import Error as PlaywrightError
 from tests.infra.actors import Actors
 from tests.infra.api.client import ApiSessions, Credentials
 from tests.infra.api.domains.sandbox import SandboxApi
-from tests.infra.api.models import SandboxState
+from tests.infra.api.models import Sandbox, SandboxState
 from tests.infra.artifacts.browser_artifacts import BrowserArtifacts
 from tests.infra.artifacts.framework_log import FrameworkLog
 from tests.infra.artifacts.redaction import PLACEHOLDER, Redactor, Secret
@@ -29,7 +29,7 @@ from tests.infra.settings import REQUIRED
 from tests.infra.skyhaul import Skyhaul
 from tests.infra.timeouts import Timeouts
 from tests.infra.ui.pages.login import PasswordInRecordingError
-from tests.infra.ui.scope import BrowserScope, VisitorBrowser
+from tests.infra.ui.scope import VISITOR_LOG_WITHHELD, BrowserScope, VisitorBrowser
 from tests.infra.ui.session_secrets import BrowserSecrets
 from tests.infra.ui.sessions import RoleSessions, SessionFactory
 from tests.infra.ui.visitor_access import VisitorAccess, VisitorNotEnteredError
@@ -66,18 +66,25 @@ class FakeFleetApi:
         self.requests: list[httpx.Request] = []
         self.stop_status = 202
         self.simulations: list[dict[str, Any]] = []
+        """What ``GET /sandbox`` shows, one by one. The last is shown from then on."""
+        self.by_visitor: dict[str, list[dict[str, Any]]] = {}
+        """The same for a visitor of its own, by the access token it acts with."""
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         if request.method == "DELETE" and request.url.path.endswith("/sandbox"):
             return httpx.Response(self.stop_status, json={} if self.stop_status == 202 else None)
-        if request.url.path.endswith("/sandbox") and self.simulations:
-            shown = self.simulations.pop(0) if len(self.simulations) > 1 else self.simulations[0]
-            return httpx.Response(200, json=shown)
+        shown = self.by_visitor.get(request.headers.get("Authorization", ""), self.simulations)
+        if request.url.path.endswith("/sandbox") and shown:
+            return httpx.Response(200, json=shown.pop(0) if len(shown) > 1 else shown[0])
         return httpx.Response(404, json={"error": "not_found"})
 
     def of(self, method: str) -> list[httpx.Request]:
         return [r for r in self.requests if r.method == method]
+
+
+def _model(simulation: dict[str, Any]) -> Sandbox:
+    return Sandbox.model_validate(simulation)
 
 
 def _simulation(namespace: str, state: str = "RUNNING") -> dict[str, Any]:
@@ -130,13 +137,26 @@ def framework_log(redactor: Redactor) -> FrameworkLog:
     return FrameworkLog(redactor)
 
 
+LIMIT_S = 30.0
+
+
+def _waiter_on_a_fake_clock(redactor: Redactor) -> Waiter:
+    """Waits in fake time: the pauses cost nothing and a limit is met at once."""
+    now = [0.0]
+
+    def pause(seconds: float) -> None:
+        now[0] += seconds
+
+    return Waiter(timeout=LIMIT_S, redact=redactor.redact, clock=lambda: now[0], pause=pause)
+
+
 @pytest.fixture
 def visitors(
     fleet: FakeFleetApi, browsers: FakeBrowsers, redactor: Redactor, framework_log: FrameworkLog
 ) -> Visitors:
     client = httpx.Client(base_url="http://stack.test", transport=httpx.MockTransport(fleet))
     sessions = ApiSessions(client, framework_log, redactor)
-    return Visitors(browsers, sessions, Waiter(timeout=1, redact=redactor.redact), timeout=1)
+    return Visitors(browsers, sessions, _waiter_on_a_fake_clock(redactor), timeout=LIMIT_S)
 
 
 # --- one session, seen by the browser and the API client ----------------------------------
@@ -165,7 +185,7 @@ def test_the_framework_log_of_a_visitors_calls_holds_no_token(
 ) -> None:
     visitor = visitors.new()
     browsers.open_page(0, _canary("Access"))
-    fleet.simulations.append(_simulation("sbabc"))
+    fleet.simulations += [_simulation("sbabc"), _simulation("sbabc", "STOPPED")]
 
     visitor.api.sandbox.current()
     visitor.end_simulation()
@@ -269,6 +289,10 @@ def test_a_restart_is_waited_for_by_its_new_namespace_not_by_the_one_it_replaced
 # --- the end of the visit -----------------------------------------------------------------
 
 
+def _bearer(kind: str) -> str:
+    return f"Bearer {_canary(kind)}"
+
+
 def test_the_simulation_is_stopped_through_the_visitors_own_api(
     visitors: Visitors, browsers: FakeBrowsers, fleet: FakeFleetApi
 ) -> None:
@@ -276,15 +300,101 @@ def test_the_simulation_is_stopped_through_the_visitors_own_api(
     visitors.new()
     browsers.open_page(0, _canary("One"))
     browsers.open_page(1, _canary("Two"), user_id="visitor-2")
+    for kind, namespace in (("One", "sbone"), ("Two", "sbtwo")):
+        fleet.by_visitor[_bearer(kind)] = [
+            _simulation(namespace),
+            _simulation(namespace, "STOPPED"),
+        ]
 
     visitors.end_simulations()
 
     stops = fleet.of("DELETE")
-    assert [r.headers["Authorization"] for r in stops] == [
-        f"Bearer {_canary('One')}",
-        f"Bearer {_canary('Two')}",
-    ]
+    assert [r.headers["Authorization"] for r in stops] == [_bearer("One"), _bearer("Two")]
     assert all(r.url.path == "/api/v1/sandbox" for r in stops)
+
+
+def test_a_stop_is_not_finished_until_the_simulation_has_ended(
+    visitors: Visitors, browsers: FakeBrowsers, fleet: FakeFleetApi
+) -> None:
+    """A stop answers 202 at once; the simulation is STOPPING until the simulator is reset."""
+    fleet.simulations += [
+        _simulation("sbone"),
+        _simulation("sbone", "STOPPING"),
+        _simulation("sbone", "STOPPING"),
+        _simulation("sbone", "STOPPED"),
+    ]
+    visitor = visitors.new()
+    browsers.open_page(0, _canary("Access"))
+
+    visitor.end_simulation()
+
+    assert len(fleet.of("DELETE")) == 1  # a stopping simulation is not stopped again
+    assert len(fleet.of("GET")) >= 5  # the four states, and a second look at the last
+
+
+def test_a_replacement_that_appears_after_the_old_run_ended_is_stopped_too(
+    visitors: Visitors, browsers: FakeBrowsers, fleet: FakeFleetApi
+) -> None:
+    """A restart stops the old run inside its request and only then adds the new one: a
+    stop sent in between sees the old run, or nothing, and the new run follows it."""
+    fleet.simulations += [
+        _simulation("sbold"),
+        _simulation("sbold", "STOPPED"),
+        _simulation("sbnew"),
+        _simulation("sbnew", "STOPPING"),
+        _simulation("sbnew", "STOPPED"),
+    ]
+    visitor = visitors.new()
+    browsers.open_page(0, _canary("Access"))
+
+    visitor.end_simulation()
+
+    assert len(fleet.of("DELETE")) == 2
+    assert visitor.api.sandbox.current() == _model(_simulation("sbnew", "STOPPED"))
+
+
+def test_a_start_that_was_still_on_its_way_is_found_by_the_second_look(
+    visitors: Visitors, browsers: FakeBrowsers, fleet: FakeFleetApi
+) -> None:
+    """The page opened and the test failed before the app's first start was inserted."""
+    visitor = visitors.new()
+    browsers.open_page(0, _canary("Access"))
+    fleet.simulations += [_simulation("sbnew", "STARTING")]
+
+    # The first look found nothing (404), then the row appeared: the answers change from here.
+    assert visitor.api.sandbox.current() is not None
+    fleet.simulations[:] = [
+        _simulation("sbnew", "STARTING"),
+        _simulation("sbnew", "STOPPING"),
+        _simulation("sbnew", "STOPPED"),
+    ]
+    visitor.end_simulation()
+
+    assert len(fleet.of("DELETE")) == 1
+
+
+def test_a_visitor_with_no_simulation_is_looked_at_twice_and_nothing_is_stopped(
+    visitors: Visitors, browsers: FakeBrowsers, fleet: FakeFleetApi
+) -> None:
+    visitors.new()
+    browsers.open_page(0, _canary("Access"))
+
+    visitors.end_simulations()
+
+    assert (len(fleet.of("GET")), len(fleet.of("DELETE"))) == (2, 0)
+
+
+def test_a_simulation_that_never_ends_fails_the_teardown_after_its_limit(
+    visitors: Visitors, browsers: FakeBrowsers, fleet: FakeFleetApi
+) -> None:
+    fleet.simulations += [_simulation("sbone")]  # RUNNING from then on
+    visitors.new()
+    browsers.open_page(0, _canary("Access"))
+
+    with pytest.raises(ExceptionGroup, match="could not stop the visitors' simulations") as raised:
+        visitors.end_simulations()
+
+    assert "the visitor's simulation to be over" in str(raised.value.exceptions[0])
 
 
 @pytest.mark.parametrize("status", [202, 204], ids=["stopping", "nothing to stop"])
@@ -292,13 +402,14 @@ def test_stopping_is_idempotent(
     status: int, visitors: Visitors, browsers: FakeBrowsers, fleet: FakeFleetApi
 ) -> None:
     fleet.stop_status = status
+    fleet.simulations += [_simulation("sbone"), _simulation("sbone", "STOPPED")]
     visitor = visitors.new()
     browsers.open_page(0, _canary("Access"))
 
     visitor.end_simulation()
     visitor.end_simulation()
 
-    assert len(fleet.of("DELETE")) == 2
+    assert len(fleet.of("DELETE")) == 1  # the second finds nothing live
 
 
 def test_a_visitor_whose_page_never_opened_has_nothing_to_stop(
@@ -318,6 +429,8 @@ def test_one_visitors_failed_stop_does_not_leave_the_others_running(
     visitors.new()
     browsers.open_page(0, _canary("One"))
     browsers.open_page(1, _canary("Two"), user_id="visitor-2")
+    for kind in ("One", "Two"):
+        fleet.by_visitor[_bearer(kind)] = [_simulation("sbone")]
     fleet.stop_status = 500
 
     with pytest.raises(ExceptionGroup, match="could not stop the visitors' simulations") as raised:
@@ -372,9 +485,14 @@ from stack_journal import journal
 
 TOKEN = "Canary" + "Visitor" + "Tk93nQ"
 
+SIMULATION = {"namespace": "sbcanary", "drone_count": 1, "drone_ids": ["sbcanary-d001"]}
+SHOWN = [dict(SIMULATION, state="RUNNING"), dict(SIMULATION, state="STOPPED")]
+
 def fleet(request):
-    journal("stop " + request.headers["Authorization"].removeprefix("Bearer "))
-    return httpx.Response(202, json={})
+    if request.method == "DELETE":
+        journal("stop " + request.headers["Authorization"].removeprefix("Bearer "))
+        return httpx.Response(202, json={})
+    return httpx.Response(200, json=SHOWN.pop(0) if len(SHOWN) > 1 else SHOWN[0])
 
 @pytest.fixture(scope="session")
 def api_sessions(framework_log, redactor):
@@ -620,3 +738,87 @@ def test_a_visitors_tokens_and_cookies_reach_no_log_or_artifact(report: Report) 
         assert secret not in kept
         assert not any(secret.encode() in data for data in report.attached.values())
     tab.session.context.tracing.start.assert_not_called()
+
+
+def _unreadable(path: str) -> MagicMock:
+    answer = _answer(path, "never-read")
+    answer.json.side_effect = PlaywrightError("the tab closed")
+    return answer
+
+
+def test_an_answer_that_issues_credentials_and_cannot_be_read_marks_the_capture_as_failed(
+    redactor: Redactor,
+) -> None:
+    context = MagicMock()
+    access = VisitorAccess(redactor)
+    access.watch(context)
+    assert access.capture_failed is False
+
+    context.on.call_args.args[1](_unreadable(VISIT))
+
+    assert access.capture_failed is True
+
+
+def test_the_cookies_of_the_context_are_registered_whatever_happens_to_the_answer(
+    redactor: Redactor,
+) -> None:
+    refresh = _canary("Refresh")
+    context = MagicMock()
+    context.cookies.return_value = [{"name": "skyhaul_refresh", "value": refresh}]
+    access = VisitorAccess(redactor)
+    access.watch(context)
+    answer = _unreadable(VISIT)
+    answer.frame.page.context.cookies.side_effect = PlaywrightError("the frame is gone")
+
+    context.on.call_args.args[1](answer)
+
+    assert refresh not in redactor.redact(f"the page reported {refresh}")
+
+
+def test_a_context_whose_cookies_cannot_be_read_marks_the_capture_as_failed(
+    redactor: Redactor,
+) -> None:
+    context = MagicMock()
+    context.cookies.side_effect = PlaywrightError("the context closed")
+    access = VisitorAccess(redactor)
+    access.watch(context)
+
+    context.on.call_args.args[1](_answer(VISIT, _canary("Access")))
+
+    assert access.capture_failed is True
+
+
+def test_a_browser_log_with_a_possible_unregistered_credential_is_withheld_whole(
+    report: Report,
+) -> None:
+    refresh = _canary("Refresh")
+    tab = FakeTab(recorded=False)
+    recording = report.browser_artifacts.record(tab.session, "visitor")
+    recording.page_opened(tab.page)
+    listeners = {call.args[0]: call.args[1] for call in tab.page.on.call_args_list}
+    # A bare value that no one registered: literal redaction cannot know it.
+    listeners["console"](MagicMock(type="error", text=f"the app printed {refresh}"))
+
+    report.browser_artifacts.finish(keep=True, withheld=VISITOR_LOG_WITHHELD)
+
+    kept = " ".join(path.read_text() for path in report.folder.glob("*.txt"))
+    assert report.files() == ["browser-log-withheld.txt"]
+    assert VISITOR_LOG_WITHHELD in kept
+    assert refresh not in kept
+    assert not any(refresh.encode() in data for data in report.attached.values())
+
+
+@pytest.mark.parametrize("failed_capture", [True, False], ids=["unread", "read"])
+def test_the_scope_withholds_the_browser_log_exactly_when_a_visitors_capture_failed(
+    failed_capture: bool, redactor: Redactor
+) -> None:
+    factory = _factory(_browser(), redactor)
+    artifacts = Mock(spec=BrowserArtifacts)
+    scope = BrowserScope(RoleSessions(factory), factory, artifacts)
+    scope.visitor().access.capture_failed = failed_capture
+
+    scope.close(failed=True)
+
+    artifacts.finish.assert_called_once_with(
+        keep=True, withheld=VISITOR_LOG_WITHHELD if failed_capture else None
+    )

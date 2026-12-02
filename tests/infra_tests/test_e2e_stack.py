@@ -233,8 +233,10 @@ TOKEN = "planted-control-token-0123456789abcdef"  # noqa: S105 - a stand-in, nev
 OTHER_TOKEN = "another-planted-token-0123456789abcd"  # noqa: S105
 
 
-def _published(port: int) -> list[dict[str, Any]]:
-    return [{"host_ip": "127.0.0.1", "published": str(port), "target": 1}]
+def _published(
+    port: int, target: int, *, host_ip: str = "127.0.0.1", protocol: str = "tcp"
+) -> list[dict[str, Any]]:
+    return [{"host_ip": host_ip, "published": str(port), "target": target, "protocol": protocol}]
 
 
 def _sandbox_config(**changes: Any) -> dict[str, Any]:
@@ -247,17 +249,22 @@ def _sandbox_config(**changes: Any) -> dict[str, Any]:
                 "SIM_CONTROL_URL": e2e_stack.SIM_CONTROL_URL,
                 "SIM_CONTROL_TOKEN": TOKEN,
             },
-            "ports": _published(e2e_stack.API_PORT),
+            "ports": _published(e2e_stack.API_PORT, 8000),
         },
         "drone-sim": {
             "environment": {"SIM_CONTROL_TOKEN": TOKEN},
-            "ports": _published(e2e_stack.SIM_PORT),
+            "ports": _published(e2e_stack.SIM_PORT, 8100),
         },
-        "postgres": {"ports": _published(e2e_stack.POSTGRES_PORT)},
-        "web": {"ports": _published(e2e_stack.WEB_PORT)},
+        "postgres": {"ports": _published(e2e_stack.POSTGRES_PORT, 5432)},
+        "web": {"ports": _published(e2e_stack.WEB_PORT, 8080)},
         "ingestor": {"environment": {"COMMAND_TIMEOUT_S": "3"}},
     }
     return {"name": "skyhaul-e2e", "services": services | changes}
+
+
+def _with_ports(**ports: list[dict[str, Any]]) -> dict[str, Any]:
+    services = _sandbox_config()["services"]
+    return _sandbox_config(**{name: services[name] | {"ports": ps} for name, ps in ports.items()})
 
 
 def _with_api(**environment: str) -> dict[str, Any]:
@@ -289,12 +296,40 @@ def test_a_stack_with_sandboxes_on_and_served_by_its_own_simulator_has_no_sandbo
             "ingestor has the visitor sandboxes on",
         ),
         (
-            _sandbox_config(ingestor={"ports": _published(28001)}),
-            "ingestor publishes a port",
+            _sandbox_config(ingestor={"ports": _published(28001, 1)}),
+            "ingestor does not publish exactly",
         ),
         (
-            _sandbox_config(redis={"ports": _published(e2e_stack.API_PORT)}),
-            "redis publishes a port",
+            _sandbox_config(redis={"ports": _published(e2e_stack.API_PORT, 6379)}),
+            "redis does not publish exactly",
+        ),
+        # A mapping that is nearly right: the host port alone is not enough.
+        (_with_ports(api=_published(e2e_stack.API_PORT, 9999)), "api does not publish exactly"),
+        (
+            _with_ports(api=[*_published(e2e_stack.API_PORT, 8000), *_published(28002, 22)]),
+            "api does not publish exactly",
+        ),
+        (
+            _with_ports(
+                api=[
+                    *_published(e2e_stack.API_PORT, 8000),
+                    *_published(e2e_stack.API_PORT, 8000, protocol="udp"),
+                ]
+            ),
+            "api does not publish exactly",
+        ),
+        (
+            _with_ports(api=_published(e2e_stack.API_PORT, 8000, host_ip="0.0.0.0")),  # noqa: S104
+            "api does not publish exactly",
+        ),
+        (_with_ports(**{"drone-sim": []}), "drone-sim does not publish exactly"),
+        (
+            _with_ports(api=[{"published": "not-a-port", "target": 8000}]),
+            "api has a port mapping that cannot be read",
+        ),
+        (
+            _sandbox_config(ingestor={"environment": {"SANDBOX_ENABLED": " TRUE "}}),
+            "ingestor has the visitor sandboxes on",
         ),
     ],
 )
@@ -304,6 +339,22 @@ def test_a_stack_whose_sandboxes_are_not_set_up_for_the_e2e_simulator_is_refused
     problems = e2e_stack.sandbox_problems(config)
 
     assert any(problem in line for line in problems), problems
+
+
+def test_the_expected_port_mappings_are_the_ones_of_the_overlay() -> None:
+    """The tool's table and the overlay say the same: a service, its host port and the port it
+    serves on."""
+    overlay = (e2e_stack.ROOT / "deploy/compose.e2e.yaml").read_text()
+    found: dict[str, tuple[int, int]] = {}
+    service = ""
+    for line in overlay.splitlines():
+        if re.fullmatch(r"  [a-z-]+:", line):
+            service = line.strip().removesuffix(":")
+        elif '"127.0.0.1:' in line:
+            _, host, target = line.strip(' -"').split(":")
+            found[service] = (int(host), int(target))
+
+    assert found == e2e_stack.PUBLISHED_PORTS
 
 
 def test_a_stack_without_its_simulator_is_refused() -> None:

@@ -33,8 +33,13 @@ class VisitorAccess:
         self._redactor = redactor
         self._token: Secret | None = None
         self._user: User | None = None
+        self._context: BrowserContext | None = None
+        self.capture_failed = False
+        """Set when an answer that issues credentials could not be read in full. What the
+        browser reported may then hold a credential nobody registered: its log is withheld."""
 
     def watch(self, context: BrowserContext) -> None:
+        self._context = context
         context.on("response", self._received)
 
     @property
@@ -62,11 +67,23 @@ class VisitorAccess:
             return
         if not any(response.url.endswith(path) for path in ISSUING_PATHS):
             return
+        # The cookies of the context first, whatever happens to the answer: they do not depend
+        # on the tab or on the frame the answer came from.
+        self._register_cookies()
         # A tab may close while this reads: the next answer brings a newer token anyway.
         try:
             body = LoginResult.model_validate(response.json())
         except (PlaywrightError, ValueError):
+            self.capture_failed = True
             return
         # Registered before anything else can see it. Never logged by this class.
         self._token = self._redactor.secret(body.access_token.get_secret_value())
         self._user = body.user
+
+    def _register_cookies(self) -> None:
+        if self._context is None:
+            return
+        try:
+            self._redactor.register(*(c.get("value", "") for c in self._context.cookies()))
+        except PlaywrightError:
+            self.capture_failed = True

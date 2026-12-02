@@ -65,14 +65,16 @@ E2E_PORTS: Final = frozenset(
 )
 DEV_PORTS: Final = frozenset({8000, 5432, 5672, 15672, 6379, 8100, 5173})
 PUBLISHED_PORTS: Final = {
-    "api": API_PORT,
-    "postgres": POSTGRES_PORT,
-    "rabbitmq": RABBITMQ_PORT,
-    "redis": REDIS_PORT,
-    "drone-sim": SIM_PORT,
-    "web": WEB_PORT,
+    "api": (API_PORT, 8000),
+    "postgres": (POSTGRES_PORT, 5432),
+    "rabbitmq": (RABBITMQ_PORT, 5672),
+    "redis": (REDIS_PORT, 6379),
+    "drone-sim": (SIM_PORT, 8100),
+    "web": (WEB_PORT, 8080),
 }
-"""The one host port each service may publish. Any other service publishes nothing."""
+"""The one mapping each service may publish: host port and the container's port, on 127.0.0.1
+over TCP. Any other service publishes nothing."""
+PortMapping = tuple[str, int, int, str]
 
 SIM_SERVICE: Final = "drone-sim"
 DEMO_SIM_SERVICE: Final = "drone-sim-demo"
@@ -173,6 +175,30 @@ def _environment(service: Mapping[str, Any]) -> Mapping[str, Any]:
     return service.get("environment") or {}
 
 
+def _on(value: object) -> bool:
+    """A true flag as the API reads it: ``true`` in any case, with or without spaces."""
+    return str(value).strip().lower() == "true"
+
+
+def _mappings(service: Mapping[str, Any]) -> set[PortMapping]:
+    """The port mappings of a resolved service as (host ip, host port, container port,
+    protocol). A mapping that cannot be read raises ``ValueError``."""
+    found: set[PortMapping] = set()
+    for port in service.get("ports", []):
+        try:
+            found.add(
+                (
+                    str(port.get("host_ip") or ""),
+                    int(port.get("published") or 0),
+                    int(port.get("target") or 0),
+                    str(port.get("protocol") or "tcp"),
+                )
+            )
+        except (TypeError, ValueError):
+            raise ValueError("unreadable port mapping") from None
+    return found
+
+
 def sandbox_problems(config: Mapping[str, Any]) -> list[str]:
     """Why the visitor sandboxes of a resolved config are not set up as the E2E stack needs
     them. A message names the setting and never holds its value: the control token is in the
@@ -181,7 +207,7 @@ def sandbox_problems(config: Mapping[str, Any]) -> list[str]:
     services: Mapping[str, Any] = config.get("services", {})
     api = _environment(services.get("api", {}))
     simulator = _environment(services.get(SIM_SERVICE, {}))
-    if api.get("SANDBOX_ENABLED") != "true":
+    if not _on(api.get("SANDBOX_ENABLED")):
         problems.append("the API has the visitor sandboxes off, and the visitor tests need them")
     if api.get("SIM_CONTROL_URL") != SIM_CONTROL_URL:
         problems.append(f"the API's SIM_CONTROL_URL is not the E2E simulator ({SIM_CONTROL_URL})")
@@ -193,12 +219,19 @@ def sandbox_problems(config: Mapping[str, Any]) -> list[str]:
     if not token or token != simulator.get("SIM_CONTROL_TOKEN"):
         problems.append("the API and the simulator do not share one SIM_CONTROL_TOKEN")
     for name, service in services.items():
-        runs_sandboxes = str(_environment(service).get("SANDBOX_ENABLED", "")).lower() == "true"
-        if name != "api" and runs_sandboxes:
+        if name != "api" and _on(_environment(service).get("SANDBOX_ENABLED")):
             problems.append(f"{name} has the visitor sandboxes on: only the API runs them")
-        for port in service.get("ports", []):
-            if int(port.get("published") or 0) != PUBLISHED_PORTS.get(name):
-                problems.append(f"{name} publishes a port that is not its own E2E port")
+        expected = set()
+        if name in PUBLISHED_PORTS:
+            host, container = PUBLISHED_PORTS[name]
+            expected = {("127.0.0.1", host, container, "tcp")}
+        try:
+            published = _mappings(service)
+        except ValueError:
+            problems.append(f"{name} has a port mapping that cannot be read")
+            continue
+        if published != expected:
+            problems.append(f"{name} does not publish exactly its own E2E port mapping")
     return problems
 
 
@@ -215,7 +248,7 @@ def isolation_summary(config: Mapping[str, Any]) -> str:
     images = sorted({s["image"] for s in config.get("services", {}).values() if "image" in s})
     lines.append(f"named images: {', '.join(images)}")
     services: Mapping[str, Any] = config.get("services", {})
-    on = _environment(services.get("api", {})).get("SANDBOX_ENABLED") == "true"
+    on = _on(_environment(services.get("api", {})).get("SANDBOX_ENABLED"))
     simulators = sorted(name for name in services if name.startswith(SIM_SERVICE))
     lines.append(f"sandboxes: {'on' if on else 'off'}, simulators: {', '.join(simulators)}")
     return "\n".join(lines)
