@@ -1,0 +1,20 @@
+# Coverage floors per package, checked by scripts/check_coverage.py (CI's Python job and
+# `make test`) against the unit tests (`pytest -m "not integration"`), source files only.
+#
+# Ratchet policy:
+# - Raise a floor in the same PR that raises a package's coverage: about 2 points below the new
+#   measured value, rounded down.
+# - Never lower a floor without saying why in the PR description.
+# - A new package under services/ or contracts/ needs an entry here and a path in
+#   [tool.coverage.run] source (pyproject.toml); the check fails without either.
+#
+# skyhaul_api and skyhaul_ingestor are low on purpose: their integration tests (a separate CI
+# job, Testcontainers) prove most of their behaviour, and that coverage is not merged in yet.
+
+[floors]
+skyhaul_api = 58
+skyhaul_contracts = 97
+skyhaul_drone_sim = 92
+skyhaul_fleet_core = 85
+skyhaul_ingestor = 61
+skyhaul_mcp_sim = 80
