@@ -24,9 +24,11 @@
 
 [test_link_loss_injected_into_a_simulated_drone_raises_an_alert_on_the_open_page](../../../tests/ui/test_alerts.py)
 
-## Deferred single-alert removal
+## PR 7 decision · single removal and first acknowledgement
 
-**A single-row removal reaches a colleague (#19).** Use two actors and two fake-raised alerts for one owned drone. Establish both rows on the observer’s page, remove one by ID and wait for just that row to disappear on the observer and in REST. The survivor distinguishes single removal from filtered bulk removal. Confirm-dialog behavior already has component coverage. [Dispatcher backlog](https://github.com/amiel349/skyhaul/issues/19#issuecomment-7192029053)
+Drop the second two-browser deletion. Single DELETE integration verifies the colleague's REST list keeps the other ID and the producer emits exactly one namespaced `alert.removed` with the deleted ID. The bulk journey above exercises delivery of that same event on an already-open page. The socket, store and row component cover consumption, survivor and confirmation behavior. [Removal integration](../../../services/api/tests/integration/test_alert_removal.py) · [Socket handler](../../../web/src/realtime/socket.test.ts) · [Alert store](../../../web/src/stores/alerts.test.ts) · [Alert list](../../../web/src/components/AlertList.test.ts)
+
+Move the first acknowledgement audit assertion into the existing service integration acknowledgement case. Match the successful `alert.ack` row by actor and alert ID, check its request ID against the first response, and verify a repeat leaves one row. The existing UI test already covers the live acknowledgement. [Acknowledgement integration](../../../services/api/tests/integration/test_missions.py) · [Audit write](../../../services/api/src/skyhaul_api/alerts/routes.py)
 
 ## Fault coverage kept lower
 

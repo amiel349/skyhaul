@@ -499,6 +499,6 @@ Small pull requests, each green on its own. They keep their numbers; the browser
 | 5 | Real-simulator set | 5a (done): sandboxes on in the E2E stack, the visitor actor and the visitor lifecycle test. 5b (done): two visitors see only their own fleet, and live updates reach the page after a restart. Then one journey per remaining fault |
 | 6a | E2E in CI: the workflow, Allure report and history, service logs, the upload gate, the canary | The canary leaves a trace, video and filtered logs that pass the gate |
 | 6b | The weekly quarantine bot, which reads the results artifacts | Its own pull request |
-| 7 | Deferred items from issue #19 that belong at this layer | One test per item |
+| 7 | [Deployed HTTP probes from #19](e2e-plans/operations.md) (planned) | Public API liveness, proxied JSON 404 with response request ID, and the deployed JSON body limit |
 
 Issues #100 to #103 from the earlier plan are replaced by these.

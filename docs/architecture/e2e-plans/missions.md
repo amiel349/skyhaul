@@ -18,6 +18,6 @@
 
 [test_mission_aborted_with_return_home_ends_aborted_and_the_drone_lands_at_home](../../../tests/ui/test_missions.py)
 
-## Deferred active-mission outage
+## PR 7 decision · active mission during an outage
 
-**An active mission remains active when its link drops (#19).** Start a real drone on a route long enough to still be active after the watchdog fires. Confirm ACTIVE first, induce link loss and observe the new open alert, then read the same mission by ID. This API scenario would detect an unintended coupling between link health and mission state. It needs no browser. The separate create/start/complete and abort proposals repeat existing coverage, including explicit start and LAND abort in integration. [Mission integration](../../../services/api/tests/integration/test_missions.py) · [Deferred mission cases](https://github.com/amiel349/skyhaul/issues/19#issuecomment-7161719773)
+Move the missing assertion to service integration. The mission suite already starts a real simulator subprocess, ingestor, RabbitMQ, Postgres and Redis. The condition has no dependency on nginx, a browser or Compose. Give the test its own flyer and long route. Wait for this mission to be ACTIVE and airborne away from home, inject LINK_LOSS, then wait for a fresh open LINK_LOST for that drone. Read the same mission immediately while the outage is confirmed and require ACTIVE. Use bounded state waits and fixture cleanup. This checks the decision at outage detection without paying for another deployed flight. Ordinary mission completion, cancel, start and abort already have coverage. [Mission harness](../../../services/api/tests/integration/test_missions.py) · [Watchdog integration](../../../services/ingestor/tests/integration/test_missions_alerts.py)
