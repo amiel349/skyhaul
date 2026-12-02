@@ -30,6 +30,6 @@
 
 [test_drone_marker_moves_north_on_the_open_map_after_a_go_to_north](../../../tests/ui/test_live_fleet.py)
 
-## Deferred trail journey
+## PR 7 decision · trail growth and visibility
 
-**A moving drone leaves a trail and its visibility preference survives reload (#19).** Use a fake to publish distinct positions on an open map. Prove the trail grew for the owned drone before toggling it off, reloading and checking the saved choice. Use the map’s page object and wait for rendered state. The existing real flight already proves motion; repeated physical flights would add time without testing the preference. Leave fading, point limits and drawing details to map component tests. [Dispatcher backlog](https://github.com/amiel349/skyhaul/issues/19#issuecomment-7192029053)
+Drop the proposed trail journey. Fleet store tests append distinct positions. The browser component checks that the rendered polyline grows, switches between all, selected and off, and restores the saved choice on a fresh mount. The live map test above already proves deployed position updates arrive. Neither the trail nor its preference needs an additional network round trip. Avoid a shared browser preference and timing-sensitive pixel assertions. Keep a 200-moving-drone frame-time benchmark separate from the functional test that reuses 200 line objects. [Fleet store](../../../web/src/stores/fleet.test.ts) · [Map component](../../../web/src/components/FleetMap.test.ts)
