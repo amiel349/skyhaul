@@ -1,0 +1,130 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Copilot actions v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "actions": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "const": "fly_to",
+                "type": "string"
+              },
+              "drone_id": {
+                "type": "string",
+                "pattern": "^sb[a-z2-7]{10}-d[0-9]{3}$"
+              },
+              "place_id": {
+                "type": "string",
+                "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+              }
+            },
+            "required": [
+              "type",
+              "drone_id",
+              "place_id"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "const": "return_home",
+                "type": "string"
+              },
+              "drone_id": {
+                "type": "string",
+                "pattern": "^sb[a-z2-7]{10}-d[0-9]{3}$"
+              }
+            },
+            "required": [
+              "type",
+              "drone_id"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "const": "land",
+                "type": "string"
+              },
+              "drone_id": {
+                "type": "string",
+                "pattern": "^sb[a-z2-7]{10}-d[0-9]{3}$"
+              }
+            },
+            "required": [
+              "type",
+              "drone_id"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "const": "plan_mission",
+                "type": "string"
+              },
+              "drone_id": {
+                "type": "string",
+                "pattern": "^sb[a-z2-7]{10}-d[0-9]{3}$"
+              },
+              "place_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+                },
+                "minItems": 1,
+                "maxItems": 50
+              }
+            },
+            "required": [
+              "type",
+              "drone_id",
+              "place_ids"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "const": "answer",
+                "type": "string"
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "type",
+              "text"
+            ]
+          }
+        ]
+      },
+      "minItems": 1,
+      "maxItems": 3
+    }
+  },
+  "required": [
+    "schema_version",
+    "actions"
+  ]
+}

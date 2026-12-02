@@ -1,0 +1,411 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Skyhaul Copilot API",
+    "version": "1.0.0"
+  },
+  "servers": [
+    {
+      "url": "/api/v1/copilot"
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ],
+  "paths": {
+    "/messages": {
+      "post": {
+        "operationId": "sendCopilotMessage",
+        "description": "Parse one independent message for the caller\u2019s own running sandbox. Movement requires confirmation.",
+        "x-permission": "sandbox:use",
+        "responses": {
+          "200": {
+            "description": "Plain-text reply or a pending proposal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageReply"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller cannot use chat or has no running sandbox.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Chat unavailable. Redis or the fleet API could not be reached.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid message body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Visitor budget exhausted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the visitor may try again.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Message"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/proposals/{id}/confirm": {
+      "post": {
+        "operationId": "confirmCopilotProposal",
+        "description": "Consume a proposal for this caller and sandbox, recheck state, then execute the displayed steps in order. Stop on the first failure.",
+        "x-permission": "sandbox:use",
+        "responses": {
+          "200": {
+            "description": "Accepted steps in order and the first failure, if any. Later steps were skipped. Acceptance precedes drone ACK.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmReply"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller cannot use chat or has no running sandbox.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Chat unavailable. Redis or the fleet API could not be reached.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Proposal unavailable, including expired, consumed or foreign proposals. Ask again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Drone state changed the steps. Nothing executed. Ask again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    },
+    "schemas": {
+      "Message": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "adult_notice_accepted": {
+            "type": "boolean",
+            "default": false,
+            "description": "The visitor acknowledged the Google data notice and confirmed age 18 or older."
+          }
+        },
+        "required": [
+          "text"
+        ]
+      },
+      "TextReply": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "text",
+            "type": "string"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "kind",
+          "text"
+        ]
+      },
+      "Step": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operation": {
+            "type": "string",
+            "enum": [
+              "goto",
+              "return_home",
+              "land",
+              "create_mission",
+              "create_and_start_mission",
+              "abort_return_home"
+            ]
+          },
+          "drone_id": {
+            "type": "string",
+            "pattern": "^sb[a-z2-7]{10}-d[0-9]{3}$"
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Plain text describing the exact operation and any destinations or patrol interruption."
+          }
+        },
+        "required": [
+          "operation",
+          "drone_id",
+          "description"
+        ]
+      },
+      "Proposal": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "proposal",
+            "type": "string"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1
+          },
+          "proposal_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Step"
+            },
+            "minItems": 1
+          }
+        },
+        "required": [
+          "kind",
+          "text",
+          "proposal_id",
+          "expires_at",
+          "steps"
+        ]
+      },
+      "MessageReply": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/TextReply"
+          },
+          {
+            "$ref": "#/components/schemas/Proposal"
+          }
+        ]
+      },
+      "AcceptedStep": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "step": {
+            "$ref": "#/components/schemas/Step"
+          },
+          "status": {
+            "const": "accepted",
+            "type": "string"
+          },
+          "command_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Fleet command IDs for tracking ACK, NACK and timeout."
+          },
+          "mission_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "step",
+          "status",
+          "command_ids"
+        ]
+      },
+      "FailedStep": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "step": {
+            "$ref": "#/components/schemas/Step"
+          },
+          "status": {
+            "const": "failed",
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "step",
+          "status",
+          "reason"
+        ]
+      },
+      "ConfirmReply": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1
+          },
+          "accepted": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AcceptedStep"
+            }
+          },
+          "failed": {
+            "$ref": "#/components/schemas/FailedStep"
+          }
+        },
+        "required": [
+          "text",
+          "accepted"
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string",
+            "minLength": 1
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1
+          },
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "request_id"
+        ]
+      }
+    }
+  }
+}

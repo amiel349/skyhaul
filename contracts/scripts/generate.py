@@ -88,9 +88,8 @@ def generate_ts(schemas: Path, version: str, scratch: Path) -> Path:
         ["node", str(script), str(REPO / "web"), str(schemas), str(out), version],  # noqa: S607
         check=True,
     )
-    # The fleet API types (#24): openapi-typescript, a pinned devDependency of web/.
-    openapi = schemas.parents[1] / "openapi" / f"fleet-api.{version}.json"
-    if openapi.exists():
+    # HTTP contracts have their own versions, independent of drone messages.
+    for openapi in sorted((schemas.parents[1] / "openapi").glob("*-api.v*.json")):
         (out / "api").mkdir(parents=True, exist_ok=True)
         subprocess.run(  # noqa: S603 - fixed argv, no shell
             [  # noqa: S607
@@ -101,7 +100,7 @@ def generate_ts(schemas: Path, version: str, scratch: Path) -> Path:
                 "openapi-typescript",
                 str(openapi),
                 "--output",
-                str(out / "api" / f"fleet-api.{version}.ts"),
+                str(out / "api" / openapi.with_suffix(".ts").name),
             ],
             check=True,
             stdout=subprocess.DEVNULL,

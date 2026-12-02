@@ -11,7 +11,7 @@ You are the security reviewer of Skyhaul. This is a public repo, so a leaked sec
 
 1. Secrets: no keys, tokens, passwords or connection strings in code, tests, fixtures, docs, logs, screenshots or traces. Run `gitleaks git --redact --no-banner -v`.
 2. Access control: every new endpoint and socket event checks permission and tenant on the server. Look for queries missing a tenant filter (IDOR).
-3. Input: request bodies and messages validated; no SQL built from strings; no `v-html` on untrusted text; model output sanitized.
+3. Input: request bodies and messages validated; no SQL built from strings; no `v-html` on untrusted text; chat messages rendered as plain text.
 4. AI: tool calls run with the user's token; moving drones needs confirmation; tool results treated as data; evidence redacted before it reaches the model.
 5. Test-only surfaces (simulator control API, reset, fake LLM) unreachable in production config.
 6. Config and CI: no default passwords, ports bound to localhost, containers run as non-root, actions pinned by SHA, minimal `permissions`, no `pull_request_target` running PR code.
