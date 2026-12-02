@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterator
 
 import pytest
 from alembic import command
@@ -68,9 +69,10 @@ def test_downgrade_upgrade_and_repeat_upgrade_succeed_without_drift(
     command.check(alembic_cfg)  # raises if the models and the migrations differ
 
 
-def test_the_alert_removal_migration_keeps_existing_alerts_live(
-    engine: Engine, alembic_cfg: Config
-) -> None:
+@pytest.fixture
+def old_alert(engine: Engine, alembic_cfg: Config) -> Iterator[uuid.UUID]:
+    """An alert written at revision 0006, before alerts could be removed; its rows are deleted
+    after the test, also a failed one."""
     command.downgrade(alembic_cfg, "0006")
     alert_id = uuid.uuid4()
     with engine.begin() as connection:
@@ -84,25 +86,35 @@ def test_the_alert_removal_migration_keeps_existing_alerts_live(
             ),
             {"id": alert_id},
         )
+    yield alert_id
+    with engine.begin() as connection:
+        connection.execute(text("DELETE FROM alerts WHERE drone_id = 'mig-d001'"))
+        connection.execute(text("DELETE FROM drones WHERE id = 'mig-d001'"))
+
+
+def test_the_alert_removal_migration_keeps_existing_alerts_live(
+    engine: Engine, alembic_cfg: Config, old_alert: uuid.UUID
+) -> None:
     command.upgrade(alembic_cfg, "head")
-    try:
-        with Session(engine) as session:
-            assert session.scalars(live_alerts().where(Alert.id == alert_id)).one().id == alert_id
-    finally:
-        with engine.begin() as connection:
-            connection.execute(text("DELETE FROM alerts WHERE drone_id = 'mig-d001'"))
-            connection.execute(text("DELETE FROM drones WHERE id = 'mig-d001'"))
+
+    with Session(engine) as session:
+        assert session.scalars(live_alerts().where(Alert.id == old_alert)).one().id == old_alert
 
 
 NAMESPACED = ("drones", "missions", "alerts", "commands")
 
 
-def test_the_namespace_migration_backfills_from_the_drone_id_and_adds_the_visitor_role(
-    engine: Engine, alembic_cfg: Config
-) -> None:
+@pytest.fixture
+def old_rows(engine: Engine, alembic_cfg: Config) -> Iterator[dict[str, uuid.UUID]]:
+    """A user, drone, mission, alert and command written at revision 0007, before namespaces;
+    deleted after the test, also a failed one."""
     command.downgrade(alembic_cfg, "0007")
-    user_id, mission_id = uuid.uuid4(), uuid.uuid4()
-    rows = {"user": user_id, "mission": mission_id, "alert": uuid.uuid4(), "cmd": uuid.uuid4()}
+    rows = {
+        "user": uuid.uuid4(),
+        "mission": uuid.uuid4(),
+        "alert": uuid.uuid4(),
+        "cmd": uuid.uuid4(),
+    }
     with engine.begin() as connection:
         connection.execute(
             text(
@@ -137,41 +149,43 @@ def test_the_namespace_migration_backfills_from_the_drone_id_and_adds_the_visito
             ),
             rows,
         )
+    yield rows
+    with engine.begin() as connection:
+        for table in ("commands", "alerts", "missions"):
+            connection.execute(text(f"DELETE FROM {table} WHERE drone_id = 'nsmig-d001'"))  # noqa: S608
+        connection.execute(text("DELETE FROM drones WHERE id = 'nsmig-d001'"))
+        # Since 0009 only visitor rows can be deleted, by any role.
+        connection.execute(text("UPDATE users SET role = 'visitor' WHERE id = :user"), rows)
+        connection.execute(text("DELETE FROM users WHERE id = :user"), rows)
+
+
+def test_the_namespace_migration_backfills_from_the_drone_id_and_adds_the_visitor_role(
+    engine: Engine, alembic_cfg: Config, old_rows: dict[str, uuid.UUID]
+) -> None:
     command.upgrade(alembic_cfg, "head")
-    try:
-        with engine.connect() as connection:
-            for table in NAMESPACED:
-                column = "id" if table == "drones" else "drone_id"
-                namespaces = connection.scalars(
-                    text(f"SELECT namespace FROM {table} WHERE {column} = 'nsmig-d001'")  # noqa: S608
-                ).all()
-                assert namespaces == ["nsmig"], table
-            assert (
-                "visitor"
-                in connection.scalars(
-                    text("SELECT unnest(enum_range(NULL::user_role))::text")
-                ).all()
+    with engine.connect() as connection:
+        for table in NAMESPACED:
+            column = "id" if table == "drones" else "drone_id"
+            namespaces = connection.scalars(
+                text(f"SELECT namespace FROM {table} WHERE {column} = 'nsmig-d001'")  # noqa: S608
+            ).all()
+            assert namespaces == ["nsmig"], table
+        assert (
+            "visitor"
+            in connection.scalars(text("SELECT unnest(enum_range(NULL::user_role))::text")).all()
+        )
+    # Generated, so never written by code; and a namespace is at most 16 characters.
+    with pytest.raises(IntegrityError), engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO drones (id, name, home_lat, home_lon) "
+                "VALUES ('abcdefghijklmnopq-d001', 'D', 0, 0)"
             )
-        # Generated, so never written by code; and a namespace is at most 16 characters.
-        with pytest.raises(IntegrityError), engine.begin() as connection:
-            connection.execute(
-                text(
-                    "INSERT INTO drones (id, name, home_lat, home_lon) "
-                    "VALUES ('abcdefghijklmnopq-d001', 'D', 0, 0)"
-                )
+        )
+    with pytest.raises(ProgrammingError), engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO drones (id, namespace, name, home_lat, home_lon) "
+                "VALUES ('nsmig-d002', 'other', 'D', 0, 0)"
             )
-        with pytest.raises(ProgrammingError), engine.begin() as connection:
-            connection.execute(
-                text(
-                    "INSERT INTO drones (id, namespace, name, home_lat, home_lon) "
-                    "VALUES ('nsmig-d002', 'other', 'D', 0, 0)"
-                )
-            )
-    finally:
-        with engine.begin() as connection:
-            for table in ("commands", "alerts", "missions"):
-                connection.execute(text(f"DELETE FROM {table} WHERE drone_id = 'nsmig-d001'"))  # noqa: S608
-            connection.execute(text("DELETE FROM drones WHERE id = 'nsmig-d001'"))
-            # Since 0009 only visitor rows can be deleted, by any role.
-            connection.execute(text("UPDATE users SET role = 'visitor' WHERE id = :user"), rows)
-            connection.execute(text("DELETE FROM users WHERE id = :user"), rows)
+        )
