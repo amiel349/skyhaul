@@ -13,7 +13,7 @@ Applies to `tests/**`, `**/tests/**`, `web/**/*.spec.ts` and `web/**/*.test.ts`.
 - A test must be able to fail. Mocking the unit under test, or asserting on the mock's own return value, proves nothing.
 - Failure paths are tested, not only the happy path: NACK, timeout, permission denied, invalid input, link loss.
 - Parametrize instead of copy-pasting near-identical tests.
-- No `try`/`except`/`finally` in a test body: cleanup is a `yield` fixture, an expected error is `pytest.raises`. A new one is should-fix (blocking in `tests/api` and `tests/ui`, where `make test-infra` refuses it).
+- No `try`/`except`/`finally` in a test body: cleanup is a `yield` fixture, an expected error is `pytest.raises`. `make test-infra` refuses one in any test of the repository, so a new one is blocking.
 
 ## Waiting and time
 - No `time.sleep`, `page.wait_for_timeout` or fixed delays. Wait on a condition with a timeout: UI state, a telemetry message, an event.
