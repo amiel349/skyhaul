@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import threading
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -288,41 +288,60 @@ def test_crash_between_commit_and_ack_redelivers_without_a_duplicate_row(
     second.close()
 
 
+class IngestorLogin:
+    """Cuts the ingestor off from Postgres and gives it back. Restoring twice is harmless."""
+
+    def __init__(self, admin: Engine) -> None:
+        self._admin = admin
+
+    def revoke(self) -> None:
+        with self._admin.begin() as conn:
+            conn.execute(text("ALTER ROLE skyhaul_ingestor NOLOGIN"))
+            conn.execute(
+                text("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = :u"),
+                {"u": "skyhaul_ingestor"},
+            )
+
+    def restore(self) -> None:
+        with self._admin.begin() as conn:
+            conn.execute(text("ALTER ROLE skyhaul_ingestor LOGIN"))
+
+
+@pytest.fixture
+def ingestor_login(stack: Stack) -> Iterator[IngestorLogin]:
+    """The login is given back after the test, also a failed one."""
+    # Only a superuser may change a role; the owner has no CREATEROLE.
+    admin = create_engine(stack.postgres.get_connection_url())
+    login = IngestorLogin(admin)
+    yield login
+    login.restore()
+    admin.dispose()
+
+
 def test_postgres_outage_acks_nothing_and_recovery_writes_everything_once(
     engine: Engine,
     register: Callable[[str], None],
     drone_id: str,
     start_ingestor: StartIngestor,
     publish: Publish,
-    stack: Stack,
+    ingestor_login: IngestorLogin,
 ) -> None:
     register(drone_id)
-    # Only a superuser may change a role; the owner has no CREATEROLE.
-    admin = create_engine(stack.postgres.get_connection_url())
     running = start_ingestor()
-    with admin.begin() as conn:
-        conn.execute(text("ALTER ROLE skyhaul_ingestor NOLOGIN"))
-        conn.execute(
-            text("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = :u"),
-            {"u": "skyhaul_ingestor"},
-        )
-    try:
-        for pct in (90.0, 80.0, 70.0, 60.0):
-            publish(battery(drone_id, pct), "")
+    ingestor_login.revoke()
+    for pct in (90.0, 80.0, 70.0, 60.0):
+        publish(battery(drone_id, pct), "")
 
-        def held() -> int:
-            # In the unacked batch: a failed flush raises before its ack and keeps it.
-            return sum(1 for i in list(running.ingestor.batch.items) if i.drone_id == drone_id)
+    def held() -> int:
+        # In the unacked batch: a failed flush raises before its ack and keeps it.
+        return sum(1 for i in list(running.ingestor.batch.items) if i.drone_id == drone_id)
 
-        wait_until(lambda: held() == 4, what="the messages in the batch")
-        errors = running.counters["flush_errors"]
-        wait_until(lambda: running.counters["flush_errors"] > errors, what="a failed flush")
-        assert held() == 4
-        assert rows(engine, drone_id) == []
-    finally:
-        with admin.begin() as conn:
-            conn.execute(text("ALTER ROLE skyhaul_ingestor LOGIN"))
-        admin.dispose()
+    wait_until(lambda: held() == 4, what="the messages in the batch")
+    errors = running.counters["flush_errors"]
+    wait_until(lambda: running.counters["flush_errors"] > errors, what="a failed flush")
+    assert held() == 4
+    assert rows(engine, drone_id) == []
+    ingestor_login.restore()
     wait_until(lambda: len(rows(engine, drone_id)) == 4, what="the writes after recovery")
     wait_until(lambda: not running.ingestor.batch.items, what="the ack")
     running.close()
