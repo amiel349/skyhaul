@@ -12,6 +12,6 @@ acl=${TMPDIR:-/tmp}/skyhaul-users.acl
 digest() { printf '%s' "$1" | sha256sum | cut -d ' ' -f 1; }
 {
     printf 'user default on #%s ~* &* +@all\n' "$(digest "$REDISCLI_AUTH")"
-    printf 'user copilot on #%s ~copilot:* +ping +get +set +del +getdel +incr +expire +ttl\n' "$(digest "$COPILOT_REDIS_PASSWORD")"
+    printf 'user copilot on #%s ~copilot:* +ping +get +set +del +getdel +incr +expire +ttl +eval +zrangebyscore +zremrangebyscore +zadd\n' "$(digest "$COPILOT_REDIS_PASSWORD")"
 } > "$acl"
 exec redis-server --aclfile "$acl"

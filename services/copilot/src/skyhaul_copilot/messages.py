@@ -1,0 +1,146 @@
+"""Handle one independent chat message without performing fleet writes."""
+
+import logging
+import os
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+import httpx
+
+from skyhaul_copilot.access import ChatError, Owner
+from skyhaul_copilot.budgets import GEMINI_LIMITS, ChatBudgets
+from skyhaul_copilot.gemini import ProviderError
+from skyhaul_copilot.places import PLACE_CHOICES, PLACES
+from skyhaul_copilot.rules import parse_rules
+from skyhaul_copilot.snapshot import Snapshot, load_snapshot
+
+EXAMPLE = "Try: Send drone 1 to Azrieli Towers."
+MISUNDERSTOOD = "I didn't understand. " + EXAMPLE
+RULES_ONLY = "Chat understands simple commands only right now. " + EXAMPLE
+REFUSAL = "I can't help with that."
+log = logging.getLogger(__name__)
+
+
+class Provider(Protocol):
+    def parse(
+        self, message: str, context: dict[str, object], *, request_id: str | None = None
+    ) -> dict[str, Any]: ...
+
+
+@dataclass(frozen=True)
+class Message:
+    text: str
+    adult_notice_accepted: bool
+
+    @classmethod
+    def from_json(cls, data: object) -> "Message":
+        if (
+            not isinstance(data, dict)
+            or data.keys() - {"text", "adult_notice_accepted"}
+            or not isinstance(text := data.get("text"), str)
+            or len(text) > 500
+            or not text.strip()
+            or any(0xD800 <= ord(char) <= 0xDFFF for char in text)
+            or type(accepted := data.get("adult_notice_accepted", False)) is not bool
+        ):
+            raise ChatError(422, "invalid_message", "Enter a message of 1 to 500 characters.")
+        return cls(text, accepted)
+
+
+@dataclass(frozen=True)
+class MessageConfig:
+    allow_unknown_country: bool = False
+    gemini_limits: tuple[int, int] = GEMINI_LIMITS
+
+    @classmethod
+    def from_env(cls) -> "MessageConfig":
+        limits = (
+            int(os.getenv("COPILOT_GEMINI_RPM", str(GEMINI_LIMITS[0]))),
+            int(os.getenv("COPILOT_GEMINI_RPD", str(GEMINI_LIMITS[1]))),
+        )
+        if any(
+            not 0 <= limit <= maximum for limit, maximum in zip(limits, GEMINI_LIMITS, strict=True)
+        ):
+            raise ValueError("Copilot Gemini limits must be within the verified budget")
+        return cls(
+            allow_unknown_country=os.getenv("COPILOT_ALLOW_UNKNOWN_COUNTRY", "").strip().lower()
+            == "true",
+            gemini_limits=limits,
+        )
+
+
+@dataclass(frozen=True)
+class MessageReply:
+    text: str
+    provider: str
+    code: str
+
+
+def _checked_reply(
+    actions: list[dict[str, Any]], snapshot: Snapshot, provider: str
+) -> MessageReply:
+    ids = {drone.id for drone in snapshot.drones}
+    answers: list[str] = []
+    has_intent = False
+    for action in actions:
+        if action["type"] == "answer":
+            answers.append(action["text"])
+            continue
+        if action["drone_id"] not in ids:
+            return MessageReply(
+                "Choose a drone in your running sandbox.", provider, "unknown_drone"
+            )
+        places: tuple[str, ...] = ()
+        if action["type"] == "fly_to":
+            places = (action["place_id"],)
+        elif action["type"] == "plan_mission":
+            places = tuple(action["place_ids"])
+        if any(place not in PLACES for place in places):
+            return MessageReply(PLACE_CHOICES, provider, "unknown_place")
+        has_intent = True
+    if has_intent:
+        # PR 5 translates these checked intents into steps and persists a confirmable proposal.
+        return MessageReply(
+            "I understood the request. Command confirmation is unavailable right now.",
+            provider,
+            "confirmation_unavailable",
+        )
+    return MessageReply("\n".join(answers), provider, "answer")
+
+
+def reply_to_message(
+    message: Message,
+    *,
+    fleet: httpx.Client,
+    owner: Owner,
+    budgets: ChatBudgets,
+    config: MessageConfig,
+    gemini: Provider | None,
+    request_id: str,
+) -> MessageReply:
+    if retry_after := budgets.visitor(owner.user_id):
+        raise ChatError(429, "chat_limit_reached", "Chat limit reached.", retry_after=retry_after)
+    # There is no trusted country input until M7. Browser/proxy country headers never opt in.
+    eligible = (
+        config.allow_unknown_country
+        and message.adult_notice_accepted
+        and gemini is not None
+        and all(config.gemini_limits)
+    )
+    snapshot = load_snapshot(fleet, owner, include_alerts=eligible)
+    if eligible and gemini is not None and budgets.gemini():
+        try:
+            parsed = gemini.parse(message.text, snapshot.model_data(), request_id=request_id)
+        except ProviderError as error:
+            code = str(error)
+            log.info("gemini request_id=%s code=%s", request_id, code)
+            if code == "invalid_output":
+                return MessageReply(MISUNDERSTOOD, "gemini", "invalid_output")
+            if code == "refused":
+                return MessageReply(REFUSAL, "gemini", "refused")
+        else:
+            return _checked_reply(parsed["actions"], snapshot, "gemini")
+    actions = parse_rules(message.text, snapshot)
+    if actions:
+        return _checked_reply(actions, snapshot, "rules")
+    return MessageReply(RULES_ONLY, "rules", "no_match")

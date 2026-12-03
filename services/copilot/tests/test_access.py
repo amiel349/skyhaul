@@ -25,6 +25,7 @@ class Fleet:
     state: str = "RUNNING"
     namespace: str = "sbaaaaaaaaaa"
     active: bool = True
+    drone_ids: tuple[str, ...] = ("sbaaaaaaaaaa-d001",)
     replies: dict[str, httpx.Response] = field(default_factory=dict)
     requests: list[httpx.Request] = field(default_factory=list)
 
@@ -38,7 +39,10 @@ class Fleet:
                 200, json={"id": str(self.user_id), "role": self.role, "is_active": self.active}
             )
         assert path == "/api/v1/sandbox"
-        return httpx.Response(200, json={"state": self.state, "namespace": self.namespace})
+        return httpx.Response(
+            200,
+            json={"state": self.state, "namespace": self.namespace, "drone_ids": self.drone_ids},
+        )
 
 
 @pytest.fixture
@@ -79,7 +83,7 @@ def test_running_sandbox_owner_comes_from_fleet(
 ) -> None:
     fleet.role = role
     client.post(MESSAGES, headers=auth, json={"namespace": "sbbbbbbbbbbb"})
-    assert g.owner == Owner(fleet.user_id, fleet.namespace)
+    assert g.owner == Owner(fleet.user_id, fleet.namespace, fleet.drone_ids)
 
 
 @pytest.mark.parametrize("path", [MESSAGES, CONFIRM])

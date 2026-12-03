@@ -2594,6 +2594,7 @@ dependencies = [
     { name = "httpx" },
     { name = "jsonschema" },
     { name = "redis" },
+    { name = "tzdata" },
 ]
 
 [package.metadata]
@@ -2603,6 +2604,7 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.28" },
     { name = "jsonschema", specifier = ">=4.26" },
     { name = "redis", specifier = ">=8.1.0" },
+    { name = "tzdata", specifier = ">=2026.6" },
 ]
 
 [[package]]

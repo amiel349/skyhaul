@@ -194,6 +194,9 @@ services:
       dockerfile: services/copilot/Dockerfile
     environment:
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      COPILOT_ALLOW_UNKNOWN_COUNTRY: ${COPILOT_ALLOW_UNKNOWN_COUNTRY:-false}
+      COPILOT_GEMINI_RPM: ${COPILOT_GEMINI_RPM:-9}
+      COPILOT_GEMINI_RPD: ${COPILOT_GEMINI_RPD:-300}
       COPILOT_MODEL: ${COPILOT_MODEL:-gemini-3.5-flash-lite}
       COPILOT_MODEL_URL: ${COPILOT_MODEL_URL:-https://generativelanguage.googleapis.com/v1beta/interactions}
       FLEET_API_URL: http://api:8000/api/v1/

@@ -1,7 +1,10 @@
 """Copilot service entry point."""
 
+import json
+import logging
 import os
 import re
+from time import monotonic
 from uuid import UUID, uuid4
 
 import httpx
@@ -9,15 +12,24 @@ import redis
 from flask import Flask, Response, g, jsonify, request
 from redis.backoff import NoBackoff
 from redis.retry import Retry
+from werkzeug.exceptions import RequestEntityTooLarge
 
 from skyhaul_copilot.access import ChatError, sandbox_owner, unauthorized, unavailable
+from skyhaul_copilot.budgets import ChatBudgets
 from skyhaul_copilot.gemini import GeminiConfig, GeminiProvider
+from skyhaul_copilot.messages import Message, MessageConfig, reply_to_message
+from skyhaul_copilot.wire import unique_members
+
+log = logging.getLogger(__name__)
 
 
 def create_app(*, transport: httpx.BaseTransport | None = None) -> Flask:
     app = Flask(__name__, static_folder=None)
-    if gemini := GeminiConfig.from_env():
-        app.extensions["skyhaul.gemini"] = GeminiProvider(gemini)
+    app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
+    app.logger.setLevel(logging.INFO)
+    gemini = GeminiConfig.from_env()
+    provider = GeminiProvider(gemini) if gemini else None
+    config = MessageConfig.from_env()
     fleet_url = os.environ["FLEET_API_URL"]
     password = os.environ["COPILOT_REDIS_PASSWORD"]
     if not password:
@@ -31,9 +43,28 @@ def create_app(*, transport: httpx.BaseTransport | None = None) -> Flask:
         retry=Retry(NoBackoff(), 0),
     )
 
+    budgets = ChatBudgets(cache, gemini_limits=config.gemini_limits)
+
     @app.errorhandler(ChatError)
     def chat_error(error: ChatError) -> tuple[Response, int]:
-        return jsonify(code=error.code, message=str(error), request_id=str(uuid4())), error.status
+        request_id = getattr(g, "request_id", None) or str(uuid4())
+        if request.endpoint == "messages":
+            log.info(
+                "chat request_id=%s provider=none duration_ms=%d code=%s",
+                request_id,
+                (monotonic() - g.chat_started) * 1000,
+                error.code,
+            )
+        response = jsonify(code=error.code, message=str(error), request_id=request_id)
+        if error.retry_after is not None:
+            response.headers["Retry-After"] = str(error.retry_after)
+        return response, error.status
+
+    @app.errorhandler(RequestEntityTooLarge)
+    def oversized_message(_: RequestEntityTooLarge) -> tuple[Response, int]:
+        return chat_error(
+            ChatError(422, "invalid_message", "Enter a message of 1 to 500 characters.")
+        )
 
     def check_redis() -> None:
         try:
@@ -50,6 +81,7 @@ def create_app(*, transport: httpx.BaseTransport | None = None) -> Flask:
     def check_access() -> None:
         if request.endpoint is None or request.endpoint == "ready":
             return
+        g.chat_started = monotonic()
         auth = request.authorization
         if (
             auth is None
@@ -57,23 +89,53 @@ def create_app(*, transport: httpx.BaseTransport | None = None) -> Flask:
             or not re.fullmatch(r"[A-Za-z0-9._~+/-]+=*", auth.token or "")
         ):
             raise unauthorized()
-        # Each request owns its credentials and cookie jar. Only the fixed fleet
-        # origin receives the token, including when an upstream sends a redirect.
-        with httpx.Client(
+        g.request_id = str(uuid4())
+        # Keep one caller-scoped client for the gate and snapshot. Redirects are refused.
+        g.fleet = httpx.Client(
             base_url=fleet_url,
             headers={"Authorization": f"Bearer {auth.token}"},
             transport=transport,
             trust_env=False,
             follow_redirects=False,
             timeout=3,
-        ) as client:
-            g.owner = sandbox_owner(client)
-        check_redis()
+        )
+        g.owner = sandbox_owner(g.fleet)
+        if request.endpoint == "confirm":
+            check_redis()
 
-    # Parsing and confirmation land in PRs 4 and 5. Until then both routes fail closed.
+    @app.teardown_request
+    def close_fleet(_: BaseException | None) -> None:
+        if client := g.pop("fleet", None):
+            client.close()
+
     @app.post("/api/v1/copilot/messages")
     def messages() -> Response:
-        raise unavailable()
+        try:
+            data = (
+                json.loads(request.get_data(), object_pairs_hook=unique_members)
+                if request.is_json
+                else None
+            )
+        except (ValueError, RecursionError):
+            data = None
+        message = Message.from_json(data)
+        result = reply_to_message(
+            message,
+            fleet=g.fleet,
+            owner=g.owner,
+            budgets=budgets,
+            config=config,
+            gemini=provider,
+            request_id=g.request_id,
+        )
+        log.info(
+            "chat request_id=%s provider=%s duration_ms=%d code=%s",
+            g.request_id,
+            result.provider,
+            (monotonic() - g.chat_started) * 1000,
+            result.code,
+        )
+        return jsonify(kind="text", text=result.text)
 
     @app.post("/api/v1/copilot/proposals/<uuid:id>/confirm")
     def confirm(id: UUID) -> Response:
