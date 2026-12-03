@@ -51,6 +51,10 @@ class EdgeProbes:
         """Anonymous GET of a path that is not a route, through the web origin's proxy."""
         return HttpTransport(self._web, self._log).probe("GET", RESERVED_MISSING_PATH)
 
+    def chat_message(self, actor: Actor) -> ProbeAnswer:
+        transport = HttpTransport(self._web, self._log, token=actor.token)
+        return transport.probe("POST", "/api/v1/copilot/messages", content=b'{"text":"Hello"}')
+
     def oversized_alert_preview(self, actor: Actor) -> ProbeAnswer:
         """A valid dry-run alert removal, one byte over the API's body limit, through the web
         origin as ``actor``. The filter names a drone that does not exist, and a dry

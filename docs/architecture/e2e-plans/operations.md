@@ -8,7 +8,7 @@
 
 ## Deployed HTTP
 
-Three independent API tests in one class, with no drone, browser or simulator. Each sends one request after the usual readiness gate and runs against the E2E stack. The framework's `skyhaul.edge` offers one fixed-route probe for each; it alone chooses between the two configured origins, signs the request, builds the padded body and applies the normal request deadline. A probe returns only the status, media type, error code, a status field and the request ids, and logs only the method, URL, status and correlation ID. A test has no raw response, URL, header or HTTP client. Each attempt sends a new request ID.
+Four independent API tests in one class, with no drone, browser or simulator. Each sends one request after the usual readiness gate and runs against the E2E stack. The framework's `skyhaul.edge` offers one fixed-route probe for each; it alone chooses between the two configured origins, signs the request, builds the padded body and applies the normal request deadline. A probe returns only the status, media type, error code, a status field and the request ids, and logs only the method, URL, status and correlation ID. A test has no raw response, URL, header or HTTP client. Each attempt sends a new request ID.
 
 ### Public liveness
 
@@ -21,6 +21,12 @@ Three independent API tests in one class, with no drone, browser or simulator. E
 **API · no drone.** GET a reserved nonexistent `/api/v1/` path on the **web** origin with a fresh UUID. The test requires 404, a JSON `not_found` error, and that the sent UUID, the `request_id` of the JSON body and the `X-Request-ID` header the server returned are all equal. nginx could serve the SPA or lose the response header; Flask tests bypass nginx.
 
 [test_unknown_proxied_api_route_returns_a_correlated_json_404](../../../tests/api/test_http_edge.py)
+
+### Viewer token through the chat proxy
+
+**API · no drone.** The worker’s viewer sends one message through nginx. A 403 with Copilot’s `sandbox_required` code proves the proxy reached chat with the bearer token intact. A missing token yields 401. The check needs only a viewer login and one request with the usual HTTP deadline.
+
+[test_proxy_forwards_the_viewers_token_to_chat](../../../tests/api/test_http_edge.py)
 
 ### Body limit through the proxy
 

@@ -3,8 +3,12 @@
 # enter the private ACL file. Redis reads it afresh on every container start.
 set -eu
 : "${REDISCLI_AUTH:?}" "${COPILOT_REDIS_PASSWORD:?}"
+if [ "$REDISCLI_AUTH" = "$COPILOT_REDIS_PASSWORD" ]; then
+    echo "Redis and Copilot require different passwords." >&2
+    exit 1
+fi
 umask 077
-acl=/tmp/skyhaul-users.acl
+acl=${TMPDIR:-/tmp}/skyhaul-users.acl
 digest() { printf '%s' "$1" | sha256sum | cut -d ' ' -f 1; }
 {
     printf 'user default on #%s ~* &* +@all\n' "$(digest "$REDISCLI_AUTH")"

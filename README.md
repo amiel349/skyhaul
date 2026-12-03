@@ -134,7 +134,9 @@ make up      # local stack on 127.0.0.1
 make check   # lint, types, tests, coverage gates, secret scan
 ```
 
-Copilot listens on `127.0.0.1:8001` in development. Vite and the E2E web server forward `/api/v1/copilot/` to it. Existing dev and E2E environments each need a fresh, separate `COPILOT_REDIS_PASSWORD`. For an existing environment missing this setting, append it once without changing the other credentials, using the filename for that environment.
+Copilot listens on `127.0.0.1:8001` in development. Vite and the E2E web server forward `/api/v1/copilot/` to it. When Vite targets another stack, set `SKYHAUL_API_URL` to its fleet origin and `SKYHAUL_COPILOT_URL` to its chat origin. For a shared reverse proxy, setting only `SKYHAUL_API_URL` sends both there.
+
+Existing dev and E2E environments each need a fresh, separate `COPILOT_REDIS_PASSWORD`. For an existing environment missing this setting, append it once without changing the other credentials, using the filename for that environment.
 
 ```sh
 (printf '\nCOPILOT_REDIS_PASSWORD='; openssl rand -hex 32) >> .env

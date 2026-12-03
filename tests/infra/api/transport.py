@@ -158,7 +158,7 @@ class HttpTransport:
             self._client.cookies.clear()
         answer = _decode(response)
         fields = answer if isinstance(answer, dict) else {}
-        error = str(fields.get("error", ""))
+        error = str(fields.get("error", fields.get("code", "")))
         self._record(
             method, path, correlation_id, started, status=response.status_code, error=error or None
         )

@@ -6,6 +6,8 @@ import { defineConfig } from "vitest/config";
 // sees one origin (design note section 8).
 const target = process.env.SKYHAUL_API_URL ?? "http://127.0.0.1:8000";
 
+const copilotTarget = process.env.SKYHAUL_COPILOT_URL ?? process.env.SKYHAUL_API_URL ?? "http://127.0.0.1:8001";
+
 export default defineConfig({
   plugins: [vue()],
   resolve: {
@@ -15,7 +17,7 @@ export default defineConfig({
   },
   server: {
     proxy: {
-      "/api/v1/copilot/": { target: "http://127.0.0.1:8001", changeOrigin: true },
+      "/api/v1/copilot/": { target: copilotTarget, changeOrigin: true },
       "/api": { target, changeOrigin: true },
       // No changeOrigin here: the API only accepts a WebSocket whose Origin matches its Host, so
       // the proxy must forward the browser's Host (localhost:5173) together with its Origin.
