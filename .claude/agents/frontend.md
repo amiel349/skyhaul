@@ -22,7 +22,7 @@ You edit `web/` only. If the API shape you need doesn't exist, ask the architect
 
 - Every interactive or asserted element gets a stable `data-testid` (kebab-case, e.g. `drone-panel-battery`). The automation agent depends on them.
 - Optimistic updates roll back on NACK or error, and the user sees why.
-- Never use `v-html` on user, drone or model text. Render the copilot's markdown through DOMPurify.
+- Never use `v-html` on user, drone or model text. Render chat messages as plain text with Vue interpolation.
 - Keep the access token in memory only. Never write tokens to localStorage or sessionStorage.
 - Accessible by default: labels on inputs, visible focus, keyboard reachable controls.
 - TypeScript strict. No `any` without a comment explaining why.

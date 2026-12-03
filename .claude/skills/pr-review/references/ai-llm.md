@@ -3,9 +3,9 @@
 Applies to `services/copilot/**`, `services/mcp_sim/**`, `tools/fake_llm/**`, `tools/triage/**` and `tests/evals/**`.
 
 ## Model calls
-- All calls go through one provider interface, so the fake LLM can replace Claude in tests. A direct SDK call that bypasses it is should-fix.
+- All calls go through one provider interface, and tests exercise the Gemini HTTP provider against the fake LLM. A direct SDK call that bypasses it is should-fix.
 - Model IDs and limits come from config, not hard-coded in several places.
-- Every call has a timeout, a `max_tokens` bound, and bounded retries for rate-limit and overload errors only.
+- Bound duration and output tokens. Copilot allows one attempt per message with an eight-second timeout.
 - Token usage and cost are logged per request, without logging the prompt's sensitive content.
 - Streaming responses handle disconnects and partial output.
 
@@ -23,7 +23,7 @@ Applies to `services/copilot/**`, `services/mcp_sim/**`, `tools/fake_llm/**`, `t
 - New tools or data sources come with injection cases in the evals.
 
 ## Output handling
-- Model output is untrusted. Rendered markdown is sanitized (DOMPurify); model output is never executed, used as SQL, a shell command, or a URL to fetch without validation.
+- Model output is untrusted. Chat messages are rendered as plain text; model output is never executed, used as SQL, a shell command, or a URL to fetch without validation.
 - Structured output is parsed and validated against a schema. Invalid output is handled, not trusted.
 
 ## Triage agent

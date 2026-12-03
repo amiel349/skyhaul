@@ -1,0 +1,268 @@
+"""Copilot wire contracts, independent of provider, Redis and fleet state."""
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from jsonschema import Draft202012Validator
+from referencing import Registry, Resource
+from referencing.jsonschema import DRAFT202012
+
+CONTRACTS = Path(__file__).resolve().parents[2]
+DRONE = "sbaaaaaaaaaa-d001"
+FLIGHT = {"type": "fly_to", "drone_id": DRONE, "place_id": "azrieli-towers"}
+ANSWER = {"type": "answer", "text": "The drone is landed."}
+
+
+@pytest.fixture(scope="module")
+def action_schema() -> dict[str, Any]:
+    return json.loads((CONTRACTS / "copilot/actions.v1.schema.json").read_text())
+
+
+@pytest.fixture(scope="module")
+def api() -> dict[str, Any]:
+    return json.loads((CONTRACTS / "openapi/copilot-api.v1.json").read_text())
+
+
+@pytest.fixture(scope="module")
+def api_schema(api: dict[str, Any]) -> Draft202012Validator:
+    uri = "urn:skyhaul:copilot:v1"
+    registry: Registry[Any] = Registry().with_resource(
+        uri, Resource.from_contents(api, default_specification=DRAFT202012)
+    )
+    return Draft202012Validator({"$ref": uri}, registry=registry)
+
+
+@pytest.fixture(scope="module")
+def message_validator(
+    api: dict[str, Any], api_schema: Draft202012Validator
+) -> Draft202012Validator:
+    schema = api["paths"]["/messages"]["post"]["requestBody"]["content"]["application/json"][
+        "schema"
+    ]
+    return api_schema.evolve(schema={"$ref": "urn:skyhaul:copilot:v1" + schema["$ref"]})
+
+
+def test_action_schema_is_valid(action_schema: dict[str, Any]) -> None:
+    Draft202012Validator.check_schema(action_schema)
+
+
+def test_api_meets_openapi_31(api: dict[str, Any]) -> None:
+    meta = CONTRACTS / "openapi/meta/oas-3.1-schema-2022-10-07.json"
+    Draft202012Validator(json.loads(meta.read_text())).validate(api)
+
+
+@pytest.mark.parametrize(
+    "actions",
+    [
+        [FLIGHT, {"type": "return_home", "drone_id": DRONE}, ANSWER],
+        [{"type": "land", "drone_id": DRONE}],
+        [{"type": "plan_mission", "drone_id": DRONE, "place_ids": ["azrieli-towers"]}],
+    ],
+)
+def test_accepts_supported_intents(action_schema: dict[str, Any], actions: list[Any]) -> None:
+    Draft202012Validator(action_schema).validate({"schema_version": 1, "actions": actions})
+
+
+@pytest.mark.parametrize(
+    "actions",
+    [
+        [],
+        [ANSWER] * 4,
+        [FLIGHT | {"lat": 32.0}],
+        [{"type": "fly_to", "place_id": "azrieli-towers"}],
+        [{"type": "return_home"}],
+        [{"type": "land"}],
+        [{"type": "plan_mission", "place_ids": ["azrieli-towers"]}],
+        [{"type": "plan_mission", "drone_id": DRONE}],
+        [{"type": "fly_to", "drone_id": DRONE}],
+        [{"type": "plan_mission", "drone_id": DRONE, "place_ids": []}],
+        [FLIGHT | {"type": "takeoff"}],
+        [FLIGHT | {"drone_id": "staff-d001"}],
+    ],
+)
+def test_rejects_invalid_actions(action_schema: dict[str, Any], actions: list[Any]) -> None:
+    assert not Draft202012Validator(action_schema).is_valid(
+        {"schema_version": 1, "actions": actions}
+    )
+
+
+def test_rejects_unknown_action_version(action_schema: dict[str, Any]) -> None:
+    assert not Draft202012Validator(action_schema).is_valid(
+        {"schema_version": 2, "actions": [ANSWER]}
+    )
+
+
+@pytest.mark.parametrize(("length", "valid"), [(0, False), (500, True), (501, False)])
+def test_message_length(message_validator: Draft202012Validator, length: int, valid: bool) -> None:
+    assert message_validator.is_valid({"text": "a" * length}) is valid
+
+
+@pytest.mark.parametrize("field", ["namespace", "country", "user_id", "steps"])
+def test_message_refuses_caller_supplied_authority(
+    message_validator: Draft202012Validator, field: str
+) -> None:
+    assert not message_validator.is_valid({"text": "hello", field: "x"})
+
+
+@pytest.mark.parametrize("path", ["/messages", "/proposals/{id}/confirm"])
+def test_operation_requires_sandbox_permission(api: dict[str, Any], path: str) -> None:
+    assert api["paths"][path]["post"]["x-permission"] == "sandbox:use"
+
+
+@pytest.mark.parametrize("path", ["/messages", "/proposals/{id}/confirm"])
+def test_operation_requires_bearer_auth(api: dict[str, Any], path: str) -> None:
+    assert api["paths"][path]["post"].get("security", api["security"]) == [{"bearerAuth": []}]
+
+
+def test_confirm_accepts_only_the_proposal_id(api: dict[str, Any]) -> None:
+    op = api["paths"]["/proposals/{id}/confirm"]["post"]
+    assert "requestBody" not in op
+    assert [(p["name"], p["in"]) for p in op["parameters"]] == [("id", "path")]
+
+
+@pytest.fixture(scope="module")
+def reply_validator(api: dict[str, Any], api_schema: Draft202012Validator) -> Draft202012Validator:
+    response = api["paths"]["/messages"]["post"]["responses"]["200"]
+    schema = response["content"]["application/json"]["schema"]
+    return api_schema.evolve(schema={"$ref": "urn:skyhaul:copilot:v1" + schema["$ref"]})
+
+
+def test_answer_needs_no_confirmation(reply_validator: Draft202012Validator) -> None:
+    reply_validator.validate({"kind": "text", "text": "The drone is landed."})
+
+
+@pytest.fixture
+def proposal() -> dict[str, Any]:
+    return {
+        "kind": "proposal",
+        "text": "Fly to Azrieli Towers?",
+        "proposal_id": "00000000-0000-4000-8000-000000000001",
+        "expires_at": "2026-12-02T12:01:00Z",
+        "steps": [{"operation": "goto", "drone_id": DRONE, "description": "Fly to Azrieli Towers"}],
+    }
+
+
+def test_proposal_supplies_a_confirmable_card(
+    reply_validator: Draft202012Validator, proposal: dict[str, Any]
+) -> None:
+    reply_validator.validate(proposal)
+
+
+@pytest.mark.parametrize("field", ["proposal_id", "expires_at", "steps"])
+def test_proposal_requires_confirmation_details(
+    reply_validator: Draft202012Validator, proposal: dict[str, Any], field: str
+) -> None:
+    assert not reply_validator.is_valid(
+        {key: value for key, value in proposal.items() if key != field}
+    )
+
+
+@pytest.fixture(scope="module")
+def confirm_validator(
+    api: dict[str, Any], api_schema: Draft202012Validator
+) -> Draft202012Validator:
+    response = api["paths"]["/proposals/{id}/confirm"]["post"]["responses"]["200"]
+    ref = response["content"]["application/json"]["schema"]["$ref"]
+    return api_schema.evolve(schema={"$ref": "urn:skyhaul:copilot:v1" + ref})
+
+
+@pytest.fixture
+def accepted_abort() -> dict[str, Any]:
+    return {
+        "step": {"operation": "abort_return_home", "drone_id": DRONE, "description": "End patrol"},
+        "status": "accepted",
+        "command_ids": ["00000000-0000-4000-8000-000000000002"],
+    }
+
+
+@pytest.fixture
+def failed_flight() -> dict[str, Any]:
+    return {
+        "step": {"operation": "goto", "drone_id": DRONE, "description": "Fly to Azrieli Towers"},
+        "status": "failed",
+        "reason": "Fleet API unavailable",
+    }
+
+
+def test_confirmation_can_report_a_partial_failure(
+    confirm_validator: Draft202012Validator,
+    accepted_abort: dict[str, Any],
+    failed_flight: dict[str, Any],
+) -> None:
+    confirm_validator.validate(
+        {
+            "text": "Patrol ended. Flight failed.",
+            "accepted": [accepted_abort],
+            "failed": failed_flight,
+        }
+    )
+
+
+def test_confirmation_requires_accepted_list(
+    confirm_validator: Draft202012Validator, failed_flight: dict[str, Any]
+) -> None:
+    assert not confirm_validator.is_valid({"text": "Flight failed.", "failed": failed_flight})
+
+
+def test_accepted_movement_requires_command_ids(
+    confirm_validator: Draft202012Validator, accepted_abort: dict[str, Any]
+) -> None:
+    step = {k: v for k, v in accepted_abort.items() if k != "command_ids"}
+    assert not confirm_validator.is_valid({"text": "Patrol ended.", "accepted": [step]})
+
+
+@pytest.mark.parametrize(
+    "operation", ["goto", "land", "return_home", "abort_return_home", "create_and_start_mission"]
+)
+def test_dispatched_command_must_be_trackable(
+    confirm_validator: Draft202012Validator, accepted_abort: dict[str, Any], operation: str
+) -> None:
+    step = accepted_abort | {
+        "step": accepted_abort["step"] | {"operation": operation},
+        "command_ids": [],
+    }
+    assert not confirm_validator.is_valid({"text": "Accepted.", "accepted": [step]})
+
+
+def test_planning_a_mission_can_succeed_without_dispatch(
+    confirm_validator: Draft202012Validator,
+) -> None:
+    confirm_validator.validate(
+        {
+            "text": "Mission planned.",
+            "accepted": [
+                {
+                    "step": {
+                        "operation": "create_mission",
+                        "drone_id": DRONE,
+                        "description": "Plan mission",
+                    },
+                    "status": "accepted",
+                    "command_ids": [],
+                }
+            ],
+        }
+    )
+
+
+def test_confirmation_requires_failure_reason(
+    confirm_validator: Draft202012Validator, failed_flight: dict[str, Any]
+) -> None:
+    failed = {k: v for k, v in failed_flight.items() if k != "reason"}
+    assert not confirm_validator.is_valid(
+        {"text": "Flight failed.", "accepted": [], "failed": failed}
+    )
+
+
+def test_confirmation_cannot_succeed_without_an_accepted_step(
+    confirm_validator: Draft202012Validator,
+) -> None:
+    assert not confirm_validator.is_valid({"text": "Done.", "accepted": []})
+
+
+def test_first_step_can_fail_before_any_step_is_accepted(
+    confirm_validator: Draft202012Validator, failed_flight: dict[str, Any]
+) -> None:
+    confirm_validator.validate({"text": "Flight failed.", "accepted": [], "failed": failed_flight})

@@ -25,7 +25,7 @@ Applies to `web/**`.
 - Types for API data come from the generated types, not redeclared by hand.
 
 ## Security
-- Never `v-html` with user, drone or model text. Copilot markdown is rendered through DOMPurify. `v-html` on untrusted text is blocking.
+- Never `v-html` with user, drone or model text. Render Copilot replies as plain text with Vue interpolation. `v-html` on untrusted text is blocking.
 - The access token lives in memory only. Writing tokens to localStorage or sessionStorage is blocking.
 - No secrets in frontend code or `VITE_*` variables; everything shipped to the browser is public.
 - Role checks in the UI are for convenience only. The server enforces them; check that the matching endpoint does.
