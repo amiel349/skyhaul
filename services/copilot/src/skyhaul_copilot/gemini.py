@@ -80,6 +80,7 @@ class GeminiProvider:
                 httpx.AsyncClient(
                     transport=self._transport,
                     trust_env=False,
+                    timeout=TIMEOUT_S,
                     follow_redirects=False,
                     headers={"x-goog-api-key": self._config.api_key, "Api-Revision": "2026-05-20"},
                 ) as client,
