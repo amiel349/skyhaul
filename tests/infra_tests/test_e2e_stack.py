@@ -178,7 +178,7 @@ def test_the_web_build_context_is_an_allow_list_without_env_files() -> None:
     assert {"**/.env", "**/.env.*"} <= set(rules)
 
 
-@pytest.mark.parametrize("location", ["/api/", "/socket.io/"])
+@pytest.mark.parametrize("location", ["/api/", "/api/v1/copilot/", "/socket.io/"])
 def test_the_proxy_keeps_the_browsers_host_and_drops_forwarding_claims(location: str) -> None:
     conf = (e2e_stack.ROOT / "deploy/web/nginx.conf").read_text()
 

@@ -100,6 +100,11 @@ jobs:
       - name: Start a fresh E2E stack
         id: stack
         run: make e2e-up
+      - name: Check the web proxy reaches the Copilot login gate
+        run: |
+          status=$(curl --silent --show-error --max-time 5 --output "$RUNNER_TEMP/chat-denial" --write-out '%{http_code}' --request POST http://127.0.0.1:28080/api/v1/copilot/messages)
+          test "$status" = 401
+          jq -e '.code == "unauthorized"' "$RUNNER_TEMP/chat-denial" > /dev/null
       - name: Container logs of a stack that did not start (checked before they are printed)
         if: failure() && steps.stack.outcome == 'failure'
         run: python3 -m tools.safe_output stack-logs

@@ -46,8 +46,12 @@ services:
     environment:
       # redis-cli reads the password from here; no shell ever sees it.
       REDISCLI_AUTH: ${REDIS_PASSWORD:?run make env}
-    # Exec form: the password is one argv element, never parsed by a shell.
-    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?run make env}"]
+      COPILOT_REDIS_PASSWORD: ${COPILOT_REDIS_PASSWORD:?set the dedicated copilot Redis password}
+    networks: [default, chat]
+    user: redis
+    volumes:
+      - ./redis/start.sh:/usr/local/bin/start-redis.sh:ro
+    command: ["sh", "/usr/local/bin/start-redis.sh"]
     ports:
       - "127.0.0.1:6379:6379"
     healthcheck:
@@ -181,7 +185,26 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     # `sandbox` reaches the demo simulator's control API (profile demo); unused otherwise.
-    networks: [default, sandbox]
+    networks: [default, sandbox, chat]
+
+  copilot:
+    networks: [chat]
+    build:
+      context: ..
+      dockerfile: services/copilot/Dockerfile
+    environment:
+      FLEET_API_URL: http://api:8000/api/v1/
+      REDIS_HOST: redis
+      COPILOT_REDIS_PASSWORD: ${COPILOT_REDIS_PASSWORD:?set the dedicated copilot Redis password}
+    ports:
+      - "127.0.0.1:8001:8001"
+    depends_on:
+      api: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    read_only: true
+    tmpfs: [/tmp, "/home/app/.gunicorn:uid=10001,gid=10001,mode=0700"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
 
   # One thread: RabbitMQ ingestor.telemetry -> Postgres telemetry + Redis drone:{id} (#27).
   # No published port. It may read ingestor.telemetry only and declares nothing.
@@ -279,6 +302,8 @@ services:
     security_opt: ["no-new-privileges:true"]
 
 networks:
+  # Copilot can reach the fleet API and Redis. Postgres and RabbitMQ are on other networks.
+  chat: {}
   # Internal: no gateway to the host or the internet. Only the demo simulator, the API and
   # RabbitMQ are on it.
   sandbox:

@@ -12,6 +12,7 @@ members = [
     "skyhaul",
     "skyhaul-api",
     "skyhaul-contracts",
+    "skyhaul-copilot",
     "skyhaul-drone-sim",
     "skyhaul-fleet-core",
     "skyhaul-ingestor",
@@ -2441,6 +2442,7 @@ source = { virtual = "." }
 dependencies = [
     { name = "skyhaul-api" },
     { name = "skyhaul-contracts" },
+    { name = "skyhaul-copilot" },
     { name = "skyhaul-drone-sim" },
     { name = "skyhaul-fleet-core" },
     { name = "skyhaul-ingestor" },
@@ -2485,6 +2487,7 @@ quarantine-writer = [
 requires-dist = [
     { name = "skyhaul-api", editable = "services/api" },
     { name = "skyhaul-contracts", editable = "contracts" },
+    { name = "skyhaul-copilot", editable = "services/copilot" },
     { name = "skyhaul-drone-sim", editable = "services/drone_sim" },
     { name = "skyhaul-fleet-core", editable = "services/fleet_core" },
     { name = "skyhaul-ingestor", editable = "services/ingestor" },
@@ -2579,6 +2582,25 @@ dependencies = [
 requires-dist = [
     { name = "pika", specifier = ">=1.4.4,<2" },
     { name = "pydantic", specifier = ">=2.14.3,<3" },
+]
+
+[[package]]
+name = "skyhaul-copilot"
+version = "0.0.0"
+source = { editable = "services/copilot" }
+dependencies = [
+    { name = "flask" },
+    { name = "gunicorn" },
+    { name = "httpx" },
+    { name = "redis" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "flask", specifier = ">=3.1" },
+    { name = "gunicorn", specifier = ">=23.0" },
+    { name = "httpx", specifier = ">=0.28" },
+    { name = "redis", specifier = ">=8.1.0" },
 ]
 
 [[package]]
