@@ -420,3 +420,46 @@ def test_only_the_e2e_overlay_turns_the_sandboxes_on() -> None:
     assert api["SANDBOX_ENABLED"] == "${SANDBOX_ENABLED:-false}"
     assert api["SIM_CONTROL_URL"] == "${SANDBOX_SIM_URL:-http://drone-sim-demo:8100}"
     assert turned_on == {"compose.e2e.yaml"}
+
+
+@pytest.fixture
+def model_config() -> dict[str, Any]:
+    return _sandbox_config(
+        copilot={
+            "environment": {
+                "GEMINI_API_KEY": "e2e-fake-llm",
+                "COPILOT_MODEL_URL": e2e_stack.FAKE_LLM_URL,
+            }
+        },
+        **{
+            "fake-llm": {
+                "environment": {"FAKE_LLM_CONTROL_TOKEN": TOKEN},
+                "ports": _published(e2e_stack.FAKE_LLM_PORT, 8200),
+            }
+        },
+    )
+
+
+def test_fake_model_settings_pass_the_guard(model_config: dict[str, Any]) -> None:
+    assert e2e_stack.model_problems(model_config) == []
+
+
+def test_guard_refuses_a_real_model_key_without_echoing_it(model_config: dict[str, Any]) -> None:
+    model_config["services"]["copilot"]["environment"]["GEMINI_API_KEY"] = OTHER_TOKEN
+
+    assert e2e_stack.model_problems(model_config) == ["Copilot must use the fake Gemini credential"]
+
+
+def test_guard_refuses_a_different_model_origin(model_config: dict[str, Any]) -> None:
+    model_config["services"]["copilot"]["environment"]["COPILOT_MODEL_URL"] = (
+        "https://example.invalid"
+    )
+
+    assert e2e_stack.model_problems(model_config) == ["Copilot does not target the fake LLM"]
+
+
+def test_fake_model_exists_only_in_the_e2e_overlay() -> None:
+    base = yaml.safe_load((e2e_stack.ROOT / "deploy/compose.yaml").read_text())
+
+    assert "fake-llm" not in base["services"]
+    assert "fake-llm" in _overlay()["services"]

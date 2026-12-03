@@ -193,6 +193,9 @@ services:
       context: ..
       dockerfile: services/copilot/Dockerfile
     environment:
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      COPILOT_MODEL: ${COPILOT_MODEL:-gemini-3.5-flash-lite}
+      COPILOT_MODEL_URL: ${COPILOT_MODEL_URL:-https://generativelanguage.googleapis.com/v1beta/interactions}
       FLEET_API_URL: http://api:8000/api/v1/
       REDIS_HOST: redis
       COPILOT_REDIS_PASSWORD: ${COPILOT_REDIS_PASSWORD:?set the dedicated copilot Redis password}

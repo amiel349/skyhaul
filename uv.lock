@@ -2592,6 +2592,7 @@ dependencies = [
     { name = "flask" },
     { name = "gunicorn" },
     { name = "httpx" },
+    { name = "jsonschema" },
     { name = "redis" },
 ]
 
@@ -2600,6 +2601,7 @@ requires-dist = [
     { name = "flask", specifier = ">=3.1" },
     { name = "gunicorn", specifier = ">=23.0" },
     { name = "httpx", specifier = ">=0.28" },
+    { name = "jsonschema", specifier = ">=4.26" },
     { name = "redis", specifier = ">=8.1.0" },
 ]
 
