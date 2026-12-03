@@ -60,8 +60,10 @@ RABBITMQ_PORT: Final = 25672
 REDIS_PORT: Final = 26379
 SIM_PORT: Final = 28100
 WEB_PORT: Final = 28080
+FAKE_LLM_PORT: Final = 28200
+FAKE_LLM_URL: Final = "http://fake-llm:8200/v1beta/interactions"
 E2E_PORTS: Final = frozenset(
-    {API_PORT, POSTGRES_PORT, RABBITMQ_PORT, REDIS_PORT, SIM_PORT, WEB_PORT}
+    {API_PORT, POSTGRES_PORT, RABBITMQ_PORT, REDIS_PORT, SIM_PORT, WEB_PORT, FAKE_LLM_PORT}
 )
 DEV_PORTS: Final = frozenset({8000, 5432, 5672, 15672, 6379, 8100, 5173})
 PUBLISHED_PORTS: Final = {
@@ -71,6 +73,7 @@ PUBLISHED_PORTS: Final = {
     "redis": (REDIS_PORT, 6379),
     "drone-sim": (SIM_PORT, 8100),
     "web": (WEB_PORT, 8080),
+    "fake-llm": (FAKE_LLM_PORT, 8200),
 }
 """The one mapping each service may publish: host port and the container's port, on 127.0.0.1
 over TCP. Any other service publishes nothing."""
@@ -235,6 +238,24 @@ def sandbox_problems(config: Mapping[str, Any]) -> list[str]:
     return problems
 
 
+def model_problems(config: Mapping[str, Any]) -> list[str]:
+    """Only the fake LLM may receive a model request from the E2E stack."""
+    problems: list[str] = []
+    services: Mapping[str, Any] = config.get("services", {})
+    model = _environment(services.get("copilot", {}))
+    fake = _environment(services.get("fake-llm", {}))
+    if model.get("COPILOT_MODEL_URL") != FAKE_LLM_URL:
+        problems.append("Copilot does not target the fake LLM")
+    if model.get("GEMINI_API_KEY") != "e2e-fake-llm":
+        problems.append("Copilot must use the fake Gemini credential")
+    for name, service in services.items():
+        if name != "copilot" and _environment(service).get("GEMINI_API_KEY"):
+            problems.append(f"{name} has an unexpected GEMINI_API_KEY")
+    if len(str(fake.get("FAKE_LLM_CONTROL_TOKEN") or "")) < 32:
+        problems.append("the fake LLM lacks a generated control token")
+    return problems
+
+
 def isolation_summary(config: Mapping[str, Any]) -> str:
     """The isolation-relevant part of a resolved config. Holds no environment values."""
     lines = [f"project: {config.get('name')}"]
@@ -284,6 +305,8 @@ def e2e_environment(values: Mapping[str, str]) -> dict[str, str]:
             "E2E_REDIS_URL": f"redis://:{redis_password}@127.0.0.1:{REDIS_PORT}/0",
             "E2E_SIM_URL": f"http://127.0.0.1:{SIM_PORT}",
             "E2E_SIM_CONTROL_TOKEN": values["SIM_CONTROL_TOKEN"],
+            "E2E_FAKE_LLM_URL": f"http://127.0.0.1:{FAKE_LLM_PORT}",
+            "E2E_FAKE_LLM_CONTROL_TOKEN": values["FAKE_LLM_CONTROL_TOKEN"],
             # %2F: the default virtual host, "/".
             "E2E_AMQP_URL": (
                 f"amqp://{DRONE_USER}:{broker_password}@127.0.0.1:{RABBITMQ_PORT}/%2F"
@@ -389,7 +412,7 @@ class Stack:
         memory and never printed."""
         command = compose_command("--profile", "e2e-admin", "config", "--format", "json")
         config: dict[str, Any] = json.loads(self._run(command, capture=True).stdout)
-        problems = [*isolation_problems(config), *sandbox_problems(config)]
+        problems = [*isolation_problems(config), *sandbox_problems(config), *model_problems(config)]
         if problems:
             raise StackError("the E2E stack is not isolated: " + "; ".join(problems))
         return config
@@ -484,7 +507,9 @@ def main(argv: Sequence[str]) -> int:
             require_ready(f"{settings['E2E_API_URL']}/readyz", settings["E2E_WEB_URL"])
             # The stack's settings win over anything the shell exported.
             logs = {SERVICE_LOGS_VARIABLE: SERVICE_LOGS_E2E_STACK}
-            os.execvpe(rest[1], rest[1:], {**os.environ, **settings, **logs})  # noqa: S606
+            environment = {**os.environ, **settings, **logs}
+            environment.pop("GEMINI_API_KEY", None)
+            os.execvpe(rest[1], rest[1:], environment)  # noqa: S606
         if action not in actions or rest:
             print(USAGE, file=sys.stderr)
             return 2

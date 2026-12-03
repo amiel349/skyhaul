@@ -11,10 +11,13 @@ from redis.backoff import NoBackoff
 from redis.retry import Retry
 
 from skyhaul_copilot.access import ChatError, sandbox_owner, unauthorized, unavailable
+from skyhaul_copilot.gemini import GeminiConfig, GeminiProvider
 
 
 def create_app(*, transport: httpx.BaseTransport | None = None) -> Flask:
     app = Flask(__name__, static_folder=None)
+    if gemini := GeminiConfig.from_env():
+        app.extensions["skyhaul.gemini"] = GeminiProvider(gemini)
     fleet_url = os.environ["FLEET_API_URL"]
     password = os.environ["COPILOT_REDIS_PASSWORD"]
     if not password:

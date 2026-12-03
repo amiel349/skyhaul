@@ -61,6 +61,25 @@ services:
 
   copilot:
     ports: !override []
+    environment:
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-e2e-fake-llm}
+      COPILOT_MODEL_URL: http://fake-llm:8200/v1beta/interactions
+    depends_on:
+      fake-llm: { condition: service_healthy }
+
+  fake-llm:
+    networks: [chat]
+    build:
+      context: ..
+      dockerfile: tools/fake_llm/Dockerfile
+    ports:
+      - "127.0.0.1:28200:8200"
+    environment:
+      FAKE_LLM_CONTROL_TOKEN: ${FAKE_LLM_CONTROL_TOKEN:?run make e2e-up to generate fake LLM credentials}
+    read_only: true
+    tmpfs: [/tmp, "/home/app/.gunicorn:uid=10001,gid=10001,mode=0700"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
 
   # A command nobody answers becomes TIMED_OUT after 3 s here (10 s everywhere else), so
   # the suite proves that outcome without a long wait. A reply takes well under a second.

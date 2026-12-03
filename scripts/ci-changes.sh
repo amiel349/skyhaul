@@ -17,7 +17,7 @@ while IFS= read -r f; do
   [ -z "$f" ] && continue
   case "$f" in
     .github/* | Makefile | scripts/ci-changes.sh) all ;;
-    services/* | pyproject.toml | uv.lock | tests/*)
+    tools/fake_llm/* | services/* | pyproject.toml | uv.lock | tests/*)
       python=true integration=true contracts=true compose=true e2e=true ;;
     contracts/*)
       python=true integration=true contracts=true web=true compose=true e2e=true ;;

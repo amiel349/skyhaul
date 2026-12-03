@@ -1,0 +1,71 @@
+"""Scripted Interactions replies for the isolated E2E stack."""
+
+import hmac
+import os
+from threading import Lock
+from typing import Any
+
+from flask import Flask, Response, jsonify, request
+
+MAX_SCRIPTS = 1024
+
+
+def create_app() -> Flask:
+    app = Flask(__name__, static_folder=None)
+    app.config["MAX_CONTENT_LENGTH"] = 64 * 1024
+    control_token = os.environ["FAKE_LLM_CONTROL_TOKEN"].encode()
+    if len(control_token) < 32:
+        raise ValueError("FAKE_LLM_CONTROL_TOKEN must be at least 32 characters")
+    lock = Lock()
+    scripts: dict[str, tuple[int, dict[str, Any]]] = {}
+
+    @app.get("/healthz")
+    def health() -> Response:
+        return jsonify(status="ok")
+
+    @app.post("/control/replies")
+    def register() -> tuple[Response, int]:
+        presented = request.headers.get("Authorization", "").encode()
+        if not hmac.compare_digest(presented, b"Bearer " + control_token):
+            return jsonify(error="unauthorized"), 401
+        script = request.get_json(silent=True)
+        if not isinstance(script, dict):
+            return jsonify(error="invalid_script"), 422
+        message, status, body = script.get("message"), script.get("status"), script.get("body")
+        if (
+            not isinstance(message, str)
+            or not 1 <= len(message) <= 500
+            or type(status) is not int
+            or status not in {200, 400, 429, 500, 503}
+            or not isinstance(body, dict)
+        ):
+            return jsonify(error="invalid_script"), 422
+        with lock:
+            if message in scripts:
+                return jsonify(error="duplicate_message"), 409
+            if len(scripts) >= MAX_SCRIPTS:
+                return jsonify(error="script_capacity"), 503
+            scripts[message] = (status, body)
+        return jsonify(status="registered"), 201
+
+    @app.post("/v1beta/interactions")
+    def interact() -> tuple[Response, int]:
+        if request.headers.get("x-goog-api-key") != "e2e-fake-llm":
+            return jsonify(error="unauthorized"), 401
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or not isinstance(body.get("input"), str):
+            return jsonify(error="invalid_input"), 400
+        try:
+            prompt = app.json.loads(body["input"])
+        except ValueError:
+            return jsonify(error="invalid_input"), 400
+        if not isinstance(prompt, dict) or not isinstance(prompt.get("message"), str):
+            return jsonify(error="invalid_input"), 400
+        with lock:
+            reply = scripts.pop(prompt["message"], None)
+        if reply is None:
+            return jsonify(error="unscripted_message"), 400
+        status, payload = reply
+        return jsonify(payload), status
+
+    return app
