@@ -95,11 +95,6 @@ files = ["services/*/src", "contracts/src", "contracts/scripts"]
 mypy_path = "services/fleet_core/src"
 
 [[tool.mypy.overrides]]
-# jsonschema is shipped without inline types.
-module = ["jsonschema"]
-ignore_missing_imports = true
-
-[[tool.mypy.overrides]]
 # pika ships no type information.
 module = ["pika", "pika.*"]
 ignore_missing_imports = true
