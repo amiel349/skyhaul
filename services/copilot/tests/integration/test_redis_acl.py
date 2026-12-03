@@ -3,10 +3,9 @@
 import secrets
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
-from datetime import UTC, datetime, time, timedelta
+from datetime import datetime, time, timedelta
 from pathlib import Path
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 import redis
@@ -58,19 +57,6 @@ def pool() -> Iterator[ThreadPoolExecutor]:
         yield executor
 
 
-@dataclass
-class Clock:
-    now: datetime = field(default_factory=lambda: datetime.now(UTC))
-
-    def read(self) -> datetime:
-        return self.now
-
-
-@pytest.fixture
-def clock() -> Clock:
-    return Clock()
-
-
 def test_visitor_budget_is_atomic_across_workers(
     copilot_cache: redis.Redis, pool: ThreadPoolExecutor
 ) -> None:
@@ -83,51 +69,43 @@ def test_visitor_budget_is_atomic_across_workers(
     assert all(0 <= retry <= 60 for retry in results)
 
 
-def test_per_minute_limit_does_not_reset_at_wall_clock_minute(
-    copilot_cache: redis.Redis, clock: Clock
-) -> None:
+def test_minute_window_uses_redis_time(copilot_cache: redis.Redis) -> None:
     owner = uuid4()
-    clock.now = clock.now.replace(second=59, microsecond=0)
-    budget = ChatBudgets(copilot_cache, clock=clock.read)
-    for _ in range(5):
-        assert budget.visitor(owner) == 0
-    clock.now += timedelta(seconds=2)
+    seconds, micros = copilot_cache.time()
+    current = seconds * 1000 + micros // 1000
+    # Five requests thirty seconds ago. Use the server timestamp so the test works
+    # regardless of host time and never sleeps until a boundary.
+    copilot_cache.zadd(
+        f"copilot:budget:visitor:{owner}:minute",
+        {str(index): current - 30_000 for index in range(5)},
+    )
 
-    assert budget.visitor(owner) == 58
+    assert 0 < ChatBudgets(copilot_cache).visitor(owner) <= 30
 
 
-def test_global_budget_is_shared_by_two_workers(copilot_cache: redis.Redis, clock: Clock) -> None:
-    first_worker = ChatBudgets(copilot_cache, clock=clock.read, gemini_limits=(1, 10))
-    second_worker = ChatBudgets(copilot_cache, clock=clock.read, gemini_limits=(1, 10))
+def test_global_budget_is_shared_by_two_workers(copilot_cache: redis.Redis) -> None:
+    first_worker = ChatBudgets(copilot_cache, gemini_limits=(1, 10))
+    second_worker = ChatBudgets(copilot_cache, gemini_limits=(1, 10))
     assert first_worker.gemini()
 
     assert not second_worker.gemini()
 
 
-@pytest.fixture
-def spent_daily_budget(copilot_cache: redis.Redis, clock: Clock) -> tuple[ChatBudgets, UUID]:
-    owner, budget = uuid4(), ChatBudgets(copilot_cache, clock=clock.read)
-    tomorrow = clock.now.astimezone(PACIFIC).date() + timedelta(days=1)
-    clock.now = datetime.combine(tomorrow, time(23, 52), PACIFIC)
-    for _ in range(6):
-        for _ in range(5):
-            assert budget.visitor(owner) == 0
-        clock.now += timedelta(minutes=1)
-    return budget, owner
+def test_daily_budget_returns_seconds_to_pacific_midnight(copilot_cache: redis.Redis) -> None:
+    owner = uuid4()
+    seconds, _ = copilot_cache.time()
+    day = datetime.fromtimestamp(seconds, PACIFIC).date()
+    tomorrow = datetime.combine(day + timedelta(days=1), time.min, PACIFIC)
+    copilot_cache.set(f"copilot:budget:visitor:{owner}:day:{day}", 30)
+    expected = int(tomorrow.timestamp()) - seconds
+
+    assert expected - 1 <= ChatBudgets(copilot_cache).visitor(owner) <= expected
 
 
-def test_daily_budget_returns_seconds_to_pacific_midnight(
-    spent_daily_budget: tuple[ChatBudgets, UUID],
-) -> None:
-    budget, owner = spent_daily_budget
+def test_spent_previous_pacific_day_does_not_block_today(copilot_cache: redis.Redis) -> None:
+    owner = uuid4()
+    seconds, _ = copilot_cache.time()
+    previous = datetime.fromtimestamp(seconds, PACIFIC).date() - timedelta(days=1)
+    copilot_cache.set(f"copilot:budget:visitor:{owner}:day:{previous}", 30)
 
-    assert budget.visitor(owner) == 120
-
-
-def test_daily_budget_resets_at_pacific_midnight(
-    spent_daily_budget: tuple[ChatBudgets, UUID], clock: Clock
-) -> None:
-    budget, owner = spent_daily_budget
-    clock.now += timedelta(minutes=2)
-
-    assert budget.visitor(owner) == 0
+    assert ChatBudgets(copilot_cache).visitor(owner) == 0

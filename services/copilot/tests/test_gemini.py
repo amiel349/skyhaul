@@ -202,3 +202,15 @@ def test_model_json_cannot_repeat_a_member(harness: Harness) -> None:
 
     with pytest.raises(ProviderError, match=r"^invalid_output$"):
         harness.provider.parse(MESSAGE, {})
+
+
+def test_unexpected_model_tool_call_is_invalid_output(harness: Harness) -> None:
+    harness.register(
+        {
+            "status": "requires_action",
+            "steps": [{"type": "function_call", "name": "send_command", "arguments": {}}],
+        }
+    )
+
+    with pytest.raises(ProviderError, match=r"^invalid_output$"):
+        harness.provider.parse(MESSAGE, {})

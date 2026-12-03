@@ -27,12 +27,15 @@ OTHER = "sbbbbbbbbbbb-d001"
 class Fleet:
     requests: list[httpx.Request] = field(default_factory=list)
     own_in_list: bool = True
+    alerts_unavailable: bool = False
+    drone_name: str = "Courier 1"
+    alert_message: str = "Telemetry lost"
 
     def respond(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         drone = {
             "id": OWN,
-            "name": "Courier 1",
+            "name": self.drone_name,
             "home": {"lat": 32.08},
             "state": {
                 "flight_state": "LANDED",
@@ -62,12 +65,25 @@ class Fleet:
             data = drone
         else:
             assert path.endswith("/alerts")
-            data = {
-                "items": [
-                    {"drone_id": OWN, "message": "Telemetry lost", "acknowledged_by": str(uuid4())},
-                    {"drone_id": OTHER, "message": "Foreign alert"},
-                ]
-            }
+            if self.alerts_unavailable:
+                return httpx.Response(503)
+            if request.url.params.get("drone_id") == OWN:
+                data = {
+                    "items": [
+                        {
+                            "drone_id": OWN,
+                            "code": "LINK_LOST",
+                            "severity": "WARNING",
+                            "message": self.alert_message,
+                            "acknowledged_by": str(uuid4()),
+                        },
+                    ]
+                }
+            else:
+                data = {
+                    "items": [{"drone_id": OTHER, "code": "LOW_BATTERY"}] * 100,
+                    "next_cursor": "staff-more",
+                }
         return httpx.Response(200, json=data)
 
 
@@ -104,6 +120,7 @@ def chat_factory(app_environment: None, monkeypatch: pytest.MonkeyPatch) -> Call
     model.parse.return_value = {"actions": [{"type": "answer", "text": "The drone is landed."}]}
     monkeypatch.setenv("GEMINI_API_KEY", secrets.token_urlsafe())
     monkeypatch.setattr(redis.Redis, "eval", quota)
+    monkeypatch.setattr(redis.Redis, "time", Mock(return_value=(1796301000, 0)))
     monkeypatch.setattr("skyhaul_copilot.GeminiProvider", Mock(return_value=model))
 
     def build(*, opt_in: bool = False) -> Chat:
@@ -154,9 +171,15 @@ def test_model_gets_only_allowlisted_sandbox_fields(chat: Chat) -> None:
 
     _, context = chat.model.parse.call_args.args
     assert context["drones"] == [
-        {"id": OWN, "name": "Courier 1", "state": {"flight_state": "LANDED", "battery_pct": 80}}
+        {
+            "id": OWN,
+            "name": "Sandbox drone 1",
+            "state": {"flight_state": "LANDED", "battery_pct": 80},
+        }
     ]
-    assert context["recent_alerts"] == ({"drone_id": OWN, "message": "Telemetry lost"},)
+    assert context["recent_alerts"] == (
+        {"drone_id": OWN, "code": "LINK_LOST", "severity": "WARNING"},
+    )
     assert {k for place in context["places"] for k in place} == {"id", "name", "aliases"}
 
 
@@ -227,7 +250,6 @@ def test_provider_failures_use_rules(chat: Chat, code: str) -> None:
     ("code", "reply"),
     [
         ("invalid_output", "I didn't understand. Try: Send drone 1 to Azrieli Towers."),
-        ("refused", "I can't help with that."),
     ],
 )
 def test_invalid_or_refused_output_does_not_trigger_fallback(
@@ -329,3 +351,35 @@ def test_message_logging_never_includes_user_or_model_text(
         marker in caplog.text
         for marker in ("private message marker", "model text marker", chat.token)
     )
+
+
+def test_model_context_omits_sensitive_fleet_text(chat: Chat) -> None:
+    chat.fleet.drone_name = "alice@example.invalid"
+    chat.fleet.alert_message = "Device log from 192.0.2.2"
+
+    chat.post("Is it landed?", consent=True)
+
+    _, context = chat.model.parse.call_args.args
+    serialized = json.dumps(context)
+    assert "alice@example.invalid" not in serialized
+    assert "192.0.2.2" not in serialized
+
+
+def test_alert_outage_allows_rules_without_charging_the_model(chat: Chat) -> None:
+    chat.fleet.alerts_unavailable = True
+
+    response = chat.post("How many drones?", consent=True)
+
+    assert response.json["text"] == "Drones in your sandbox: 1."
+    chat.redis.assert_called_once()
+    chat.model.parse.assert_not_called()
+
+
+def test_genuine_model_refusal_is_displayed_without_retry(chat: Chat) -> None:
+    chat.model.parse.return_value = {
+        "actions": [{"type": "answer", "text": "I can't help with that."}]
+    }
+
+    response = chat.post("How many drones?", consent=True)
+
+    assert response.json["text"] == "I can't help with that."

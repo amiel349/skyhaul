@@ -12,12 +12,11 @@ from skyhaul_copilot.budgets import GEMINI_LIMITS, ChatBudgets
 from skyhaul_copilot.gemini import ProviderError
 from skyhaul_copilot.places import PLACE_CHOICES, PLACES
 from skyhaul_copilot.rules import parse_rules
-from skyhaul_copilot.snapshot import Snapshot, load_snapshot
+from skyhaul_copilot.snapshot import Snapshot, load_snapshot, with_recent_alerts
 
 EXAMPLE = "Try: Send drone 1 to Azrieli Towers."
 MISUNDERSTOOD = "I didn't understand. " + EXAMPLE
 RULES_ONLY = "Chat understands simple commands only right now. " + EXAMPLE
-REFUSAL = "I can't help with that."
 log = logging.getLogger(__name__)
 
 
@@ -127,19 +126,25 @@ def reply_to_message(
         and gemini is not None
         and all(config.gemini_limits)
     )
-    snapshot = load_snapshot(fleet, owner, include_alerts=eligible)
-    if eligible and gemini is not None and budgets.gemini():
+    snapshot = load_snapshot(fleet, owner)
+    if eligible and gemini is not None:
         try:
-            parsed = gemini.parse(message.text, snapshot.model_data(), request_id=request_id)
-        except ProviderError as error:
-            code = str(error)
-            log.info("gemini request_id=%s code=%s", request_id, code)
-            if code == "invalid_output":
-                return MessageReply(MISUNDERSTOOD, "gemini", "invalid_output")
-            if code == "refused":
-                return MessageReply(REFUSAL, "gemini", "refused")
+            context = with_recent_alerts(fleet, snapshot).model_data()
+        except ChatError as error:
+            if error.status != 503:
+                raise
+            log.info("gemini request_id=%s code=context_unavailable", request_id)
         else:
-            return _checked_reply(parsed["actions"], snapshot, "gemini")
+            if budgets.gemini():
+                try:
+                    parsed = gemini.parse(message.text, context, request_id=request_id)
+                except ProviderError as error:
+                    code = str(error)
+                    log.info("gemini request_id=%s code=%s", request_id, code)
+                    if code == "invalid_output":
+                        return MessageReply(MISUNDERSTOOD, "gemini", "invalid_output")
+                else:
+                    return _checked_reply(parsed["actions"], snapshot, "gemini")
     actions = parse_rules(message.text, snapshot)
     if actions:
         return _checked_reply(actions, snapshot, "rules")

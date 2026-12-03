@@ -1,7 +1,6 @@
 """Atomic rolling-minute and Pacific calendar-day limits for chat and Gemini."""
 
-from collections.abc import Callable
-from datetime import UTC, datetime, time, timedelta
+from datetime import datetime, time, timedelta
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
@@ -15,17 +14,20 @@ GEMINI_LIMITS = (9, 300)  # 60% of the verified 15 RPM and 500 RPD.
 
 # Check both limits before charging either. Only admitted requests enter the rolling window.
 RESERVE = """
-local current = tonumber(ARGV[1])
+local now = redis.call('TIME')
+local seconds = tonumber(now[1])
+if seconds < tonumber(ARGV[3]) or seconds >= tonumber(ARGV[4]) then return -1 end
+local current = seconds * 1000 + math.floor(tonumber(now[2]) / 1000)
 local cutoff = current - 60000
-if tonumber(ARGV[2]) == 0 or tonumber(ARGV[3]) == 0 then return 1 end
+if tonumber(ARGV[1]) == 0 or tonumber(ARGV[2]) == 0 then return 1 end
 local retry = 0
 local recent = redis.call('ZRANGEBYSCORE', KEYS[1], '(' .. cutoff, '+inf', 'WITHSCORES')
-if #recent / 2 >= tonumber(ARGV[2]) then
-    local oldest_relevant_index = #recent - tonumber(ARGV[2]) * 2 + 2
+if #recent / 2 >= tonumber(ARGV[1]) then
+    local oldest_relevant_index = #recent - tonumber(ARGV[1]) * 2 + 2
     retry = math.max(1, math.ceil((tonumber(recent[oldest_relevant_index]) - cutoff) / 1000))
 end
 local used = tonumber(redis.call('GET', KEYS[2]) or '0')
-if used >= tonumber(ARGV[3]) then
+if used >= tonumber(ARGV[2]) then
     retry = math.max(retry, math.ceil(tonumber(ARGV[4]) - current / 1000))
 end
 if retry > 0 then return retry end
@@ -42,11 +44,9 @@ class ChatBudgets:
         self,
         cache: redis.Redis,
         *,
-        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         gemini_limits: tuple[int, int] = GEMINI_LIMITS,
     ) -> None:
         self._cache = cache
-        self._clock = clock
         self._gemini_limits = gemini_limits
 
     def visitor(self, user_id: UUID) -> int:
@@ -56,22 +56,30 @@ class ChatBudgets:
         return not self._reserve("gemini", self._gemini_limits)
 
     def _reserve(self, scope: str, limits: tuple[int, int]) -> int:
-        now = self._clock().astimezone(PACIFIC)
-        tomorrow = datetime.combine(now.date() + timedelta(days=1), time.min, PACIFIC)
         prefix = f"copilot:budget:{scope}"
         try:
-            result = self._cache.eval(
-                RESERVE,
-                2,
-                f"{prefix}:minute",
-                f"{prefix}:day:{now.date()}",
-                int(now.timestamp() * 1000),
-                *limits,
-                int(tomorrow.timestamp()),
-                uuid4().hex,
-            )
+            for _ in range(2):
+                clock = self._cache.time()
+                if not isinstance(clock, tuple) or len(clock) != 2:
+                    raise unavailable()
+                day = datetime.fromtimestamp(clock[0], PACIFIC).date()
+                midnight = datetime.combine(day, time.min, PACIFIC)
+                tomorrow = datetime.combine(day + timedelta(days=1), time.min, PACIFIC)
+                result = self._cache.eval(
+                    RESERVE,
+                    2,
+                    f"{prefix}:minute",
+                    f"{prefix}:day:{day}",
+                    *limits,
+                    int(midnight.timestamp()),
+                    int(tomorrow.timestamp()),
+                    uuid4().hex,
+                )
+                # If midnight passed after TIME, recalculate the bucket. Lua charged nothing.
+                if isinstance(result, int) and result >= 0:
+                    return result
+                if result != -1:
+                    break
         except redis.RedisError:
             raise unavailable() from None
-        if not isinstance(result, int):
-            raise unavailable()
-        return result
+        raise unavailable()
