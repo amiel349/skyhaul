@@ -16,6 +16,8 @@ def _env(**overrides: str) -> dict[str, str]:
         "E2E_ADMIN_PASSWORD": "-".join(["canary", "admin", "0a1b2c"]),
         "E2E_DATABASE_URL": "postgresql://api:" + "canary-db-3d4e5f" + "@127.0.0.1:1/db",
         "E2E_REDIS_URL": "redis://:" + "canary-redis-6a7b8c" + "@127.0.0.1:2/0",
+        "E2E_FAKE_LLM_URL": "http://127.0.0.1:28200",
+        "E2E_FAKE_LLM_CONTROL_TOKEN": "-".join(["canary", "model", "b2c3d4"]),
         "E2E_SIM_URL": "http://127.0.0.1:28100",
         "E2E_SIM_CONTROL_TOKEN": "-".join(["canary", "sim", "9d0e1f"]),
         "E2E_AMQP_URL": "amqp://drone:" + "canary-amqp-2c3d4e" + "@127.0.0.1:3/%2F",

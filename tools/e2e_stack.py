@@ -305,6 +305,8 @@ def e2e_environment(values: Mapping[str, str]) -> dict[str, str]:
             "E2E_REDIS_URL": f"redis://:{redis_password}@127.0.0.1:{REDIS_PORT}/0",
             "E2E_SIM_URL": f"http://127.0.0.1:{SIM_PORT}",
             "E2E_SIM_CONTROL_TOKEN": values["SIM_CONTROL_TOKEN"],
+            "E2E_FAKE_LLM_URL": f"http://127.0.0.1:{FAKE_LLM_PORT}",
+            "E2E_FAKE_LLM_CONTROL_TOKEN": values["FAKE_LLM_CONTROL_TOKEN"],
             # %2F: the default virtual host, "/".
             "E2E_AMQP_URL": (
                 f"amqp://{DRONE_USER}:{broker_password}@127.0.0.1:{RABBITMQ_PORT}/%2F"
@@ -505,7 +507,9 @@ def main(argv: Sequence[str]) -> int:
             require_ready(f"{settings['E2E_API_URL']}/readyz", settings["E2E_WEB_URL"])
             # The stack's settings win over anything the shell exported.
             logs = {SERVICE_LOGS_VARIABLE: SERVICE_LOGS_E2E_STACK}
-            os.execvpe(rest[1], rest[1:], {**os.environ, **settings, **logs})  # noqa: S606
+            environment = {**os.environ, **settings, **logs}
+            environment.pop("GEMINI_API_KEY", None)
+            os.execvpe(rest[1], rest[1:], environment)  # noqa: S606
         if action not in actions or rest:
             print(USAGE, file=sys.stderr)
             return 2

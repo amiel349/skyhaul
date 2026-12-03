@@ -24,6 +24,8 @@ REQUIRED: Final = (
     "E2E_REDIS_URL",
     "E2E_SIM_URL",
     "E2E_SIM_CONTROL_TOKEN",
+    "E2E_FAKE_LLM_URL",
+    "E2E_FAKE_LLM_CONTROL_TOKEN",
     "E2E_AMQP_URL",
 )
 
@@ -38,11 +40,13 @@ class Settings:
     web_url: str
     """The web UI. It proxies the API, so the browser sees one origin."""
     sim_url: str
+    fake_llm_url: str
     admin_email: str
     admin_password: Secret = field(repr=False)
     database_url: Secret = field(repr=False)
     redis_url: Secret = field(repr=False)
     sim_control_token: Secret = field(repr=False)
+    fake_llm_control_token: Secret = field(repr=False)
     broker_url: Secret = field(repr=False)
     """The broker user of the fake drones: it can hear commands and send telemetry, and
     cannot send a command."""
@@ -64,11 +68,13 @@ class Settings:
             api_url=_http_url(env, "E2E_API_URL"),
             web_url=_http_url(env, "E2E_WEB_URL"),
             sim_url=_http_url(env, "E2E_SIM_URL"),
+            fake_llm_url=_http_url(env, "E2E_FAKE_LLM_URL"),
             admin_email=env["E2E_ADMIN_EMAIL"].strip(),
             admin_password=Secret(env["E2E_ADMIN_PASSWORD"]),
             database_url=Secret(env["E2E_DATABASE_URL"]),
             redis_url=Secret(env["E2E_REDIS_URL"]),
             sim_control_token=Secret(env["E2E_SIM_CONTROL_TOKEN"]),
+            fake_llm_control_token=Secret(env["E2E_FAKE_LLM_CONTROL_TOKEN"]),
             broker_url=Secret(env["E2E_AMQP_URL"]),
             timeouts=timeouts,
         )
@@ -81,6 +87,7 @@ class Settings:
         return (
             self.admin_password.reveal(),
             self.sim_control_token.reveal(),
+            self.fake_llm_control_token.reveal(),
             *urls,
             *passwords,
             *(unquote(password) for password in passwords),

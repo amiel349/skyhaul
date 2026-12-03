@@ -2,7 +2,11 @@
 
 import json
 import secrets
+import socket
+import time
+from collections.abc import Iterator
 from dataclasses import dataclass
+from threading import Event
 from typing import Any
 
 import httpx
@@ -34,7 +38,7 @@ class Harness:
 
 
 @pytest.fixture
-def harness(monkeypatch: pytest.MonkeyPatch) -> Harness:
+def harness(monkeypatch: pytest.MonkeyPatch) -> Iterator[Harness]:
     token = secrets.token_urlsafe(32)
     monkeypatch.setenv("FAKE_LLM_CONTROL_TOKEN", token)
     fake = create_fake().test_client()
@@ -49,7 +53,8 @@ def harness(monkeypatch: pytest.MonkeyPatch) -> Harness:
         GeminiConfig("e2e-fake-llm", "http://fake-llm:8200/v1beta/interactions"),
         transport=httpx.MockTransport(respond),
     )
-    return Harness(fake, {"Authorization": f"Bearer {token}"}, provider, requests)
+    yield Harness(fake, {"Authorization": f"Bearer {token}"}, provider, requests)
+    provider.close()
 
 
 def output_body(value: object) -> dict[str, Any]:
@@ -147,15 +152,53 @@ def test_fake_consumes_a_reply_once(harness: Harness) -> None:
         harness.provider.parse(MESSAGE, {})
 
 
-def test_provider_times_out_the_whole_call(monkeypatch: pytest.MonkeyPatch) -> None:
-    import asyncio
+@pytest.fixture
+def blocked_dns(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[GeminiProvider, Event]]:
+    started, release = Event(), Event()
 
-    async def respond(_: httpx.Request) -> httpx.Response:
-        await asyncio.Event().wait()
-        raise AssertionError("The request should be cancelled by the deadline")
+    def resolve(*args: Any, **kwargs: Any) -> list[Any]:
+        started.set()
+        release.wait(timeout=5)
+        return []
 
-    monkeypatch.setattr("skyhaul_copilot.gemini.TIMEOUT_S", 0)
-    provider = GeminiProvider(GeminiConfig("e2e-fake-llm"), transport=httpx.MockTransport(respond))
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+    monkeypatch.setattr("skyhaul_copilot.gemini.TIMEOUT_S", 0.2)
+    provider = GeminiProvider(GeminiConfig("e2e-fake-llm", "http://blocked.invalid"))
+    yield provider, started
+    release.set()
+    provider.close()
+
+
+def test_deadline_does_not_wait_for_dns(blocked_dns: tuple[GeminiProvider, Event]) -> None:
+    provider, started = blocked_dns
+    before = time.monotonic()
 
     with pytest.raises(ProviderError, match=r"^timeout$"):
         provider.parse(MESSAGE, {})
+
+    assert started.is_set()
+    assert time.monotonic() - before < 2
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        LAND | {"drone_id": "sbaaaaaaaaaa-d002\n"},
+        LAND | {"type": "fly_to", "place_id": "azrieli-towers\n"},
+    ],
+)
+def test_ids_cannot_end_with_a_newline(harness: Harness, action: dict[str, str]) -> None:
+    harness.register(output_body(OUTPUT | {"actions": [action]}))
+
+    with pytest.raises(ProviderError, match=r"^invalid_output$"):
+        harness.provider.parse(MESSAGE, {})
+
+
+def test_model_json_cannot_repeat_a_member(harness: Harness) -> None:
+    body = output_body(OUTPUT)
+    text = body["steps"][0]["content"][0]["text"]
+    body["steps"][0]["content"][0]["text"] = '{"actions":[],' + text[1:]
+    harness.register(body)
+
+    with pytest.raises(ProviderError, match=r"^invalid_output$"):
+        harness.provider.parse(MESSAGE, {})
