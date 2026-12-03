@@ -23,6 +23,8 @@ while IFS= read -r f; do
       python=true integration=true contracts=true web=true compose=true e2e=true ;;
     web/*)
       web=true contracts=true e2e=true ;;
+    deploy/redis/*)
+      python=true integration=true compose=true e2e=true ;;
     deploy/*) # tests/infra_tests reads the E2E overlay and the web image's files
       python=true compose=true e2e=true ;;
     scripts/gen-env.sh) # generates the E2E stack's secrets

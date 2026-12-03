@@ -134,6 +134,14 @@ make up      # local stack on 127.0.0.1
 make check   # lint, types, tests, coverage gates, secret scan
 ```
 
+Copilot listens on `127.0.0.1:8001` in development. Vite and the E2E web server forward `/api/v1/copilot/` to it. When Vite targets another stack, set `SKYHAUL_API_URL` to its fleet origin and `SKYHAUL_COPILOT_URL` to its chat origin. For a shared reverse proxy, setting only `SKYHAUL_API_URL` sends both there.
+
+Existing dev and E2E environments each need a fresh, separate `COPILOT_REDIS_PASSWORD`. For an existing environment missing this setting, append it once without changing the other credentials, using the filename for that environment.
+
+```sh
+(printf '\nCOPILOT_REDIS_PASSWORD='; openssl rand -hex 32) >> .env
+```
+
 `make up` runs two one-shots before the API and the ingestor start: `migrate` (Alembic, as the schema owner `skyhaul_owner`) and `broker-init` (creates the broker users `skyhaul_api` and `skyhaul_ingestor` and declares the whole RabbitMQ topology). Every service then connects with its own least-privilege Postgres role and broker user (ADR 0013). The API serves REST on `127.0.0.1:8000/api/v1` and Socket.IO namespace `/fleet` on the same port; clients pass the access token as `auth: {token}`.
 
 ## Run the app locally

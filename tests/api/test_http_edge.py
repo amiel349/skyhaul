@@ -25,6 +25,11 @@ class TestHttpEdge:
         assert answer.header_request_id == answer.sent_request_id
         assert answer.body_request_id == answer.sent_request_id
 
+    def test_proxy_forwards_the_viewers_token_to_chat(self, skyhaul: Skyhaul) -> None:
+        answer = skyhaul.edge.chat_message(skyhaul.viewer)
+
+        assert (answer.status, answer.error) == (403, "sandbox_required")
+
     def test_proxy_returns_the_api_body_limit_error(self, skyhaul: Skyhaul) -> None:
         answer = skyhaul.edge.oversized_alert_preview(skyhaul.dispatcher)
 

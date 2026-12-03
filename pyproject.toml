@@ -6,6 +6,7 @@ requires-python = ">=3.12"
 dependencies = [
     "skyhaul-api",
     "skyhaul-contracts",
+    "skyhaul-copilot",
     "skyhaul-drone-sim",
     "skyhaul-fleet-core",
     "skyhaul-ingestor",
@@ -21,6 +22,7 @@ members = ["services/*", "contracts"]
 [tool.uv.sources]
 skyhaul-api = { workspace = true }
 skyhaul-contracts = { workspace = true }
+skyhaul-copilot = { workspace = true }
 skyhaul-drone-sim = { workspace = true }
 skyhaul-fleet-core = { workspace = true }
 skyhaul-ingestor = { workspace = true }
@@ -150,6 +152,7 @@ timeout = 30
 source = [
     "contracts/src",
     "services/api/src",
+    "services/copilot/src",
     "services/drone_sim/src",
     "services/fleet_core/src",
     "services/ingestor/src",

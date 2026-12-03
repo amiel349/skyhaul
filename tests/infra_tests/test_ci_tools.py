@@ -69,6 +69,10 @@ def test_a_change_the_framework_tests_read_runs_the_python_job(path: str) -> Non
     assert "python" in _jobs(path)
 
 
+def test_redis_acl_changes_run_integration() -> None:
+    assert "integration" in _jobs("deploy/redis/start.sh")
+
+
 def test_a_documentation_change_runs_neither(tmp_path: Path) -> None:
     assert _jobs("README.md", "docs/adr/0021-e2e-framework.md") == set()
 
