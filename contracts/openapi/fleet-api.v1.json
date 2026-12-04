@@ -1069,7 +1069,7 @@
             "$ref": "#/components/responses/Conflict"
           },
           "503": {
-            "$ref": "#/components/responses/ServiceUnavailable"
+            "$ref": "#/components/responses/MissionLaunchUnavailable"
           }
         },
         "requestBody": {
@@ -2370,6 +2370,40 @@
             }
           }
         }
+      },
+      "MissionLaunchUnavailable": {
+        "description": "A launch command was not confirmed. For a conditional launch with a stored mission, the response identifies the mission and confirmed commands.",
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "X-Mission-Id": {
+            "description": "The stored mission.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "X-Confirmed-Command-Ids": {
+            "description": "Comma-separated confirmed command UUIDs in dispatch order. Empty if none were confirmed.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          "X-Dispatch-Uncertain": {
+            "description": "True if delivery of any command is unknown.",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
       }
     },
     "schemas": {
@@ -3121,12 +3155,32 @@
             "type": "boolean",
             "default": false,
             "description": "Launch at once: ARM (if the drone is LANDED) and START_MISSION are pipelined without waiting."
+          },
+          "expected_flight_state": {
+            "type": "string",
+            "enum": [
+              "LANDED",
+              "ARMED"
+            ],
+            "description": "With start=true, require this live flight state before creating the mission. A mismatch or missing state returns 409 flight_state_changed. LANDED includes ARM before START_MISSION; ARMED sends START_MISSION alone."
           }
         },
         "required": [
           "drone_id",
           "waypoints"
-        ]
+        ],
+        "dependentSchemas": {
+          "expected_flight_state": {
+            "required": [
+              "start"
+            ],
+            "properties": {
+              "start": {
+                "const": true
+              }
+            }
+          }
+        }
       },
       "MissionAbort": {
         "type": "object",

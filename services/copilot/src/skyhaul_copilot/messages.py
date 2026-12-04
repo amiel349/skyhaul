@@ -11,8 +11,10 @@ from skyhaul_copilot.access import ChatError, Owner
 from skyhaul_copilot.budgets import GEMINI_LIMITS, ChatBudgets
 from skyhaul_copilot.gemini import ProviderError
 from skyhaul_copilot.places import PLACE_CHOICES, PLACES
+from skyhaul_copilot.proposals import Proposals
 from skyhaul_copilot.rules import parse_rules
 from skyhaul_copilot.snapshot import Snapshot, load_snapshot, with_recent_alerts
+from skyhaul_copilot.steps import ConflictingIntents, PlanUnavailable, plan
 
 EXAMPLE = "Try: Send drone 1 to Azrieli Towers."
 MISUNDERSTOOD = "I didn't understand. " + EXAMPLE
@@ -73,14 +75,23 @@ class MessageReply:
     text: str
     provider: str
     code: str
+    proposal: dict[str, Any] | None = None
+
+    def body(self) -> dict[str, Any]:
+        return {"kind": "text", **(self.proposal or {}), "text": self.text}
 
 
 def _checked_reply(
-    actions: list[dict[str, Any]], snapshot: Snapshot, provider: str
+    actions: list[dict[str, Any]],
+    snapshot: Snapshot,
+    provider: str,
+    fleet: httpx.Client,
+    owner: Owner,
+    proposals: Proposals,
 ) -> MessageReply:
     ids = {drone.id for drone in snapshot.drones}
     answers: list[str] = []
-    has_intent = False
+    intents: list[dict[str, Any]] = []
     for action in actions:
         if action["type"] == "answer":
             answers.append(action["text"])
@@ -96,15 +107,27 @@ def _checked_reply(
             places = tuple(action["place_ids"])
         if any(place not in PLACES for place in places):
             return MessageReply(PLACE_CHOICES, provider, "unknown_place")
-        has_intent = True
-    if has_intent:
-        # PR 5 translates these checked intents into steps and persists a confirmable proposal.
+        intents.append(action)
+    if not intents:
+        return MessageReply("\n".join(answers), provider, "answer")
+    try:
+        steps = plan(fleet, snapshot, intents)
+    except ConflictingIntents:
         return MessageReply(
-            "I understood the request. Command confirmation is unavailable right now.",
-            provider,
-            "confirmation_unavailable",
+            "Ask for one movement at a time for each drone.", provider, "conflicting_intents"
         )
-    return MessageReply("\n".join(answers), provider, "answer")
+    except PlanUnavailable:
+        return MessageReply(
+            "The drone isn't ready for that request. Please ask again.",
+            provider,
+            "plan_unavailable",
+        )
+    return MessageReply(
+        "\n".join([*answers, "Review and confirm the proposed steps."]),
+        provider,
+        "proposal",
+        proposals.create(owner, intents, steps),
+    )
 
 
 def reply_to_message(
@@ -113,6 +136,7 @@ def reply_to_message(
     fleet: httpx.Client,
     owner: Owner,
     budgets: ChatBudgets,
+    proposals: Proposals,
     config: MessageConfig,
     gemini: Provider | None,
     request_id: str,
@@ -144,8 +168,10 @@ def reply_to_message(
                     if code == "invalid_output":
                         return MessageReply(MISUNDERSTOOD, "gemini", "invalid_output")
                 else:
-                    return _checked_reply(parsed["actions"], snapshot, "gemini")
+                    return _checked_reply(
+                        parsed["actions"], snapshot, "gemini", fleet, owner, proposals
+                    )
     actions = parse_rules(message.text, snapshot)
     if actions:
-        return _checked_reply(actions, snapshot, "rules")
+        return _checked_reply(actions, snapshot, "rules", fleet, owner, proposals)
     return MessageReply(RULES_ONLY, "rules", "no_match")

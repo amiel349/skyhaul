@@ -16,7 +16,7 @@ from flask import current_app
 from psycopg.errors import UniqueViolation
 from skyhaul_contracts.codec import Codec
 from skyhaul_fleet_core.missions import MISSION_UPDATED, failure_reason, mission_json
-from skyhaul_fleet_core.models import Command, Mission, MissionEvent, MissionState
+from skyhaul_fleet_core.models import Command, CommandStatus, Mission, MissionEvent, MissionState
 from skyhaul_fleet_core.transitions import cas_update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -83,6 +83,7 @@ def replay(
     existing: Mission,
     drone_id: str,
     waypoints: list[dict[str, Any]],
+    expected_flight_state: str | None = None,
 ) -> tuple[Mission, list[Command]]:
     """The original mission and its launch commands. The same key for another mission: 409."""
     if existing.drone_id != drone_id or existing.waypoints != waypoints:
@@ -92,6 +93,15 @@ def replay(
         .where(Command.mission_id == existing.id, Command.type.in_(LAUNCH_TYPES))
         .order_by(Command.created_at)
     ).all()
+    if expected_flight_state is not None:
+        expected_types = LAUNCH_TYPES if expected_flight_state == "LANDED" else ("START_MISSION",)
+        confirmed = [
+            c for c in launched if c.status not in (CommandStatus.PENDING, CommandStatus.FAILED)
+        ]
+        if tuple(c.type for c in confirmed) != expected_types:
+            # A replay can race the original request or observe a failed publish whose
+            # broker outcome is no longer known. Never submit it again.
+            raise launch_failure(existing, confirmed, uncertain=True)
     return existing, list(launched)
 
 
@@ -165,13 +175,39 @@ def cancel(session: Session, mission: Mission, user_id: uuid.UUID) -> None:
     session.refresh(mission)
 
 
-def launch(session: Session, mission: Mission, user_id: uuid.UUID) -> list[Command]:
+def check_flight_state(drone_id: str, expected: str) -> None:
+    state = live_states([drone_id])[0]
+    if state is None or state.get("flight_state") != expected:
+        raise ApiError(409, "flight_state_changed", "The drone flight state changed before launch.")
+
+
+def launch_failure(mission: Mission, confirmed: list[Command], *, uncertain: bool) -> ApiError:
+    return ApiError(
+        503,
+        "command_not_sent",
+        "The broker did not confirm every launch command.",
+        headers={
+            "X-Mission-Id": str(mission.id),
+            "X-Confirmed-Command-Ids": ",".join(str(command.id) for command in confirmed),
+            "X-Dispatch-Uncertain": "true" if uncertain else "false",
+        },
+    )
+
+
+def launch(
+    session: Session, mission: Mission, user_id: uuid.UUID, expected_flight_state: str | None = None
+) -> list[Command]:
     """Send ARM (if the drone is LANDED) and START_MISSION in order, without waiting for
     replies. If START_MISSION never reached the broker the mission is FAILED and this is a
     503 ``command_not_sent``."""
-    state = live_states([mission.drone_id])[0]
+    if expected_flight_state is None:
+        state = live_states([mission.drone_id])[0]
+        arm = state is not None and state.get("flight_state") == "LANDED"
+    else:
+        # Fleet checked this state before creating the mission. Pin the reviewed sequence.
+        arm = expected_flight_state == "LANDED"
     payloads: list[tuple[str, dict[str, Any]]] = []
-    if state is not None and state.get("flight_state") == "LANDED":
+    if arm:
         payloads.append(("ARM", {}))
     payloads.append(
         ("START_MISSION", {"mission_id": str(mission.id), "waypoints": mission.waypoints})
@@ -179,6 +215,11 @@ def launch(session: Session, mission: Mission, user_id: uuid.UUID) -> list[Comma
     sent, outcomes = _send(session, mission, user_id, payloads)
     if outcomes[-1] is not Outcome.CONFIRMED:
         fail(session, mission, "command_not_sent")
+    if expected_flight_state is not None and any(o is not Outcome.CONFIRMED for o in outcomes):
+        confirmed = [c for c, o in zip(sent, outcomes, strict=True) if o is Outcome.CONFIRMED]
+        uncertain = any(o in (Outcome.EXPIRED, Outcome.UNREACHABLE) for o in outcomes)
+        raise launch_failure(mission, confirmed, uncertain=uncertain)
+    if outcomes[-1] is not Outcome.CONFIRMED:
         raise commands.not_sent()
     return sent
 

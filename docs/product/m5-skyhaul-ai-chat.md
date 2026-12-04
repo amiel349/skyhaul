@@ -160,6 +160,14 @@ The fake LLM server speaks Gemini's HTTP format, so E2E runs the real provider c
 - On PRs: fake replies. They test our code, not the model. All must pass.
 - Nightly: real Gemini, on `main` only, with the key as a GitHub secret. At least 90%, and **no unsafe action at all**. Not a required check. A run that hits the quota is reported as "not measured", never as passed.
 
+### PR 5 decision approved on 2026-12-04
+
+The owner approved extending the Fleet and Copilot API contracts in [PR #161](https://github.com/amiel349/skyhaul/pull/161). Review found that the drone could change state between confirmation and launch, and that a failed launch could hide an ARM command the broker had already accepted.
+
+- Copilot includes the flight state used to build the card when it requests a launch. Fleet checks that precondition before creating the mission and uses the checked state to choose the command sequence. A mismatch stops the launch and the dispatcher must ask again. The precondition is optional for existing Fleet clients.
+- If only part of a launch succeeds, Fleet returns the mission ID and any broker-confirmed command IDs. Copilot includes those IDs on the failed step so the dispatcher can track what happened.
+- If delivery cannot be confirmed, Copilot marks the step as uncertain in the response. The dispatcher can check the fleet before trying again. Execution stops at the first failed or uncertain step.
+
 ### Pull requests, in order
 
 | # | PR | Size |

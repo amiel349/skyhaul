@@ -8,7 +8,7 @@ from typing import Any
 
 from flask import Response, jsonify, request
 from flask_smorest import Blueprint
-from marshmallow import RAISE, Schema, fields, validate
+from marshmallow import RAISE, Schema, ValidationError, fields, validate, validates_schema
 from skyhaul_contracts.topology import DRONE_ID_RE
 from skyhaul_fleet_core.commands import command_json
 from skyhaul_fleet_core.missions import mission_event_json, mission_json
@@ -61,6 +61,12 @@ class MissionCreateSchema(Schema):
         validate=validate.Length(min=1, max=MAX_WAYPOINTS),
     )
     start = fields.Boolean(load_default=False)
+    expected_flight_state = fields.String(validate=validate.OneOf(("LANDED", "ARMED")))
+
+    @validates_schema
+    def check_launch_precondition(self, data: dict[str, Any], **kwargs: Any) -> None:
+        if "expected_flight_state" in data and not data["start"]:
+            raise ValidationError("Requires start=true.", "expected_flight_state")
 
 
 class MissionAbortSchema(Schema):
@@ -76,7 +82,10 @@ class MissionAbortSchema(Schema):
     summary="Plan a mission, and with start=true launch it",
     parameters=[REQUEST_ID_PARAMETER, "IdempotencyKey"],
     requestBody=json_body("MissionCreate"),
-    responses=error_doc(*PROTECTED_ERRORS, *BODY_ERRORS, 404, 409, 503),
+    responses={
+        **error_doc(*PROTECTED_ERRORS, *BODY_ERRORS, 404, 409),
+        "503": {"$ref": "#/components/responses/MissionLaunchUnavailable"},
+    },
     **MISSION_WRITE,
 )
 @blp.response(
@@ -96,8 +105,13 @@ def create_mission() -> Response:
     user_id = caller.user.id
     session = db()
     waypoints = body["waypoints"]
+    expected = body.get("expected_flight_state")
     if key is not None and (existing := service.find_by_key(session, caller, key)) is not None:
-        return _dispatch(201, *service.replay(session, caller, existing, drone.id, waypoints))
+        return _dispatch(
+            201, *service.replay(session, caller, existing, drone.id, waypoints, expected)
+        )
+    if expected is not None:
+        service.check_flight_state(drone.id, expected)
     try:
         mission = service.create(
             session,
@@ -119,8 +133,10 @@ def create_mission() -> Response:
         if existing is None:
             # The key's mission is in a namespace the caller no longer sees: a reuse.
             raise service.key_reused() from None
-        return _dispatch(201, *service.replay(session, caller, existing, drone.id, waypoints))
-    sent = service.launch(session, mission, user_id) if body["start"] else []
+        return _dispatch(
+            201, *service.replay(session, caller, existing, drone.id, waypoints, expected)
+        )
+    sent = service.launch(session, mission, user_id, expected) if body["start"] else []
     return _dispatch(201, service.pushed(mission), sent)
 
 
