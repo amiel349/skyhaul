@@ -48,6 +48,11 @@ function post(status: number, options: RespondWithOptions) {
 export const commandEndpoints = {
   /** Registered once for every test by the browser setup. */
   happyPath: [
+    http.get(apiUrl("/commands/:id"), ({ params }) => {
+      const command = fakeDb.commands.commands.find((row) => row.id === params.id);
+      return command ? HttpResponse.json<Ok<"/commands/{command_id}", "get">>(command)
+        : new HttpResponse(null, { status: 404 });
+    }),
     http.get(apiUrl("/drones/:id/commands"), ({ params }) => {
       const droneId = String(params.id);
       fakeDb.commands.listed.push(droneId);

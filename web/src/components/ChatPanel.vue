@@ -1,0 +1,186 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from "vue";
+import { useChatStore } from "../stores/chat";
+import AppButton from "./AppButton.vue";
+import ChatProposal from "./ChatProposal.vue";
+
+defineEmits<{ close: [] }>();
+const chat = useChatStore();
+const draft = ref("");
+const input = ref<HTMLInputElement | null>(null);
+const history = ref<HTMLElement | null>(null);
+const suggestions = ["Where is drone 1?", "List places", "Send drone 1 to Azrieli Towers"];
+const canSend = computed(() => !chat.busy && draft.value.trim().length > 0);
+
+function send() {
+  if (!canSend.value) return;
+  const message = draft.value.trim();
+  draft.value = "";
+  void chat.send(message);
+}
+
+function choose(text: string) {
+  draft.value = text;
+  input.value?.focus();
+}
+
+onMounted(() => input.value?.focus());
+watch(
+  () => [chat.turns.length, chat.busy],
+  () => {
+    if (history.value) history.value.scrollTop = history.value.scrollHeight;
+  },
+  { flush: "post" },
+);
+</script>
+
+<template>
+  <aside
+    id="skyhaul-chat-panel"
+    class="drawer"
+    aria-label="Ask SkyhaulAI"
+    @keydown.esc.stop="$emit('close')"
+  >
+    <header>
+      <h2>Ask SkyhaulAI</h2>
+      <AppButton
+        variant="quiet"
+        size="sm"
+        aria-label="Close chat"
+        @click="$emit('close')"
+      >
+        Close
+      </AppButton>
+    </header>
+    <div
+      ref="history"
+      class="history"
+    >
+      <section
+        class="notice"
+        aria-label="Google data notice"
+      >
+        <p>With your permission, SkyhaulAI may send your messages to Google. People at Google may read them. Keep personal information out of chat.</p>
+        <label>
+          <input
+            v-model="chat.adultNoticeAccepted"
+            type="checkbox"
+          >
+          I’m 18 or older and agree to send messages to Google.
+        </label>
+        <p class="muted">
+          Leave unchecked to use simple commands only.
+        </p>
+      </section>
+      <div
+        v-if="!chat.turns.length"
+        class="chips"
+        role="group"
+        aria-label="Suggested messages"
+      >
+        <AppButton
+          v-for="suggestion in suggestions"
+          :key="suggestion"
+          size="sm"
+          @click="choose(suggestion)"
+        >
+          {{ suggestion }}
+        </AppButton>
+      </div>
+      <div
+        role="log"
+        aria-label="Chat messages"
+      >
+        <article
+          v-for="turn in chat.turns"
+          :key="turn.id"
+          class="turn"
+        >
+          <p class="message visitor">
+            <b>You</b>{{ turn.text }}
+          </p>
+          <p
+            v-if="turn.reply?.kind === 'text'"
+            class="message"
+          >
+            <b>SkyhaulAI</b>{{ turn.reply.text }}
+          </p>
+          <ChatProposal
+            v-if="turn.reply?.kind === 'proposal'"
+            :proposal="turn.reply"
+            :result="turn.result"
+            :consumed="turn.consumed"
+            :busy="chat.busy"
+            @confirm="chat.confirm(turn.id)"
+          />
+          <p
+            v-if="turn.error"
+            class="failure"
+            role="alert"
+          >
+            {{ turn.error }}
+          </p>
+        </article>
+      </div>
+    </div>
+    <form @submit.prevent="send">
+      <label for="chat-message">Message</label>
+      <div class="composer">
+        <input
+          id="chat-message"
+          ref="input"
+          v-model="draft"
+          type="text"
+          maxlength="500"
+          autocomplete="off"
+          placeholder="Ask about your fleet"
+        >
+        <AppButton
+          type="submit"
+          variant="primary"
+          :disabled="!canSend"
+          :loading="chat.busy"
+        >
+          Send
+        </AppButton>
+      </div>
+    </form>
+  </aside>
+</template>
+
+<style scoped>
+.drawer {
+  position: fixed;
+  z-index: 1100;
+  inset: 0 0 0 auto;
+  width: min(100%, 420px);
+  display: flex;
+  flex-direction: column;
+  border-inline-start: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+header, form { padding: 14px 16px; }
+header { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); }
+h2 { margin: 0; font-size: 18px; }
+.history { flex: 1; min-height: 0; overflow-y: auto; padding: 16px; }
+p { margin: 0; }
+.notice { font-size: 13px; padding: 12px; border: 1px solid var(--line); border-radius: 6px; }
+.notice label { display: flex; align-items: baseline; gap: 8px; margin: 8px 0 2px; }
+.notice input { margin: 0; accent-color: var(--accent); }
+.muted { color: var(--muted); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 16px; }
+.turn { display: grid; gap: 8px; padding-top: 14px; }
+.message { white-space: pre-wrap; }
+.message b { display: block; font-size: 12px; color: var(--muted); }
+.visitor { justify-self: end; border-radius: 6px; padding: 8px 12px; background: var(--accent-soft); }
+.failure { color: var(--warn); }
+form { border-top: 1px solid var(--line); }
+form label { display: block; font-weight: 600; font-size: 12px; margin-bottom: 5px; }
+.composer { display: flex; align-items: center; gap: 8px; }
+.composer input {
+  min-width: 0; flex: 1; height: 32px; padding: 0 8px; border: 1px solid var(--line);
+  border-radius: 6px; background: var(--panel-2); color: var(--ink); font: inherit;
+}
+</style>

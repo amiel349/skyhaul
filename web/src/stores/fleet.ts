@@ -5,6 +5,7 @@ import type { Drone, DroneLiveState, DroneStateEvent } from "../api/types";
 import { closeFleetSocket, openFleetSocket, reconnectFleetSocket } from "../realtime/socket";
 import { useAlertsStore } from "./alerts";
 import { useAuthStore } from "./auth";
+import { useChatStore } from "./chat";
 import { useCommandsStore } from "./commands";
 import { useConnectionStore } from "./connection";
 import { useMissionsStore } from "./missions";
@@ -139,6 +140,9 @@ export const useFleetStore = defineStore("fleet", () => {
           void loadAll();
           void useAlertsStore().refetch();
           void useMissionsStore().refetch();
+        }
+        if (auth.can("sandbox:use") && sandbox.sandbox?.state === "RUNNING") {
+          void useChatStore().reloadPendingCommands();
         }
         // The role may have changed while we were away (issue 44).
         if (hasConnected) void auth.refreshUser();

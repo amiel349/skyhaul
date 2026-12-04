@@ -1,0 +1,123 @@
+import { createPinia, setActivePinia } from "pinia";
+import { describe, expect, it as base, vi } from "vitest";
+import { fakeDb } from "../../tests/fake-db";
+import { chatEndpoints, commandEndpoints } from "../../tests/fake-endpoints";
+import { chatFaketory, commandFaketory } from "../../tests/faketories";
+import { server } from "../../tests/node-server";
+import { useChatStore } from "./chat";
+import { useCommandsStore } from "./commands";
+
+const text = "Send drone 1 to Azrieli Towers";
+const it = base.extend<{
+  chat: ReturnType<typeof useChatStore>;
+  proposed: number;
+  gate: { pending: Promise<void>; release: () => void };
+}>({
+  chat: async ({}, use) => {
+    setActivePinia(createPinia());
+    server.use(...chatEndpoints.happyPath, ...commandEndpoints.happyPath);
+    const chat = useChatStore();
+    await use(chat);
+    chat.reset();
+  },
+  proposed: async ({ chat }, use) => {
+    server.use(chatEndpoints.message(chatFaketory.proposal()));
+    await chat.send(text);
+    const [turn] = chat.turns;
+    if (!turn) throw new Error("Expected a proposal");
+    await use(turn.id);
+  },
+  gate: async ({}, use) => {
+    let release = () => {};
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    await use({ pending, release });
+    release();
+  },
+});
+
+describe("chat store", () => {
+  it("sends only the current message with no consent by default", async ({ chat }) => {
+    await chat.send("Hello");
+    await chat.send(text);
+
+    expect(fakeDb.chat.messages.at(-1)).toEqual({ text, adult_notice_accepted: false });
+  });
+
+  it("does not send another message while a reply is pending", async ({ chat, gate }) => {
+    server.use(chatEndpoints.message(chatFaketory.text(), gate.pending));
+    const first = chat.send(text);
+
+    await chat.send("Hello again");
+    gate.release();
+    await first;
+
+    expect(fakeDb.chat.messages).toHaveLength(1);
+  });
+
+  it("drops a pending reply when the sandbox is reset", async ({ chat, gate }) => {
+    server.use(chatEndpoints.message(chatFaketory.text(), gate.pending));
+    const pending = chat.send(text);
+    await vi.waitFor(() => expect(fakeDb.chat.messages).toHaveLength(1));
+
+    chat.reset();
+    gate.release();
+    await pending;
+
+    expect(chat.turns).toEqual([]);
+  });
+
+  it("requires fresh consent after a scope change", async ({ chat }) => {
+    chat.adultNoticeAccepted = true;
+
+    chat.reset();
+    await chat.send(text);
+
+    expect(fakeDb.chat.messages[0]?.adult_notice_accepted).toBe(false);
+  });
+
+  it("sends the displayed proposal ID only once", async ({ chat, proposed }) => {
+    await Promise.all([chat.confirm(proposed), chat.confirm(proposed)]);
+
+    expect(fakeDb.chat.confirms).toEqual([chatFaketory.proposal().proposal_id]);
+  });
+
+  it("declines an expired card without sending it to the fleet", async ({ chat }) => {
+    server.use(chatEndpoints.message(chatFaketory.proposal({ expires_at: "2000-01-01T00:00:00Z" })));
+    await chat.send(text);
+
+    const [turn] = chat.turns;
+    if (!turn) throw new Error("Expected an expired proposal");
+    await chat.confirm(turn.id);
+
+    expect(fakeDb.chat.confirms).toEqual([]);
+    expect(chat.turns[0]?.error).toBe("Things changed. Please ask again.");
+  });
+
+  it("keeps an early acknowledgement when the confirm reply arrives", async ({ chat, proposed }) => {
+    const accepted = chatFaketory.accepted();
+    const commands = useCommandsStore();
+    const command = commandFaketory.build({ id: accepted.command_ids[0], drone_id: accepted.step.drone_id, status: "ACKED" });
+    commands.applyUpdate(command);
+
+    await chat.confirm(proposed);
+
+    expect(commands.forDrone(accepted.step.drone_id)).toEqual([command]);
+  });
+
+  it("recovers a missed NACK for a command known from a partial launch", async ({ chat, proposed }) => {
+    const accepted = chatFaketory.accepted();
+    const failed = chatFaketory.failed({ uncertain: true, command_ids: accepted.command_ids });
+    server.use(chatEndpoints.confirm(chatFaketory.confirmed({ accepted: [], failed })));
+    const command = commandFaketory.build({ id: accepted.command_ids[0], drone_id: failed.step.drone_id });
+    fakeDb.commands.add(command);
+    await chat.confirm(proposed);
+    const commands = useCommandsStore();
+    await vi.waitFor(() => expect(commands.forDrone(command.drone_id)[0]?.status).toBe("SENT"));
+    const nacked = commandFaketory.build({ ...command, status: "NACKED" });
+    fakeDb.commands.commands = [nacked];
+
+    await chat.reloadPendingCommands();
+
+    expect(commands.forDrone(failed.step.drone_id)).toEqual([nacked]);
+  });
+});

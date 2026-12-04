@@ -50,6 +50,7 @@ const CONTROLS = [
   { name: "Reject next command", find: () => button("Reject next command"), roles: SANDBOX_OWNERS },
   { name: "Drain battery", find: () => button("Drain battery"), roles: SANDBOX_OWNERS },
   { name: "New simulation", find: () => button("New simulation"), roles: SANDBOX_OWNERS },
+  { name: "Ask SkyhaulAI", find: () => button("Ask SkyhaulAI"), roles: SANDBOX_OWNERS },
   { name: "Stop the simulation", find: () => button("Stop"), roles: SANDBOX_OWNERS },
   // There are no admin screens yet, for anyone.
   { name: "Admin menu", find: () => page.getByRole("link", { name: /admin|users|audit/i }), roles: [] },
@@ -196,6 +197,19 @@ describe("FleetView", () => {
       .elements()
       .filter((element) => !listed.includes(element) && !VIEW_ONLY_BUTTONS.some((known) => known.test(nameOf(element))));
     expect(unlisted.map(nameOf)).toEqual([]);
+  });
+
+  it("closes the chat when its simulation stops", async () => {
+    fakeDb.sandbox.enable(sandboxFaketory.build());
+    await renderViewAs("visitor");
+    await userEvent.click(button("Ask SkyhaulAI"));
+    const drawer = page.getByRole("complementary", { name: "Ask SkyhaulAI" });
+    await expect.element(drawer).toBeInTheDocument();
+
+    fake.handlers?.onSandboxUpdated(fakeDb.sandbox.move({ state: "STOPPING" }));
+
+    await expect.element(drawer).not.toBeInTheDocument();
+    await expect.element(button("Ask SkyhaulAI")).not.toBeInTheDocument();
   });
 
   it("gives a visitor the starting screen until their drones fly, then the fleet", async () => {
