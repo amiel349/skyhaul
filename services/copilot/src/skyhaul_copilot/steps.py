@@ -21,6 +21,10 @@ class PlanUnavailable(Exception):
     """A current drone state does not support a requested operation."""
 
 
+class ConflictingIntents(PlanUnavailable):
+    """Two movement intents depend on future state for the same drone."""
+
+
 @dataclass(frozen=True)
 class Step:
     operation: Operation
@@ -119,7 +123,9 @@ def plan(
     fleet: httpx.Client, snapshot: Snapshot, actions: list[dict[str, Any]]
 ) -> tuple[Step, ...]:
     drones = {drone.id: drone for drone in snapshot.drones}
-    missions: dict[str, UUID | None] = {}
+    moving = [action["drone_id"] for action in actions if action["type"] != "plan_mission"]
+    if len(set(moving)) != len(moving):
+        raise ConflictingIntents
     steps: list[Step] = []
     for action in actions:
         drone = drones.get(action["drone_id"])
@@ -138,9 +144,7 @@ def plan(
                 )
             )
             continue
-        if drone.id not in missions:
-            missions[drone.id] = _mission(fleet, drone.id)
-        mission = missions[drone.id]
+        mission = _mission(fleet, drone.id)
         if kind == "fly_to":
             steps.extend(_fly(drone, action["place_id"], mission))
         elif kind in ("return_home", "land") and drone.state.get("flight_state") in AIRBORNE:
@@ -154,6 +158,4 @@ def plan(
             steps.append(Step(kind, drone.id, text, mission_id=mission))
         else:
             raise PlanUnavailable
-        # Each of these commands ends a live mission before any later step for this drone.
-        missions[drone.id] = None
     return tuple(steps)

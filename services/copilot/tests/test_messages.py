@@ -29,6 +29,7 @@ class Fleet:
     flight_state: str = "LANDED"
     mission_id: UUID | None = None
     fail_commands: bool = False
+    fail_abort: bool = False
     requests: list[httpx.Request] = field(default_factory=list)
     own_in_list: bool = True
     alerts_unavailable: bool = False
@@ -109,6 +110,8 @@ class Fleet:
                 else httpx.Response(202, json=command(body["type"]))
             )
         if request.url.path.endswith("/abort"):
+            if self.fail_abort:
+                return httpx.Response(503)
             return httpx.Response(
                 202,
                 json={
@@ -604,29 +607,26 @@ def test_unknown_state_does_not_propose_flight(chat: Chat) -> None:
     assert "isn't ready" in result.json["text"]
 
 
-@pytest.fixture
-def multiple_move_proposal(chat: Chat) -> str:
-    chat.fleet.flight_state = "HOVERING"
+def test_two_flights_for_the_same_drone_do_not_propose_a_plan(chat: Chat) -> None:
     chat.model.parse.return_value = {
         "actions": [
             {"type": "fly_to", "drone_id": OWN, "place_id": "azrieli-towers"},
-            {"type": "return_home", "drone_id": OWN},
+            {"type": "fly_to", "drone_id": OWN, "place_id": "sarona-market"},
         ]
     }
-    result = chat.post("Fly there and return home", consent=True)
-    return str(result.json["proposal_id"])
+
+    answer = chat.post("Fly drone 1 to Azrieli and then Sarona", consent=True)
+
+    assert answer.json == {"kind": "text", "text": "Ask for one movement at a time for each drone."}
 
 
-def test_a_failed_dispatch_skips_later_confirmed_steps(
-    chat: Chat,
-    multiple_move_proposal: str,
-) -> None:
-    chat.fleet.fail_commands = True
+def test_a_failed_dispatch_skips_later_confirmed_steps(chat: Chat, patrol_proposal: str) -> None:
+    chat.fleet.fail_abort = True
 
-    chat.confirm(multiple_move_proposal)
+    chat.confirm(patrol_proposal)
 
     (request,) = chat.fleet.writes
-    assert json.loads(request.content)["type"] == "GOTO"
+    assert json.loads(request.content)["action"] == "RETURN_HOME"
 
 
 def test_confirm_refuses_when_redis_is_unavailable(

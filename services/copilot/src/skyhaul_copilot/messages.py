@@ -14,7 +14,7 @@ from skyhaul_copilot.places import PLACE_CHOICES, PLACES
 from skyhaul_copilot.proposals import Proposals
 from skyhaul_copilot.rules import parse_rules
 from skyhaul_copilot.snapshot import Snapshot, load_snapshot, with_recent_alerts
-from skyhaul_copilot.steps import PlanUnavailable, plan
+from skyhaul_copilot.steps import ConflictingIntents, PlanUnavailable, plan
 
 EXAMPLE = "Try: Send drone 1 to Azrieli Towers."
 MISUNDERSTOOD = "I didn't understand. " + EXAMPLE
@@ -112,6 +112,10 @@ def _checked_reply(
         return MessageReply("\n".join(answers), provider, "answer")
     try:
         steps = plan(fleet, snapshot, intents)
+    except ConflictingIntents:
+        return MessageReply(
+            "Ask for one movement at a time for each drone.", provider, "conflicting_intents"
+        )
     except PlanUnavailable:
         return MessageReply(
             "The drone isn't ready for that request. Please ask again.",
