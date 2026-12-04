@@ -3,7 +3,7 @@ name = "skyhaul-copilot"
 version = "0.0.0"
 description = "Skyhaul sandbox chat service"
 requires-python = ">=3.12"
-dependencies = ["flask>=3.1", "gunicorn>=23.0", "httpx>=0.28", "jsonschema>=4.26", "redis>=8.1.0"]
+dependencies = ["flask>=3.1", "gunicorn>=23.0", "httpx>=0.28", "jsonschema>=4.26", "redis>=8.1.0", "tzdata>=2026.6"]
 
 [build-system]
 requires = ["hatchling"]

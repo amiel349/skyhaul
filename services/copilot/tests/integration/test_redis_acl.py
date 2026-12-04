@@ -2,10 +2,14 @@
 
 import secrets
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, time, timedelta
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 import redis
+from skyhaul_copilot.budgets import PACIFIC, ChatBudgets
 from testcontainers.community.redis import RedisContainer
 
 pytestmark = pytest.mark.integration
@@ -45,3 +49,63 @@ def test_fleet_keys_are_outside_copilot_acl(copilot_cache: redis.Redis, command:
 def test_copilot_cannot_list_other_users(copilot_cache: redis.Redis) -> None:
     with pytest.raises(redis.exceptions.NoPermissionError):
         copilot_cache.acl_users()
+
+
+@pytest.fixture
+def pool() -> Iterator[ThreadPoolExecutor]:
+    with ThreadPoolExecutor(max_workers=12) as executor:
+        yield executor
+
+
+def test_visitor_budget_is_atomic_across_workers(
+    copilot_cache: redis.Redis, pool: ThreadPoolExecutor
+) -> None:
+    owner = uuid4()
+    budgets = [ChatBudgets(copilot_cache) for _ in range(12)]
+
+    results = list(pool.map(lambda budget: budget.visitor(owner), budgets))
+
+    assert results.count(0) == 5
+    assert all(0 <= retry <= 60 for retry in results)
+
+
+def test_minute_window_uses_redis_time(copilot_cache: redis.Redis) -> None:
+    owner = uuid4()
+    seconds, micros = copilot_cache.time()
+    current = seconds * 1000 + micros // 1000
+    # Five requests thirty seconds ago. Use the server timestamp so the test works
+    # regardless of host time and never sleeps until a boundary.
+    copilot_cache.zadd(
+        f"copilot:budget:visitor:{owner}:minute",
+        {str(index): current - 30_000 for index in range(5)},
+    )
+
+    assert 0 < ChatBudgets(copilot_cache).visitor(owner) <= 30
+
+
+def test_global_budget_is_shared_by_two_workers(copilot_cache: redis.Redis) -> None:
+    first_worker = ChatBudgets(copilot_cache, gemini_limits=(1, 10))
+    second_worker = ChatBudgets(copilot_cache, gemini_limits=(1, 10))
+    assert first_worker.gemini()
+
+    assert not second_worker.gemini()
+
+
+def test_daily_budget_returns_seconds_to_pacific_midnight(copilot_cache: redis.Redis) -> None:
+    owner = uuid4()
+    seconds, _ = copilot_cache.time()
+    day = datetime.fromtimestamp(seconds, PACIFIC).date()
+    tomorrow = datetime.combine(day + timedelta(days=1), time.min, PACIFIC)
+    copilot_cache.set(f"copilot:budget:visitor:{owner}:day:{day}", 30)
+    expected = int(tomorrow.timestamp()) - seconds
+
+    assert expected - 1 <= ChatBudgets(copilot_cache).visitor(owner) <= expected
+
+
+def test_spent_previous_pacific_day_does_not_block_today(copilot_cache: redis.Redis) -> None:
+    owner = uuid4()
+    seconds, _ = copilot_cache.time()
+    previous = datetime.fromtimestamp(seconds, PACIFIC).date() - timedelta(days=1)
+    copilot_cache.set(f"copilot:budget:visitor:{owner}:day:{previous}", 30)
+
+    assert ChatBudgets(copilot_cache).visitor(owner) == 0

@@ -63,6 +63,7 @@ services:
     ports: !override []
     environment:
       GEMINI_API_KEY: ${GEMINI_API_KEY:-e2e-fake-llm}
+      COPILOT_ALLOW_UNKNOWN_COUNTRY: "true"
       COPILOT_MODEL_URL: http://fake-llm:8200/v1beta/interactions
     depends_on:
       fake-llm: { condition: service_healthy }

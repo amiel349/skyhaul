@@ -8,10 +8,13 @@ import httpx
 
 
 class ChatError(Exception):
-    def __init__(self, status: int, code: str, message: str) -> None:
+    def __init__(
+        self, status: int, code: str, message: str, *, retry_after: int | None = None
+    ) -> None:
         super().__init__(message)
         self.status = status
         self.code = code
+        self.retry_after = retry_after
 
 
 def unavailable() -> ChatError:
@@ -30,11 +33,14 @@ def forbidden() -> ChatError:
 class Owner:
     user_id: UUID
     namespace: str
+    drone_ids: tuple[str, ...]
 
 
-def _get(client: httpx.Client, path: str) -> dict[str, object]:
+def fleet_get(
+    client: httpx.Client, path: str, *, params: dict[str, str | int] | None = None
+) -> dict[str, object]:
     try:
-        response = client.get(path)
+        response = client.get(path, params=params)
         if response.status_code == 401:
             raise unauthorized()
         if response.status_code == 403 or (path == "sandbox" and response.status_code == 404):
@@ -50,17 +56,27 @@ def _get(client: httpx.Client, path: str) -> dict[str, object]:
 
 
 def sandbox_owner(client: httpx.Client) -> Owner:
-    user = _get(client, "auth/me")
+    user = fleet_get(client, "auth/me")
     if user.get("is_active") is not True or user.get("role") not in ("visitor", "admin"):
         raise forbidden()
     try:
         user_id = UUID(str(user.get("id")))
     except ValueError:
         raise unavailable() from None
-    sandbox = _get(client, "sandbox")
+    sandbox = fleet_get(client, "sandbox")
     if sandbox.get("state") != "RUNNING":
         raise forbidden()
     namespace = sandbox.get("namespace")
     if not isinstance(namespace, str) or not re.fullmatch(r"sb[a-z2-7]{10}", namespace):
         raise unavailable()
-    return Owner(user_id, namespace)
+    drone_ids = sandbox.get("drone_ids")
+    if (
+        not isinstance(drone_ids, list)
+        or not 1 <= len(drone_ids) <= 10
+        or any(
+            not isinstance(drone_id, str) or not re.fullmatch(rf"{namespace}-d[0-9]{{3}}", drone_id)
+            for drone_id in drone_ids
+        )
+    ):
+        raise unavailable()
+    return Owner(user_id, namespace, tuple(drone_ids))

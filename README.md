@@ -142,6 +142,8 @@ Existing dev and E2E environments each need a fresh, separate `COPILOT_REDIS_PAS
 (printf '\nCOPILOT_REDIS_PASSWORD='; openssl rand -hex 32) >> .env
 ```
 
+Copilot uses rules by default while the demo lacks a trusted country signal. To exercise Gemini locally, set `COPILOT_ALLOW_UNKNOWN_COUNTRY=true` in your local Compose environment. Requests also need the adult notice acknowledgment. `COPILOT_GEMINI_RPM` and `COPILOT_GEMINI_RPD` can lower the confirmed limits of 9 and 300.
+
 An existing E2E environment also needs a new `FAKE_LLM_CONTROL_TOKEN`. If its generated environment predates the fake LLM, append the token once from the E2E worktree.
 
 ```sh

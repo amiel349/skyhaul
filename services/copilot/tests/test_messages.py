@@ -1,0 +1,385 @@
+"""Exercise the message endpoint with a fake fleet and quota store."""
+
+import json
+import secrets
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+from unittest.mock import Mock
+from uuid import uuid4
+
+import httpx
+import pytest
+import redis
+from flask.testing import FlaskClient
+from skyhaul_copilot import create_app
+from skyhaul_copilot.gemini import ProviderError
+from skyhaul_copilot.messages import MessageConfig
+from skyhaul_copilot.places import PLACES
+
+PATH = "/api/v1/copilot/messages"
+OWN = "sbaaaaaaaaaa-d001"
+OTHER = "sbbbbbbbbbbb-d001"
+
+
+@dataclass
+class Fleet:
+    requests: list[httpx.Request] = field(default_factory=list)
+    own_in_list: bool = True
+    alerts_unavailable: bool = False
+    drone_name: str = "Courier 1"
+    alert_message: str = "Telemetry lost"
+
+    def respond(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        drone = {
+            "id": OWN,
+            "name": self.drone_name,
+            "home": {"lat": 32.08},
+            "state": {
+                "flight_state": "LANDED",
+                "mission_id": str(uuid4()),
+                "battery_pct": 80,
+            },
+        }
+        path = request.url.path
+        if path.endswith("/auth/me"):
+            data = {
+                "id": str(uuid4()),
+                "email": "demo@example.invalid",
+                "role": "admin",
+                "is_active": True,
+            }
+        elif path.endswith("/sandbox"):
+            data = {"state": "RUNNING", "namespace": "sbaaaaaaaaaa", "drone_ids": [OWN]}
+        elif path.endswith("/drones"):
+            data = {
+                "items": ([drone] if self.own_in_list else [])
+                + [
+                    {"id": OTHER, "name": "Other sandbox", "state": None},
+                    {"id": "staff-d001", "name": "Staff drone", "state": None},
+                ]
+            }
+        elif path.endswith(f"/drones/{OWN}"):
+            data = drone
+        else:
+            assert path.endswith("/alerts")
+            if self.alerts_unavailable:
+                return httpx.Response(503)
+            if request.url.params.get("drone_id") == OWN:
+                data = {
+                    "items": [
+                        {
+                            "drone_id": OWN,
+                            "code": "LINK_LOST",
+                            "severity": "WARNING",
+                            "message": self.alert_message,
+                            "acknowledged_by": str(uuid4()),
+                        },
+                    ]
+                }
+            else:
+                data = {
+                    "items": [{"drone_id": OTHER, "code": "LOW_BATTERY"}] * 100,
+                    "next_cursor": "staff-more",
+                }
+        return httpx.Response(200, json=data)
+
+
+@dataclass
+class Chat:
+    client: FlaskClient
+    fleet: Fleet
+    redis: Mock
+    model: Mock
+    token: str
+
+    def post(self, text: str, *, consent: bool = False) -> Any:
+        return self.client.post(
+            PATH, json={"text": text, "adult_notice_accepted": consent}, headers=self.headers
+        )
+
+    @property
+    def headers(self) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self.token}", "X-Country": "US"}
+
+
+@pytest.fixture
+def app_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FLEET_API_URL", "http://fleet/api/v1/")
+    monkeypatch.setenv("REDIS_HOST", "redis")
+    monkeypatch.setenv("COPILOT_REDIS_PASSWORD", secrets.token_urlsafe())
+    for option in ("COPILOT_ALLOW_UNKNOWN_COUNTRY", "COPILOT_GEMINI_RPM", "COPILOT_GEMINI_RPD"):
+        monkeypatch.delenv(option, raising=False)
+
+
+@pytest.fixture
+def chat_factory(app_environment: None, monkeypatch: pytest.MonkeyPatch) -> Callable[..., Chat]:
+    fleet, quota, model = Fleet(), Mock(return_value=0), Mock()
+    model.parse.return_value = {"actions": [{"type": "answer", "text": "The drone is landed."}]}
+    monkeypatch.setenv("GEMINI_API_KEY", secrets.token_urlsafe())
+    monkeypatch.setattr(redis.Redis, "eval", quota)
+    monkeypatch.setattr(redis.Redis, "time", Mock(return_value=(1796301000, 0)))
+    monkeypatch.setattr("skyhaul_copilot.GeminiProvider", Mock(return_value=model))
+
+    def build(*, opt_in: bool = False) -> Chat:
+        if opt_in:
+            monkeypatch.setenv("COPILOT_ALLOW_UNKNOWN_COUNTRY", "true")
+        client = create_app(transport=httpx.MockTransport(fleet.respond)).test_client()
+        return Chat(client, fleet, quota, model, secrets.token_urlsafe())
+
+    return build
+
+
+@pytest.fixture
+def chat(chat_factory: Any) -> Chat:
+    return chat_factory(opt_in=True)
+
+
+@pytest.mark.parametrize("place", PLACES.values(), ids=lambda place: place.name)
+def test_catalog_places_are_inside_demo_area(place: Any) -> None:
+    bounds = json.loads(Path("contracts/geo/demo-area.v1.json").read_text())["bounds"]
+
+    assert bounds["lat_min"] <= place.lat <= bounds["lat_max"]
+    assert bounds["lon_min"] <= place.lon <= bounds["lon_max"]
+
+
+def test_unknown_country_defaults_to_rules(chat_factory: Any) -> None:
+    chat = chat_factory()
+
+    response = chat.post("How many drones?", consent=True)
+
+    assert response.json == {"kind": "text", "text": "Drones in your sandbox: 1."}
+    chat.model.parse.assert_not_called()
+
+
+def test_model_requires_adult_notice(chat: Chat) -> None:
+    chat.post("How many drones?")
+
+    chat.model.parse.assert_not_called()
+
+
+def test_eligible_request_can_answer_from_model(chat: Chat) -> None:
+    response = chat.post("Is it landed?", consent=True)
+
+    assert response.json == {"kind": "text", "text": "The drone is landed."}
+
+
+def test_model_gets_only_allowlisted_sandbox_fields(chat: Chat) -> None:
+    chat.post("Is it landed?", consent=True)
+
+    _, context = chat.model.parse.call_args.args
+    assert context["drones"] == [
+        {
+            "id": OWN,
+            "name": "Sandbox drone 1",
+            "state": {"flight_state": "LANDED", "battery_pct": 80},
+        }
+    ]
+    assert context["recent_alerts"] == (
+        {"drone_id": OWN, "code": "LINK_LOST", "severity": "WARNING"},
+    )
+    assert {k for place in context["places"] for k in place} == {"id", "name", "aliases"}
+
+
+def test_snapshot_reads_use_the_callers_token(chat: Chat) -> None:
+    chat.post("Is it landed?", consent=True)
+
+    assert [
+        request.headers["Authorization"] == chat.headers["Authorization"]
+        for request in chat.fleet.requests
+    ] == [True] * 4
+
+
+def test_admin_finds_its_drone_beyond_the_first_page(chat: Chat) -> None:
+    chat.fleet.own_in_list = False
+
+    response = chat.post("How many drones?")
+
+    assert response.json["text"] == "Drones in your sandbox: 1."
+
+
+def test_rules_resolve_named_place_to_a_movement_request(chat: Chat) -> None:
+    response = chat.post("Send drone 1 to Azrieli")
+
+    assert "confirmation is unavailable" in response.json["text"]
+    assert {request.method for request in chat.fleet.requests} == {"GET"}
+
+
+def test_rules_offer_catalog_for_an_unknown_place(chat: Chat) -> None:
+    response = chat.post("Send drone 1 to Jaffa")
+
+    assert response.json["text"].startswith("I can only fly to these places:")
+
+
+@pytest.mark.parametrize("drone_id", [OTHER, "sbaaaaaaaaaa-d009"])
+def test_model_cannot_select_a_drone_outside_the_current_fleet(chat: Chat, drone_id: str) -> None:
+    chat.model.parse.return_value = {"actions": [{"type": "land", "drone_id": drone_id}]}
+
+    response = chat.post("Land it", consent=True)
+
+    assert response.json["text"] == "Choose a drone in your running sandbox."
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        {"type": "fly_to", "drone_id": OWN, "place_id": "jaffa"},
+        {"type": "plan_mission", "drone_id": OWN, "place_ids": ["azrieli-towers", "jaffa"]},
+    ],
+)
+def test_model_must_choose_places_from_catalog(chat: Chat, action: dict[str, object]) -> None:
+    chat.model.parse.return_value = {"actions": [action]}
+
+    response = chat.post("Fly there", consent=True)
+
+    assert response.json["text"].startswith("I can only fly to these places:")
+
+
+@pytest.mark.parametrize("code", ["timeout", "rate_limited", "unavailable", "incomplete"])
+def test_provider_failures_use_rules(chat: Chat, code: str) -> None:
+    chat.model.parse.side_effect = ProviderError(code)
+
+    response = chat.post("How many drones?", consent=True)
+
+    assert response.json["text"] == "Drones in your sandbox: 1."
+
+
+@pytest.mark.parametrize(
+    ("code", "reply"),
+    [
+        ("invalid_output", "I didn't understand. Try: Send drone 1 to Azrieli Towers."),
+    ],
+)
+def test_invalid_or_refused_output_does_not_trigger_fallback(
+    chat: Chat, code: str, reply: str
+) -> None:
+    chat.model.parse.side_effect = ProviderError(code)
+
+    response = chat.post("How many drones?", consent=True)
+
+    assert response.json["text"] == reply
+
+
+def test_global_model_limit_uses_rules(chat: Chat) -> None:
+    chat.redis.side_effect = [0, 10]
+
+    response = chat.post("How many drones?", consent=True)
+
+    assert response.json["text"] == "Drones in your sandbox: 1."
+    chat.model.parse.assert_not_called()
+
+
+def test_visitor_limit_signals_when_to_retry(chat: Chat) -> None:
+    chat.redis.return_value = 42
+
+    response = chat.post("How many drones?", consent=True)
+
+    assert (response.status_code, response.json["code"], response.headers["Retry-After"]) == (
+        429,
+        "chat_limit_reached",
+        "42",
+    )
+
+
+def test_redis_unavailable_refuses_the_message(chat: Chat) -> None:
+    chat.redis.side_effect = redis.ConnectionError()
+
+    response = chat.post("How many drones?")
+
+    assert response.status_code == 503
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"{}",
+        b'{"text":" "}',
+        b'{"text":1}',
+        b'{"text":"one","text":"two"}',
+        b'{"text":"hi","adult_notice_accepted":"true"}',
+        b'{"text":"hi","country":"US"}',
+        b'{"text":"\\ud800"}',
+        json.dumps({"text": "x" * 501}).encode(),
+        json.dumps({"text": "x" * 17_000}).encode(),
+    ],
+)
+def test_invalid_messages_are_refused(chat: Chat, data: bytes) -> None:
+    response = chat.client.post(
+        PATH, headers=chat.headers, data=data, content_type="application/json"
+    )
+
+    assert response.status_code == 422
+
+
+def test_config_cannot_raise_verified_global_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("COPILOT_GEMINI_RPM", "10")
+
+    with pytest.raises(ValueError, match="verified budget"):
+        MessageConfig.from_env()
+
+
+def test_failing_model_call_was_charged_before_dispatch(chat: Chat) -> None:
+    sequence = Mock()
+    sequence.attach_mock(chat.redis, "reserve")
+    sequence.attach_mock(chat.model.parse, "parse")
+    chat.model.parse.side_effect = ProviderError("timeout")
+
+    chat.post("How many drones?", consent=True)
+
+    assert [entry[0] for entry in sequence.mock_calls] == ["reserve", "reserve", "parse"]
+
+
+def test_rules_explain_unsupported_chat(chat: Chat) -> None:
+    response = chat.post("Send it back")
+
+    assert response.json["text"].startswith("Chat understands simple commands only right now.")
+
+
+def test_message_logging_never_includes_user_or_model_text(
+    chat: Chat, caplog: pytest.LogCaptureFixture
+) -> None:
+    chat.model.parse.return_value = {"actions": [{"type": "answer", "text": "model text marker"}]}
+
+    chat.post("private message marker", consent=True)
+
+    line = next(record.message for record in caplog.records if record.name == "skyhaul_copilot")
+    assert "provider=gemini" in line
+    assert "code=answer" in line
+    assert not any(
+        marker in caplog.text
+        for marker in ("private message marker", "model text marker", chat.token)
+    )
+
+
+def test_model_context_omits_sensitive_fleet_text(chat: Chat) -> None:
+    chat.fleet.drone_name = "alice@example.invalid"
+    chat.fleet.alert_message = "Device log from 192.0.2.2"
+
+    chat.post("Is it landed?", consent=True)
+
+    _, context = chat.model.parse.call_args.args
+    serialized = json.dumps(context)
+    assert "alice@example.invalid" not in serialized
+    assert "192.0.2.2" not in serialized
+
+
+def test_alert_outage_allows_rules_without_charging_the_model(chat: Chat) -> None:
+    chat.fleet.alerts_unavailable = True
+
+    response = chat.post("How many drones?", consent=True)
+
+    assert response.json["text"] == "Drones in your sandbox: 1."
+    chat.redis.assert_called_once()
+    chat.model.parse.assert_not_called()
+
+
+def test_genuine_model_refusal_is_displayed_without_retry(chat: Chat) -> None:
+    chat.model.parse.return_value = {
+        "actions": [{"type": "answer", "text": "I can't help with that."}]
+    }
+
+    response = chat.post("How many drones?", consent=True)
+
+    assert response.json["text"] == "I can't help with that."
