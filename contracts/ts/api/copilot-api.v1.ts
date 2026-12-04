@@ -84,6 +84,12 @@ export interface components {
             /** @constant */
             status: "failed";
             reason: string;
+            /** @description True when Fleet could have dispatched commands whose acceptance is unknown. */
+            uncertain?: boolean;
+            /** Format: uuid */
+            mission_id?: string;
+            /** @description Commands confirmed by the broker before this step failed. */
+            command_ids?: string[];
         };
         ConfirmReply: {
             text: string;

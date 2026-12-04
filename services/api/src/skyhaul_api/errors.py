@@ -51,12 +51,15 @@ class ApiError(Exception):
         error: str,
         detail: str,
         fields: Mapping[str, list[str]] | None = None,
+        *,
+        headers: Mapping[str, str] | None = None,
     ) -> None:
         super().__init__(error)
         self.status = status
         self.error = error
         self.detail = detail
         self.fields = fields
+        self.headers = headers
 
 
 def error_response(
@@ -91,7 +94,10 @@ def _check_body() -> None:
 
 
 def _handle_api_error(exc: ApiError) -> Response:
-    return error_response(exc.status, exc.error, exc.detail, exc.fields)
+    response = error_response(exc.status, exc.error, exc.detail, exc.fields)
+    if exc.headers:
+        response.headers.update(exc.headers)
+    return response
 
 
 def _handle_http_exception(exc: HTTPException) -> Response:

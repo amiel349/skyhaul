@@ -266,3 +266,32 @@ def test_first_step_can_fail_before_any_step_is_accepted(
     confirm_validator: Draft202012Validator, failed_flight: dict[str, Any]
 ) -> None:
     confirm_validator.validate({"text": "Flight failed.", "accepted": [], "failed": failed_flight})
+
+
+def test_failure_can_mark_delivery_uncertain(
+    confirm_validator: Draft202012Validator, failed_flight: dict[str, Any]
+) -> None:
+    confirm_validator.validate(
+        {"text": "Check the fleet.", "accepted": [], "failed": failed_flight | {"uncertain": True}}
+    )
+
+
+@pytest.fixture
+def partial_launch(failed_flight: dict[str, Any]) -> dict[str, Any]:
+    return failed_flight | {
+        "step": {
+            "operation": "create_and_start_mission",
+            "drone_id": DRONE,
+            "description": "Arm and launch",
+        },
+        "mission_id": "00000000-0000-4000-8000-000000000001",
+        "command_ids": ["00000000-0000-4000-8000-000000000002"],
+    }
+
+
+def test_partial_launch_can_report_confirmed_command_ids(
+    confirm_validator: Draft202012Validator, partial_launch: dict[str, Any]
+) -> None:
+    confirm_validator.validate(
+        {"text": "Launch stopped.", "accepted": [], "failed": partial_launch}
+    )

@@ -120,11 +120,13 @@ class Fleet:
                 },
             )
         assert request.url.path.endswith("/missions")
+        launch_commands = [command("ARM")] if self.flight_state == "LANDED" else []
+        launch_commands.append(command("START_MISSION"))
         return httpx.Response(
             201,
             json={
                 "mission": {"id": str(uuid4()), "drone_id": OWN},
-                "commands": [command("START_MISSION")] if body["start"] else [],
+                "commands": launch_commands if body["start"] else [],
             },
         )
 
@@ -469,6 +471,7 @@ def test_confirm_dispatches_one_stop_mission(chat: Chat, landed_proposal: str) -
     assert json.loads(request.content) == {
         "drone_id": OWN,
         "start": True,
+        "expected_flight_state": "LANDED",
         "waypoints": [
             {
                 "lat": PLACES["azrieli-towers"].lat,

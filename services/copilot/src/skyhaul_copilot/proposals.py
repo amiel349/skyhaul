@@ -101,6 +101,11 @@ def _dispatch(step: Step) -> Dispatch:
                 "drone_id": step.drone_id,
                 "waypoints": [waypoint(place_id) for place_id in step.place_ids],
                 "start": step.operation == "create_and_start_mission",
+                **(
+                    {"expected_flight_state": "LANDED" if step.arms_drone else "ARMED"}
+                    if step.operation == "create_and_start_mission"
+                    else {}
+                ),
             },
             201,
             True,
@@ -116,22 +121,7 @@ def _dispatch(step: Step) -> Dispatch:
     )
 
 
-def _execute_step(fleet: httpx.Client, step: Step, key: str) -> dict[str, Any]:
-    dispatch = _dispatch(step)
-    headers = {"Idempotency-Key": key} if dispatch.idempotent else {}
-    response = fleet.post(dispatch.path, json=dispatch.body, headers=headers)
-    if response.status_code != dispatch.status:
-        raise DispatchFailed(
-            {
-                401: "Your session has expired.",
-                403: "The fleet API denied this step.",
-                404: "The drone or mission is no longer available.",
-                409: "The fleet state changed before this step.",
-                422: "The fleet API rejected this step.",
-                429: "The fleet API rate limit was reached.",
-                503: "The fleet API could not confirm this step. Check the fleet before retrying.",
-            }.get(response.status_code, "The fleet API returned an unexpected response.")
-        )
+def _accepted(step: Step, dispatch: Dispatch, response: httpx.Response) -> dict[str, Any]:
     body = response.json()
     accepted: dict[str, Any] = {"step": step.card(), "status": "accepted"}
     if dispatch.mission:
@@ -151,34 +141,79 @@ def _execute_step(fleet: httpx.Client, step: Step, key: str) -> dict[str, Any]:
         raise ValueError("unexpected command")
     types = tuple(command["type"] for command in commands)
     expected = {
-        "create_mission": ((),),
-        "create_and_start_mission": (("START_MISSION",), ("ARM", "START_MISSION")),
-        "abort_return_home": (("RETURN_HOME",),),
-    }.get(step.operation, ((step.operation.upper(),),))
-    if types not in expected:
+        "create_mission": (),
+        "create_and_start_mission": ("ARM", "START_MISSION")
+        if step.arms_drone
+        else ("START_MISSION",),
+        "abort_return_home": ("RETURN_HOME",),
+    }.get(step.operation, (step.operation.upper(),))
+    if types != expected:
         raise ValueError("unexpected command")
     accepted["command_ids"] = [str(UUID(command["id"])) for command in commands]
     return accepted
 
 
-class DispatchFailed(Exception):
-    """The fleet API explicitly rejected a step."""
+_UNCERTAIN = "The fleet API did not confirm this step. Check the fleet before asking again."
+_REJECTIONS = {
+    400: "The fleet API rejected this step.",
+    401: "Your session has expired.",
+    403: "The fleet API denied this step.",
+    404: "The drone or mission is no longer available.",
+    409: "The fleet state changed before this step.",
+    422: "The fleet API rejected this step.",
+    429: "The fleet API rate limit was reached.",
+}
+
+
+def _failure(response: httpx.Response, step: Step, *, first: bool) -> dict[str, Any]:
+    if first and response.status_code == 409 and step.operation == "create_and_start_mission":
+        body = response.json()
+        if isinstance(body, dict) and body.get("error") == "flight_state_changed":
+            raise ChatError(409, "proposal_changed", ASK_AGAIN)
+
+    if response.status_code in _REJECTIONS:
+        return {"reason": _REJECTIONS[response.status_code], "uncertain": False}
+
+    failure: dict[str, Any] = {"reason": _UNCERTAIN, "uncertain": True}
+    if response.status_code == 503 and step.operation == "create_and_start_mission":
+        mission_id = response.headers.get("X-Mission-Id")
+        if mission_id is not None:
+            failure["mission_id"] = str(UUID(mission_id))
+            ids = response.headers.get("X-Confirmed-Command-Ids", "")
+            failure["command_ids"] = (
+                [str(UUID(item.strip())) for item in ids.split(",")] if ids else []
+            )
+            if response.headers.get("X-Dispatch-Uncertain") == "false":
+                failure.update(
+                    reason="The fleet API could not complete the launch.", uncertain=False
+                )
+    return failure
 
 
 def execute(fleet: httpx.Client, proposal_id: UUID, steps: tuple[Step, ...]) -> dict[str, Any]:
     accepted: list[dict[str, Any]] = []
     for index, step in enumerate(steps):
+        dispatch = _dispatch(step)
+        key = f"copilot-{proposal_id.hex}-{index}"
+        headers = {"Idempotency-Key": key} if dispatch.idempotent else {}
         try:
-            accepted.append(_execute_step(fleet, step, f"copilot-{proposal_id.hex}-{index}"))
-        except DispatchFailed as error:
-            reason = str(error)
-        except (httpx.RequestError, ValueError, KeyError, TypeError, AttributeError):
-            reason = "The fleet API did not confirm this step. Check the fleet before asking again."
-        else:
-            continue
+            response = fleet.post(dispatch.path, json=dispatch.body, headers=headers)
+            if response.status_code == dispatch.status:
+                accepted.append(_accepted(step, dispatch, response))
+                continue
+            failure = _failure(response, step, first=not accepted)
+        except (
+            httpx.RequestError,
+            ValueError,
+            KeyError,
+            TypeError,
+            AttributeError,
+            RecursionError,
+        ):
+            failure = {"reason": _UNCERTAIN, "uncertain": True}
         return {
             "text": "Stopped at the first failed step.",
             "accepted": accepted,
-            "failed": {"step": step.card(), "status": "failed", "reason": reason},
+            "failed": {"step": step.card(), "status": "failed", **failure},
         }
     return {"text": "The fleet API accepted the proposal.", "accepted": accepted}

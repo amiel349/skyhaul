@@ -734,6 +734,11 @@ export interface components {
              * @default false
              */
             start: boolean;
+            /**
+             * @description With start=true, require this live flight state before creating the mission. A mismatch or missing state returns 409 flight_state_changed. LANDED includes ARM before START_MISSION; ARMED sends START_MISSION alone.
+             * @enum {string}
+             */
+            expected_flight_state?: "LANDED" | "ARMED";
         };
         MissionAbort: {
             /** @enum {string} */
@@ -1123,6 +1128,22 @@ export interface components {
         RefreshSuperseded: {
             headers: {
                 "X-Request-ID": components["headers"]["RequestId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description A launch command was not confirmed. For a conditional launch with a stored mission, the response identifies the mission and confirmed commands. */
+        MissionLaunchUnavailable: {
+            headers: {
+                "X-Request-ID": components["headers"]["RequestId"];
+                /** @description The stored mission. */
+                "X-Mission-Id"?: string;
+                /** @description Comma-separated confirmed command UUIDs in dispatch order. Empty if none were confirmed. */
+                "X-Confirmed-Command-Ids"?: string;
+                /** @description True if delivery of any command is unknown. */
+                "X-Dispatch-Uncertain"?: boolean;
                 [name: string]: unknown;
             };
             content: {
@@ -1803,7 +1824,7 @@ export interface operations {
             415: components["responses"]["UnsupportedMediaType"];
             422: components["responses"]["Unprocessable"];
             429: components["responses"]["TooManyRequests"];
-            503: components["responses"]["ServiceUnavailable"];
+            503: components["responses"]["MissionLaunchUnavailable"];
         };
     };
     getMission: {

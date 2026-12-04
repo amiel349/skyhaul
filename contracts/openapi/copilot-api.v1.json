@@ -18,7 +18,7 @@
     "/messages": {
       "post": {
         "operationId": "sendCopilotMessage",
-        "description": "Parse one independent message for the caller\u2019s own running sandbox. Movement requires confirmation.",
+        "description": "Parse one independent message for the caller’s own running sandbox. Movement requires confirmation.",
         "x-permission": "sandbox:use",
         "responses": {
           "200": {
@@ -369,6 +369,22 @@
           "reason": {
             "type": "string",
             "minLength": 1
+          },
+          "uncertain": {
+            "type": "boolean",
+            "description": "True when Fleet could have dispatched commands whose acceptance is unknown."
+          },
+          "mission_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "command_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Commands confirmed by the broker before this step failed."
           }
         },
         "required": [
