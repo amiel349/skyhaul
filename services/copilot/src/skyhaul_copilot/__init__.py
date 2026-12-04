@@ -18,6 +18,7 @@ from skyhaul_copilot.access import ChatError, sandbox_owner, unauthorized, unava
 from skyhaul_copilot.budgets import ChatBudgets
 from skyhaul_copilot.gemini import GeminiConfig, GeminiProvider
 from skyhaul_copilot.messages import Message, MessageConfig, reply_to_message
+from skyhaul_copilot.proposals import Proposals
 from skyhaul_copilot.wire import unique_members
 
 log = logging.getLogger(__name__)
@@ -44,11 +45,12 @@ def create_app(*, transport: httpx.BaseTransport | None = None) -> Flask:
     )
 
     budgets = ChatBudgets(cache, gemini_limits=config.gemini_limits)
+    proposals = Proposals(cache)
 
     @app.errorhandler(ChatError)
     def chat_error(error: ChatError) -> tuple[Response, int]:
         request_id = getattr(g, "request_id", None) or str(uuid4())
-        if request.endpoint == "messages":
+        if request.endpoint in ("messages", "confirm"):
             log.info(
                 "chat request_id=%s provider=none duration_ms=%d code=%s",
                 request_id,
@@ -100,8 +102,6 @@ def create_app(*, transport: httpx.BaseTransport | None = None) -> Flask:
             timeout=3,
         )
         g.owner = sandbox_owner(g.fleet)
-        if request.endpoint == "confirm":
-            check_redis()
 
     @app.teardown_request
     def close_fleet(_: BaseException | None) -> None:
@@ -124,6 +124,7 @@ def create_app(*, transport: httpx.BaseTransport | None = None) -> Flask:
             fleet=g.fleet,
             owner=g.owner,
             budgets=budgets,
+            proposals=proposals,
             config=config,
             gemini=provider,
             request_id=g.request_id,
@@ -135,10 +136,17 @@ def create_app(*, transport: httpx.BaseTransport | None = None) -> Flask:
             (monotonic() - g.chat_started) * 1000,
             result.code,
         )
-        return jsonify(kind="text", text=result.text)
+        return jsonify(result.body())
 
     @app.post("/api/v1/copilot/proposals/<uuid:id>/confirm")
     def confirm(id: UUID) -> Response:
-        raise unavailable()
+        result = proposals.confirm(g.fleet, g.owner, id)
+        log.info(
+            "chat request_id=%s provider=none duration_ms=%d code=%s",
+            g.request_id,
+            (monotonic() - g.chat_started) * 1000,
+            "partial_failure" if "failed" in result else "accepted",
+        )
+        return jsonify(result)
 
     return app

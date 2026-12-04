@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -25,6 +25,10 @@ OTHER = "sbbbbbbbbbbb-d001"
 
 @dataclass
 class Fleet:
+    user_id: UUID = field(default_factory=uuid4)
+    flight_state: str = "LANDED"
+    mission_id: UUID | None = None
+    fail_commands: bool = False
     requests: list[httpx.Request] = field(default_factory=list)
     own_in_list: bool = True
     alerts_unavailable: bool = False
@@ -33,12 +37,14 @@ class Fleet:
 
     def respond(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
+        if request.method == "POST":
+            return self.dispatch(request)
         drone = {
             "id": OWN,
             "name": self.drone_name,
             "home": {"lat": 32.08},
             "state": {
-                "flight_state": "LANDED",
+                "flight_state": self.flight_state,
                 "mission_id": str(uuid4()),
                 "battery_pct": 80,
             },
@@ -46,13 +52,17 @@ class Fleet:
         path = request.url.path
         if path.endswith("/auth/me"):
             data = {
-                "id": str(uuid4()),
+                "id": str(self.user_id),
                 "email": "demo@example.invalid",
                 "role": "admin",
                 "is_active": True,
             }
         elif path.endswith("/sandbox"):
             data = {"state": "RUNNING", "namespace": "sbaaaaaaaaaa", "drone_ids": [OWN]}
+        elif path.endswith("/missions"):
+            data = {"items": []}
+            if self.mission_id is not None and request.url.params.get("state") == "ACTIVE":
+                data["items"] = [{"id": str(self.mission_id), "drone_id": OWN, "state": "ACTIVE"}]
         elif path.endswith("/drones"):
             data = {
                 "items": ([drone] if self.own_in_list else [])
@@ -86,6 +96,39 @@ class Fleet:
                 }
         return httpx.Response(200, json=data)
 
+    def dispatch(self, request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+
+        def command(kind: str) -> dict[str, str]:
+            return {"type": kind, "drone_id": OWN, "id": str(uuid4())}
+
+        if request.url.path.endswith("/commands"):
+            return (
+                httpx.Response(503)
+                if self.fail_commands
+                else httpx.Response(202, json=command(body["type"]))
+            )
+        if request.url.path.endswith("/abort"):
+            return httpx.Response(
+                202,
+                json={
+                    "mission": {"id": str(self.mission_id), "drone_id": OWN},
+                    "commands": [command("RETURN_HOME")],
+                },
+            )
+        assert request.url.path.endswith("/missions")
+        return httpx.Response(
+            201,
+            json={
+                "mission": {"id": str(uuid4()), "drone_id": OWN},
+                "commands": [command("START_MISSION")] if body["start"] else [],
+            },
+        )
+
+    @property
+    def writes(self) -> list[httpx.Request]:
+        return [request for request in self.requests if request.method == "POST"]
+
 
 @dataclass
 class Chat:
@@ -98,6 +141,11 @@ class Chat:
     def post(self, text: str, *, consent: bool = False) -> Any:
         return self.client.post(
             PATH, json={"text": text, "adult_notice_accepted": consent}, headers=self.headers
+        )
+
+    def confirm(self, proposal_id: str) -> Any:
+        return self.client.post(
+            f"/api/v1/copilot/proposals/{proposal_id}/confirm", headers=self.headers
         )
 
     @property
@@ -120,6 +168,14 @@ def chat_factory(app_environment: None, monkeypatch: pytest.MonkeyPatch) -> Call
     model.parse.return_value = {"actions": [{"type": "answer", "text": "The drone is landed."}]}
     monkeypatch.setenv("GEMINI_API_KEY", secrets.token_urlsafe())
     monkeypatch.setattr(redis.Redis, "eval", quota)
+    records: dict[str, bytes] = {}
+
+    def store(key: str, value: str, **_: Any) -> bool:
+        records[key] = value.encode()
+        return True
+
+    monkeypatch.setattr(redis.Redis, "set", Mock(side_effect=store))
+    monkeypatch.setattr(redis.Redis, "getdel", Mock(side_effect=lambda key: records.pop(key, None)))
     monkeypatch.setattr(redis.Redis, "time", Mock(return_value=(1796301000, 0)))
     monkeypatch.setattr("skyhaul_copilot.GeminiProvider", Mock(return_value=model))
 
@@ -203,7 +259,7 @@ def test_admin_finds_its_drone_beyond_the_first_page(chat: Chat) -> None:
 def test_rules_resolve_named_place_to_a_movement_request(chat: Chat) -> None:
     response = chat.post("Send drone 1 to Azrieli")
 
-    assert "confirmation is unavailable" in response.json["text"]
+    assert response.json["steps"][0]["operation"] == "create_and_start_mission"
     assert {request.method for request in chat.fleet.requests} == {"GET"}
 
 
@@ -383,3 +439,215 @@ def test_genuine_model_refusal_is_displayed_without_retry(chat: Chat) -> None:
     response = chat.post("How many drones?", consent=True)
 
     assert response.json["text"] == "I can't help with that."
+
+
+@pytest.fixture
+def landed_proposal(chat: Chat) -> str:
+    result = chat.post("Send drone 1 to Azrieli")
+    assert result.status_code == 200
+    return str(result.json["proposal_id"])
+
+
+@pytest.fixture
+def patrol_proposal(chat: Chat) -> str:
+    chat.fleet.flight_state = "FLYING"
+    chat.fleet.mission_id = uuid4()
+    result = chat.post("Send drone 1 to Azrieli")
+    assert result.status_code == 200
+    return str(result.json["proposal_id"])
+
+
+def test_confirm_dispatches_one_stop_mission(chat: Chat, landed_proposal: str) -> None:
+    result = chat.confirm(landed_proposal)
+
+    assert result.status_code == 200
+    (request,) = chat.fleet.writes
+    assert request.url.path == "/api/v1/missions"
+    assert json.loads(request.content) == {
+        "drone_id": OWN,
+        "start": True,
+        "waypoints": [
+            {
+                "lat": PLACES["azrieli-towers"].lat,
+                "lon": PLACES["azrieli-towers"].lon,
+                "altitude_m": 40.0,
+            }
+        ],
+    }
+
+
+def test_confirm_uses_a_step_idempotency_key(chat: Chat, landed_proposal: str) -> None:
+    chat.confirm(landed_proposal)
+
+    (request,) = chat.fleet.writes
+    assert request.headers["Idempotency-Key"] == f"copilot-{UUID(landed_proposal).hex}-0"
+
+
+def test_confirm_forwards_the_callers_token(chat: Chat, landed_proposal: str) -> None:
+    chat.confirm(landed_proposal)
+
+    (request,) = chat.fleet.writes
+    assert request.headers["Authorization"] == chat.headers["Authorization"]
+
+
+def test_other_user_cannot_read_or_consume_proposal(chat: Chat, landed_proposal: str) -> None:
+    owner_id = chat.fleet.user_id
+    chat.fleet.user_id = uuid4()
+
+    foreign = chat.confirm(landed_proposal)
+    chat.fleet.user_id = owner_id
+    own = chat.confirm(landed_proposal)
+
+    assert (foreign.status_code, own.status_code) == (404, 200)
+
+
+def test_consumed_proposal_returns_404(chat: Chat, landed_proposal: str) -> None:
+    chat.confirm(landed_proposal)
+
+    second = chat.confirm(landed_proposal)
+
+    assert second.status_code == 404
+
+
+def test_confirmation_refuses_changed_flight_steps(chat: Chat, landed_proposal: str) -> None:
+    chat.fleet.flight_state = "HOVERING"
+
+    result = chat.confirm(landed_proposal)
+
+    assert result.status_code == 409
+    assert chat.fleet.writes == []
+
+
+def test_confirm_rejects_a_different_active_mission(chat: Chat, patrol_proposal: str) -> None:
+    chat.fleet.mission_id = uuid4()
+
+    result = chat.confirm(patrol_proposal)
+
+    assert result.status_code == 409
+    assert chat.fleet.writes == []
+
+
+def test_patrol_proposal_displays_ordered_steps(chat: Chat) -> None:
+    chat.fleet.flight_state, chat.fleet.mission_id = "FLYING", uuid4()
+
+    result = chat.post("Send drone 1 to Azrieli")
+
+    assert [step["operation"] for step in result.json["steps"]] == ["abort_return_home", "goto"]
+    assert "patrol" in result.json["steps"][0]["description"]
+    assert "Azrieli Towers" in result.json["steps"][1]["description"]
+
+
+def test_patrol_confirm_sends_abort_before_goto(chat: Chat, patrol_proposal: str) -> None:
+    chat.confirm(patrol_proposal)
+
+    assert [request.url.path for request in chat.fleet.writes] == [
+        f"/api/v1/missions/{chat.fleet.mission_id}/abort",
+        f"/api/v1/drones/{OWN}/commands",
+    ]
+
+
+def test_partial_failure_preserves_the_abort_command(chat: Chat, patrol_proposal: str) -> None:
+    chat.fleet.fail_commands = True
+
+    result = chat.confirm(patrol_proposal)
+
+    assert result.status_code == 200
+    (abort,) = result.json["accepted"]
+    assert abort["step"]["operation"] == "abort_return_home"
+    assert len(abort["command_ids"]) == 1
+    assert result.json["failed"]["step"]["operation"] == "goto"
+
+
+def test_first_dispatch_failure_reports_an_empty_accepted_list(chat: Chat) -> None:
+    chat.fleet.flight_state = "HOVERING"
+    result = chat.post("Send drone 1 to Azrieli")
+    chat.fleet.fail_commands = True
+
+    answer = chat.confirm(result.json["proposal_id"])
+
+    assert answer.status_code == 200
+    assert answer.json["accepted"] == []
+    assert answer.json["failed"]["step"]["operation"] == "goto"
+
+
+def test_planning_a_mission_does_not_launch_it(chat: Chat) -> None:
+    result = chat.post("Plan a mission for drone 1 to Azrieli")
+
+    confirmed = chat.confirm(result.json["proposal_id"])
+
+    (request,) = chat.fleet.writes
+    assert json.loads(request.content)["start"] is False
+    assert confirmed.json["accepted"][0]["command_ids"] == []
+
+
+@pytest.mark.parametrize(
+    ("message", "kind"), [("Land drone 1", "LAND"), ("Return drone 1 home", "RETURN_HOME")]
+)
+def test_single_movement_uses_the_matching_fleet_command(
+    chat: Chat, message: str, kind: str
+) -> None:
+    chat.fleet.flight_state = "HOVERING"
+    result = chat.post(message)
+
+    chat.confirm(result.json["proposal_id"])
+
+    (request,) = chat.fleet.writes
+    assert json.loads(request.content)["type"] == kind
+
+
+def test_unknown_state_does_not_propose_flight(chat: Chat) -> None:
+    chat.fleet.flight_state = "UNKNOWN"
+
+    result = chat.post("Send drone 1 to Azrieli")
+
+    assert result.json["kind"] == "text"
+    assert "isn't ready" in result.json["text"]
+
+
+@pytest.fixture
+def multiple_move_proposal(chat: Chat) -> str:
+    chat.fleet.flight_state = "HOVERING"
+    chat.model.parse.return_value = {
+        "actions": [
+            {"type": "fly_to", "drone_id": OWN, "place_id": "azrieli-towers"},
+            {"type": "return_home", "drone_id": OWN},
+        ]
+    }
+    result = chat.post("Fly there and return home", consent=True)
+    return str(result.json["proposal_id"])
+
+
+def test_a_failed_dispatch_skips_later_confirmed_steps(
+    chat: Chat,
+    multiple_move_proposal: str,
+) -> None:
+    chat.fleet.fail_commands = True
+
+    chat.confirm(multiple_move_proposal)
+
+    (request,) = chat.fleet.writes
+    assert json.loads(request.content)["type"] == "GOTO"
+
+
+def test_confirm_refuses_when_redis_is_unavailable(
+    chat: Chat,
+    landed_proposal: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(redis.Redis, "getdel", Mock(side_effect=redis.ConnectionError()))
+
+    result = chat.confirm(landed_proposal)
+
+    assert result.status_code == 503
+    assert chat.fleet.writes == []
+
+
+def test_proposal_returns_503_when_redis_cannot_save_it(
+    chat: Chat,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(redis.Redis, "set", Mock(side_effect=redis.ConnectionError()))
+
+    response = chat.post("Send drone 1 to Azrieli")
+
+    assert response.status_code == 503

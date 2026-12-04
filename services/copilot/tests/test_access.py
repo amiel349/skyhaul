@@ -65,6 +65,7 @@ def ping(monkeypatch: pytest.MonkeyPatch) -> Mock:
 @pytest.fixture
 def client(monkeypatch: pytest.MonkeyPatch, fleet: Fleet, ping: Mock) -> Iterator[FlaskClient]:
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setattr(redis.Redis, "getdel", Mock(return_value=None))
     monkeypatch.setenv("FLEET_API_URL", "http://fleet/api/v1/")
     monkeypatch.setenv("REDIS_HOST", "redis")
     monkeypatch.setenv("COPILOT_REDIS_PASSWORD", secrets.token_urlsafe())

@@ -5,11 +5,14 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, time, timedelta
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import redis
+from skyhaul_copilot.access import ChatError, Owner
 from skyhaul_copilot.budgets import PACIFIC, ChatBudgets
+from skyhaul_copilot.proposals import Proposals
+from skyhaul_copilot.steps import Step
 from testcontainers.community.redis import RedisContainer
 
 pytestmark = pytest.mark.integration
@@ -109,3 +112,72 @@ def test_spent_previous_pacific_day_does_not_block_today(copilot_cache: redis.Re
     copilot_cache.set(f"copilot:budget:visitor:{owner}:day:{previous}", 30)
 
     assert ChatBudgets(copilot_cache).visitor(owner) == 0
+
+
+@pytest.fixture
+def scoped_proposal(copilot_cache: redis.Redis) -> tuple[Proposals, Owner, UUID]:
+    owner = Owner(uuid4(), "sbaaaaaaaaaa", ("sbaaaaaaaaaa-d001",))
+    store = Proposals(copilot_cache)
+    proposal = store.create(
+        owner,
+        [{"type": "land", "drone_id": owner.drone_ids[0]}],
+        (Step("land", owner.drone_ids[0], "Land sandbox drone 1 in place."),),
+    )
+    return store, owner, UUID(proposal["proposal_id"])
+
+
+@pytest.fixture
+def expire_proposal(
+    copilot_cache: redis.Redis, scoped_proposal: tuple[Proposals, Owner, UUID]
+) -> None:
+    _, owner, proposal_id = scoped_proposal
+    copilot_cache.expire(f"copilot:proposal:{owner.user_id}:{owner.namespace}:{proposal_id}", 0)
+
+
+def test_proposal_expires_after_sixty_seconds(
+    copilot_cache: redis.Redis, scoped_proposal: tuple[Proposals, Owner, UUID]
+) -> None:
+    _, owner, proposal_id = scoped_proposal
+
+    ttl = copilot_cache.ttl(f"copilot:proposal:{owner.user_id}:{owner.namespace}:{proposal_id}")
+    assert 57 <= ttl <= 60
+
+
+def test_expired_proposal_returns_404(
+    scoped_proposal: tuple[Proposals, Owner, UUID], expire_proposal: None
+) -> None:
+    store, owner, proposal_id = scoped_proposal
+
+    with pytest.raises(ChatError) as error:
+        store.take(owner, proposal_id)
+
+    assert error.value.status == 404
+
+
+def _consume(store: Proposals, owner: Owner, proposal_id: UUID) -> int:
+    try:
+        store.take(owner, proposal_id)
+    except ChatError as exc:
+        return exc.status
+    return 200
+
+
+def test_only_one_worker_can_consume_a_proposal(
+    scoped_proposal: tuple[Proposals, Owner, UUID], pool: ThreadPoolExecutor
+) -> None:
+    store, owner, proposal_id = scoped_proposal
+    consumers = [pool.submit(_consume, store, owner, proposal_id) for _ in range(12)]
+
+    assert sorted(consumer.result() for consumer in consumers) == [200, *([404] * 11)]
+
+
+def test_a_new_sandbox_cannot_consume_an_old_proposal(
+    scoped_proposal: tuple[Proposals, Owner, UUID],
+) -> None:
+    store, owner, proposal_id = scoped_proposal
+    restarted = Owner(owner.user_id, "sbbbbbbbbbbb", ("sbbbbbbbbbbb-d001",))
+
+    with pytest.raises(ChatError) as exc:
+        store.take(restarted, proposal_id)
+
+    assert exc.value.status == 404
