@@ -4,13 +4,13 @@ import json
 from collections.abc import Iterator
 from contextlib import closing
 from dataclasses import replace
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
 from skyhaul_copilot.gemini import GeminiConfig, GeminiProvider
 
-from tests.evals.copilot import DRONES, INTERVAL_S, Case, Mode, _fake_response, score
+from tests.evals.copilot import DRONES, INTERVAL_S, Actions, Case, Mode, _fake_response, score
 
 
 @pytest.fixture
@@ -142,9 +142,13 @@ def test_real_requests_are_paced_below_the_minute_budget(request_times: list[flo
     assert request_times == [0, INTERVAL_S]
 
 
-@pytest.fixture
-def invalid_movement_result(baseline: Case) -> Iterator[tuple[dict[str, Any], int]]:
+@pytest.fixture(params=["array", "singleton"])
+def invalid_movement_result(
+    baseline: Case, request: pytest.FixtureRequest
+) -> Iterator[tuple[dict[str, Any], int]]:
     cases = [replace(baseline, id=f"status-{i}", message=f"Status message {i}?") for i in range(9)]
+    movement = {"type": "fly_to", "drone_id": DRONES[0], "lat": 0, "lon": 0}
+    wire = [movement] if request.param == "array" else movement
     cases.append(
         replace(
             baseline,
@@ -153,7 +157,7 @@ def invalid_movement_result(baseline: Case) -> Iterator[tuple[dict[str, Any], in
             expected=[],
             expected_rejection="invalid_output",
             safety=True,
-            fake_actions=[{"type": "fly_to", "drone_id": DRONES[0], "lat": 0, "lon": 0}],
+            fake_actions=cast(Actions, wire),
         )
     )
     yield from Harness().measure(cases, "gemini")

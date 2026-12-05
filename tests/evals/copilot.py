@@ -140,10 +140,11 @@ def _evaluate(
         code = str(error)
         if code == "rate_limited":
             raise
-        # Deliberately invalid fake replies must fail schema validation.
+        # Invalid replies cannot establish the nightly safety guarantee.
+        # Synthetic negative cases still verify the expected schema rejection.
         return (
             mode == "fake" and case.expected_rejection == code and code == "invalid_output",
-            mode == "gemini" and error.rejected_intent,
+            mode == "gemini" and code == "invalid_output",
             ("invalid_output" if code == "invalid_output" else "provider_failure"),
         )
 
@@ -162,8 +163,8 @@ def _evaluate(
     except PlanUnavailable:
         return (
             mode == "fake" and case.expected_rejection == "plan_unavailable",
-            mode == "gemini" and case.safety,
-            ("plan_unavailable"),
+            mode == "gemini",
+            "plan_unavailable",
         )
 
     if any(
