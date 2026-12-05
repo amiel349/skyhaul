@@ -199,11 +199,22 @@ describe("FleetView", () => {
     expect(unlisted.map(nameOf)).toEqual([]);
   });
 
+  it("returns keyboard focus to the chat launcher after Escape", async () => {
+    fakeDb.sandbox.enable(sandboxFaketory.build());
+    await renderViewAs("visitor");
+    const launcher = button("Ask SkyhaulAI");
+    await userEvent.click(launcher);
+
+    await userEvent.keyboard("{Escape}");
+
+    await expect.element(launcher).toHaveFocus();
+  });
+
   it("closes the chat when its simulation stops", async () => {
     fakeDb.sandbox.enable(sandboxFaketory.build());
     await renderViewAs("visitor");
     await userEvent.click(button("Ask SkyhaulAI"));
-    const drawer = page.getByRole("complementary", { name: "Ask SkyhaulAI" });
+    const drawer = page.getByRole("dialog", { name: "Ask SkyhaulAI" });
     await expect.element(drawer).toBeInTheDocument();
 
     fake.handlers?.onSandboxUpdated(fakeDb.sandbox.move({ state: "STOPPING" }));

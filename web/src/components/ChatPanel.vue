@@ -7,6 +7,7 @@ import ChatProposal from "./ChatProposal.vue";
 defineEmits<{ close: [] }>();
 const chat = useChatStore();
 const draft = ref("");
+const dialog = ref<HTMLDialogElement | null>(null);
 const input = ref<HTMLInputElement | null>(null);
 const history = ref<HTMLElement | null>(null);
 const suggestions = ["Where is drone 1?", "List places", "Send drone 1 to Azrieli Towers"];
@@ -24,7 +25,10 @@ function choose(text: string) {
   input.value?.focus();
 }
 
-onMounted(() => input.value?.focus());
+onMounted(() => {
+  dialog.value?.showModal();
+  input.value?.focus();
+});
 watch(
   () => [chat.turns.length, chat.busy],
   () => {
@@ -35,11 +39,12 @@ watch(
 </script>
 
 <template>
-  <aside
+  <dialog
     id="skyhaul-chat-panel"
+    ref="dialog"
     class="drawer"
     aria-label="Ask SkyhaulAI"
-    @keydown.esc.stop="$emit('close')"
+    @cancel.prevent="$emit('close')"
   >
     <header>
       <h2>Ask SkyhaulAI</h2>
@@ -145,22 +150,32 @@ watch(
         </AppButton>
       </div>
     </form>
-  </aside>
+  </dialog>
 </template>
 
 <style scoped>
 .drawer {
   position: fixed;
-  z-index: 1100;
   inset: 0 0 0 auto;
   width: min(100%, 420px);
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  box-sizing: border-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.drawer[open] {
   display: flex;
   flex-direction: column;
   border-inline-start: 1px solid var(--line);
   background: var(--panel);
   color: var(--ink);
-  overflow-wrap: anywhere;
 }
+.drawer::backdrop { background: rgb(0 0 0 / 0.35); }
 header, form { padding: 14px 16px; }
 header { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); }
 h2 { margin: 0; font-size: 18px; }

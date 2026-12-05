@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import AlertList from "../components/AlertList.vue";
 import AppButton from "../components/AppButton.vue";
@@ -49,8 +49,9 @@ watch(
   { flush: "sync" },
 );
 
-function closeChat(): void {
+async function closeChat(): Promise<void> {
   chatOpen.value = false;
+  await nextTick();
   chatLauncher.value?.$el.focus();
 }
 
