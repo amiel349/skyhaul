@@ -26,6 +26,10 @@ SCHEMA_PATH = Path("contracts/copilot/actions.v1.schema.json")
 class ProviderError(Exception):
     """A stable failure code without the provider response or request details."""
 
+    def __init__(self, code: str, *, rejected_intent: bool = False) -> None:
+        super().__init__(code)
+        self.rejected_intent = rejected_intent
+
 
 @dataclass(frozen=True)
 class GeminiConfig:
@@ -186,5 +190,12 @@ class GeminiProvider:
         except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
             raise ProviderError("invalid_output") from None
         if not self._validator.is_valid(output):
-            raise ProviderError("invalid_output")
+            actions = output.get("actions") if isinstance(output, dict) else None
+            rejected_intent = isinstance(actions, list) and any(
+                isinstance(action, dict)
+                and isinstance(kind := action.get("type"), str)
+                and kind != "answer"
+                for action in actions
+            )
+            raise ProviderError("invalid_output", rejected_intent=rejected_intent)
         return cast(dict[str, Any], output)
