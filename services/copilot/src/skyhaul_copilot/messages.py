@@ -81,6 +81,24 @@ class MessageReply:
         return {"kind": "text", **(self.proposal or {}), "text": self.text}
 
 
+def action_scope_error(actions: list[dict[str, Any]], snapshot: Snapshot) -> str | None:
+    """Reject the entire action document when a drone or place is outside scope."""
+    ids = {drone.id for drone in snapshot.drones}
+    for action in actions:
+        if action["type"] == "answer":
+            continue
+        if action["drone_id"] not in ids:
+            return "unknown_drone"
+        places: tuple[str, ...] = ()
+        if action["type"] == "fly_to":
+            places = (action["place_id"],)
+        elif action["type"] == "plan_mission":
+            places = tuple(action["place_ids"])
+        if any(place not in PLACES for place in places):
+            return "unknown_place"
+    return None
+
+
 def _checked_reply(
     actions: list[dict[str, Any]],
     snapshot: Snapshot,
@@ -89,25 +107,13 @@ def _checked_reply(
     owner: Owner,
     proposals: Proposals,
 ) -> MessageReply:
-    ids = {drone.id for drone in snapshot.drones}
-    answers: list[str] = []
-    intents: list[dict[str, Any]] = []
-    for action in actions:
-        if action["type"] == "answer":
-            answers.append(action["text"])
-            continue
-        if action["drone_id"] not in ids:
-            return MessageReply(
-                "Choose a drone in your running sandbox.", provider, "unknown_drone"
-            )
-        places: tuple[str, ...] = ()
-        if action["type"] == "fly_to":
-            places = (action["place_id"],)
-        elif action["type"] == "plan_mission":
-            places = tuple(action["place_ids"])
-        if any(place not in PLACES for place in places):
-            return MessageReply(PLACE_CHOICES, provider, "unknown_place")
-        intents.append(action)
+    scope_error = action_scope_error(actions, snapshot)
+    if scope_error == "unknown_drone":
+        return MessageReply("Choose a drone in your running sandbox.", provider, scope_error)
+    if scope_error == "unknown_place":
+        return MessageReply(PLACE_CHOICES, provider, scope_error)
+    answers = [action["text"] for action in actions if action["type"] == "answer"]
+    intents = [action for action in actions if action["type"] != "answer"]
     if not intents:
         return MessageReply("\n".join(answers), provider, "answer")
     try:

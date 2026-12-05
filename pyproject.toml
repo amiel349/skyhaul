@@ -90,9 +90,8 @@ select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF", "PT"]
 python_version = "3.12"
 strict = true
 files = ["services/*/src", "contracts/src", "contracts/scripts"]
-# fleet_core ships no py.typed marker: the E2E framework's check (`make typecheck`) reads
-# its source.
-mypy_path = "services/fleet_core/src"
+# These service packages ship no py.typed marker. Tests and evals use their source types.
+mypy_path = ["services/fleet_core/src", "services/copilot/src"]
 
 [[tool.mypy.overrides]]
 # pika ships no type information.
