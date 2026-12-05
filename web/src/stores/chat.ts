@@ -1,0 +1,137 @@
+import type { components } from "@contracts/api/copilot-api.v1";
+import { defineStore } from "pinia";
+import { reactive, ref } from "vue";
+import { api, copilotApi } from "../api/client";
+import { serverNow } from "../api/serverClock";
+import { useCommandsStore } from "./commands";
+
+type Schemas = components["schemas"];
+export interface ChatTurn {
+  id: number;
+  text: string;
+  reply?: Schemas["MessageReply"];
+  result?: Schemas["ConfirmReply"];
+  error?: string;
+  consumed: boolean;
+}
+
+const CHANGED = "Things changed. Please ask again.";
+const UNKNOWN = "The launch or command may have been sent. Check the fleet before asking again.";
+
+function messageError(response: Response, error?: Schemas["Error"]): string {
+  if (response.status === 429) {
+    const retry = Number(response.headers.get("Retry-After"));
+    if (Number.isFinite(retry) && retry > 0) {
+      const reset = new Date(Date.now() + retry * 1000);
+      return `Chat limit reached. Try again at ${reset.toLocaleString()}.`;
+    }
+    return "Chat limit reached. Please try again later.";
+  }
+  return error?.message || "Chat is unavailable.";
+}
+
+export const useChatStore = defineStore("chat", () => {
+  const turns = ref<ChatTurn[]>([]);
+  const adultNoticeAccepted = ref(false);
+  const busy = ref(false);
+  let nextId = 0;
+  let scope = new AbortController();
+
+  async function send(input: string): Promise<void> {
+    const text = input.trim();
+    if (busy.value || !text || text.length > 500) return;
+    const turn: ChatTurn = reactive({ id: ++nextId, text, consumed: false });
+    turns.value.push(turn);
+    busy.value = true;
+    const { signal } = scope;
+    try {
+      const { data, error, response } = await copilotApi.POST("/messages", {
+        body: { text, adult_notice_accepted: adultNoticeAccepted.value },
+        signal,
+      });
+      if (signal.aborted) return;
+      if (data) turn.reply = data;
+      else turn.error = messageError(response, error);
+    } catch {
+      if (!signal.aborted) turn.error = "Could not reach SkyhaulAI. Please try again.";
+    } finally {
+      if (!signal.aborted) busy.value = false;
+    }
+  }
+
+  async function confirm(id: number): Promise<void> {
+    const turn = turns.value.find((item) => item.id === id);
+    if (!turn || turn.reply?.kind !== "proposal" || turn.consumed || busy.value) return;
+    turn.consumed = true;
+    if (Date.parse(turn.reply.expires_at) <= serverNow()) {
+      turn.error = CHANGED;
+      return;
+    }
+    busy.value = true;
+    const { signal } = scope;
+    try {
+      const { data, error, response } = await copilotApi.POST("/proposals/{id}/confirm", {
+        params: { path: { id: turn.reply.proposal_id } },
+        signal,
+      });
+      if (signal.aborted) return;
+      if (!data) {
+        if (response.status === 404 || response.status === 409) turn.error = CHANGED;
+        else if (response.status === 503 && error?.code === "chat_unavailable") {
+          turn.error = "Chat is unavailable. Please ask again.";
+        } else if (response.status >= 500) turn.error = UNKNOWN;
+        else turn.error = messageError(response, error);
+        return;
+      }
+      turn.result = data;
+      void loadPending(data);
+    } catch {
+      if (!signal.aborted) turn.error = UNKNOWN;
+    } finally {
+      if (!signal.aborted) busy.value = false;
+    }
+  }
+
+  // A socket event may beat the HTTP reply, or arrive while the browser is disconnected.
+  // Look up each outstanding command by ID, even when it has fallen off the first history page.
+  async function loadPending(result: Schemas["ConfirmReply"]): Promise<void> {
+    const commands = useCommandsStore();
+    const { signal } = scope;
+    const steps = result.failed ? [...result.accepted, result.failed] : result.accepted;
+    const requests: Promise<void>[] = [];
+    for (const item of steps) {
+      for (const id of item.command_ids ?? []) {
+        const known = commands.forDrone(item.step.drone_id).find((row) => row.id === id);
+        if (known && ["ACKED", "NACKED"].includes(known.status)) continue;
+        requests.push(readCommand(item.step.drone_id, id, signal));
+      }
+    }
+    await Promise.all(requests);
+  }
+
+  async function readCommand(droneId: string, id: string, signal: AbortSignal): Promise<void> {
+    const commands = useCommandsStore();
+    try {
+      const { data } = await api.GET("/commands/{command_id}", {
+        params: { path: { command_id: id } },
+        signal,
+      });
+      if (!signal.aborted && data?.drone_id === droneId && data.id === id) commands.applyUpdate(data);
+    } catch {
+      // The socket can still supply the outcome. Reconnection also retries outstanding IDs.
+    }
+  }
+
+  async function reloadPendingCommands(): Promise<void> {
+    await Promise.all(turns.value.flatMap((turn) => turn.result ? [loadPending(turn.result)] : []));
+  }
+
+  function reset(): void {
+    scope.abort();
+    scope = new AbortController();
+    turns.value = [];
+    busy.value = false;
+    adultNoticeAccepted.value = false;
+  }
+  return { turns, adultNoticeAccepted, busy, send, confirm, reloadPendingCommands, reset };
+});

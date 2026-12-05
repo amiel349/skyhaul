@@ -32,6 +32,15 @@ describe("commands store", () => {
     expect(store.forDrone("d1")[0]).toMatchObject({ status: "ACKED", late: true });
   });
 
+  it.each(["ACKED", "NACKED"] as const)("keeps a %s reply when an older FAILED snapshot arrives", (reply) => {
+    const store = useCommandsStore();
+    store.applyUpdate(status("c1", { status: reply }));
+
+    store.applyUpdate(status("c1", { status: "FAILED" }));
+
+    expect(store.forDrone("d1")[0]?.status).toBe(reply);
+  });
+
   it("adds no row for a duplicate event", () => {
     const store = useCommandsStore();
     store.applyUpdate(status("c1", { status: "ACKED" }));

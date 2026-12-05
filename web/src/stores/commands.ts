@@ -16,7 +16,7 @@ export type SendResult =
     };
 
 /**
- * How far a command got. A later reply (ACKED/NACKED) outranks TIMED_OUT; a status never goes
+ * How far a command got. A later reply (ACKED/NACKED) outranks TIMED_OUT and FAILED; a status never goes
  * back to a lower rank, so a late or repeated event cannot undo a newer one.
  */
 const RANK: Record<CommandStatus, number> = {
@@ -25,7 +25,7 @@ const RANK: Record<CommandStatus, number> = {
   TIMED_OUT: 2,
   ACKED: 3,
   NACKED: 3,
-  FAILED: 3,
+  FAILED: 2,
 };
 
 function newestFirst(a: Command, b: Command): number {

@@ -1,3 +1,4 @@
+import type { paths as CopilotPaths } from "@contracts/api/copilot-api.v1";
 import createClient, { type Middleware } from "openapi-fetch";
 import { noteServerDate } from "./serverClock";
 import type { paths } from "./types";
@@ -46,20 +47,21 @@ const authMiddleware: Middleware = {
     noteServerDate(response);
     const sent = inflight.get(id);
     inflight.delete(id);
+    if (sent?.request.signal.aborted) return response;
     if (response.status === 403 && sent) hooks.onForbidden();
     // No entry: a /auth/* call, or no token (a 401 then is a failed login, not an expired session).
     if (response.status !== 401 || !sent) return response;
 
     // A call that carried an older token than the store holds now has a newer one to use; otherwise refresh.
     if (hooks.getToken() === sent.token && !(await hooks.refresh())) {
-      hooks.onUnauthorized();
+      if (!sent.request.signal.aborted) hooks.onUnauthorized();
       return response;
     }
     const fresh = hooks.getToken();
-    if (!fresh) return response; // signed out while we waited
+    if (!fresh || sent.request.signal.aborted) return response;
     sent.request.headers.set("Authorization", `Bearer ${fresh}`);
     const retried = await globalThis.fetch(sent.request);
-    if (retried.status === 401) hooks.onUnauthorized();
+    if (retried.status === 401 && !sent.request.signal.aborted) hooks.onUnauthorized();
     return retried;
   },
   onError({ id }) {
@@ -79,3 +81,10 @@ api.use(authMiddleware);
 
 /** The same client without a session: it never sends the access token. */
 export const anonymousApi = createClient<paths>(options);
+
+/** Copilot shares the Fleet session and refresh middleware, with its own OpenAPI contract. */
+export const copilotApi = createClient<CopilotPaths>({
+  ...options,
+  baseUrl: new URL("/api/v1/copilot", window.location.origin).toString(),
+});
+copilotApi.use(authMiddleware);

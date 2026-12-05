@@ -1,0 +1,88 @@
+import { page, userEvent } from "vitest/browser";
+import { describe, expect, it } from "vitest";
+import { fakeDb } from "../../tests/fake-db";
+import { chatEndpoints } from "../../tests/fake-endpoints/chat";
+import { chatFaketory } from "../../tests/faketories";
+import { renderComponent } from "../../tests/render";
+import { worker } from "../../tests/worker";
+import ChatPanel from "./ChatPanel.vue";
+
+const message = () => page.getByRole("textbox", { name: "Message" });
+const acknowledgement = () => page.getByRole("checkbox", { name: /18 or older/ });
+const renderPanel = () => renderComponent(ChatPanel, { user: { role: "visitor" } });
+async function send(text = "Where is drone 1?") {
+  await userEvent.fill(message(), text);
+  await userEvent.click(page.getByRole("button", { name: "Send", exact: true }));
+}
+
+describe("ChatPanel", () => {
+  it("shows the Google data notice before sending and leaves sharing unchecked", async () => {
+    await renderPanel();
+
+    await expect.element(page.getByRole("region", { name: "Google data notice" })).toMatchTextContent("People at Google may read them");
+    await expect.element(acknowledgement()).not.toBeChecked();
+  });
+
+  it("sends the age and notice acknowledgement when the visitor opts in", async () => {
+    await renderPanel();
+
+    await userEvent.click(acknowledgement());
+    await send();
+
+    await expect.poll(() => fakeDb.chat.messages[0]?.adult_notice_accepted).toBe(true);
+  });
+
+  it("fills a suggested message for the visitor to edit before sending", async () => {
+    await renderPanel();
+
+    await userEvent.click(page.getByRole("button", { name: "List places" }));
+
+    await expect.element(message()).toHaveValue("List places");
+    expect(fakeDb.chat.messages).toHaveLength(0);
+  });
+
+  it("displays model output as plain text", async () => {
+    const text = '<a href="https://example.invalid">Fly here</a>';
+    worker.use(chatEndpoints.message(chatFaketory.text({ text })));
+    await renderPanel();
+
+    await send();
+
+    await expect.element(page.getByRole("log", { name: "Chat messages" })).toMatchTextContent(text);
+    await expect.element(page.getByRole("link", { name: "Fly here" })).not.toBeInTheDocument();
+  });
+
+  it("shows when the visitor can send another message after a limit", async () => {
+    worker.use(chatEndpoints.rejectMessage(429, "Chat limit reached.", 30));
+    await renderPanel();
+
+    await send();
+
+    await expect.element(page.getByRole("alert")).toMatchTextContent(/Chat limit reached.*Try again at/);
+  });
+
+  it("keeps keyboard focus on the message field after confirming", async () => {
+    worker.use(chatEndpoints.message(chatFaketory.proposal()));
+    await renderPanel();
+    await send("Send drone 1 to Azrieli Towers");
+    const confirm = page.getByRole("button", { name: "Confirm" });
+    await expect.element(confirm).toBeEnabled();
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}{Shift>}{Tab}{/Shift}");
+    await expect.element(confirm).toHaveFocus();
+
+    await userEvent.keyboard("{Enter}");
+
+    await expect.element(message()).toHaveFocus();
+  });
+
+  it("shows the stale proposal message when Fleet reports a change", async () => {
+    worker.use(chatEndpoints.message(chatFaketory.proposal()), chatEndpoints.rejectConfirm(409, "State changed."));
+    await renderPanel();
+    await send("Send drone 1 to Azrieli Towers");
+
+    await userEvent.click(page.getByRole("button", { name: "Confirm" }));
+
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Things changed. Please ask again.");
+    await expect.element(page.getByRole("button", { name: "Confirm" })).not.toBeInTheDocument();
+  });
+});
