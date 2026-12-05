@@ -61,6 +61,20 @@ describe("ChatPanel", () => {
     await expect.element(page.getByRole("alert")).toMatchTextContent(/Chat limit reached.*Try again at/);
   });
 
+  it("keeps keyboard focus on the message field after confirming", async () => {
+    worker.use(chatEndpoints.message(chatFaketory.proposal()));
+    await renderPanel();
+    await send("Send drone 1 to Azrieli Towers");
+    const confirm = page.getByRole("button", { name: "Confirm" });
+    await expect.element(confirm).toBeEnabled();
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}{Shift>}{Tab}{/Shift}");
+    await expect.element(confirm).toHaveFocus();
+
+    await userEvent.keyboard("{Enter}");
+
+    await expect.element(message()).toHaveFocus();
+  });
+
   it("shows the stale proposal message when Fleet reports a change", async () => {
     worker.use(chatEndpoints.message(chatFaketory.proposal()), chatEndpoints.rejectConfirm(409, "State changed."));
     await renderPanel();

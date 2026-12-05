@@ -77,7 +77,9 @@ export const useChatStore = defineStore("chat", () => {
       if (signal.aborted) return;
       if (!data) {
         if (response.status === 404 || response.status === 409) turn.error = CHANGED;
-        else if (response.status >= 500) turn.error = UNKNOWN;
+        else if (response.status === 503 && error?.code === "chat_unavailable") {
+          turn.error = "Chat is unavailable. Please ask again.";
+        } else if (response.status >= 500) turn.error = UNKNOWN;
         else turn.error = messageError(response, error);
         return;
       }
@@ -100,7 +102,7 @@ export const useChatStore = defineStore("chat", () => {
     for (const item of steps) {
       for (const id of item.command_ids ?? []) {
         const known = commands.forDrone(item.step.drone_id).find((row) => row.id === id);
-        if (known && ["ACKED", "NACKED", "FAILED"].includes(known.status)) continue;
+        if (known && ["ACKED", "NACKED"].includes(known.status)) continue;
         requests.push(readCommand(item.step.drone_id, id, signal));
       }
     }

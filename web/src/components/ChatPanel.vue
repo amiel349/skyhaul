@@ -20,6 +20,11 @@ function send() {
   void chat.send(message);
 }
 
+function confirm(turnId: number) {
+  input.value?.focus();
+  void chat.confirm(turnId);
+}
+
 function choose(text: string) {
   draft.value = text;
   input.value?.focus();
@@ -116,7 +121,7 @@ watch(
             :result="turn.result"
             :consumed="turn.consumed"
             :busy="chat.busy"
-            @confirm="chat.confirm(turn.id)"
+            @confirm="confirm(turn.id)"
           />
           <p
             v-if="turn.error"

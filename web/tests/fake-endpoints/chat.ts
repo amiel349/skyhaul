@@ -18,9 +18,9 @@ function confirm(reply: Schemas["ConfirmReply"]) {
     return HttpResponse.json(reply);
   });
 }
-function reject(path: string, status: number, message: string, retryAfter?: number) {
+function reject(path: string, status: number, message: string, retryAfter?: number, code = "chat_error") {
   return http.post(apiUrl(path), () => HttpResponse.json<Schemas["Error"]>({
-    code: "chat_error", message, request_id: "00000000-0000-4000-8000-000000000000",
+    code, message, request_id: "00000000-0000-4000-8000-000000000000",
   }, { status, headers: retryAfter ? { "Retry-After": String(retryAfter) } : undefined }));
 }
 export const chatEndpoints = {
@@ -29,5 +29,6 @@ export const chatEndpoints = {
   confirm,
   rejectMessage: (status: number, message: string, retryAfter?: number) =>
     reject("/copilot/messages", status, message, retryAfter),
+  unavailableConfirm: () => reject("/copilot/proposals/:id/confirm", 503, "Chat is unavailable.", undefined, "chat_unavailable"),
   rejectConfirm: (status: number, message: string) => reject("/copilot/proposals/:id/confirm", status, message),
 };

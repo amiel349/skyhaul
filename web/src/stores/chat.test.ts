@@ -104,20 +104,28 @@ describe("chat store", () => {
     expect(commands.forDrone(accepted.step.drone_id)).toEqual([command]);
   });
 
-  it("recovers a missed NACK for a command known from a partial launch", async ({ chat, proposed }) => {
+  it("recovers a missed NACK after FAILED for a partial launch", async ({ chat, proposed }) => {
     const accepted = chatFaketory.accepted();
     const failed = chatFaketory.failed({ uncertain: true, command_ids: accepted.command_ids });
     server.use(chatEndpoints.confirm(chatFaketory.confirmed({ accepted: [], failed })));
-    const command = commandFaketory.build({ id: accepted.command_ids[0], drone_id: failed.step.drone_id });
+    const command = commandFaketory.build({ id: accepted.command_ids[0], drone_id: failed.step.drone_id, status: "FAILED" });
     fakeDb.commands.add(command);
     await chat.confirm(proposed);
     const commands = useCommandsStore();
-    await vi.waitFor(() => expect(commands.forDrone(command.drone_id)[0]?.status).toBe("SENT"));
+    await vi.waitFor(() => expect(commands.forDrone(command.drone_id)[0]?.status).toBe("FAILED"));
     const nacked = commandFaketory.build({ ...command, status: "NACKED" });
     fakeDb.commands.commands = [nacked];
 
     await chat.reloadPendingCommands();
 
     expect(commands.forDrone(failed.step.drone_id)).toEqual([nacked]);
+  });
+
+  it("reports a known pre-dispatch outage without suggesting a command was sent", async ({ chat, proposed }) => {
+    server.use(chatEndpoints.unavailableConfirm());
+
+    await chat.confirm(proposed);
+
+    expect(chat.turns[0]?.error).toBe("Chat is unavailable. Please ask again.");
   });
 });
