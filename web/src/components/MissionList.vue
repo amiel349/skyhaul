@@ -9,7 +9,8 @@ import { useMissionsStore, type MissionStateFilter } from "../stores/missions";
 import AppButton from "./AppButton.vue";
 import AppSelect from "./AppSelect.vue";
 import { formatTimestamp } from "./format";
-import { MISSION_STATES, missionChip, missionTitle, progressText } from "./missionView";
+import { missionTitle } from "../missions/title";
+import { MISSION_STATES, missionChip, progressText } from "./missionView";
 import StatusChip from "./StatusChip.vue";
 
 const auth = useAuthStore();
@@ -48,7 +49,10 @@ const summary = (mission: Mission): string => {
     aria-labelledby="mission-list-heading"
     data-testid="mission-list"
   >
-    <h3 id="mission-list-heading">
+    <h3
+      id="mission-list-heading"
+      tabindex="-1"
+    >
       All missions
     </h3>
     <div class="filters">

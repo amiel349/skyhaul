@@ -290,6 +290,57 @@ describe("MissionDetail", () => {
   });
 
 
+  it("offers a viewer neither Rename nor Delete", async () => {
+    await renderDetail({}, "viewer");
+
+    await expect.element(button("Rename")).not.toBeInTheDocument();
+    await expect.element(button("Delete mission")).not.toBeInTheDocument();
+  });
+
+  it("announces a successful rename politely and puts the focus back on Rename", async () => {
+    await renderDetail();
+    await userEvent.click(button("Rename"));
+
+    await userEvent.fill(page.getByRole("textbox", { name: "Mission name" }), "Night run");
+    await userEvent.click(button("Save name"));
+
+    await expect.element(page.getByText("Mission renamed to Night run")).toBeInTheDocument();
+    await expect.element(button("Rename")).toHaveFocus();
+  });
+
+  it("puts the focus back on Rename when the rename is cancelled", async () => {
+    await renderDetail();
+    await userEvent.click(button("Rename"));
+
+    await userEvent.click(button("Cancel"));
+
+    await expect.element(button("Rename")).toHaveFocus();
+  });
+
+  it("shows an error and keeps the name when a rename is refused with 403", async () => {
+    worker.use(missionEndpoints.respondWith("rename", 403));
+    await renderDetail({ name: "Harbour run" });
+    await userEvent.click(button("Rename"));
+
+    await userEvent.fill(page.getByRole("textbox", { name: "Mission name" }), "Night run");
+    await userEvent.click(button("Save name"));
+
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Not allowed");
+    await expect.element(page.getByRole("heading", { name: "Harbour run" })).toBeInTheDocument();
+  });
+
+  it("shows an error and keeps the mission when a delete is refused with 403", async () => {
+    worker.use(missionEndpoints.respondWith("remove", 403));
+    const { id, missions } = await renderDetail();
+    await userEvent.click(button("Delete mission"));
+
+    await userEvent.click(button("Delete"));
+
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Not allowed");
+    expect(missions.byId.has(id)).toBe(true);
+  });
+
+
   it("offers a viewer no actions", async () => {
     await renderDetail({}, "viewer");
 

@@ -4,7 +4,7 @@ import { defineStore } from "pinia";
 import { computed, reactive, ref, shallowReactive } from "vue";
 import { api } from "../api/client";
 import type { ApiError, Mission, MissionAbortAction, MissionEvent, MissionState, Waypoint } from "../api/types";
-import { missionTitle } from "../components/missionView";
+import { missionTitle } from "../missions/title";
 import { useFleetStore } from "./fleet";
 import { namespaceOf, retiredNamespaces } from "./namespace";
 
@@ -91,6 +91,11 @@ export const useMissionsStore = defineStore("missions", () => {
   const tombstones = new Set<string>();
   /** Plans that start by themselves once the old mission of their drone has ended and the drone has landed. */
   const waiting = shallowReactive(new Map<string, { droneId: string; oldId: string }>());
+  /**
+   * A rename we made, until the server's echo comes back: a `mission.updated` built before it still
+   * carries the old name and must not bring it back.
+   */
+  const renamed = new Map<string, { renamedTo: string | null; previous: string | null }>();
   const waitTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const retired = retiredNamespaces();
   /** Bumped by reset(): an answer that was in flight at sign-out is dropped. */
@@ -114,7 +119,14 @@ export const useMissionsStore = defineStore("missions", () => {
   function applyUpdate(incoming: Mission): void {
     if (tombstones.has(incoming.id) || retired.holds(incoming.drone_id)) return;
     const known = byId.get(incoming.id);
-    if (!known || !isStale(known, incoming)) byId.set(incoming.id, incoming);
+    let next = incoming;
+    const rename = renamed.get(incoming.id);
+    if (rename) {
+      // The old name is ignored; our new one or anyone else's name ends the wait for the echo.
+      if (incoming.name === rename.previous) next = { ...incoming, name: rename.renamedTo };
+      else renamed.delete(incoming.id);
+    }
+    if (!known || !isStale(known, next)) byId.set(incoming.id, next);
   }
 
   /** `mission.updated`: merge it, and read the history of the open mission again. */
@@ -126,13 +138,17 @@ export const useMissionsStore = defineStore("missions", () => {
 
   /** The server removed this mission for everyone (mission.removed, or the answer to our own DELETE). Safe to repeat. */
   function applyRemoved(id: string): void {
+    const droneId = byId.get(id)?.drone_id;
     tombstones.add(id);
+    renamed.delete(id);
     byId.delete(id);
     events.delete(id);
     for (const held of [eventsError, removing, pending, abortSent]) held.delete(id);
     for (const held of [actionError, removeError]) held.delete(id);
     endWait(id);
     if (openId.value === id) close();
+    // A plan may have been waiting for this mission to end.
+    if (droneId) checkWaiting(droneId);
   }
 
   async function load(): Promise<void> {
@@ -152,6 +168,8 @@ export const useMissionsStore = defineStore("missions", () => {
       if (!data) return;
       status.loaded = true;
       for (const item of data.items) applyUpdate(item);
+      // A mission may have ended while we were away.
+      for (const droneId of new Set(data.items.map((item) => item.drone_id))) checkWaiting(droneId);
     } catch {
       if (started === epoch) status.failed = true;
     }
@@ -168,8 +186,10 @@ export const useMissionsStore = defineStore("missions", () => {
     try {
       const { data } = await api.GET("/missions/{mission_id}", { params: { path: { mission_id: id } } });
       if (started !== epoch) return;
-      if (data) applyUpdate(data);
-      else if (!byId.has(id)) openError.value = "Could not load the mission";
+      if (data) {
+        applyUpdate(data);
+        checkWaiting(data.drone_id);
+      } else if (!byId.has(id)) openError.value = "Could not load the mission";
     } catch {
       if (started === epoch && !byId.has(id)) openError.value = UNREACHABLE;
     }
@@ -314,7 +334,10 @@ export const useMissionsStore = defineStore("missions", () => {
       if (data) {
         const known = byId.get(id);
         // The name is the answer's whatever its progress: an older state must not drop it.
-        if (known) byId.set(id, { ...known, name: data.name });
+        if (known) {
+          if (known.name !== data.name) renamed.set(id, { renamedTo: data.name, previous: known.name });
+          byId.set(id, { ...known, name: data.name });
+        }
         else applyUpdate(data);
         if (openId.value === id) void loadEvents(id);
         return { ok: true };
@@ -382,9 +405,14 @@ export const useMissionsStore = defineStore("missions", () => {
     const plan = saved.mission;
     await act(old.id, "abort", "RETURN_HOME");
     if (!abortSent.has(old.id)) {
-      const why = actionError.get(old.id) ?? "the abort was not sent";
-      actionError.set(plan.id, `Step 2 failed: could not abort "${missionTitle(old)}" (${why}). The new plan is saved as PLANNED.`);
-      return saved;
+      // The old mission may have ended by itself meanwhile (409): read it again before calling this a failure.
+      await fetchOne(old.id);
+      const now = byId.get(old.id);
+      if (now && !isFinal(now.state)) {
+        const why = actionError.get(old.id) ?? "the abort was not sent";
+        actionError.set(plan.id, `Step 2 failed: could not abort "${missionTitle(old)}" (${why}). The new plan is saved as PLANNED.`);
+        return saved;
+      }
     }
     waiting.set(plan.id, { droneId, oldId: old.id });
     waitTimers.set(
@@ -411,7 +439,9 @@ export const useMissionsStore = defineStore("missions", () => {
       }
       const old = byId.get(wait.oldId);
       const landed = useFleetStore().drones.get(droneId)?.state?.flight_state === "LANDED";
-      if (!landed || !old || old.state !== "ABORTED") continue;
+      // Ended in any way, or removed by someone else: the drone is free once it has landed.
+      const ended = !old || isFinal(old.state);
+      if (!landed || !ended) continue;
       endWait(planId);
       void launchWaiting(planId);
     }
@@ -444,6 +474,7 @@ export const useMissionsStore = defineStore("missions", () => {
     retired.clear();
     for (const planId of [...waiting.keys()]) endWait(planId);
     tombstones.clear();
+    renamed.clear();
     for (const held of [byId, events, eventsError, pending, actionError, abortSent, reading, removing, removeError]) {
       held.clear();
     }

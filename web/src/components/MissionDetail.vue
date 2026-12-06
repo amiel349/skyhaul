@@ -12,7 +12,8 @@ import { isFinal, isRemovable, useMissionsStore } from "../stores/missions";
 import AppButton from "./AppButton.vue";
 import ConfirmDialog from "./ConfirmDialog.vue";
 import { formatTimestamp, NO_DATA } from "./format";
-import { eventText, missionChip, missionTitle, progressText, waypointText } from "./missionView";
+import { missionTitle } from "../missions/title";
+import { eventText, missionChip, progressText, waypointText } from "./missionView";
 import { linkChip } from "./status";
 import StatusChip from "./StatusChip.vue";
 
@@ -48,10 +49,20 @@ const renameError = ref<string | null>(null);
 const renameBusy = ref(false);
 const nameInput = useTemplateRef<HTMLInputElement>("nameInput");
 const deleting = ref(false);
+const renameButton = useTemplateRef<InstanceType<typeof AppButton>>("renameButton");
+/** Said politely to screen readers after a rename; plain text. */
+const renameNotice = ref("");
+
+/** Put the focus back on Rename once the editor has left the page. */
+async function focusRename(): Promise<void> {
+  await nextTick();
+  (renameButton.value?.$el as HTMLElement | undefined)?.focus();
+}
 
 async function startRename(): Promise<void> {
   draft.value = mission.value?.name ?? "";
   renameError.value = null;
+  renameNotice.value = "";
   renaming.value = true;
   await nextTick();
   nameInput.value?.focus();
@@ -60,6 +71,7 @@ async function startRename(): Promise<void> {
 function stopRename(): void {
   renaming.value = false;
   renameError.value = null;
+  void focusRename();
 }
 
 /** Blank clears the name (null): the title is then computed from the route. */
@@ -69,14 +81,20 @@ async function saveName(): Promise<void> {
   renameBusy.value = true;
   const result = await missions.rename(id, draft.value.trim() || null);
   renameBusy.value = false;
-  if (result.ok) stopRename();
-  else renameError.value = result.fields?.name?.join(", ") ?? result.message;
+  if (result.ok) {
+    renameNotice.value = draft.value.trim() ? `Mission renamed to ${draft.value.trim()}` : "Mission name cleared";
+    stopRename();
+  } else renameError.value = result.fields?.name?.join(", ") ?? result.message;
 }
 
 async function removeMission(): Promise<void> {
   const id = mission.value?.id;
-  if (id) await missions.remove(id);
+  const result = id ? await missions.remove(id) : null;
   deleting.value = false;
+  if (!result?.ok) return;
+  // This page is gone with the mission: the list is where the dispatcher continues.
+  await nextTick();
+  document.getElementById("mission-list-heading")?.focus();
 }
 const live = computed(() => mission.value?.state === "DISPATCHING" || mission.value?.state === "ACTIVE");
 const blocked = computed(() => missionBlockedReason(drone.value?.state ?? null, connection.status === "live"));
@@ -93,7 +111,9 @@ watch([() => missions.openId, live], () => {
 watch(
   () => missions.openId,
   () => {
-    stopRename();
+    renameNotice.value = "";
+    renaming.value = false;
+    renameError.value = null;
     deleting.value = false;
   },
 );
@@ -138,6 +158,7 @@ function abort(): void {
       </h3>
       <AppButton
         v-if="mission && canWrite && !renaming"
+        ref="renameButton"
         size="sm"
         variant="quiet"
         data-testid="mission-rename"
@@ -146,6 +167,13 @@ function abort(): void {
         Rename
       </AppButton>
     </div>
+    <p
+      class="muted"
+      role="status"
+      data-testid="mission-rename-notice"
+    >
+      {{ renameNotice }}
+    </p>
     <form
       v-if="mission && renaming"
       class="rename"

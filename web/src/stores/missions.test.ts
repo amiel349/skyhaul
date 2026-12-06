@@ -364,3 +364,200 @@ describe("missions store replacing the live mission", () => {
     expect(store.actionError.get(PLAN)).toMatch(/^Stopped waiting after 10 minutes/);
   });
 });
+
+describe("missions store review gaps", () => {
+  const OLD = "00000000-0000-4000-8000-0000000000a1";
+  const PLAN = "00000000-0000-4000-8000-0000000000a2";
+  const old = (over = {}) => missionFaketory.build({ id: OLD, state: "ACTIVE", name: "Harbour run", ...over });
+  const plan = (over = {}) => missionFaketory.build({ id: PLAN, state: "PLANNED", ...over });
+
+  /** Answers the writes; returns the calls in order. `abort` overrides the answer to the abort. */
+  function serve(abort?: () => Response) {
+    const calls: string[] = [];
+    server.use(
+      http.post(url("/missions"), () => {
+        calls.push("create");
+        return HttpResponse.json({ mission: plan(), commands: [] }, { status: 201 });
+      }),
+      http.post(url(`/missions/${OLD}/abort`), () => {
+        calls.push("abort");
+        return abort?.() ?? HttpResponse.json({ mission: old(), commands: [] }, { status: 202 });
+      }),
+      http.post(url(`/missions/${PLAN}/start`), async () => {
+        calls.push("start");
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return HttpResponse.json({ mission: plan({ state: "DISPATCHING" }), commands: [] }, { status: 202 });
+      }),
+      http.get(url(`/missions/${PLAN}`), () => HttpResponse.json(plan())),
+      http.get(url(`/missions/${PLAN}/events`), () => HttpResponse.json({ items: [], next_cursor: null })),
+    );
+    return calls;
+  }
+
+  async function waitingStore(flight: "FLYING" | "LANDED" = "FLYING") {
+    const store = useMissionsStore();
+    store.applyUpdate(old());
+    const fleet = useFleetStore();
+    const setFlight = (state: "FLYING" | "LANDED") =>
+      fleet.drones.set("d1", { id: "d1", name: "Alpha", state: liveStateFaketory.build({ flight_state: state }) });
+    setFlight(flight);
+    await store.replaceLive("d1", WAYPOINTS, null);
+    return { store, setFlight };
+  }
+
+  it.each(["COMPLETED", "FAILED", "CANCELLED"] as const)(
+    "launches the plan when the old mission ends as %s and the drone has landed",
+    async (state) => {
+      const calls = serve();
+      const { store, setFlight } = await waitingStore();
+      setFlight("LANDED");
+
+      store.applyEvent(old({ state }));
+
+      await vi.waitFor(() => expect(calls).toEqual(["create", "abort", "start"]));
+    },
+  );
+
+  it("launches the plan when the old mission was removed by someone else and the drone has landed", async () => {
+    const calls = serve();
+    const { store, setFlight } = await waitingStore();
+    setFlight("LANDED");
+
+    store.applyRemoved(OLD);
+
+    await vi.waitFor(() => expect(calls).toEqual(["create", "abort", "start"]));
+  });
+
+  it("launches once when the dispatcher clicks Launch while the automatic launch runs", async () => {
+    const calls = serve();
+    const { store, setFlight } = await waitingStore();
+    setFlight("LANDED");
+
+    store.applyEvent(old({ state: "ABORTED" }));
+    await store.act(PLAN, "start");
+
+    await vi.waitFor(() => expect(store.byId.get(PLAN)?.state).toBe("DISPATCHING"));
+    expect(calls.filter((call) => call === "start")).toHaveLength(1);
+  });
+
+  it("launches the plan after a reload shows the old mission ended", async () => {
+    const calls = serve();
+    const { store, setFlight } = await waitingStore();
+    setFlight("LANDED");
+    server.use(
+      http.get(url("/missions"), () =>
+        HttpResponse.json({ items: [old({ state: "ABORTED" }), plan()], next_cursor: null }),
+      ),
+    );
+
+    await store.load();
+
+    await vi.waitFor(() => expect(calls).toEqual(["create", "abort", "start"]));
+  });
+
+  it("launches the plan after a reconnect refetch shows the old mission ended", async () => {
+    const calls = serve();
+    const { store, setFlight } = await waitingStore();
+    setFlight("LANDED");
+    server.use(http.get(url("/missions"), () => HttpResponse.json({ items: [old(), plan()], next_cursor: null })));
+    await store.load();
+    server.use(
+      http.get(url("/missions"), () =>
+        HttpResponse.json({ items: [old({ state: "COMPLETED" }), plan()], next_cursor: null }),
+      ),
+    );
+
+    await store.refetch();
+
+    await vi.waitFor(() => expect(calls).toEqual(["create", "abort", "start"]));
+  });
+
+  it("reads the old mission again when the abort is refused with 409, and carries on if it has ended", async () => {
+    const calls = serve(() => refusal(409, "mission_live"));
+    server.use(http.get(url(`/missions/${OLD}`), () => HttpResponse.json(old({ state: "COMPLETED" }))));
+
+    const { store } = await waitingStore();
+
+    expect(store.actionError.get(PLAN)).toBeUndefined();
+    expect(store.waiting.has(PLAN)).toBe(true);
+    expect(calls).toEqual(["create", "abort"]);
+  });
+
+  it("still reports the abort step when the old mission is still live after the 409", async () => {
+    serve(() => refusal(409, "mission_live"));
+    server.use(http.get(url(`/missions/${OLD}`), () => HttpResponse.json(old())));
+
+    const { store } = await waitingStore();
+
+    expect(store.actionError.get(PLAN)).toMatch(/^Step 2 failed/);
+  });
+
+  it("ignores a late update that still has the old name after our rename", async () => {
+    server.use(
+      http.patch(url(`/missions/${ID}`), () => HttpResponse.json(missionFaketory.build({ name: "New" }))),
+    );
+    const store = useMissionsStore();
+    store.applyUpdate(missionFaketory.build({ name: "Old" }));
+    await store.rename(ID, "New");
+
+    store.applyEvent(missionFaketory.build({ name: "Old" }));
+
+    expect(store.byId.get(ID)?.name).toBe("New");
+  });
+
+  it("accepts another dispatcher's different name after our rename", async () => {
+    server.use(
+      http.patch(url(`/missions/${ID}`), () => HttpResponse.json(missionFaketory.build({ name: "New" }))),
+    );
+    const store = useMissionsStore();
+    store.applyUpdate(missionFaketory.build({ name: "Old" }));
+    await store.rename(ID, "New");
+
+    store.applyEvent(missionFaketory.build({ name: "Theirs" }));
+    store.applyEvent(missionFaketory.build({ name: "Old" }));
+
+    expect(store.byId.get(ID)?.name).toBe("Old");
+  });
+
+  it("keeps the mission and says not allowed when a rename is refused with 403", async () => {
+    server.use(http.patch(url(`/missions/${ID}`), () => refusal(403, "forbidden")));
+    const store = useMissionsStore();
+    store.applyUpdate(missionFaketory.build({ name: "Old" }));
+
+    const result = await store.rename(ID, "New");
+
+    expect(result).toEqual({ ok: false, message: "Not allowed" });
+    expect(store.byId.get(ID)?.name).toBe("Old");
+  });
+
+  it("keeps the mission and says not allowed when a delete is refused with 403", async () => {
+    server.use(http.delete(url(`/missions/${ID}`), () => refusal(403, "forbidden")));
+    const store = useMissionsStore();
+    store.applyUpdate(missionFaketory.build());
+
+    const result = await store.remove(ID);
+
+    expect(result).toEqual({ ok: false, message: "Not allowed" });
+    expect(store.byId.has(ID)).toBe(true);
+    expect(store.removeError.get(ID)).toBe("Not allowed");
+  });
+
+  it("forgets the tombstones on reset, so a removed id can be held again", () => {
+    const store = useMissionsStore();
+    store.applyRemoved(ID);
+
+    store.reset();
+    store.applyUpdate(missionFaketory.build());
+
+    expect(store.byId.has(ID)).toBe(true);
+  });
+
+  it("drops the waiting plans on reset", async () => {
+    serve();
+    const { store } = await waitingStore();
+
+    store.reset();
+
+    expect(store.waiting.size).toBe(0);
+  });
+});

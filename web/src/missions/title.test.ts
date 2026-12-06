@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { missionFaketory } from "../../tests/faketories";
-import { missionTitle } from "./missionView";
+import { missionTitle } from "./title";
 
 describe("missionTitle", () => {
   it("is the name when the mission has one", () => {

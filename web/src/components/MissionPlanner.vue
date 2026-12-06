@@ -12,7 +12,7 @@ import { useMissionsStore } from "../stores/missions";
 import { useSelectionStore } from "../stores/selection";
 import AppButton from "./AppButton.vue";
 import ConfirmDialog from "./ConfirmDialog.vue";
-import { missionTitle } from "./missionView";
+import { missionTitle } from "../missions/title";
 
 /** The contract's limit (MissionCreate.waypoints.maxItems). */
 const MAX_WAYPOINTS = 50;
