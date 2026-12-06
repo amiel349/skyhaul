@@ -786,14 +786,14 @@ export interface components {
             correlation_id: components["schemas"]["Uuid"];
             nack_reason: components["schemas"]["NackReason"] | null;
             nack_detail: string | null;
-            /** @description The reply arrived after TIMED_OUT. */
+            /** @description The reply arrived after the command had become TIMED_OUT (or FAILED). The late reply still wins: status is then ACKED or NACKED, and duration_ms is the full latency to it. */
             late: boolean;
             requested_by: components["schemas"]["Uuid"];
             /** Format: date-time */
             created_at: string;
             sent_at: string | null;
             replied_at: string | null;
-            /** @description Milliseconds from created_at to the drone's reply (replied_at), never below 0. Null until a reply arrived. */
+            /** @description Milliseconds from created_at to replied_at (the drone's reply, a late one included), clamped at 0 because the two times come from different clocks. Null while there is no reply (PENDING, SENT, FAILED, or TIMED_OUT). */
             duration_ms: number | null;
         };
         MissionCreate: {

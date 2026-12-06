@@ -17,7 +17,8 @@ from flask import Response, jsonify
 from flask_smorest import Blueprint
 from skyhaul_contracts import CommandType
 from skyhaul_fleet_core.models import Command, CommandStatus, Mission, MissionEvent
-from sqlalchemy import Row
+from sqlalchemy import Row, Select
+from sqlalchemy.orm import defer
 
 from skyhaul_api.auth.guard import principal
 from skyhaul_api.auth.permissions import Permission, require
@@ -30,7 +31,7 @@ from skyhaul_api.openapi import (
     schema_ref,
 )
 from skyhaul_api.pagination import paginate, paginate_rows
-from skyhaul_api.tenancy import scoped_live_mission_events, scoped_select
+from skyhaul_api.tenancy import Principal, scoped_live_mission_events, scoped_select
 from skyhaul_api.validation import choice_arg, drone_id_arg, page_args, time_arg, uuid_arg
 
 blp = Blueprint("logs", __name__)
@@ -54,6 +55,12 @@ def duration_ms(created_at: datetime, replied_at: datetime | None) -> int | None
     if replied_at is None:
         return None
     return max(0, round((replied_at - created_at).total_seconds() * 1000))
+
+
+def command_log_query(caller: Principal) -> Select[Command]:
+    """The caller's commands without the payload column: the log never shows it, and a
+    START_MISSION payload carries every waypoint."""
+    return scoped_select(Command, caller).options(defer(Command.payload, raiseload=True))
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -120,7 +127,7 @@ def event_log_json(row: Row[Any]) -> dict[str, Any]:
 @require(Permission.LOGS_READ)
 def list_command_log() -> Response:
     limit, cursor = page_args()
-    statement = scoped_select(Command, principal())
+    statement = command_log_query(principal())
     if (drone_id := drone_id_arg()) is not None:
         statement = statement.where(Command.drone_id == drone_id)
     if (kind := choice_arg("type", COMMAND_TYPES)) is not None:

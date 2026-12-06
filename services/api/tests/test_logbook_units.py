@@ -14,6 +14,7 @@ from skyhaul_api.logbook.routes import (
     COMMAND_TYPES,
     EVENT_KINDS,
     command_log_json,
+    command_log_query,
     duration_ms,
 )
 from skyhaul_api.tenancy import Principal, scoped_live_mission_events
@@ -60,6 +61,12 @@ def test_a_command_log_entry_is_a_contract_entry_without_the_payload(
     entry = command_log_json(_command())
     assert not list(_validator(contract, "CommandLogEntry").iter_errors(entry))
     assert "payload" not in entry
+
+
+def test_the_command_log_query_never_reads_the_payload_column() -> None:
+    sql = _sql(command_log_query(Principal(User(role=Role.ADMIN))))
+    assert "commands.nack_detail" in sql  # the logged columns are selected
+    assert "payload" not in sql
 
 
 def test_duration_runs_from_the_request_to_the_reply_and_is_null_without_one() -> None:

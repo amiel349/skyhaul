@@ -260,7 +260,6 @@ BAD_QUERIES: list[tuple[str, dict[str, str | int]]] = [
     ("commands", {"drone_id": "Not A Drone"}),
     ("commands", {"since": "yesterday"}),
     ("commands", {"until": "2026-12-06T10:00:00"}),  # no time zone
-    ("commands", {"limit": 201}),
     ("commands", {"cursor": "not-a-cursor"}),
     ("mission_events", {"mission_id": "not-a-uuid"}),
     ("mission_events", {"kind": "exploded"}),
@@ -282,6 +281,65 @@ def test_a_bad_query_value_is_a_400_that_does_not_echo_it(
     assert str(next(iter(query.values()))) not in response.get_data(as_text=True)
 
 
+@pytest.mark.parametrize("limit", [0, 201])
+@pytest.mark.parametrize("which", LISTS)
+def test_a_limit_outside_1_to_200_is_400_as_on_alerts(admin: Actor, which: str, limit: int) -> None:
+    response = call(admin.client, which, {"limit": limit})
+    assert (response.status_code, response.get_json()["error"]) == (400, "bad_request")
+
+
+@pytest.mark.parametrize("which", LISTS)
+def test_since_after_until_is_an_empty_page(
+    admin: Actor, db_session: Session, seed: Callable[..., Seeded], which: str
+) -> None:
+    seeded = seed()
+    add_command(db_session, seeded, at(1))
+    add_event(db_session, add_mission(db_session, seeded), at(1))
+    query = {"drone_id": seeded.drone, "since": at(2).isoformat(), "until": at(0).isoformat()}
+    assert body(call(admin.client, which, query)) == {"items": [], "next_cursor": None}
+
+
+OTHER = {"commands": "mission_events", "mission_events": "commands"}
+
+
+@pytest.mark.parametrize("which", LISTS)
+def test_a_cursor_of_the_other_log_is_400(
+    admin: Actor, db_session: Session, seed: Callable[..., Seeded], which: str
+) -> None:
+    seeded = seed()
+    mission = add_mission(db_session, seeded)
+    for second in (0, 1):
+        add_command(db_session, seeded, at(second))
+        add_event(db_session, mission, at(second))
+    other = body(call(admin.client, OTHER[which], {"drone_id": seeded.drone, "limit": 1}))
+    response = call(admin.client, which, {"cursor": other["next_cursor"]})
+    assert (response.status_code, response.get_json()["error"]) == (400, "bad_cursor")
+
+
+def test_commands_with_the_same_timestamp_page_by_id_across_the_boundary(
+    admin: Actor, db_session: Session, seed: Callable[..., Seeded]
+) -> None:
+    seeded = seed()
+    made = [add_command(db_session, seeded, at(0)).id for _ in range(3)]
+    expected = [str(i) for i in sorted(made, reverse=True)]  # Postgres orders uuids as bytes
+    first = body(admin.client.logs.commands(query={"drone_id": seeded.drone, "limit": 2}))
+    query = {"drone_id": seeded.drone, "limit": 2, "cursor": first["next_cursor"]}
+    rest = body(admin.client.logs.commands(query=query))
+    assert [item["id"] for item in first["items"] + rest["items"]] == expected
+    assert rest["next_cursor"] is None
+
+
+def test_a_removed_missions_commands_stay_in_the_command_log(
+    admin: Actor, dispatcher: Actor, db_session: Session, seed: Callable[..., Seeded]
+) -> None:
+    seeded = seed()
+    mission = add_mission(db_session, seeded)
+    command = add_command(db_session, seeded, at(0), mission_id=mission.id)
+    assert dispatcher.client.mission.remove(mission.id).status_code == 204
+    (entry,) = body(admin.client.logs.commands(query={"drone_id": seeded.drone}))["items"]
+    assert (entry["id"], entry["mission_id"]) == (str(command.id), str(mission.id))
+
+
 # The mission event log.
 
 
@@ -296,6 +354,19 @@ def test_the_mission_event_log_is_newest_first_and_pages_by_cursor(
     assert [item["id"] for item in first["items"]] == [new, middle]
     rest = body(admin.client.logs.mission_events(query=query | {"cursor": first["next_cursor"]}))
     assert ([item["id"] for item in rest["items"]], rest["next_cursor"]) == ([old], None)
+
+
+def test_events_with_the_same_timestamp_page_by_id_across_the_boundary(
+    admin: Actor, db_session: Session, seed: Callable[..., Seeded]
+) -> None:
+    seeded = seed()
+    mission = add_mission(db_session, seeded)
+    made = [add_event(db_session, mission, at(0)) for _ in range(3)]
+    query: dict[str, str | int] = {"mission_id": str(mission.id), "limit": 2}
+    first = body(admin.client.logs.mission_events(query=query))
+    rest = body(admin.client.logs.mission_events(query=query | {"cursor": first["next_cursor"]}))
+    assert [item["id"] for item in first["items"] + rest["items"]] == sorted(made, reverse=True)
+    assert rest["next_cursor"] is None
 
 
 def test_a_mission_event_entry_carries_its_missions_name_drone_and_namespace(
