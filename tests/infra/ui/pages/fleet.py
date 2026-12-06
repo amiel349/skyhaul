@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from typing import ClassVar
 
-from playwright.sync_api import Locator, Page
+from playwright.sync_api import Locator, Page, expect
 
 from tests.infra.ui.pages.base import BasePage
 from tests.infra.ui.panels.alerts import AlertsPanel
@@ -133,6 +133,10 @@ class FleetPage(BasePage):
         """Signed in and live: from here on, what happens in the system is pushed to the
         page, so a test can act and then watch it arrive."""
         self.locators.live_connection.wait_for()
+
+    def assert_loaded(self) -> None:
+        expect(self.locators.fleet_map).to_be_visible()
+        expect(self.locators.live_connection).to_be_visible()
 
     def show_missions(self) -> None:
         self.locators.missions_switch.click()

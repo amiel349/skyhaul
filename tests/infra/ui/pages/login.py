@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import ClassVar
 
-from playwright.sync_api import Locator, Page
+from playwright.sync_api import Locator, Page, expect
 
 from tests.infra.api.client import Credentials
 from tests.infra.ui.pages.base import BasePage
@@ -45,6 +45,9 @@ class LoginPage(BasePage):
 
     def wait_until_ready(self) -> None:
         self.locators.form.wait_for()
+
+    def assert_loaded(self) -> None:
+        expect(self.locators.form).to_be_visible()
 
     def sign_in(self, credentials: Credentials) -> None:
         """Fill in the form and submit it. What happens next is for the test to assert."""

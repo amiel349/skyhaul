@@ -92,17 +92,10 @@ class TestConsolePages:
     ) -> None:
         skyhaul.fleet_page.open()
 
-        drones_page = skyhaul.drones_page.open(via_ui=True)
-        expect(drones_page.locators.heading).to_be_visible()
-
-        missions_page = skyhaul.missions_page.open(via_ui=True)
-        expect(missions_page.locators.heading).to_be_visible()
-
-        alerts_page = skyhaul.alerts_page.open(via_ui=True)
-        expect(alerts_page.locators.heading).to_be_visible()
-
-        logs_page = skyhaul.logs_page.open(via_ui=True)
-        expect(logs_page.locators.heading).to_be_visible()
+        skyhaul.drones_page.open(via_ui=True)
+        skyhaul.missions_page.open(via_ui=True)
+        skyhaul.alerts_page.open(via_ui=True)
+        skyhaul.logs_page.open(via_ui=True)
 
     def test_logs_list_the_drones_commands_newest_first(
         self, skyhaul: Skyhaul, logged: Logged

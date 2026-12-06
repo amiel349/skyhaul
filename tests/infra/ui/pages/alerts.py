@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import ClassVar
 
-from playwright.sync_api import Locator, Page
+from playwright.sync_api import Locator, Page, expect
 
 from tests.infra.ui.pages.base import BasePage
 from tests.infra.ui.panels.app_nav import AppNav
@@ -34,3 +34,6 @@ class AlertsPage(BasePage):
 
     def wait_until_ready(self) -> None:
         self.locators.heading.wait_for()
+
+    def assert_loaded(self) -> None:
+        expect(self.locators.heading).to_be_visible()

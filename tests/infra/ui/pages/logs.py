@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import ClassVar
 
-from playwright.sync_api import Locator, Page
+from playwright.sync_api import Locator, Page, expect
 
 from tests.infra.ui.pages.base import BasePage
 from tests.infra.ui.panels.app_nav import AppNav
@@ -71,6 +71,10 @@ class LogsPageLocators:
         return self._page.get_by_role("tabpanel", name="Mission events", exact=True)
 
     @property
+    def commands_tab(self) -> Locator:
+        return self._page.get_by_role("tab", name="Commands", exact=True)
+
+    @property
     def events_tab(self) -> Locator:
         return self._page.get_by_role("tab", name="Mission events", exact=True)
 
@@ -90,6 +94,11 @@ class LogsPage(BasePage):
 
     def wait_until_ready(self) -> None:
         self.locators.heading.wait_for()
+
+    def assert_loaded(self) -> None:
+        expect(self.locators.heading).to_be_visible()
+        expect(self.locators.commands_tab).to_be_visible()
+        expect(self.locators.events_tab).to_be_visible()
 
     def show_events(self) -> None:
         self.locators.events_tab.click()
