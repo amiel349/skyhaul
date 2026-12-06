@@ -1,7 +1,6 @@
 """Locators are built in one kind of place: a class whose name ends in ``Locators``. Pages,
 panels, widgets and rows hold one and only act. A panel or widget also never reaches the
-page through its root. Assertions are for tests, except in a UI object's ``assert_*``
-methods. Read from the source, so nothing has to run."""
+page through its root. Read from the source, so nothing has to run."""
 
 from __future__ import annotations
 
@@ -52,30 +51,6 @@ def locator_problems(source: str, *, rooted: bool) -> list[str]:
     return problems
 
 
-def assertion_problems(source: str) -> list[str]:
-    """Page, panel and widget objects only act. The one exception is a method named
-    ``assert_*`` (a page's ``assert_loaded``): only there may ``expect`` or ``assert`` appear."""
-    problems: list[str] = []
-
-    def visit(node: ast.AST, allowed: bool) -> None:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            allowed = node.name.startswith("assert_")
-        if isinstance(node, ast.Assert) and not allowed:
-            problems.append(f"line {node.lineno}: assert outside an assert_* method")
-        if (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id == "expect"
-            and not allowed
-        ):
-            problems.append(f"line {node.lineno}: expect() outside an assert_* method")
-        for child in ast.iter_child_nodes(node):
-            visit(child, allowed)
-
-    visit(ast.parse(source), False)
-    return problems
-
-
 def _is_raw_row(node: ast.expr) -> bool:
     """``<x>.locators.row(...)`` or ``<x>.locators.<thing>_row(...)``: a row's locator, which
     only its row object acts on. One kept in a variable first is for the reviewer."""
@@ -106,15 +81,6 @@ def test_only_locators_classes_build_locators(path: Path) -> None:
     rooted = path.parent.name in ROOTED_FOLDERS
 
     assert locator_problems(path.read_text(), rooted=rooted) == []
-
-
-@pytest.mark.parametrize(
-    "path",
-    [p for p in _checked_files() if "tests/infra/ui" in str(p)],
-    ids=lambda p: str(p.relative_to(REPOSITORY)),
-)
-def test_only_assert_methods_of_ui_objects_assert(path: Path) -> None:
-    assert assertion_problems(path.read_text()) == []
 
 
 def test_the_check_finds_the_files() -> None:
@@ -173,29 +139,3 @@ def test_the_check_allows_a_locators_class_and_the_actions_that_use_it() -> None
     )
 
     assert locator_problems(source, rooted=True) == []
-
-
-@pytest.mark.parametrize(
-    "source",
-    [
-        "class Page:\n    def open(self):\n        expect(self.locators.heading).to_be_visible()",
-        "class Page:\n    def act(self):\n        assert self.ready",
-        "class Page:\n    def assert_loaded(self):\n        pass\n"
-        "    def open(self):\n        expect(self.x).to_be_visible()",
-    ],
-)
-def test_the_check_refuses_assertions_outside_assert_methods(source: str) -> None:
-    assert assertion_problems(source) != []
-
-
-def test_the_check_allows_assertions_inside_assert_methods() -> None:
-    source = (
-        "class Page:\n"
-        "    def assert_loaded(self):\n"
-        "        expect(self.locators.heading).to_be_visible()\n"
-        "        assert self.ready\n"
-        "    def open(self):\n"
-        "        self.assert_loaded()\n"
-    )
-
-    assert assertion_problems(source) == []

@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from typing import ClassVar
 
-from playwright.sync_api import Locator, Page, expect
+from playwright.sync_api import Locator, Page
 
 from tests.infra.ui.pages.base import BasePage
 from tests.infra.ui.panels.alerts import AlertsPanel
@@ -38,10 +38,6 @@ class FleetPageLocators:
     @property
     def top_bar(self) -> Locator:
         return self._page.get_by_role("banner")
-
-    @property
-    def nav(self) -> Locator:
-        return self._page.get_by_role("navigation", name="Main", exact=True)
 
     @property
     def fleet_list(self) -> Locator:
@@ -104,10 +100,9 @@ class FleetPage(BasePage):
     nav_label: ClassVar[str | None] = "Map"
     path: ClassVar[str] = "/"
 
-    def __init__(self, page: Page) -> None:
-        super().__init__(page)
+    def __init__(self, page: Page, nav: AppNav) -> None:
+        super().__init__(page, nav)
         self.locators = FleetPageLocators(page)
-        self.nav = AppNav(self.locators.nav)
         self.user_menu = UserMenu(self.locators.top_bar)
         self.fleet_list = FleetListPanel(self.locators.fleet_list)
         self.map = FleetMapPanel(self.locators.fleet_map)
@@ -129,14 +124,10 @@ class FleetPage(BasePage):
             self.locators.missions, abort_dialog=self._dialog("Abort the mission?")
         )
 
-    def wait_until_ready(self) -> None:
-        """Signed in and live: from here on, what happens in the system is pushed to the
-        page, so a test can act and then watch it arrive."""
-        self.locators.live_connection.wait_for()
-
-    def assert_loaded(self) -> None:
-        expect(self.locators.fleet_map).to_be_visible()
-        expect(self.locators.live_connection).to_be_visible()
+    def identity(self) -> tuple[Locator, ...]:
+        """The map, and the badge that says the socket is up: from there on, what happens in
+        the system is pushed to the page, so a test can act and then watch it arrive."""
+        return (self.locators.fleet_map, self.locators.live_connection)
 
     def show_missions(self) -> None:
         self.locators.missions_switch.click()

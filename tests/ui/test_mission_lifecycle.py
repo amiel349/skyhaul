@@ -55,7 +55,7 @@ class TestMissionLifecycle:
         courier = skyhaul.drones.fake()
         target = GeoPoint(lat=round(courier.home.lat + NORTH_DEGREES, 6), lon=courier.home.lon)
         dispatcher = skyhaul.dispatcher
-        fleet_page = dispatcher.fleet_page.open()
+        fleet_page = dispatcher.ui.fleet.open()
         fleet_page.fleet_list.row(courier.id).select()
         fleet_page.show_missions()
         fleet_page.missions.planner.enter_route([target])
@@ -73,7 +73,7 @@ class TestMissionLifecycle:
         self, skyhaul: Skyhaul, planned: Planned
     ) -> None:
         dispatcher = skyhaul.dispatcher
-        missions_page = dispatcher.missions_page.open()
+        missions_page = dispatcher.ui.missions.open()
         missions_page.filter_by_drone(planned.drone.id)
         row = missions_page.row(planned.mission.id)
 
@@ -88,7 +88,7 @@ class TestMissionLifecycle:
         self, skyhaul: Skyhaul, aborted: Planned
     ) -> None:
         dispatcher = skyhaul.dispatcher
-        missions_page = dispatcher.missions_page.open()
+        missions_page = dispatcher.ui.missions.open()
         missions_page.filter_by_drone(aborted.drone.id)
         row = missions_page.row(aborted.mission.id)
         expect(row.locators.root).to_be_visible()

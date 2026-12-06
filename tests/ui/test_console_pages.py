@@ -90,17 +90,22 @@ class TestConsolePages:
     def test_admin_reaches_fleet_missions_alerts_and_logs_from_the_top_navigation(
         self, skyhaul: Skyhaul
     ) -> None:
-        skyhaul.fleet_page.open()
+        skyhaul.ui.fleet.open()
 
-        skyhaul.drones_page.open(via_ui=True)
-        skyhaul.missions_page.open(via_ui=True)
-        skyhaul.alerts_page.open(via_ui=True)
-        skyhaul.logs_page.open(via_ui=True)
+        for page in (
+            skyhaul.ui.drones,
+            skyhaul.ui.missions,
+            skyhaul.ui.alerts,
+            skyhaul.ui.logs,
+        ):
+            page.open(via_ui=True)
+            # The top bar shows where you are.
+            expect(page.nav_link).to_have_attribute("aria-current", "page")
 
     def test_logs_list_the_drones_commands_newest_first(
         self, skyhaul: Skyhaul, logged: Logged
     ) -> None:
-        logs_page = skyhaul.logs_page.open()
+        logs_page = skyhaul.ui.logs.open()
 
         logs_page.commands.filter_by_drone(logged.history.drone.id)
 
@@ -112,7 +117,7 @@ class TestConsolePages:
     def test_logs_list_the_missions_events_newest_first(
         self, skyhaul: Skyhaul, logged: Logged
     ) -> None:
-        logs_page = skyhaul.logs_page.open()
+        logs_page = skyhaul.ui.logs.open()
         logs_page.show_events()
 
         logs_page.events.filter_by_mission(logged.history.live.id)
@@ -126,7 +131,7 @@ class TestConsolePages:
         self, skyhaul: Skyhaul, history: History
     ) -> None:
         dispatcher = skyhaul.dispatcher
-        missions_page = dispatcher.missions_page.open()
+        missions_page = dispatcher.ui.missions.open()
         missions_page.filter_by_drone(history.drone.id)
         for mission in (*history.finished, history.live):
             expect(missions_page.row(mission.id).locators.root).to_be_visible()
@@ -146,7 +151,7 @@ class TestConsolePages:
     def test_dispatcher_opening_the_logs_is_sent_to_the_map(self, skyhaul: Skyhaul) -> None:
         dispatcher = skyhaul.dispatcher
 
-        dispatcher.logs_page.visit()
+        dispatcher.ui.logs.visit()
 
-        expect(dispatcher.fleet_page.locators.fleet_map).to_be_visible()
-        expect(dispatcher.logs_page.locators.heading).to_have_count(0)
+        expect(dispatcher.ui.fleet.locators.fleet_map).to_be_visible()
+        expect(dispatcher.ui.logs.locators.heading).to_have_count(0)

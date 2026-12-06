@@ -6,11 +6,13 @@ from playwright.sync_api import Page
 
 from tests.infra.api.session_probe import KeptSession
 from tests.infra.ui.pages.alerts import AlertsPage
+from tests.infra.ui.pages.app_chrome import AppChromeLocators
 from tests.infra.ui.pages.drones import DronesPage
 from tests.infra.ui.pages.fleet import FleetPage
 from tests.infra.ui.pages.login import LoginPage
 from tests.infra.ui.pages.logs import LogsPage
 from tests.infra.ui.pages.missions import MissionsPage
+from tests.infra.ui.panels.app_nav import AppNav
 
 
 class ActorUi:
@@ -20,11 +22,12 @@ class ActorUi:
     def __init__(
         self, page: Page, *, may_type_password: bool, keep_session: Callable[[], KeptSession]
     ) -> None:
-        self.fleet = FleetPage(page)
-        self.drones = DronesPage(page)
-        self.missions = MissionsPage(page)
-        self.alerts = AlertsPage(page)
-        self.logs = LogsPage(page)
+        nav = AppNav(AppChromeLocators(page).navigation)  # one for every page with a link
+        self.fleet = FleetPage(page, nav)
+        self.drones = DronesPage(page, nav)
+        self.missions = MissionsPage(page, nav)
+        self.alerts = AlertsPage(page, nav)
+        self.logs = LogsPage(page, nav)
         self.login = LoginPage(page, may_type_password=may_type_password)
         self._keep_session = keep_session
 

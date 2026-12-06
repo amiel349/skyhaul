@@ -9,11 +9,6 @@ from tests.infra.api.client import Account, Credentials, SkyhaulApi
 from tests.infra.api.models import StaffRole, User
 from tests.infra.api.transport import TokenSource
 from tests.infra.ui.actor_ui import ActorUi
-from tests.infra.ui.pages.alerts import AlertsPage
-from tests.infra.ui.pages.drones import DronesPage
-from tests.infra.ui.pages.fleet import FleetPage
-from tests.infra.ui.pages.logs import LogsPage
-from tests.infra.ui.pages.missions import MissionsPage
 
 
 class ActorBrowser(Protocol):
@@ -56,25 +51,3 @@ class Actor:
         """The test's tab for this actor. The first use of any actor's ``ui`` in a worker
         starts the browser; a test that never asks for one starts nothing."""
         return self._browser.signed_in(self._account, self._shared_as)
-
-    @property
-    def fleet_page(self) -> FleetPage:
-        """The map page in this actor's tab."""
-        return self.ui.fleet
-
-    @property
-    def drones_page(self) -> DronesPage:
-        """The fleet table (the top bar's "Fleet")."""
-        return self.ui.drones
-
-    @property
-    def missions_page(self) -> MissionsPage:
-        return self.ui.missions
-
-    @property
-    def alerts_page(self) -> AlertsPage:
-        return self.ui.alerts
-
-    @property
-    def logs_page(self) -> LogsPage:
-        return self.ui.logs
