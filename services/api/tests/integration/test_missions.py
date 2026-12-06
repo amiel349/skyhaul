@@ -532,5 +532,6 @@ def test_a_delete_racing_a_start_has_one_winner(dispatcher: Actor) -> None:
     for thread in threads:
         thread.join(30)
 
-    # Either the delete won (start finds nothing) or the start won (delete sees a live mission).
-    assert (results["remove"], results["start"]) in {(204, 404), (409, 202)}
+    # The delete won (the start finds nothing, or loses its transition) or the start won (the
+    # delete sees a live mission). Never both: no 204 with a 202.
+    assert (results["remove"], results["start"]) in {(204, 404), (204, 409), (409, 202)}

@@ -20,7 +20,7 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    op.add_column("missions", sa.Column("name", sa.String(), nullable=True))
+    op.add_column("missions", sa.Column("name", sa.Text(), nullable=True))
     op.add_column("missions", sa.Column("deleted_at", sa.DateTime(timezone=True), nullable=True))
     op.add_column("missions", sa.Column("deleted_by", postgresql.UUID(as_uuid=True), nullable=True))
     op.create_foreign_key(
