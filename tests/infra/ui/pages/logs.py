@@ -78,6 +78,7 @@ class LogsPageLocators:
 class LogsPage(BasePage):
     """The command history and the mission events (``/logs``), for admins."""
 
+    nav_label: ClassVar[str | None] = "Logs"
     path: ClassVar[str] = "/logs"
 
     def __init__(self, page: Page) -> None:

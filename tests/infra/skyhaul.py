@@ -18,6 +18,11 @@ from tests.infra.events.hub import Events
 from tests.infra.missions import MissionWaits
 from tests.infra.sim.control import ScopedSimulator
 from tests.infra.ui.actor_ui import ActorUi
+from tests.infra.ui.pages.alerts import AlertsPage
+from tests.infra.ui.pages.drones import DronesPage
+from tests.infra.ui.pages.fleet import FleetPage
+from tests.infra.ui.pages.logs import LogsPage
+from tests.infra.ui.pages.missions import MissionsPage
 from tests.infra.visitor import Visitor, Visitors
 from tests.infra.waiting import Waiter
 from tests.infra.workspace import StaffWorkspace
@@ -100,6 +105,31 @@ class Skyhaul:
     def ui(self) -> ActorUi:
         """The admin's browser tab: what a test uses unless the actor matters."""
         return self.admin.ui
+
+    @property
+    def fleet_page(self) -> FleetPage:
+        """The admin's map page."""
+        return self.admin.fleet_page
+
+    @property
+    def drones_page(self) -> DronesPage:
+        """The admin's fleet table."""
+        return self.admin.drones_page
+
+    @property
+    def missions_page(self) -> MissionsPage:
+        """The admin's Missions page."""
+        return self.admin.missions_page
+
+    @property
+    def alerts_page(self) -> AlertsPage:
+        """The admin's Alerts page."""
+        return self.admin.alerts_page
+
+    @property
+    def logs_page(self) -> LogsPage:
+        """The admin's Logs page."""
+        return self.admin.logs_page
 
     def new_actor(self, role: StaffRole) -> Actor:
         """A separate session on a new user, in the API and in the browser, retired when the

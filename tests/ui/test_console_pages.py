@@ -90,27 +90,28 @@ class TestConsolePages:
     def test_admin_reaches_fleet_missions_alerts_and_logs_from_the_top_navigation(
         self, skyhaul: Skyhaul
     ) -> None:
-        ui = skyhaul.ui
-        ui.fleet.open().nav.open("Fleet")
-        expect(ui.drones.locators.heading).to_be_visible()
+        skyhaul.fleet_page.open()
 
-        ui.drones.nav.open("Missions")
-        expect(ui.missions.locators.heading).to_be_visible()
+        drones_page = skyhaul.drones_page.open(via_ui=True)
+        expect(drones_page.locators.heading).to_be_visible()
 
-        ui.missions.nav.open("Alerts")
-        expect(ui.alerts.locators.heading).to_be_visible()
+        missions_page = skyhaul.missions_page.open(via_ui=True)
+        expect(missions_page.locators.heading).to_be_visible()
 
-        ui.alerts.nav.open("Logs")
-        expect(ui.logs.locators.heading).to_be_visible()
+        alerts_page = skyhaul.alerts_page.open(via_ui=True)
+        expect(alerts_page.locators.heading).to_be_visible()
+
+        logs_page = skyhaul.logs_page.open(via_ui=True)
+        expect(logs_page.locators.heading).to_be_visible()
 
     def test_logs_list_the_drones_commands_newest_first(
         self, skyhaul: Skyhaul, logged: Logged
     ) -> None:
-        logs = skyhaul.ui.logs.open()
+        logs_page = skyhaul.logs_page.open()
 
-        logs.commands.filter_by_drone(logged.history.drone.id)
+        logs_page.commands.filter_by_drone(logged.history.drone.id)
 
-        table = logs.commands.table.locators
+        table = logs_page.commands.table.locators
         expect(table.rows).to_have_count(len(logged.commands))
         for position, command in enumerate(logged.commands):
             expect(table.row_at(position, command.id)).to_be_visible()
@@ -118,12 +119,12 @@ class TestConsolePages:
     def test_logs_list_the_missions_events_newest_first(
         self, skyhaul: Skyhaul, logged: Logged
     ) -> None:
-        logs = skyhaul.ui.logs.open()
-        logs.show_events()
+        logs_page = skyhaul.logs_page.open()
+        logs_page.show_events()
 
-        logs.events.filter_by_mission(logged.history.live.id)
+        logs_page.events.filter_by_mission(logged.history.live.id)
 
-        table = logs.events.table.locators
+        table = logs_page.events.table.locators
         expect(table.rows).to_have_count(len(logged.events))
         for position, event in enumerate(logged.events):
             expect(table.row_at(position, str(event.id))).to_be_visible()
@@ -132,7 +133,7 @@ class TestConsolePages:
         self, skyhaul: Skyhaul, history: History
     ) -> None:
         dispatcher = skyhaul.dispatcher
-        missions_page = dispatcher.ui.missions.open()
+        missions_page = dispatcher.missions_page.open()
         missions_page.filter_by_drone(history.drone.id)
         for mission in (*history.finished, history.live):
             expect(missions_page.row(mission.id).locators.root).to_be_visible()
@@ -152,7 +153,7 @@ class TestConsolePages:
     def test_dispatcher_opening_the_logs_is_sent_to_the_map(self, skyhaul: Skyhaul) -> None:
         dispatcher = skyhaul.dispatcher
 
-        dispatcher.ui.logs.visit()
+        dispatcher.logs_page.visit()
 
-        expect(dispatcher.ui.fleet.locators.fleet_map).to_be_visible()
-        expect(dispatcher.ui.logs.locators.heading).to_have_count(0)
+        expect(dispatcher.fleet_page.locators.fleet_map).to_be_visible()
+        expect(dispatcher.logs_page.locators.heading).to_have_count(0)

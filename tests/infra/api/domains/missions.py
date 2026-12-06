@@ -32,9 +32,9 @@ class MissionsApi(ApiBase):
         answer = self._post(f"/missions/{mission_id}/abort", {"action": action}, expect=202)
         return MissionDispatch.model_validate(answer).mission
 
-    def events(self, mission_id: str) -> tuple[MissionEvent, ...]:
-        """The mission's history, oldest first."""
-        page = self._get(f"/missions/{mission_id}/events?limit=200")
+    def events(self, mission_id: str, *, limit: int = 200) -> tuple[MissionEvent, ...]:
+        """The mission's history, oldest first, at most ``limit`` events."""
+        page = self._get(f"/missions/{mission_id}/events?limit={limit}")
         return tuple(MissionEvent.model_validate(item) for item in page["items"])
 
     def remove(self, mission_id: str) -> None:

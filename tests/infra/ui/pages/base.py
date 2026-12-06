@@ -4,11 +4,17 @@ from typing import ClassVar, Self
 
 from playwright.sync_api import Page
 
+from tests.infra.ui.panels.app_nav import AppNav
+
 
 class BasePage:
     """A route that can be opened. Paths are relative to the context's base URL."""
 
     path: ClassVar[str]
+    nav_label: ClassVar[str | None] = None
+    """The text of this page's link in the top navigation, for the pages that have one."""
+    nav: AppNav
+    """The top navigation, for the pages that have one."""
 
     def __init__(self, page: Page) -> None:
         self._page = page
@@ -18,9 +24,16 @@ class BasePage:
         elsewhere, for example to the login form."""
         self._page.goto(self.path)
 
-    def open(self) -> Self:
-        """Go to the route and wait until the page is ready to use."""
-        self.visit()
+    def open(self, *, via_ui: bool = False) -> Self:
+        """Go to the page and wait until it is ready to use. By default the browser is sent
+        to the route. With ``via_ui`` it follows this page's link in the top navigation, as a
+        user does: another page of the app must be open already."""
+        if via_ui:
+            if self.nav_label is None:
+                raise ValueError(f"{type(self).__name__} has no link in the top navigation")
+            self.nav.open(self.nav_label)
+        else:
+            self.visit()
         self.wait_until_ready()
         return self
 

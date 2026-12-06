@@ -24,6 +24,7 @@ class AlertsPageLocators:
 class AlertsPage(BasePage):
     """The alerts as a table (``/alerts``). The small panel is part of ``FleetPage``."""
 
+    nav_label: ClassVar[str | None] = "Alerts"
     path: ClassVar[str] = "/alerts"
 
     def __init__(self, page: Page) -> None:

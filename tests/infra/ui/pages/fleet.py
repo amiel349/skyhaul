@@ -101,6 +101,7 @@ class FleetPage(BasePage):
     """The dispatcher's one working page: fleet list, map, alerts, the selected drone and
     the missions."""
 
+    nav_label: ClassVar[str | None] = "Map"
     path: ClassVar[str] = "/"
 
     def __init__(self, page: Page) -> None:

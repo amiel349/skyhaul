@@ -24,6 +24,7 @@ class DronesPageLocators:
 class DronesPage(BasePage):
     """The fleet as a table (``/drones``). The map page is ``FleetPage``."""
 
+    nav_label: ClassVar[str | None] = "Fleet"
     path: ClassVar[str] = "/drones"
 
     def __init__(self, page: Page) -> None:

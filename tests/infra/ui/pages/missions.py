@@ -80,6 +80,7 @@ class MissionsPage(BasePage):
     """Every mission in a table (``/missions``). It lists other tests' missions too: narrow
     it to your drone before you look for a row."""
 
+    nav_label: ClassVar[str | None] = "Missions"
     path: ClassVar[str] = "/missions"
 
     def __init__(self, page: Page) -> None:
