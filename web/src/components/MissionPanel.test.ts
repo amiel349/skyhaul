@@ -1,4 +1,4 @@
-import { droneFaketory } from "../../tests/faketories";
+import { droneFaketory, missionFaketory } from "../../tests/faketories";
 import { page, userEvent } from "vitest/browser";
 import { describe, expect, it } from "vitest";
 import { useFleetStore } from "../stores/fleet";
@@ -23,7 +23,7 @@ describe("MissionPanel", () => {
 
     await userEvent.click(button("Save and launch"));
 
-    await expect.element(page.getByRole("heading", { name: "Mission of Alpha" })).toBeInTheDocument();
+    await expect.element(page.getByRole("heading", { name: "Mission to 32.01000, 34.81000" })).toBeInTheDocument();
     await expect.element(shown("DISPATCHING")).toBeInTheDocument();
     const [mission] = [...fakeDb.missions.missions.values()];
     // What the fleet socket does with `mission.updated` (FleetView's own test covers the wiring).
@@ -31,8 +31,21 @@ describe("MissionPanel", () => {
     await expect.element(shown("ACTIVE")).toBeInTheDocument();
 
     await userEvent.click(button("Back to missions"));
-    await expect.element(page.getByRole("button", { name: /Alpha.*ACTIVE/ })).toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: /ACTIVE.*Alpha/ })).toBeInTheDocument();
   });
+
+  it("moves the focus to the list heading after a mission is deleted", async () => {
+    fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Alpha" }));
+    fakeDb.missions.add(missionFaketory.build({ id: "m1", name: "Harbour run" }));
+    const { pinia } = await renderComponent(MissionPanel, { user: { role: "dispatcher" } });
+    useMissionsStore(pinia).open("m1");
+    await userEvent.click(button("Delete mission"));
+
+    await userEvent.click(button("Delete"));
+
+    await expect.element(page.getByRole("heading", { name: "All missions" })).toHaveFocus();
+  });
+
 
   it("shows a viewer the list without the planner", async () => {
     await renderComponent(MissionPanel, { user: { role: "viewer" } });

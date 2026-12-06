@@ -15,6 +15,7 @@ describe("fleet socket", () => {
       onDroneState: vi.fn(),
       onCommandUpdated: vi.fn(),
       onMissionUpdated: vi.fn(),
+      onMissionRemoved: vi.fn(),
       onAlertRaised: vi.fn(),
       onAlertUpdated: vi.fn(),
       onAlertRemoved: vi.fn(),
@@ -44,6 +45,7 @@ describe("fleet socket", () => {
       onDroneState: vi.fn(),
       onCommandUpdated,
       onMissionUpdated: vi.fn(),
+      onMissionRemoved: vi.fn(),
       onAlertRaised: vi.fn(),
       onAlertUpdated: vi.fn(),
       onAlertRemoved: vi.fn(),
@@ -65,6 +67,7 @@ describe("fleet socket", () => {
       onDroneState: vi.fn(),
       onCommandUpdated: vi.fn(),
       onMissionUpdated,
+      onMissionRemoved: vi.fn(),
       onAlertRaised: vi.fn(),
       onAlertUpdated: vi.fn(),
       onAlertRemoved: vi.fn(),
@@ -74,6 +77,28 @@ describe("fleet socket", () => {
     });
 
     expect(on).toHaveBeenCalledWith("mission.updated", onMissionUpdated);
+  });
+
+  it("passes mission.removed events to the handler", () => {
+    const on = vi.fn();
+    io.mockReturnValueOnce({ on, disconnect: vi.fn(), removeAllListeners: vi.fn() });
+    const onMissionRemoved = vi.fn();
+    openFleetSocket(() => "tok-1", {
+      onConnect: vi.fn(),
+      onDisconnect: vi.fn(),
+      onDroneState: vi.fn(),
+      onCommandUpdated: vi.fn(),
+      onMissionUpdated: vi.fn(),
+      onMissionRemoved,
+      onAlertRaised: vi.fn(),
+      onAlertUpdated: vi.fn(),
+      onAlertRemoved: vi.fn(),
+      onSandboxUpdated: vi.fn(),
+      onSandboxRequired: vi.fn(),
+      onAuthError: vi.fn(),
+    });
+
+    expect(on).toHaveBeenCalledWith("mission.removed", onMissionRemoved);
   });
 
   it("passes alert.raised, alert.updated and alert.removed events to their handlers", () => {
@@ -88,6 +113,7 @@ describe("fleet socket", () => {
       onDroneState: vi.fn(),
       onCommandUpdated: vi.fn(),
       onMissionUpdated: vi.fn(),
+      onMissionRemoved: vi.fn(),
       onAlertRaised,
       onAlertUpdated,
       onAlertRemoved,
@@ -114,6 +140,7 @@ describe("fleet socket", () => {
       onDroneState: vi.fn(),
       onCommandUpdated: vi.fn(),
       onMissionUpdated: vi.fn(),
+      onMissionRemoved: vi.fn(),
       onAlertRaised: vi.fn(),
       onAlertUpdated: vi.fn(),
       onAlertRemoved: vi.fn(),

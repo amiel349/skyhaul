@@ -20,7 +20,7 @@ async function renderDetail(over: Partial<Mission> = {}, role: User["role"] = "d
   await useFleetStore(pinia).loadAll();
   const missions = useMissionsStore(pinia);
   missions.open(mission.id);
-  await expect.element(page.getByRole("heading", { name: "Mission of Alpha" })).toBeInTheDocument();
+  await expect.element(page.getByText("Alpha", { exact: true })).toBeInTheDocument();
   await expect.element(page.getByText("State", { exact: true })).toBeInTheDocument();
   return { pinia, missions, id: mission.id };
 }
@@ -158,6 +158,188 @@ describe("MissionDetail", () => {
     await expect.element(page.getByRole("alert")).toHaveTextContent("Not allowed while the mission is CANCELLED.");
     await expect.element(await fact("State")).toHaveTextContent("CANCELLED");
   });
+
+  it("titles the page with the mission's name, or with its last waypoint when it has none", async () => {
+    await renderDetail({ name: null });
+
+    await expect.element(page.getByRole("heading", { name: "Mission to 32.02000, 34.80000" })).toBeInTheDocument();
+  });
+
+  it("renames the mission inline and shows the new title", async () => {
+    const { id } = await renderDetail();
+    await userEvent.click(button("Rename"));
+
+    await userEvent.fill(page.getByRole("textbox", { name: "Mission name" }), "  Harbour run ");
+    await userEvent.click(button("Save name"));
+
+    await expect.element(page.getByRole("heading", { name: "Harbour run" })).toBeInTheDocument();
+    await expect.element(page.getByRole("textbox", { name: "Mission name" })).not.toBeInTheDocument();
+    expect(writes()).toEqual([{ action: "rename", id, body: { name: "Harbour run" } }]);
+  });
+
+  it("clears the name with an empty field and goes back to the computed title", async () => {
+    const { id } = await renderDetail({ name: "Harbour run" });
+    await userEvent.click(button("Rename"));
+    await expect.element(page.getByRole("textbox", { name: "Mission name" })).toHaveValue("Harbour run");
+
+    await userEvent.fill(page.getByRole("textbox", { name: "Mission name" }), "");
+    await userEvent.click(button("Save name"));
+
+    await expect.element(page.getByRole("heading", { name: "Mission to 32.02000, 34.80000" })).toBeInTheDocument();
+    expect(writes()).toEqual([{ action: "rename", id, body: { name: null } }]);
+  });
+
+  it("shows the server's 422 next to the field and keeps the editor open", async () => {
+    worker.use(missionEndpoints.respondWith("rename", 422, { fields: { name: ["Name has a control character"] } }));
+    await renderDetail();
+    await userEvent.click(button("Rename"));
+
+    await userEvent.fill(page.getByRole("textbox", { name: "Mission name" }), "bad");
+    await userEvent.click(button("Save name"));
+
+    await expect.element(page.getByText("Name has a control character")).toBeInTheDocument();
+    await expect.element(page.getByRole("textbox", { name: "Mission name" })).toBeInvalid();
+  });
+
+  it("cancels a rename with Escape without sending anything", async () => {
+    await renderDetail();
+    await userEvent.click(button("Rename"));
+
+    await userEvent.keyboard("{Escape}");
+
+    await expect.element(page.getByRole("textbox", { name: "Mission name" })).not.toBeInTheDocument();
+    expect(writes()).toEqual([]);
+  });
+
+  it("saves a rename with Enter", async () => {
+    await renderDetail();
+    await userEvent.click(button("Rename"));
+
+    await userEvent.keyboard("Night run{Enter}");
+
+    await expect.element(page.getByRole("heading", { name: "Night run" })).toBeInTheDocument();
+  });
+
+  it.each(["PLANNED", "COMPLETED", "ABORTED", "FAILED", "CANCELLED"] as const)(
+    "offers Delete on a %s mission",
+    async (state) => {
+      await renderDetail({ state });
+
+      await expect.element(button("Delete mission")).toBeInTheDocument();
+    },
+  );
+
+  it.each(["DISPATCHING", "ACTIVE"] as const)("does not offer Delete on a %s mission", async (state) => {
+    await renderDetail({ state });
+
+    await expect.element(button("Abort")).toBeInTheDocument();
+    await expect.element(button("Delete mission")).not.toBeInTheDocument();
+  });
+
+  it("asks before deleting, and deletes only after the confirmation", async () => {
+    const { id, missions } = await renderDetail({ name: "Harbour run" });
+    await userEvent.click(button("Delete mission"));
+    await expect.element(page.getByRole("dialog", { name: "Delete the mission?" })).toBeInTheDocument();
+    expect(writes()).toEqual([]);
+
+    await userEvent.click(button("Delete"));
+
+    await expect.poll(() => missions.byId.has(id)).toBe(false);
+    expect(writes()).toEqual([{ action: "remove", id, body: null }]);
+  });
+
+  it("does not delete when the dialog is cancelled", async () => {
+    await renderDetail();
+    await userEvent.click(button("Delete mission"));
+
+    await userEvent.click(button("Cancel"));
+
+    await expect.element(page.getByRole("dialog", { name: "Delete the mission?" })).not.toBeInTheDocument();
+    expect(writes()).toEqual([]);
+  });
+
+  it("tells the dispatcher to abort first when the server says the mission is live", async () => {
+    worker.use(missionEndpoints.respondWith("remove", 409));
+    await renderDetail();
+    await userEvent.click(button("Delete mission"));
+
+    await userEvent.click(button("Delete"));
+
+    await expect.element(page.getByRole("alert")).toHaveTextContent("The mission is live. Abort it first");
+  });
+
+  it("treats a 404 on delete as already gone", async () => {
+    worker.use(missionEndpoints.respondWith("remove", 404));
+    const { id, missions } = await renderDetail();
+    await userEvent.click(button("Delete mission"));
+
+    await userEvent.click(button("Delete"));
+
+    await expect.poll(() => missions.byId.has(id)).toBe(false);
+    await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("shows that a plan launches when the drone lands while it waits for the old mission", async () => {
+    const { missions } = await renderDetail({ state: "ACTIVE" });
+    const saved = await missions.replaceLive("d1", missionFaketory.waypoints(1), null);
+    if (!saved?.ok) throw new Error("the plan was not saved");
+
+    missions.open(saved.mission.id);
+
+    await expect.element(page.getByText("Launches when Alpha lands")).toBeInTheDocument();
+  });
+
+
+  it("offers a viewer neither Rename nor Delete", async () => {
+    await renderDetail({}, "viewer");
+
+    await expect.element(button("Rename")).not.toBeInTheDocument();
+    await expect.element(button("Delete mission")).not.toBeInTheDocument();
+  });
+
+  it("announces a successful rename politely and puts the focus back on Rename", async () => {
+    await renderDetail();
+    await userEvent.click(button("Rename"));
+
+    await userEvent.fill(page.getByRole("textbox", { name: "Mission name" }), "Night run");
+    await userEvent.click(button("Save name"));
+
+    await expect.element(page.getByText("Mission renamed to Night run")).toBeInTheDocument();
+    await expect.element(button("Rename")).toHaveFocus();
+  });
+
+  it("puts the focus back on Rename when the rename is cancelled", async () => {
+    await renderDetail();
+    await userEvent.click(button("Rename"));
+
+    await userEvent.click(button("Cancel"));
+
+    await expect.element(button("Rename")).toHaveFocus();
+  });
+
+  it("shows an error and keeps the name when a rename is refused with 403", async () => {
+    worker.use(missionEndpoints.respondWith("rename", 403));
+    await renderDetail({ name: "Harbour run" });
+    await userEvent.click(button("Rename"));
+
+    await userEvent.fill(page.getByRole("textbox", { name: "Mission name" }), "Night run");
+    await userEvent.click(button("Save name"));
+
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Not allowed");
+    await expect.element(page.getByRole("heading", { name: "Harbour run" })).toBeInTheDocument();
+  });
+
+  it("shows an error and keeps the mission when a delete is refused with 403", async () => {
+    worker.use(missionEndpoints.respondWith("remove", 403));
+    const { id, missions } = await renderDetail();
+    await userEvent.click(button("Delete mission"));
+
+    await userEvent.click(button("Delete"));
+
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Not allowed");
+    expect(missions.byId.has(id)).toBe(true);
+  });
+
 
   it("offers a viewer no actions", async () => {
     await renderDetail({}, "viewer");

@@ -154,11 +154,16 @@ export const useFleetStore = defineStore("fleet", () => {
         // The server closes a visitor's socket when their sandbox changes namespace.
         if (reason === "io server disconnect" && auth.isVisitor) rejoin();
       },
-      onDroneState: applyState,
+      onDroneState: (event) => {
+        applyState(event);
+        // A plan may be waiting for this drone to land.
+        useMissionsStore().checkWaiting(event.drone_id);
+      },
       onCommandUpdated: (event) => {
         if (auth.can("command:send")) useCommandsStore().applyUpdate(event);
       },
       onMissionUpdated: (event) => useMissionsStore().applyEvent(event),
+      onMissionRemoved: (event) => useMissionsStore().applyRemoved(event.id),
       onAlertRaised: (event) => useAlertsStore().applyUpdate(event),
       onAlertUpdated: (event) => useAlertsStore().applyUpdate(event),
       onAlertRemoved: (event) => useAlertsStore().applyRemoved(event.ids),
