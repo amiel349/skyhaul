@@ -4,6 +4,7 @@ import { useChatStore } from "../stores/chat";
 import AppButton from "./AppButton.vue";
 import ChatProposal from "./ChatProposal.vue";
 
+withDefaults(defineProps<{ available?: boolean }>(), { available: true });
 defineEmits<{ close: [] }>();
 const chat = useChatStore();
 const draft = ref("");
@@ -62,7 +63,15 @@ watch(
         Close
       </AppButton>
     </header>
+    <p
+      v-if="!available"
+      class="history unavailable"
+      role="status"
+    >
+      Chat works with your own running simulation. Start one with New simulation in the top bar, then ask again.
+    </p>
     <div
+      v-else
       ref="history"
       class="history"
     >
@@ -133,7 +142,10 @@ watch(
         </article>
       </div>
     </div>
-    <form @submit.prevent="send">
+    <form
+      v-if="available"
+      @submit.prevent="send"
+    >
       <label for="chat-message">Message</label>
       <div class="composer">
         <input

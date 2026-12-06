@@ -127,7 +127,7 @@ onBeforeUnmount(() => {
       <ConnectionBadge />
       <div class="spacer" />
       <AppButton
-        v-if="chatNamespace"
+        v-if="auth.can('sandbox:use')"
         ref="chatLauncher"
         data-testid="chat-open"
         :aria-expanded="chatOpen"
@@ -140,7 +140,8 @@ onBeforeUnmount(() => {
       <UserMenu />
     </header>
     <ChatPanel
-      v-if="chatNamespace && chatOpen"
+      v-if="auth.can('sandbox:use') && chatOpen"
+      :available="chatNamespace !== null"
       @close="closeChat"
     />
     <!-- Both show only for the owner of a running simulation. -->
