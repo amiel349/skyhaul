@@ -14,11 +14,14 @@ import { namespaceOf, retiredNamespaces } from "./namespace";
 
 export type SeverityFilter = AlertSeverity | "ALL";
 
+/** `rateLimited`: the server said 429. `retryAfterS` is its Retry-After, when it sent one. */
+export type RateLimit = { rateLimited?: boolean; retryAfterS?: number };
+
 export type AckResult =
   | { ok: true; already: boolean }
-  | { ok: false; kind: "forbidden" | "not_found" | "failed"; message: string };
+  | ({ ok: false; kind: "forbidden" | "not_found" | "failed"; message: string } & RateLimit);
 
-export type RemoveFailure = { ok: false; message: string };
+export type RemoveFailure = { ok: false; message: string } & RateLimit;
 export type RemoveResult = { ok: true } | RemoveFailure;
 export type DryRunResult = ({ ok: true } & AlertRemovePreview) | RemoveFailure;
 /** `changed`: the server no longer matches the confirmed count (409 alerts_changed); nothing was removed. */
@@ -42,7 +45,17 @@ function removeRequest(filter: AlertFilter, rest: { dry_run: boolean; expected?:
   return Object.keys(filter).length === 0 ? { filter, all: true, ...rest } : { filter, ...rest };
 }
 
-const failureMessage = (status: number, general: string): string => (status === 403 ? "Not allowed" : general);
+/** The wait a 429 asks for, in seconds (undefined when the server named none). */
+function retryAfter(response: Response): number | undefined {
+  const wait = Number(response.headers.get("Retry-After"));
+  return Number.isFinite(wait) && wait > 0 ? wait : undefined;
+}
+
+const tooMany = (wait: number | undefined): string =>
+  wait ? `Too many requests, wait ${wait} s` : "Too many requests, try again shortly";
+
+const failureMessage = (status: number, general: string, wait?: number): string =>
+  status === 403 ? "Not allowed" : status === 429 ? tooMany(wait) : general;
 const UNREACHABLE = "Could not reach the server";
 
 const SEVERITY_RANK: Record<AlertSeverity, number> = { CRITICAL: 0, WARNING: 1, INFO: 2 };
@@ -100,7 +113,15 @@ export const useAlertsStore = defineStore("alerts", () => {
    * Where the next page of the current filter starts. Only the page that answered the filter we show
    * counts: `forKey` names that filter, so a cursor of an older filter is never used.
    */
-  const paging = reactive({ cursor: null as string | null, forKey: "", loading: false, failed: false });
+  const paging = reactive({
+    cursor: null as string | null,
+    forKey: "",
+    loading: false,
+    /** Loading more failed. Separate from `loadError`, which is the first page's. */
+    failed: false,
+    /** Load more ran for this filter: a refetch must not move the cursor back to the first page's. */
+    deep: false,
+  });
 
   const sorted = computed(() => [...byId.values()].sort(order));
   /** What the table's filters ask the server for. */
@@ -147,17 +168,18 @@ export const useAlertsStore = defineStore("alerts", () => {
     if (namespaceOf(filter.droneId) === namespace) filter.droneId = "";
   }
 
-  async function fetchPage(query: AlertFilter, cursor?: string): Promise<AlertPage | null> {
+  /** `quiet`: a failure is the caller's to report, and the table's own error (`loadError`) is left alone. */
+  async function fetchPage(query: AlertFilter, cursor?: string, quiet = false): Promise<AlertPage | null> {
     try {
       const { data } = await api.GET("/alerts", { params: { query: { ...query, limit: 200, cursor } } });
       if (!data) {
-        loadError.failed = true;
+        if (!quiet) loadError.failed = true;
         return null;
       }
-      loadError.failed = false;
+      if (!quiet) loadError.failed = false;
       return data;
     } catch {
-      loadError.failed = true;
+      if (!quiet) loadError.failed = true;
       return null;
     }
   }
@@ -184,9 +206,13 @@ export const useAlertsStore = defineStore("alerts", () => {
     for (const item of page.items) applyUpdate(item);
     // The first page of the filter on screen says whether there is more.
     if (filterKey(query) === filterKey(activeFilter.value)) {
-      paging.cursor = page.next_cursor ?? null;
-      paging.forKey = filterKey(query);
-      paging.failed = false;
+      const key = filterKey(query);
+      // More pages were loaded for this filter: their cursor is deeper than this first page's.
+      if (!(paging.deep && paging.forKey === key)) {
+        paging.cursor = page.next_cursor ?? null;
+        paging.deep = false;
+      }
+      paging.forKey = key;
     }
   }
 
@@ -199,7 +225,7 @@ export const useAlertsStore = defineStore("alerts", () => {
     if (!cursor || paging.forKey !== key || paging.loading) return;
     paging.loading = true;
     paging.failed = false;
-    const page = await fetchPage(query, cursor);
+    const page = await fetchPage(query, cursor, true);
     if (started !== epoch) return;
     paging.loading = false;
     if (!page) {
@@ -208,7 +234,10 @@ export const useAlertsStore = defineStore("alerts", () => {
     }
     for (const item of page.items) applyUpdate(item);
     // The filter may have changed while this was on its way: then its cursor is no longer ours to move.
-    if (paging.forKey === key) paging.cursor = page.next_cursor ?? null;
+    if (paging.forKey === key) {
+      paging.cursor = page.next_cursor ?? null;
+      paging.deep = true;
+    }
   }
 
   /** Fetch what the current filters ask for (`?open=`, `?drone_id=`, `?severity=`). */
@@ -248,12 +277,15 @@ export const useAlertsStore = defineStore("alerts", () => {
         await refetch();
         return { ok: true, already: true };
       }
+      const wait = retryAfter(response);
       const result: AckResult =
         response.status === 403
           ? { ok: false, kind: "forbidden", message: "Not allowed" }
           : response.status === 404
             ? { ok: false, kind: "not_found", message: "Alert not found" }
-            : { ok: false, kind: "failed", message: "Could not acknowledge the alert" };
+            : response.status === 429
+              ? { ok: false, kind: "failed", message: tooMany(wait), rateLimited: true, retryAfterS: wait }
+              : { ok: false, kind: "failed", message: "Could not acknowledge the alert" };
       ackError.set(id, result.message);
       return result;
     } catch {
@@ -271,6 +303,7 @@ export const useAlertsStore = defineStore("alerts", () => {
     removeError.delete(id);
     removing.add(id);
     let message: string;
+    let limit: RateLimit = {};
     try {
       const { response } = await api.DELETE("/alerts/{alert_id}", { params: { path: { alert_id: id } } });
       if (started !== epoch) return { ok: true };
@@ -278,7 +311,9 @@ export const useAlertsStore = defineStore("alerts", () => {
         applyRemoved([id]);
         return { ok: true };
       }
-      message = failureMessage(response.status, "Could not remove the alert");
+      const wait = retryAfter(response);
+      message = failureMessage(response.status, "Could not remove the alert", wait);
+      if (response.status === 429) limit = { rateLimited: true, retryAfterS: wait };
     } catch {
       message = UNREACHABLE;
     } finally {
@@ -286,7 +321,7 @@ export const useAlertsStore = defineStore("alerts", () => {
     }
     // Someone else may have removed it while our call failed: then there is no row to explain.
     if (started === epoch && byId.has(id)) removeError.set(id, message);
-    return { ok: false, message };
+    return { ok: false, message, ...limit };
   }
 
   /** How many alerts a bulk removal with this filter would remove now. Changes nothing. */
@@ -352,6 +387,7 @@ export const useAlertsStore = defineStore("alerts", () => {
     paging.forKey = "";
     paging.loading = false;
     paging.failed = false;
+    paging.deep = false;
   }
 
   return {

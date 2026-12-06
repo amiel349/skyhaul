@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // The Alerts page: every alert in a table, from the same store as the alert panel on the map page.
 // Controls are hidden by role only; the server decides on every call.
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
 import type { Alert, AlertSeverity } from "../api/types";
 import AppButton from "../components/AppButton.vue";
 import AppNav from "../components/AppNav.vue";
@@ -113,29 +113,61 @@ const outcome = ref<{ text: string; failed: boolean } | null>(null);
 const byKey = (keys: readonly string[]): Alert[] =>
   keys.map((key) => alerts.byId.get(key)).filter((a): a is Alert => a !== undefined);
 
-async function ackSelected(keys: string[], clear: () => void): Promise<void> {
-  const targets = byKey(keys).filter(needsAck);
+type Step = { ok: true } | { ok: false; message: string; rateLimited?: boolean; retryAfterS?: number };
+
+/**
+ * Run one call per id, in order. Other errors are collected and the run goes on; a 429 stops it (the
+ * rest would only be refused too). The rows that went through are deselected, the others stay selected
+ * for another try.
+ */
+async function runBulk(
+  past: string,
+  verb: string,
+  ids: string[],
+  step: (id: string) => Promise<Step>,
+  clear: (keys?: string[]) => void,
+): Promise<void> {
   working.value = true;
   outcome.value = null;
+  const done: string[] = [];
+  const reasons = new Set<string>();
   let failed = 0;
-  let reason = "";
-  for (const alert of targets) {
-    const result = await alerts.ack(alert.id);
-    if (!result.ok) {
+  let limit: { retryAfterS?: number } | null = null;
+  for (const id of ids) {
+    const result = await step(id);
+    if (result.ok) {
+      done.push(id);
+    } else if (result.rateLimited) {
+      limit = { retryAfterS: result.retryAfterS };
+      break;
+    } else {
       failed += 1;
-      reason = result.message;
+      reasons.add(result.message);
     }
   }
   working.value = false;
-  outcome.value =
-    failed === 0
-      ? { text: `Acknowledged ${targets.length} ${plural(targets.length)}.`, failed: false }
-      : { text: `Could not acknowledge ${failed} of ${targets.length} ${plural(targets.length)}: ${reason}.`, failed: true };
-  clear();
+  clear(done);
+  if (failed === 0 && !limit) {
+    outcome.value = { text: `${past} ${done.length} ${plural(done.length)}.`, failed: false };
+    return;
+  }
+  let text = `${past} ${done.length} of ${ids.length} ${plural(ids.length)}.`;
+  if (failed > 0) text += ` Could not ${verb} ${failed}: ${[...reasons].join("; ")}.`;
+  if (limit) {
+    const skipped = ids.length - done.length - failed;
+    const wait = limit.retryAfterS ? `Wait ${limit.retryAfterS} s.` : "Try again shortly.";
+    text += ` Stopped at the rate limit: ${skipped} not attempted. ${wait}`;
+  }
+  outcome.value = { text, failed: true };
 }
 
-let clearAfterRemove: () => void = () => undefined;
-function askToRemoveSelected(keys: string[], clear: () => void): void {
+function ackSelected(keys: string[], clear: (keys?: string[]) => void): Promise<void> {
+  const ids = byKey(keys).filter(needsAck).map((a) => a.id);
+  return runBulk("Acknowledged", "acknowledge", ids, (id) => alerts.ack(id), clear);
+}
+
+let clearAfterRemove: (keys?: string[]) => void = () => undefined;
+function askToRemoveSelected(keys: string[], clear: (keys?: string[]) => void): void {
   confirmingBulk.value = byKey(keys).map((a) => a.id);
   clearAfterRemove = clear;
 }
@@ -143,24 +175,25 @@ function askToRemoveSelected(keys: string[], clear: () => void): void {
 async function removeSelected(): Promise<void> {
   const ids = confirmingBulk.value;
   if (!ids) return;
-  working.value = true;
-  outcome.value = null;
-  let failed = 0;
-  let reason = "";
-  for (const id of ids) {
-    const result = await alerts.remove(id);
-    if (!result.ok) {
-      failed += 1;
-      reason = result.message;
-    }
-  }
-  working.value = false;
+  await runBulk("Removed", "remove", ids, (id) => alerts.remove(id), clearAfterRemove);
   confirmingBulk.value = null;
-  outcome.value =
-    failed === 0
-      ? { text: `Removed ${ids.length} ${plural(ids.length)}.`, failed: false }
-      : { text: `Could not remove ${failed} of ${ids.length} ${plural(ids.length)}: ${reason}.`, failed: true };
-  clearAfterRemove();
+}
+
+// Load more drops the focus (the button is disabled while it works): put it back, on the button if
+// there is more to load, else on the first new row's checkbox, else on the page title.
+const loadMoreButton = ref<InstanceType<typeof AppButton> | null>(null);
+const heading = ref<HTMLHeadingElement | null>(null);
+async function loadMore(): Promise<void> {
+  const before = new Set(alerts.byId.keys());
+  await alerts.loadMore();
+  await nextTick();
+  if (alerts.hasMore || alerts.paging.failed) {
+    loadMoreButton.value?.$el.focus();
+    return;
+  }
+  const first = rows.value.find((a) => !before.has(a.id));
+  const box = first ? document.querySelector<HTMLElement>(`[data-testid="data-table-select-${first.id}"]`) : null;
+  (box ?? heading.value)?.focus();
 }
 </script>
 
@@ -179,7 +212,11 @@ async function removeSelected(): Promise<void> {
       class="main"
       aria-labelledby="alerts-page-heading"
     >
-      <h1 id="alerts-page-heading">
+      <h1
+        id="alerts-page-heading"
+        ref="heading"
+        tabindex="-1"
+      >
         Alerts
       </h1>
       <p
@@ -200,6 +237,7 @@ async function removeSelected(): Promise<void> {
         :loading="loading"
         :error="alerts.loadError.failed ? 'Could not load the alerts' : ''"
         retryable
+        :reset-on="[alerts.filter.severity, alerts.filter.droneId, alerts.filter.openOnly, search].join('|')"
         empty-message="No alerts"
         @retry="void alerts.refetch()"
       >
@@ -328,10 +366,11 @@ async function removeSelected(): Promise<void> {
       >
         More alerts exist than the ones loaded. Search, sorting and counts cover only what is loaded.
         <AppButton
+          ref="loadMoreButton"
           size="sm"
           :loading="alerts.paging.loading"
           data-testid="alerts-page-load-more"
-          @click="void alerts.loadMore()"
+          @click="void loadMore()"
         >
           Load more
         </AppButton>

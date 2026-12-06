@@ -24,6 +24,11 @@ const props = withDefaults(
     retryable?: boolean;
     emptyMessage?: string;
     pageSizes?: number[];
+    /**
+     * Changes when the page filters or searches the rows (any string that names that state). The table
+     * then goes back to the first page. A row that only arrives or leaves does not.
+     */
+    resetOn?: string;
   }>(),
   {
     selectable: false,
@@ -33,6 +38,7 @@ const props = withDefaults(
     retryable: false,
     emptyMessage: "Nothing to show",
     pageSizes: () => [10, 25, 50],
+    resetOn: "",
   },
 );
 const emit = defineEmits<{ retry: []; "update:selected": [keys: string[]] }>();
@@ -40,7 +46,7 @@ defineSlots<{
   /** Controls above the table. */
   filters?(): unknown;
   /** The bar that appears while rows are selected. */
-  bulk?(props: { count: number; keys: string[]; clear: () => void }): unknown;
+  bulk?(props: { count: number; keys: string[]; clear: (keys?: string[]) => void }): unknown;
   [slot: `cell-${string}`]: ((props: { row: Row }) => unknown) | undefined;
 }>();
 
@@ -80,15 +86,19 @@ function setSelected(next: string[]): void {
   emit("update:selected", next);
 }
 
-const keys = computed(() => props.rows.map(props.rowKey));
-// A row that left (removed, filtered out) is no longer selected: a bulk action never reaches a hidden row.
-watch(keys, (now) => {
-  const held = new Set(now);
-  const kept = [...selected.value].filter((key) => held.has(key));
+const visibleKeys = computed(() => visible.value.map(props.rowKey));
+// The selection is what is on screen: a row that left the table or the page (removed, filtered, another
+// page, another sort or page size) is no longer selected, so a bulk action never reaches a row the user cannot see.
+watch(visibleKeys, (now) => {
+  const shown = new Set(now);
+  const kept = [...selected.value].filter((key) => shown.has(key));
   if (kept.length !== selected.value.size) setSelected(kept);
 });
-
-const visibleKeys = computed(() => visible.value.map(props.rowKey));
+// A new filter or search starts at the top.
+watch(
+  () => props.resetOn,
+  () => (pageIndex.value = 0),
+);
 const selectedVisible = computed(() => visibleKeys.value.filter((key) => selected.value.has(key)).length);
 const allVisible = computed(() => visibleKeys.value.length > 0 && selectedVisible.value === visibleKeys.value.length);
 const someVisible = computed(() => selectedVisible.value > 0 && !allVisible.value);
@@ -110,7 +120,11 @@ function toggleRow(key: string, checked: boolean): void {
 }
 
 const selectedKeys = computed(() => [...selected.value]);
-const clear = (): void => setSelected([]);
+/** Deselect the given rows, or every row. A page keeps the rows an action did not finish selected. */
+const clear = (these?: string[]): void => {
+  const drop = new Set(these ?? selectedKeys.value);
+  setSelected(selectedKeys.value.filter((key) => !drop.has(key)));
+};
 
 function ariaSort(column: Column<Row>): "ascending" | "descending" | "none" | undefined {
   if (!column.sortable) return undefined;
@@ -130,6 +144,7 @@ const sizeOptions = computed(() => props.pageSizes.map((size) => ({ value: Strin
 function setPageSize(value: string): void {
   pageSize.value = Number(value);
   pageIndex.value = 0;
+  setSelected([]);
 }
 
 const showTable = computed(() => !props.loading && props.rows.length > 0);
@@ -169,7 +184,7 @@ const showTable = computed(() => !props.loading && props.rows.length > 0);
         variant="quiet"
         size="sm"
         data-testid="data-table-clear"
-        @click="clear"
+        @click="clear()"
       >
         Clear selection
       </AppButton>
@@ -205,6 +220,15 @@ const showTable = computed(() => !props.loading && props.rows.length > 0);
       data-testid="data-table-empty"
     >
       {{ emptyMessage }}
+    </p>
+    <!-- Always present, so a change of the count is announced after a search, filter or sort. -->
+    <p
+      class="sr"
+      role="status"
+      aria-live="polite"
+      data-testid="data-table-live"
+    >
+      {{ showTable ? `Showing ${from}–${to} of ${sorted.length}` : "" }}
     </p>
     <div
       v-if="showTable"
@@ -260,7 +284,6 @@ const showTable = computed(() => !props.loading && props.rows.length > 0);
           <tr
             v-for="row in visible"
             :key="rowKey(row)"
-            :aria-selected="selectable ? selected.has(rowKey(row)) : undefined"
             :data-testid="`data-table-row-${rowKey(row)}`"
           >
             <td

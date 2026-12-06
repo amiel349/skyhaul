@@ -250,7 +250,40 @@ describe("AlertsView", () => {
     await userEvent.click(button("Remove selected"));
     await userEvent.click(page.getByRole("dialog").getByRole("button", { name: "Remove" }));
 
-    await expect.element(page.getByText("Could not remove 2 of 2 alerts: Not allowed.")).toBeInTheDocument();
+    await expect.element(page.getByText("Removed 0 of 2 alerts. Could not remove 2: Not allowed.")).toBeInTheDocument();
+  });
+
+  it("keeps the rows that failed selected after a bulk removal, and deselects the ones that went", async () => {
+    fakeDb.alerts.add(alertFaketory.build({ id: A1 }), alertFaketory.build({ id: A2, code: "LINK_LOST" }));
+    worker.use(alertEndpoints.failRemovalOf([A1], 403));
+    await render();
+    await userEvent.click(checkbox("Select all rows on this page"));
+
+    await userEvent.click(button("Remove selected"));
+    await userEvent.click(page.getByRole("dialog").getByRole("button", { name: "Remove" }));
+
+    await expect.element(page.getByText("Removed 1 of 2 alerts. Could not remove 1: Not allowed.")).toBeInTheDocument();
+    await expect.element(page.getByText("1 selected")).toBeInTheDocument();
+    await expect.element(checkbox("Select LOW_BATTERY on d1")).toBeChecked();
+  });
+
+  it("stops a bulk removal at the first 429 and says how many were not attempted and how long to wait", async () => {
+    fakeDb.alerts.add(
+      alertFaketory.build({ id: A1 }),
+      alertFaketory.build({ id: A2, code: "LINK_LOST" }),
+      alertFaketory.build({ id: A3, code: "GEOFENCE_BREACH" }),
+    );
+    worker.use(alertEndpoints.rateLimitRemovalsAfter(1, 12));
+    await render();
+    await userEvent.click(checkbox("Select all rows on this page"));
+
+    await userEvent.click(button("Remove selected"));
+    await userEvent.click(page.getByRole("dialog").getByRole("button", { name: "Remove" }));
+
+    await expect
+      .element(page.getByText("Removed 1 of 3 alerts. Stopped at the rate limit: 2 not attempted. Wait 12 s."))
+      .toBeInTheDocument();
+    expect(fakeDb.alerts.deleted).toHaveLength(2); // the one that went through and the one refused; the last was never sent
   });
 
   it("offers no acknowledge, remove or selection to a role without those permissions", async () => {
@@ -304,6 +337,48 @@ describe("AlertsView", () => {
     await expect.element(page.getByRole("cell", { name: "LINK_LOST" })).toBeInTheDocument();
     await expect.element(page.getByText(/More alerts exist/)).not.toBeInTheDocument();
     expect(fakeDb.alerts.listed.at(-1)?.get("cursor")).toBe("page-2");
+  });
+
+  it("moves the focus to the first new row's checkbox after Load more", async () => {
+    worker.use(
+      alertEndpoints.pagedList(
+        [alertFaketory.build({ id: A1, code: "LOW_BATTERY" })],
+        [alertFaketory.build({ id: A2, code: "LINK_LOST", severity: "CRITICAL" })],
+      ),
+    );
+    await render();
+
+    await userEvent.click(button("Load more"));
+
+    await expect.element(checkbox("Select LINK_LOST on d1")).toHaveFocus();
+  });
+
+  it("shows a failed Load more without the table's error, and puts the focus back on Load more", async () => {
+    worker.use(alertEndpoints.pagedListFailingMore([alertFaketory.build({ id: A1 })]));
+    await render();
+
+    await userEvent.click(button("Load more"));
+
+    await expect.element(page.getByRole("alert")).toMatchTextContent("Could not load more alerts");
+    await expect.element(page.getByText("Could not load the alerts")).not.toBeInTheDocument();
+    await expect.element(button("Retry")).not.toBeInTheDocument();
+    await expect.element(button("Load more")).toHaveFocus();
+  });
+
+  it("goes back to the first page when the search changes", async () => {
+    fakeDb.alerts.add(
+      ...Array.from({ length: 12 }, (_, i) =>
+        alertFaketory.build({ id: `00000000-0000-4000-8000-00000000b${String(i).padStart(3, "0")}`, message: `Fault ${i}` }),
+      ),
+    );
+    await render();
+    await userEvent.selectOptions(page.getByLabelText("Rows per page"), "10");
+    await userEvent.click(button("Next"));
+    await expect.element(page.getByText("11–12 of 12", { exact: true })).toBeInTheDocument();
+
+    await userEvent.fill(page.getByLabelText("Search"), "Fault");
+
+    await expect.element(page.getByText("1–10 of 12", { exact: true })).toBeInTheDocument();
   });
 
   it("shows no more-alerts note when everything is loaded", async () => {

@@ -21,6 +21,7 @@ const Host = defineComponent({
     error: { type: String, default: "" },
     retryable: Boolean,
     pageSizes: { type: Array as PropType<number[]>, default: undefined },
+    resetOn: { type: String, default: "" },
   },
   setup(props) {
     const retried = ref(0);
@@ -42,11 +43,12 @@ const Host = defineComponent({
             retryable: props.retryable,
             emptyMessage: "No things",
             pageSizes: props.pageSizes,
+            resetOn: props.resetOn,
             onRetry: () => (retried.value += 1),
           },
           {
             filters: () => h("span", "Filter area"),
-            bulk: ({ count, clear }: { count: number; clear: () => void }) =>
+            bulk: ({ count, keys, clear }: { count: number; keys: string[]; clear: (keys?: string[]) => void }) => [
               h(
                 "button",
                 {
@@ -58,6 +60,8 @@ const Host = defineComponent({
                 },
                 "Do it",
               ),
+              h("button", { type: "button", onClick: () => clear(keys.slice(0, 1)) }, "Finish first"),
+            ],
             "cell-note": ({ row }: { row: TableRow }) => h("i", `note of ${row.name}`),
           },
         ),
@@ -200,12 +204,12 @@ describe("DataTable", () => {
 
   it("pages over the loaded rows with Previous and Next", async () => {
     await render({ rows: tableRowFaketory.many(5), pageSizes: [2, 5] });
-    await expect.element(page.getByText("1–2 of 5")).toBeInTheDocument();
+    await expect.element(page.getByText("1–2 of 5", { exact: true })).toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Previous" })).toBeDisabled();
 
     await userEvent.click(page.getByRole("button", { name: "Next" }));
 
-    await expect.element(page.getByText("3–4 of 5")).toBeInTheDocument();
+    await expect.element(page.getByText("3–4 of 5", { exact: true })).toBeInTheDocument();
     await expect.element(page.getByRole("cell", { name: "Row 3" })).toBeInTheDocument();
     await expect.element(page.getByRole("cell", { name: "Row 1" })).not.toBeInTheDocument();
   });
@@ -224,7 +228,7 @@ describe("DataTable", () => {
 
     await userEvent.selectOptions(page.getByLabelText("Rows per page"), "5");
 
-    await expect.element(page.getByText("1–5 of 5")).toBeInTheDocument();
+    await expect.element(page.getByText("1–5 of 5", { exact: true })).toBeInTheDocument();
   });
 
   it("says so when there are no rows", async () => {
@@ -265,5 +269,67 @@ describe("DataTable", () => {
 
     await expect.element(header("Name")).toHaveAttribute("aria-sort", "ascending");
     expect(getComputedStyle(button.element()).outlineStyle).not.toBe("none");
+  });
+
+  it("deselects only the given rows when the host finishes some of them, keeping the rest selected", async () => {
+    await render({ rows: tableRowFaketory.many(3), selectable: true });
+    await userEvent.click(page.getByRole("checkbox", { name: "Select all rows on this page" }));
+
+    await userEvent.click(page.getByRole("button", { name: "Finish first" }));
+
+    await expect.element(page.getByText("2 selected")).toBeInTheDocument();
+  });
+
+  it("drops the selection when the page changes, so the count is rows on screen", async () => {
+    await render({ rows: tableRowFaketory.many(5), selectable: true, pageSizes: [2, 5] });
+    await userEvent.click(page.getByRole("checkbox", { name: "Select all rows on this page" }));
+
+    await userEvent.click(page.getByRole("button", { name: "Next" }));
+
+    await expect.element(page.getByRole("region", { name: "Bulk actions" })).not.toBeInTheDocument();
+  });
+
+  it("drops the selection when the page size changes", async () => {
+    await render({ rows: tableRowFaketory.many(5), selectable: true, pageSizes: [2, 5] });
+    await userEvent.click(page.getByRole("checkbox", { name: "Select Row 2" }));
+
+    await userEvent.selectOptions(page.getByLabelText("Rows per page"), "5");
+
+    await expect.element(page.getByRole("region", { name: "Bulk actions" })).not.toBeInTheDocument();
+  });
+
+  it("goes back to the first page when the page says its filter or search changed", async () => {
+    const rows = tableRowFaketory.many(5);
+    const view = await render({ rows, pageSizes: [2, 5], resetOn: "a" });
+    await userEvent.click(page.getByRole("button", { name: "Next" }));
+    await expect.element(page.getByText("3–4 of 5", { exact: true })).toBeInTheDocument();
+
+    await view.rerender({ rows: rows.slice(0, 4), pageSizes: [2, 5], resetOn: "b" });
+
+    await expect.element(page.getByText("1–2 of 4", { exact: true })).toBeInTheDocument();
+  });
+
+  it("keeps the page when a row only arrives or leaves", async () => {
+    const rows = tableRowFaketory.many(5);
+    const view = await render({ rows, pageSizes: [2, 5], resetOn: "a" });
+    await userEvent.click(page.getByRole("button", { name: "Next" }));
+
+    await view.rerender({ rows: rows.slice(0, 4), pageSizes: [2, 5], resetOn: "a" });
+
+    await expect.element(page.getByText("3–4 of 4", { exact: true })).toBeInTheDocument();
+  });
+
+  it("announces the shown range in a polite live region", async () => {
+    await render({ rows: tableRowFaketory.many(5), pageSizes: [2, 5] });
+
+    await expect.element(page.getByRole("status").getByText("Showing 1–2 of 5")).toBeInTheDocument();
+    await expect.element(page.getByRole("status").getByText("Showing 1–2 of 5")).toHaveAttribute("aria-live", "polite");
+  });
+
+  it("does not mark rows with aria-selected, the row's checkbox carries the state", async () => {
+    await render({ rows: tableRowFaketory.many(2), selectable: true });
+    await userEvent.click(page.getByRole("checkbox", { name: "Select Row 1" }));
+
+    await expect.element(page.getByRole("row", { name: /Row 1/ })).not.toHaveAttribute("aria-selected");
   });
 });
