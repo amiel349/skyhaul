@@ -151,10 +151,6 @@ function logout(): void {
         tabindex="-1"
         @click="staffSignIn"
       >
-        <span
-          class="mark"
-          aria-hidden="true"
-        />
         Staff sign in
       </button>
       <button
@@ -165,10 +161,6 @@ function logout(): void {
         tabindex="-1"
         @click="logout"
       >
-        <span
-          class="mark"
-          aria-hidden="true"
-        />
         Log out
       </button>
     </div>
@@ -265,10 +257,6 @@ function logout(): void {
 .item:hover,
 .item:focus-visible {
   background: var(--panel-2);
-}
-.mark {
-  display: inline-block;
-  width: 1em;
 }
 .toggle {
   justify-content: space-between;
