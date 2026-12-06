@@ -42,14 +42,9 @@ class MissionTableRow:
     def start_mission(self) -> None:
         self.locators.launch_button.click()
 
-    def press_delete(self) -> None:
-        """Press Delete and do no more. On a live mission the button is ``aria-disabled``,
-        which Playwright would wait on for ever, so the click is forced: nothing follows it."""
-        self.locators.delete_button.click(force=True)
-
     def delete(self) -> None:
         """Delete and confirm. The row leaves when the server has removed the mission."""
-        self.press_delete()
+        self.locators.delete_button.click()
         self._delete_dialog.confirm("Delete")
 
 

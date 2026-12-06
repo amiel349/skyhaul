@@ -24,11 +24,11 @@
 
 [test_plan_saved_without_launching_stays_planned_and_can_be_renamed](../../../tests/ui/test_mission_lifecycle.py)
 
-## A mission launched from the Missions page goes live and survives a delete click
+## A mission launched from the Missions page becomes active
 
-**UI · fake drone.** Save a plan through the API for a fake drone, then press Launch on its row of the Missions page. The test inspects START_MISSION at the drone, reports ACTIVE, and waits for ACTIVE in the row. It then presses Delete on the live row: the row stays and REST still returns the ACTIVE mission. Integration covers the 409 and component tests cover the disabled control and its reason. This checks the launch path of the new page without a flight. The plan is saved by API to avoid a second planner journey.
+**UI · fake drone.** Save a plan through the API for a fake drone, then press Launch on its row of the Missions page. The test inspects START_MISSION at the drone, reports ACTIVE, and waits for ACTIVE in the row. REST agrees. Integration covers the 409 for deleting a live mission and component tests cover the disabled Delete and its reason. This checks the launch path of the new page without a flight. The plan is saved by API to avoid a second planner journey.
 
-[test_mission_launched_from_the_missions_page_goes_live_and_survives_a_delete_click](../../../tests/ui/test_mission_lifecycle.py)
+[test_mission_launched_from_the_missions_page_becomes_active](../../../tests/ui/test_mission_lifecycle.py)
 
 ## A finished mission is deleted and stays gone
 

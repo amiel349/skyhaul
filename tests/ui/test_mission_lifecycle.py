@@ -1,5 +1,5 @@
 """A mission's life as a dispatcher lives it: planned and kept, renamed, launched from the
-Missions page, not deletable while it is live, and deleted once it is over.
+Missions page, and deleted once it is over.
 
 The drone is played by the test (a fake): flying is proven in ``test_missions.py``. Each step
 starts from a fixture, so an early failure hides nothing after it. The Missions page lists
@@ -69,7 +69,7 @@ class TestMissionLifecycle:
         (mission,) = dispatcher.api.missions.list(drone_id=courier.id)
         assert (mission.state, mission.name) == (MissionState.PLANNED, NEW_NAME)
 
-    def test_mission_launched_from_the_missions_page_goes_live_and_survives_a_delete_click(
+    def test_mission_launched_from_the_missions_page_becomes_active(
         self, skyhaul: Skyhaul, planned: Planned
     ) -> None:
         dispatcher = skyhaul.dispatcher
@@ -81,9 +81,7 @@ class TestMissionLifecycle:
         start = planned.drone.wait_for_command("START_MISSION")
         planned.drone.report_mission(start, "ACTIVE")
         expect(row.locators.state).to_have_text("ACTIVE")
-        row.press_delete()
 
-        expect(row.locators.root).to_be_visible()
         assert dispatcher.api.missions.get(planned.mission.id).state is MissionState.ACTIVE
 
     def test_finished_mission_deleted_after_confirmation_is_gone_after_a_reload_and_soft_deleted(
