@@ -74,6 +74,33 @@ def test_an_unexpected_status_names_the_error_and_the_correlation_id(log: Framew
     assert raised.value.correlation_id in str(raised.value)
 
 
+@pytest.fixture
+def copilot_conflict(redactor: Redactor) -> Handler:
+    token = _canary("Copilot")
+    redactor.register(token)
+
+    def server(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            409, json={"code": "proposal_changed", "message": f"Things changed. {token}"}
+        )
+
+    return server
+
+
+def test_copilot_error_keeps_the_code_and_redacts_the_message(
+    copilot_conflict: Handler, log: FrameworkLog
+) -> None:
+    with _client(copilot_conflict) as client, pytest.raises(ApiError) as raised:
+        HttpTransport(client, log).request(
+            "POST", "/api/v1/copilot/proposals/id/confirm", expect=200
+        )
+
+    assert raised.value.code == "proposal_changed"
+    assert "Things changed." in str(raised.value)
+    assert _canary("Copilot") not in str(raised.value)
+    assert '"error": "proposal_changed"' in log.text()
+
+
 def test_a_network_failure_drops_the_library_frames_that_hold_secrets(log: FrameworkLog) -> None:
     def server(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectTimeout("timed out", request=request)

@@ -48,6 +48,7 @@ class TestCopilot:
 
         result = visitor.api.copilot.confirm(proposal_id)
 
+        assert result.failed is None
         (launch,) = result.accepted
         command = skyhaul.waiter.wait_until(
             lambda: visitor.api.commands.get(launch.command_ids[-1]),

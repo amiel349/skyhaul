@@ -127,12 +127,13 @@ class HttpTransport:
             self._client.cookies.clear()
         answer = _decode(response)
         failed = response.status_code not in ((expect,) if isinstance(expect, int) else expect)
-        code = str(answer.get("error", "")) if failed and isinstance(answer, dict) else ""
+        error = answer if failed and isinstance(answer, dict) else {}
+        code = self._log.redact(str(error.get("error", error.get("code", ""))))
         self._record(
             method, path, correlation_id, started, status=response.status_code, error=code or None
         )
         if failed:
-            detail = str(answer.get("detail", "")) if isinstance(answer, dict) else ""
+            detail = self._log.redact(str(error.get("detail", error.get("message", ""))))
             raise ApiError(method, path, response.status_code, code, detail, correlation_id)
         return answer
 

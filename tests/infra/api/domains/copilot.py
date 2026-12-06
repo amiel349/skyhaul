@@ -15,8 +15,13 @@ class AcceptedStep(ApiModel):
     command_ids: tuple[str, ...]
 
 
+class FailedStep(ApiModel):
+    reason: str
+
+
 class ConfirmReply(ApiModel):
     accepted: tuple[AcceptedStep, ...]
+    failed: FailedStep | None = None
 
 
 class CopilotApi(ApiBase):
