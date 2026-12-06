@@ -18,6 +18,9 @@ export type CreateResult =
 export type RenameResult = { ok: true } | { ok: false; message: string; fields?: Record<string, string[]> };
 export type RemoveResult = { ok: true } | { ok: false; message: string };
 
+/** Said when a live mission is deleted: by the store before any request, or after the server's 409. */
+export const LIVE_REMOVE_MESSAGE = "The mission is live. Abort it first";
+
 /** How long a replacing plan waits for the old mission to end and the drone to land. */
 export const REPLACE_WAIT_MS = 10 * 60 * 1000;
 
@@ -84,6 +87,8 @@ export const useMissionsStore = defineStore("missions", () => {
   const saving = ref(false);
   const removing = shallowReactive(new Set<string>());
   const removeError = shallowReactive(new Map<string, string>());
+  /** Said after someone else removed a mission whose delete dialog was open; cleared by the next open or delete. */
+  const removedNotice = ref("");
   /**
    * Removed ids, kept for the session: a late mission.updated or an old answer must not bring one
    * back (ids are never reused, ADR 0023).
@@ -242,6 +247,7 @@ export const useMissionsStore = defineStore("missions", () => {
   }
 
   function open(id: string): void {
+    removedNotice.value = "";
     openId.value = id;
     openError.value = null;
     void fetchOne(id);
@@ -378,7 +384,17 @@ export const useMissionsStore = defineStore("missions", () => {
   async function remove(id: string): Promise<RemoveResult> {
     const started = epoch;
     removeError.delete(id);
+    removedNotice.value = "";
+    // It went live after the dialog was opened: do not even ask the server.
+    const known = byId.get(id);
+    if (known && isLive(known.state)) {
+      removeError.set(id, LIVE_REMOVE_MESSAGE);
+      return { ok: false, message: LIVE_REMOVE_MESSAGE };
+    }
     removing.add(id);
+    // The delete has started: the plan must not launch by itself any more. If the delete fails the
+    // wait is not resumed; the plan stays PLANNED and the dispatcher can launch it by hand.
+    endWait(id);
     let message: string;
     try {
       const { error, response } = await api.DELETE("/missions/{mission_id}", { params: { path: { mission_id: id } } });
@@ -388,7 +404,7 @@ export const useMissionsStore = defineStore("missions", () => {
         return { ok: true };
       }
       if (response.status === 409) {
-        message = "The mission is live. Abort it first";
+        message = LIVE_REMOVE_MESSAGE;
         await fetchOne(id);
       } else message = failureText(response, error as ApiError | undefined, "Could not remove the mission");
     } catch {
@@ -455,6 +471,7 @@ export const useMissionsStore = defineStore("missions", () => {
         endWait(planId);
         continue;
       }
+      if (removing.has(planId)) continue;
       const old = byId.get(wait.oldId);
       const landed = useFleetStore().drones.get(droneId)?.state?.flight_state === "LANDED";
       // Ended in any way, or removed by someone else: the drone is free once it has landed.
@@ -466,6 +483,7 @@ export const useMissionsStore = defineStore("missions", () => {
   }
 
   async function launchWaiting(planId: string): Promise<void> {
+    if (removing.has(planId)) return;
     await act(planId, "start");
     const plan = byId.get(planId);
     if (plan?.state === "PLANNED" && actionError.has(planId)) {
@@ -500,6 +518,7 @@ export const useMissionsStore = defineStore("missions", () => {
     filter.droneId = "";
     status.loaded = false;
     status.failed = false;
+    removedNotice.value = "";
     saving.value = false;
     close();
   }
@@ -518,6 +537,7 @@ export const useMissionsStore = defineStore("missions", () => {
     saving,
     removing,
     removeError,
+    removedNotice,
     waiting,
     visible,
     applyUpdate,

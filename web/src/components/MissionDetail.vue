@@ -8,10 +8,11 @@ import { useAuthStore } from "../stores/auth";
 import { useConnectionStore } from "../stores/connection";
 import { useFleetStore } from "../stores/fleet";
 import { useMapPickStore } from "../stores/mapPick";
-import { isFinal, isRemovable, useMissionsStore } from "../stores/missions";
+import { isFinal, useMissionsStore } from "../stores/missions";
 import AppButton from "./AppButton.vue";
 import ConfirmDialog from "./ConfirmDialog.vue";
 import { formatTimestamp, NO_DATA } from "./format";
+import { ABORT_FIRST, REMOVED_ELSEWHERE, removalText } from "../missions/removal";
 import { missionTitle } from "../missions/title";
 import { eventText, missionChip, progressText, waypointText } from "./missionView";
 import { linkChip } from "./status";
@@ -87,15 +88,32 @@ async function saveName(): Promise<void> {
   } else renameError.value = result.fields?.name?.join(", ") ?? result.message;
 }
 
-async function removeMission(): Promise<void> {
-  const id = mission.value?.id;
-  const result = id ? await missions.remove(id) : null;
-  deleting.value = false;
-  if (!result?.ok) return;
+async function focusListHeading(): Promise<void> {
   // This page is gone with the mission: the list is where the dispatcher continues.
   await nextTick();
   document.getElementById("mission-list-heading")?.focus();
 }
+
+/** Our own delete is running: the mission leaving is its result, not someone else's removal. */
+let ownDelete = false;
+
+async function removeMission(): Promise<void> {
+  const id = mission.value?.id;
+  if (!id || removing.value) return;
+  ownDelete = true;
+  const result = await missions.remove(id);
+  ownDelete = false;
+  deleting.value = false;
+  if (result.ok) await focusListHeading();
+}
+
+// The mission left while its dialog was open and not by our delete: someone else removed it.
+watch(mission, (now, before) => {
+  if (now !== undefined || before === undefined || !deleting.value || ownDelete) return;
+  deleting.value = false;
+  missions.removedNotice = REMOVED_ELSEWHERE;
+  void focusListHeading();
+});
 const live = computed(() => mission.value?.state === "DISPATCHING" || mission.value?.state === "ACTIVE");
 const blocked = computed(() => missionBlockedReason(drone.value?.state ?? null, connection.status === "live"));
 
@@ -229,7 +247,7 @@ function abort(): void {
       class="muted"
       :role="missions.openError ? 'alert' : 'status'"
     >
-      {{ missions.openError ?? "Loading..." }}
+      {{ missions.openError ?? (missions.removedNotice || "Loading...") }}
     </p>
     <template v-else>
       <dl class="facts">
@@ -330,7 +348,7 @@ function abort(): void {
             <AppButton
               variant="primary"
               :loading="pending === 'start'"
-              :disabled="pending !== undefined || blocked !== null"
+              :disabled="pending !== undefined || removing || blocked !== null"
               :aria-describedby="blocked ? 'mission-start-blocked' : undefined"
               data-testid="mission-launch"
               @click="void missions.act(mission.id, 'start')"
@@ -381,17 +399,25 @@ function abort(): void {
         </template>
       </template>
       <div
-        v-if="canRemove && isRemovable(mission.state)"
+        v-if="canRemove"
         class="buttons"
       >
         <AppButton
           variant="danger"
-          :disabled="pending !== undefined"
+          :disabled="pending !== undefined || removing"
+          :aria-disabled="live ? 'true' : undefined"
+          :aria-describedby="live ? 'mission-delete-blocked' : undefined"
           data-testid="mission-delete"
-          @click="deleting = true"
+          @click="!live && (deleting = true)"
         >
           Delete mission
         </AppButton>
+        <span
+          v-if="live"
+          id="mission-delete-blocked"
+          class="muted"
+          data-testid="mission-delete-blocked"
+        >{{ ABORT_FIRST }}</span>
       </div>
       <h4 id="mission-timeline-heading">
         Timeline
@@ -432,11 +458,12 @@ function abort(): void {
       title="Delete the mission?"
       confirm-label="Delete"
       :busy="removing"
+      :confirm-disabled="live"
       testid="mission-delete-dialog"
       @confirm="removeMission"
       @cancel="deleting = false"
     >
-      "{{ title }}" is removed for everyone and no longer shown.
+      {{ mission ? removalText(mission, missions.waiting.has(mission.id) ? name : null) : "" }}
     </ConfirmDialog>
   </section>
 </template>
