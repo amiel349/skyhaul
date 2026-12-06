@@ -1,14 +1,16 @@
 <script setup lang="ts">
-import { computed, onMounted } from "vue";
+import { computed, nextTick, onMounted, ref } from "vue";
 import type { Mission } from "../api/types";
 import { missionBlockedReason } from "../commands/availability";
 import { useAuthStore } from "../stores/auth";
 import { useConnectionStore } from "../stores/connection";
 import { useFleetStore } from "../stores/fleet";
-import { useMissionsStore, type MissionStateFilter } from "../stores/missions";
+import { isLive, isRemovable, useMissionsStore, type MissionStateFilter } from "../stores/missions";
 import AppButton from "./AppButton.vue";
+import ConfirmDialog from "./ConfirmDialog.vue";
 import AppSelect from "./AppSelect.vue";
 import { formatTimestamp } from "./format";
+import { ABORT_FIRST, removalText } from "../missions/removal";
 import { missionTitle } from "../missions/title";
 import { MISSION_STATES, missionChip, progressText } from "./missionView";
 import StatusChip from "./StatusChip.vue";
@@ -35,6 +37,23 @@ const droneOptions = computed(() => {
 /** Why a planned mission cannot be launched now (the same reasons as in its page), or null. */
 const blockedReason = (mission: Mission): string | null =>
   missionBlockedReason(fleet.drones.get(mission.drone_id)?.state ?? null, connection.status === "live");
+
+/** The mission whose Delete was pressed and waits for a yes. It closes by itself if the mission is removed meanwhile. */
+const deletingId = ref<string | null>(null);
+const deleting = computed(() => (deletingId.value ? missions.byId.get(deletingId.value) : undefined));
+const canRemove = computed(() => auth.can("mission:remove"));
+const waitingDrone = (mission: Mission): string | null =>
+  missions.waiting.has(mission.id) ? droneName(mission.drone_id) : null;
+
+async function removeMission(): Promise<void> {
+  const id = deletingId.value;
+  const result = id ? await missions.remove(id) : null;
+  deletingId.value = null;
+  if (!result?.ok) return;
+  // The row is gone: the heading keeps the focus in the list (a failed delete gives it back to the button).
+  await nextTick();
+  document.getElementById("mission-list-heading")?.focus();
+}
 
 const summary = (mission: Mission): string => {
   const count = mission.waypoints.length;
@@ -126,6 +145,35 @@ const summary = (mission: Mission): string => {
             Launch
           </AppButton>
         </template>
+        <template v-if="canRemove && (isRemovable(mission.state) || isLive(mission.state))">
+          <p
+            v-if="isLive(mission.state)"
+            :id="`mission-delete-blocked-${mission.id}`"
+            class="muted"
+            :data-testid="`mission-delete-blocked-${mission.id}`"
+          >
+            {{ ABORT_FIRST }}
+          </p>
+          <AppButton
+            size="sm"
+            variant="danger"
+            :disabled="isLive(mission.state) || missions.removing.has(mission.id)"
+            :aria-label="`Delete ${missionTitle(mission)}`"
+            :aria-describedby="isLive(mission.state) ? `mission-delete-blocked-${mission.id}` : undefined"
+            :data-testid="`mission-delete-${mission.id}`"
+            @click="deletingId = mission.id"
+          >
+            Delete
+          </AppButton>
+        </template>
+        <p
+          v-if="missions.removeError.get(mission.id)"
+          class="err"
+          role="alert"
+          :data-testid="`mission-delete-error-${mission.id}`"
+        >
+          {{ missions.removeError.get(mission.id) }}
+        </p>
         <p
           v-if="missions.actionError.get(mission.id) && mission.state === 'PLANNED'"
           class="err"
@@ -136,6 +184,17 @@ const summary = (mission: Mission): string => {
         </p>
       </li>
     </ul>
+    <ConfirmDialog
+      :open="deleting !== undefined"
+      title="Delete the mission?"
+      confirm-label="Delete"
+      :busy="deleting ? missions.removing.has(deleting.id) : false"
+      testid="mission-list-delete-dialog"
+      @confirm="removeMission"
+      @cancel="deletingId = null"
+    >
+      {{ deleting ? removalText(deleting, waitingDrone(deleting)) : "" }}
+    </ConfirmDialog>
   </section>
 </template>
 

@@ -560,4 +560,34 @@ describe("missions store review gaps", () => {
 
     expect(store.waiting.size).toBe(0);
   });
+
+  it("does not ask the server to delete a mission it holds as live", async () => {
+    let asked = false;
+    server.use(
+      http.delete(url(`/missions/${ID}`), () => {
+        asked = true;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const store = useMissionsStore();
+    store.applyUpdate(missionFaketory.build({ state: "ACTIVE" }));
+
+    const result = await store.remove(ID);
+
+    expect(result).toEqual({ ok: false, message: "The mission is live. Abort it first" });
+    expect(asked).toBe(false);
+    expect(store.byId.has(ID)).toBe(true);
+    expect(store.removeError.get(ID)).toBe("The mission is live. Abort it first");
+  });
+
+  it("ends the wait of a plan that is removed", async () => {
+    server.use(http.delete(url(`/missions/${ID}`), () => new HttpResponse(null, { status: 204 })));
+    const store = useMissionsStore();
+    store.applyUpdate(missionFaketory.build({ state: "PLANNED" }));
+    store.waiting.set(ID, { droneId: "d1", oldId: "old" });
+
+    await store.remove(ID);
+
+    expect(store.waiting.has(ID)).toBe(false);
+  });
 });

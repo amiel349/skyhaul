@@ -18,6 +18,9 @@ export type CreateResult =
 export type RenameResult = { ok: true } | { ok: false; message: string; fields?: Record<string, string[]> };
 export type RemoveResult = { ok: true } | { ok: false; message: string };
 
+/** Said when a live mission is deleted: by the store before any request, or after the server's 409. */
+export const LIVE_REMOVE_MESSAGE = "The mission is live. Abort it first";
+
 /** How long a replacing plan waits for the old mission to end and the drone to land. */
 export const REPLACE_WAIT_MS = 10 * 60 * 1000;
 
@@ -360,6 +363,12 @@ export const useMissionsStore = defineStore("missions", () => {
   async function remove(id: string): Promise<RemoveResult> {
     const started = epoch;
     removeError.delete(id);
+    // It went live after the dialog was opened: do not even ask the server.
+    const known = byId.get(id);
+    if (known && isLive(known.state)) {
+      removeError.set(id, LIVE_REMOVE_MESSAGE);
+      return { ok: false, message: LIVE_REMOVE_MESSAGE };
+    }
     removing.add(id);
     let message: string;
     try {
@@ -370,7 +379,7 @@ export const useMissionsStore = defineStore("missions", () => {
         return { ok: true };
       }
       if (response.status === 409) {
-        message = "The mission is live. Abort it first";
+        message = LIVE_REMOVE_MESSAGE;
         await fetchOne(id);
       } else message = failureText(response, error as ApiError | undefined, "Could not remove the mission");
     } catch {

@@ -8,10 +8,11 @@ import { useAuthStore } from "../stores/auth";
 import { useConnectionStore } from "../stores/connection";
 import { useFleetStore } from "../stores/fleet";
 import { useMapPickStore } from "../stores/mapPick";
-import { isFinal, isRemovable, useMissionsStore } from "../stores/missions";
+import { isFinal, useMissionsStore } from "../stores/missions";
 import AppButton from "./AppButton.vue";
 import ConfirmDialog from "./ConfirmDialog.vue";
 import { formatTimestamp, NO_DATA } from "./format";
+import { ABORT_FIRST, removalText } from "../missions/removal";
 import { missionTitle } from "../missions/title";
 import { eventText, missionChip, progressText, waypointText } from "./missionView";
 import { linkChip } from "./status";
@@ -381,17 +382,24 @@ function abort(): void {
         </template>
       </template>
       <div
-        v-if="canRemove && isRemovable(mission.state)"
+        v-if="canRemove"
         class="buttons"
       >
         <AppButton
           variant="danger"
-          :disabled="pending !== undefined"
+          :disabled="live || pending !== undefined"
+          :aria-describedby="live ? 'mission-delete-blocked' : undefined"
           data-testid="mission-delete"
           @click="deleting = true"
         >
           Delete mission
         </AppButton>
+        <span
+          v-if="live"
+          id="mission-delete-blocked"
+          class="muted"
+          data-testid="mission-delete-blocked"
+        >{{ ABORT_FIRST }}</span>
       </div>
       <h4 id="mission-timeline-heading">
         Timeline
@@ -436,7 +444,7 @@ function abort(): void {
       @confirm="removeMission"
       @cancel="deleting = false"
     >
-      "{{ title }}" is removed for everyone and no longer shown.
+      {{ mission ? removalText(mission, missions.waiting.has(mission.id) ? name : null) : "" }}
     </ConfirmDialog>
   </section>
 </template>
