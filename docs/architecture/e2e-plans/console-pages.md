@@ -6,20 +6,26 @@
 
 [test_admin_reaches_fleet_missions_alerts_and_logs_from_the_top_navigation](../../../tests/ui/test_console_pages.py)
 
-## Logs list commands and mission events newest first
+## Logs list the drone's commands newest first
 
-**UI · fake drone.** A fixture makes a mission with a launch and an abort for one drone. On the Logs page, the Commands tab filtered to that drone lists the commands in the order the API returns them, and the Mission events tab filtered by mission id lists the events in reverse of the mission's history. Integration covers filters, paging and scoping. This checks the page against the real endpoints. Ordering is compared with the API, not with fixed timestamps.
+**UI · fake drone.** A fixture makes a mission with a launch and an abort for one drone, then waits until the drone has answered every command. On the Logs page, the Commands tab filtered to that drone shows as many rows as the API lists, and each row is at the position of its command id in the API's newest-first order. Integration covers filters, paging and scoping. This checks the page against the real endpoint. Ordering is compared by row id, not by kind or time.
 
-[test_logs_list_the_commands_and_mission_events_of_a_mission_newest_first](../../../tests/ui/test_console_pages.py)
+[test_logs_list_the_drones_commands_newest_first](../../../tests/ui/test_console_pages.py)
 
-## Bulk delete skips live missions
+## Logs list a mission's events newest first
 
-**UI · fake drone.** With two finished missions and one live mission for a drone, the live row's checkbox is disabled. Select the two finished rows and delete them behind the confirmation. Their rows leave, REST answers 404 for both and the live mission stays. Component tests cover the runner and the 429 stop. This checks the bulk path end to end.
+**UI · fake drone.** The same settled fixture. The Mission events tab, filtered by the live mission's id, shows one row per stored event, each at the position of its event id in the reverse of the mission's history. The event ids are the ones the API reports. This checks the second endpoint and tab on their own, so a failure on one tab hides nothing on the other.
 
-[test_bulk_delete_removes_the_selected_finished_missions_and_a_live_one_cannot_be_selected](../../../tests/ui/test_console_pages.py)
+[test_logs_list_the_missions_events_newest_first](../../../tests/ui/test_console_pages.py)
 
-## A dispatcher cannot reach the logs
+## Bulk delete removes finished missions and keeps the live one
 
-**UI · API.** As a control, the admin reads `GET /commands`. The shared dispatcher has no Logs link, `/logs` lands on the map page and `GET /commands` answers 403. Integration covers every role. This checks the guard and the server together from a real session.
+**UI · fake drone.** With two finished missions and one live mission for a drone, select the two finished rows and delete them behind the confirmation. Their rows leave, REST answers 404 for both, and the live mission's row stays and its database row is not deleted. Component tests cover the runner, the disabled checkbox of a live row and the 429 stop. This checks the bulk path end to end.
 
-[test_dispatcher_has_no_logs_link_is_sent_away_from_the_logs_and_the_server_refuses_them](../../../tests/ui/test_console_pages.py)
+[test_bulk_delete_removes_the_selected_finished_missions_and_keeps_the_live_one](../../../tests/ui/test_console_pages.py)
+
+## A dispatcher opening the Logs is sent to the map
+
+**UI.** The shared dispatcher opens `/logs` and lands on the map page, with no Logs heading. Component tests cover the link, and service tests cover the 403 for every role. This checks the route guard in the deployed bundle.
+
+[test_dispatcher_opening_the_logs_is_sent_to_the_map](../../../tests/ui/test_console_pages.py)

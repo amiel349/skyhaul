@@ -1,8 +1,9 @@
 """A mission's life as a dispatcher lives it: planned and kept, renamed, launched from the
-Missions page, refused deletion while it flies, and deleted once it is over.
+Missions page, not deletable while it is live, and deleted once it is over.
 
-Each step starts from a fixture, so an early failure hides nothing after it. The Missions
-page lists other tests' missions too: every test narrows it to its own drone.
+The drone is played by the test (a fake): flying is proven in ``test_missions.py``. Each step
+starts from a fixture, so an early failure hides nothing after it. The Missions page lists
+other tests' missions too: every test narrows it to its own drone.
 """
 
 from __future__ import annotations
@@ -13,46 +14,40 @@ import pytest
 from playwright.sync_api import expect
 
 from tests.infra.api.models import GeoPoint, Mission, MissionState, Waypoint
-from tests.infra.drones.factory import DroneFactory, DroneReserve
+from tests.infra.drones.fake import FakeDrone
 from tests.infra.skyhaul import Skyhaul
 
 NORTH_DEGREES = 0.004
-"""About 450 m: far enough that the mission is still flying while the test looks at it."""
+"""About 450 m: inside the geofence."""
 LOW_ALTITUDE_M = 8
-"""Low, so the climb and the landing take seconds."""
 NEW_NAME = "Harbour run"
 
 
-class Flown(NamedTuple):
-    drone_id: str
+class Planned(NamedTuple):
+    drone: FakeDrone
     mission: Mission
 
 
-@pytest.mark.real_sim  # two of its tests fly a simulated drone
 class TestMissionLifecycle:
-    @pytest.fixture(scope="class")
-    @classmethod
-    def reserve(cls, suite_drones: DroneFactory) -> DroneReserve:
-        return suite_drones.reserve(2)
-
     @pytest.fixture
-    def planned(self, skyhaul: Skyhaul, reserve: DroneReserve) -> Flown:
-        """A mission that was saved and never launched, for a simulated drone of its own."""
-        courier = reserve.take()
-        route = [_waypoint(courier.home)]
-        return Flown(
-            courier.id, skyhaul.dispatcher.api.missions.create(courier.id, route, start=False)
+    def planned(self, skyhaul: Skyhaul) -> Planned:
+        """A mission that was saved and never launched, for a fake drone of its own."""
+        courier = skyhaul.drones.fake()
+        mission = skyhaul.dispatcher.api.missions.create(
+            courier.id, [_waypoint(courier.home)], start=False
         )
+        return Planned(courier, mission)
 
     @pytest.fixture
-    def aborted(self, skyhaul: Skyhaul, reserve: DroneReserve) -> Flown:
-        """A mission that flew, was aborted with the drone sent home, and is over."""
-        courier = reserve.take()
+    def aborted(self, skyhaul: Skyhaul) -> Planned:
+        """A mission that was launched, aborted and reported ABORTED by its drone."""
+        courier = skyhaul.drones.fake()
         api = skyhaul.dispatcher.api.missions
         mission = api.create(courier.id, [_waypoint(courier.home)], start=True)
-        skyhaul.missions.wait_for(mission.id, MissionState.ACTIVE)
+        start = courier.wait_for_command("START_MISSION")
         api.abort(mission.id)
-        return Flown(courier.id, skyhaul.missions.wait_for(mission.id, MissionState.ABORTED))
+        courier.report_mission(start, "ABORTED")
+        return Planned(courier, skyhaul.missions.wait_for(mission.id, MissionState.ABORTED))
 
     def test_plan_saved_without_launching_stays_planned_and_can_be_renamed(
         self, skyhaul: Skyhaul
@@ -74,28 +69,29 @@ class TestMissionLifecycle:
         (mission,) = dispatcher.api.missions.list(drone_id=courier.id)
         assert (mission.state, mission.name) == (MissionState.PLANNED, NEW_NAME)
 
-    def test_planned_mission_launched_from_the_missions_page_goes_live_and_is_not_deletable(
-        self, skyhaul: Skyhaul, planned: Flown
+    def test_mission_launched_from_the_missions_page_goes_live_and_survives_a_delete_click(
+        self, skyhaul: Skyhaul, planned: Planned
     ) -> None:
         dispatcher = skyhaul.dispatcher
         missions_page = dispatcher.ui.missions.open()
-        missions_page.filter_by_drone(planned.drone_id)
+        missions_page.filter_by_drone(planned.drone.id)
         row = missions_page.row(planned.mission.id)
 
-        row.launch()
-
-        skyhaul.missions.wait_for(planned.mission.id, MissionState.ACTIVE)
+        row.start_mission()
+        start = planned.drone.wait_for_command("START_MISSION")
+        planned.drone.report_mission(start, "ACTIVE")
         expect(row.locators.state).to_have_text("ACTIVE")
-        expect(row.locators.why_not_deletable).to_be_visible()
-        expect(row.locators.delete_button).to_have_attribute("aria-disabled", "true")
+        row.press_delete()
+
+        expect(row.locators.root).to_be_visible()
         assert dispatcher.api.missions.get(planned.mission.id).state is MissionState.ACTIVE
 
     def test_finished_mission_deleted_after_confirmation_is_gone_after_a_reload_and_soft_deleted(
-        self, skyhaul: Skyhaul, aborted: Flown
+        self, skyhaul: Skyhaul, aborted: Planned
     ) -> None:
         dispatcher = skyhaul.dispatcher
         missions_page = dispatcher.ui.missions.open()
-        missions_page.filter_by_drone(aborted.drone_id)
+        missions_page.filter_by_drone(aborted.drone.id)
         row = missions_page.row(aborted.mission.id)
         expect(row.locators.root).to_be_visible()
 
@@ -103,7 +99,7 @@ class TestMissionLifecycle:
 
         expect(row.locators.root).to_have_count(0)
         missions_page.reload()
-        missions_page.filter_by_drone(aborted.drone_id)
+        missions_page.filter_by_drone(aborted.drone.id)
         expect(missions_page.table.locators.empty).to_be_visible()  # loaded, and nothing left
         dispatcher.api.missions.read_removed(aborted.mission.id)  # 404, as for a stranger
         # Soft: the row is still there, only marked.

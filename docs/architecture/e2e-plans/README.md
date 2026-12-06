@@ -1,6 +1,6 @@
 # End-to-end test plans
 
-The regular suite has 13 API tests and 31 UI tests (44 in all). Two API tests and sixteen UI tests carry the real-simulator marker (the new mission lifecycle class carries it for its two flying tests). Each existing case below names the test and links to its source file and explains the assertion, the boundary it exercises and the cost or timing risk. The intentional failure canary runs separately.
+The regular suite has 13 API tests and 32 UI tests (45 in all). Two API tests and thirteen UI tests carry the real-simulator marker (the mission lifecycle and console page tests use fake drones). Each existing case below names the test and links to its source file and explains the assertion, the boundary it exercises and the cost or timing risk. The intentional failure canary runs separately.
 
 | Domain | Existing API / UI | Next decision |
 |---|---:|---|
@@ -8,7 +8,7 @@ The regular suite has 13 API tests and 31 UI tests (44 in all). Two API tests an
 | [Commands](commands.md) | 6 / 3 | Late replies and map picking are covered. |
 | [Alerts](alerts.md) | 0 / 4 | Single removal is covered. The first acknowledgement audit is checked in integration. |
 | [Missions](missions.md) | 0 / 6 | Active-mission link loss is checked in mission integration. |
-| [Console pages](console-pages.md) | 0 / 4 | Table behaviour, filters and the 429 stop stay in component tests. |
+| [Console pages](console-pages.md) | 0 / 5 | Table behaviour, filters and the 429 stop stay in component tests. |
 | [Staff sessions](sessions.md) | 0 / 3 | Keep rotation and replay timing in service integration. |
 | [Visitor sandboxes](visitors.md) | 0 / 7 | Nothing planned; idle expiry and the concurrency races stay in integration. |
 | [Copilot chat](copilot.md) | 1 / 1 | Eval cases and confirmation failures stay at lower layers. |

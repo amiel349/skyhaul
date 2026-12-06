@@ -33,23 +33,23 @@ class MissionTableRowLocators:
     def delete_button(self) -> Locator:
         return self._root.get_by_test_id(f"missions-page-delete-{self._id}")
 
-    @property
-    def why_not_deletable(self) -> Locator:
-        """The reason Delete does nothing yet, there while the mission is live."""
-        return self._root.get_by_test_id(f"missions-page-live-{self._id}")
-
 
 class MissionTableRow:
     def __init__(self, root: Locator, mission_id: str, *, delete_dialog: ConfirmDialog) -> None:
         self.locators = MissionTableRowLocators(root, mission_id)
         self._delete_dialog = delete_dialog
 
-    def launch(self) -> None:
+    def start_mission(self) -> None:
         self.locators.launch_button.click()
+
+    def press_delete(self) -> None:
+        """Press Delete and do no more. On a live mission the button is ``aria-disabled``,
+        which Playwright would wait on for ever, so the click is forced: nothing follows it."""
+        self.locators.delete_button.click(force=True)
 
     def delete(self) -> None:
         """Delete and confirm. The row leaves when the server has removed the mission."""
-        self.locators.delete_button.click()
+        self.press_delete()
         self._delete_dialog.confirm("Delete")
 
 

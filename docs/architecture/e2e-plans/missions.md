@@ -24,15 +24,15 @@
 
 [test_plan_saved_without_launching_stays_planned_and_can_be_renamed](../../../tests/ui/test_mission_lifecycle.py)
 
-## A planned mission launched from the Missions page goes live and cannot be deleted
+## A mission launched from the Missions page goes live and survives a delete click
 
-**UI · real simulator.** Save a plan through the API for a simulated drone, then press Launch on its row of the Missions page. Wait for ACTIVE on the server, then check ACTIVE in the row, the visible reason that Delete is not available and `aria-disabled` on the Delete button. Integration and component tests cover the 409 and the disabled states. This checks the launch path of the new page against a real flight. The plan is saved by API to avoid a second planner journey.
+**UI · fake drone.** Save a plan through the API for a fake drone, then press Launch on its row of the Missions page. The test inspects START_MISSION at the drone, reports ACTIVE, and waits for ACTIVE in the row. It then presses Delete on the live row: the row stays and REST still returns the ACTIVE mission. Integration covers the 409 and component tests cover the disabled control and its reason. This checks the launch path of the new page without a flight. The plan is saved by API to avoid a second planner journey.
 
-[test_planned_mission_launched_from_the_missions_page_goes_live_and_is_not_deletable](../../../tests/ui/test_mission_lifecycle.py)
+[test_mission_launched_from_the_missions_page_goes_live_and_survives_a_delete_click](../../../tests/ui/test_mission_lifecycle.py)
 
 ## A finished mission is deleted and stays gone
 
-**UI · real simulator.** A fixture flies a mission, aborts it with RETURN_HOME through the API and waits for ABORTED. Delete it from the Missions page behind the confirmation and watch the row leave. Reload with the drone filter and see an empty table. REST answers 404 and a named database query shows the state ABORTED with `deleted_at` set. This proves the soft delete from the browser to the row. The abort itself is proven in the abort test above, so the fixture does it by API.
+**UI · fake drone.** A fixture launches a mission for a fake drone, aborts it through the API, has the drone report ABORTED and waits for it. Delete it from the Missions page behind the confirmation and watch the row leave. Reload with the drone filter and see an empty table. REST answers 404 and a named database query shows the state ABORTED with `deleted_at` set. This proves the soft delete from the browser to the row. The real abort and return home are proven in the abort test above.
 
 [test_finished_mission_deleted_after_confirmation_is_gone_after_a_reload_and_soft_deleted](../../../tests/ui/test_mission_lifecycle.py)
 
