@@ -78,6 +78,7 @@ SPEC_OPTIONS: Final[dict[str, Any]] = {
             "drone.state": _schema("DroneStateEvent"),
             "command.updated": _schema("CommandUpdatedEvent"),
             "mission.updated": _schema("MissionUpdatedEvent"),
+            "mission.removed": _schema("MissionRemovedEvent"),
             "alert.raised": _schema("AlertRaisedEvent"),
             "alert.updated": _schema("AlertUpdatedEvent"),
             "alert.removed": _schema("AlertRemovedEvent"),

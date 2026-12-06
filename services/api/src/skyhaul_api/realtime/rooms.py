@@ -68,6 +68,7 @@ BY_DRONE: Final = RoomRule("drone_id")
 EVENT_ROOMS: Final[dict[str, RoomRule]] = {
     "drone.state": BY_DRONE,
     "mission.updated": BY_DRONE,
+    "mission.removed": BY_DRONE,
     "alert.raised": BY_DRONE,
     "alert.updated": BY_DRONE,
     # Carries no drone; the API sends one event per namespace with the field set.

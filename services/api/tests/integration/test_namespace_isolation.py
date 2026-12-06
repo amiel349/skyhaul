@@ -320,6 +320,12 @@ WALK: dict[tuple[str, str], Check] = {
     ("GET", "/missions/{mission_id}/events"): lambda w: _missing(
         w, w.me.client.mission.events(w.other.mission)
     ),
+    ("PATCH", "/missions/{mission_id}"): _gate(
+        P.MISSION_WRITE, lambda w: w.me.client.mission.rename(w.other.mission, "mine"), _missing
+    ),
+    ("DELETE", "/missions/{mission_id}"): _gate(
+        P.MISSION_REMOVE, lambda w: w.me.client.mission.remove(w.other.mission), _missing
+    ),
     ("POST", "/missions/{mission_id}/start"): _gate(
         P.MISSION_WRITE, lambda w: w.me.client.mission.start(w.other.mission), _missing
     ),

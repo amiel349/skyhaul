@@ -102,6 +102,7 @@ def test_role_permissions_follow_the_design() -> None:
         Permission.MISSION_WRITE,
         Permission.ALERT_ACK,
         Permission.ALERT_REMOVE,  # ADR 0020
+        Permission.MISSION_REMOVE,  # ADR 0023
     }
     assert ROLE_PERMISSIONS[Role.VIEWER] == viewer
     assert ROLE_PERMISSIONS[Role.DISPATCHER] == dispatcher

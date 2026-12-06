@@ -7,6 +7,7 @@ export const missionFaketory = {
     return {
       id: "00000000-0000-4000-8000-0000000000b1",
       drone_id: "d1",
+      name: null,
       state: "PLANNED",
       waypoints: [waypoint(32.01), waypoint(32.02)],
       correlation_id: "00000000-0000-4000-8000-0000000000e1",

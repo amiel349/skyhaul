@@ -106,7 +106,10 @@ def cas_update(
         moved = (
             update(Mission)
             .where(
-                Mission.id == row_id, Mission.state.in_(allowed_from(MISSION_TRANSITIONS, target))
+                Mission.id == row_id,
+                Mission.state.in_(allowed_from(MISSION_TRANSITIONS, target)),
+                # A removed mission never moves (ADR 0023): a start racing a delete has one winner.
+                Mission.deleted_at.is_(None),
             )
             .values(state=target, **values)
         )

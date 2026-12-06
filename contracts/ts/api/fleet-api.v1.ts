@@ -271,10 +271,18 @@ export interface paths {
         get: operations["getMission"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Remove a PLANNED or finished mission (soft delete)
+         * @description The mission is never returned again and mission.removed is sent once. 409 mission_live while it is DISPATCHING or ACTIVE: abort it first. 404 for a removed, missing or foreign mission (ADR 0023).
+         */
+        delete: operations["removeMission"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Rename a mission, or clear its name with null
+         * @description Allowed in any state of a mission that is not removed (404 for a removed one). Writes a renamed mission event and pushes mission.updated (ADR 0023).
+         */
+        patch: operations["updateMission"];
         trace?: never;
     };
     "/missions/{mission_id}/events": {
@@ -729,6 +737,8 @@ export interface components {
         MissionCreate: {
             drone_id: components["schemas"]["DroneId"];
             waypoints: components["schemas"]["Waypoint"][];
+            /** @description Optional label. Trimmed by the server; an empty or control-character name is 422 (ADR 0023). */
+            name?: string;
             /**
              * @description Launch at once: ARM (if the drone is LANDED) and START_MISSION are pipelined without waiting.
              * @default false
@@ -748,6 +758,8 @@ export interface components {
             /** @description Sent to the drone as mission_id. */
             id: components["schemas"]["Uuid"];
             drone_id: components["schemas"]["DroneId"];
+            /** @description Optional label, 1 to 80 characters after trimming, plain text without control characters. Null when the mission has none; the UI then shows a title it computes (ADR 0023). */
+            name: string | null;
             state: components["schemas"]["MissionLifecycleState"];
             waypoints: components["schemas"]["Waypoint"][];
             correlation_id: components["schemas"]["Uuid"];
@@ -773,7 +785,7 @@ export interface components {
             /** Format: date-time */
             ts: string;
             /** @enum {string} */
-            kind: "created" | "state_changed" | "command" | "status";
+            kind: "created" | "state_changed" | "command" | "status" | "renamed";
             data: Record<string, never>;
         };
         Alert: {
@@ -902,7 +914,7 @@ export interface components {
          * @description A permission the server checks (x-permission on each operation). x-role-permissions at the top of this document maps each Role to its complete permission list (not inherited); the server's table must equal it (ADR 0011).
          * @enum {string}
          */
-        Permission: "fleet:read" | "mission:read" | "alert:read" | "command:send" | "mission:write" | "alert:ack" | "alert:remove" | "drone:admin" | "user:admin" | "audit:read" | "sandbox:use";
+        Permission: "fleet:read" | "mission:read" | "alert:read" | "command:send" | "mission:write" | "alert:ack" | "alert:remove" | "mission:remove" | "drone:admin" | "user:admin" | "audit:read" | "sandbox:use";
         /** @description Which alerts a bulk removal matches. Every given field must match; an absent field matches any value. Same meaning as the GET /alerts query parameters of the same names. */
         AlertFilter: {
             drone_id?: components["schemas"]["DroneId"];
@@ -1000,6 +1012,15 @@ export interface components {
         SandboxFault: {
             drone_id: components["schemas"]["DroneId"];
             action: components["schemas"]["SandboxFaultAction"];
+        };
+        MissionUpdate: {
+            /** @description The new name, or null to clear it. Trimmed by the server; an empty or control-character name is 422. */
+            name: string | null;
+        };
+        /** @description Socket.IO event mission.removed: this mission was removed and is never shown again. Rooms: by the drone, as mission.updated (ADR 0023). */
+        MissionRemovedEvent: {
+            id: components["schemas"]["Uuid"];
+            drone_id: components["schemas"]["DroneId"];
         };
     };
     responses: {
@@ -1855,6 +1876,73 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    removeMission: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Accepted if it is a UUID, otherwise replaced by a generated one. Echoed in the response and in every log line. */
+                "X-Request-ID"?: components["parameters"]["RequestIdHeader"];
+            };
+            path: {
+                mission_id: components["parameters"]["MissionIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    updateMission: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Accepted if it is a UUID, otherwise replaced by a generated one. Echoed in the response and in every log line. */
+                "X-Request-ID"?: components["parameters"]["RequestIdHeader"];
+            };
+            path: {
+                mission_id: components["parameters"]["MissionIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MissionUpdate"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Mission"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["Unprocessable"];
             429: components["responses"]["TooManyRequests"];
         };
     };

@@ -42,5 +42,7 @@ export function eventText({ kind, data }: MissionEvent): string {
       return detail("State changed", [text("state"), text("reason")].filter(Boolean).join(", "));
     case "status":
       return detail("Drone status", text("state"));
+    case "renamed":
+      return detail("Renamed", text("name"));
   }
 }

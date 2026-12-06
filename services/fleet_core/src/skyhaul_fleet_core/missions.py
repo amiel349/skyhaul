@@ -20,11 +20,13 @@ LINK_LOSS_AFTER_S: Final = 5
 """A watched drone without a HEARTBEAT for this long gets a derived LINK_LOST alert."""
 
 MISSION_UPDATED: Final = "mission.updated"
+MISSION_REMOVED: Final = "mission.removed"
 ALERT_RAISED: Final = "alert.raised"
 ALERT_UPDATED: Final = "alert.updated"
 ALERT_REMOVED: Final = "alert.removed"
 
 FAILURE_REASON_MAX: Final = 256
+NAME_MAX: Final = 80
 
 
 def failure_reason(text: str) -> str:
@@ -38,10 +40,17 @@ def live_alerts() -> Select[Alert]:
     return select(Alert).where(Alert.deleted_at.is_(None))
 
 
+def live_missions() -> Select[Mission]:
+    """Missions that are not removed. Every mission read goes through here; only removal
+    itself looks at removed rows (ADR 0023)."""
+    return select(Mission).where(Mission.deleted_at.is_(None))
+
+
 def mission_json(mission: Mission) -> dict[str, Any]:
     return {
         "id": str(mission.id),
         "drone_id": mission.drone_id,
+        "name": mission.name,
         "state": mission.state.value,
         "waypoints": mission.waypoints,
         "correlation_id": str(mission.correlation_id),

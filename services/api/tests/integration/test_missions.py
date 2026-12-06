@@ -45,13 +45,15 @@ RACER = f"{NAMESPACE}-d003"  # N concurrent launches
 REFUSER = f"{NAMESPACE}-d004"  # its ARM is NACKed by an injected fault
 PLANNER = f"{NAMESPACE}-d005"  # plan, start, cancel; nothing flies
 MUTE = f"{NAMESPACE}-d006"  # flies a long mission while its link is cut
+REMOVER = f"{NAMESPACE}-d007"  # names, renames and removes missions; a delete races a start
+LIVER = f"{NAMESPACE}-d008"  # holds a live mission that cannot be removed
 HOME = (32.0, 34.8)
 
 
 @pytest.fixture(scope="module")
 def sim(stack: Stack, tmp_path_factory: pytest.TempPathFactory) -> Iterator[ControlClient]:
     """Registers the drones, then runs the ingestor and the simulator for the module."""
-    drones = [FLYER, ABORTER, RACER, REFUSER, PLANNER, MUTE]
+    drones = [FLYER, ABORTER, RACER, REFUSER, PLANNER, MUTE, REMOVER, LIVER]
     engine = create_engine(stack.database_url)
     with Session(engine) as session, session.begin():
         for drone_id in drones:
@@ -398,3 +400,137 @@ def test_a_drone_alert_is_stored_once_listed_and_acked_by_a_dispatcher_not_a_vie
         viewer.client.mission.create({"drone_id": PLANNER, "waypoints": [waypoint(10)]}).status_code
         == 403
     )
+
+
+def plan(actor: Actor, drone_id: str = REMOVER, **extra: Any) -> dict[str, Any]:
+    response = actor.client.mission.create(
+        {"drone_id": drone_id, "waypoints": [waypoint(30)], **extra}
+    )
+    assert response.status_code == 201, response.json
+    mission: dict[str, Any] = response.json["mission"]
+    return mission
+
+
+@pytest.mark.usefixtures("sim")
+def test_a_mission_is_named_trimmed_renamed_and_cleared_with_one_event_per_change(
+    dispatcher: Actor,
+) -> None:
+    mission = plan(dispatcher, name="  Harbour run  ")
+    assert mission["name"] == "Harbour run"
+
+    renamed = dispatcher.client.mission.rename(mission["id"], "Pier 4")
+    assert (renamed.status_code, renamed.json["name"]) == (200, "Pier 4")
+    assert dispatcher.client.mission.rename(mission["id"], "Pier 4").status_code == 200
+    cleared = dispatcher.client.mission.rename(mission["id"], None)
+    assert (cleared.status_code, cleared.json["name"]) == (200, None)
+
+    events = dispatcher.client.mission.events(mission["id"]).json["items"]
+    assert [e["data"] for e in events if e["kind"] == "renamed"] == [
+        {"name": "Pier 4"},
+        {"name": None},
+    ]
+
+
+@pytest.mark.usefixtures("sim")
+@pytest.mark.parametrize("name", ["   ", "", "x" * 81, "bell\x07", "line\nbreak"])
+def test_a_blank_long_or_control_character_name_is_422_and_nothing_changes(
+    dispatcher: Actor, name: str
+) -> None:
+    mission = plan(dispatcher, name="Keep")
+
+    renamed = dispatcher.client.mission.rename(mission["id"], name)
+    created = dispatcher.client.mission.create(
+        {"drone_id": REMOVER, "waypoints": [waypoint(30)], "name": name}
+    )
+
+    assert (renamed.status_code, created.status_code) == (422, 422)
+    assert dispatcher.client.mission.get(mission["id"]).json["name"] == "Keep"
+
+
+@pytest.mark.usefixtures("sim")
+def test_a_removed_mission_is_gone_from_every_read_and_write_and_a_second_delete_is_404(
+    dispatcher: Actor, session: Session
+) -> None:
+    mission = plan(dispatcher)
+
+    removed = dispatcher.client.mission.remove(mission["id"])
+
+    assert removed.status_code == 204
+    client = dispatcher.client.mission
+    assert client.get(mission["id"]).status_code == 404
+    assert client.events(mission["id"]).status_code == 404
+    assert client.rename(mission["id"], "x").status_code == 404
+    assert client.start(mission["id"]).status_code == 404
+    assert client.cancel(mission["id"]).status_code == 404
+    assert client.remove(mission["id"]).status_code == 404
+    listed = [m["id"] for m in client.list(query={"drone_id": REMOVER}).json["items"]]
+    assert mission["id"] not in listed
+    audited = session.scalars(
+        select(AuditEntry).where(
+            AuditEntry.action == "mission.remove", AuditEntry.target_id == mission["id"]
+        )
+    ).all()
+    assert len(audited) == 1
+
+
+@pytest.mark.usefixtures("sim")
+def test_a_finished_mission_can_be_removed(dispatcher: Actor) -> None:
+    mission = plan(dispatcher)
+    assert dispatcher.client.mission.cancel(mission["id"]).status_code == 200
+
+    assert dispatcher.client.mission.remove(mission["id"]).status_code == 204
+
+
+@pytest.mark.usefixtures("sim")
+def test_a_live_mission_cannot_be_removed_and_stays_live(dispatcher: Actor) -> None:
+    mission = plan(dispatcher, LIVER)
+    assert dispatcher.client.mission.start(mission["id"]).status_code == 202
+
+    refused = dispatcher.client.mission.remove(mission["id"])
+
+    assert (refused.status_code, refused.json["error"]) == (409, "mission_live")
+    assert dispatcher.client.mission.get(mission["id"]).status_code == 200
+
+
+@pytest.mark.usefixtures("sim")
+def test_a_viewer_can_neither_rename_nor_remove(dispatcher: Actor, viewer: Actor) -> None:
+    mission = plan(dispatcher)
+
+    assert viewer.client.mission.rename(mission["id"], "x").status_code == 403
+    assert viewer.client.mission.remove(mission["id"]).status_code == 403
+    assert dispatcher.client.mission.get(mission["id"]).status_code == 200
+
+
+@pytest.mark.usefixtures("sim")
+def test_a_delete_racing_a_start_has_one_winner(dispatcher: Actor) -> None:
+    mission = plan(dispatcher)
+    barrier = threading.Barrier(2)
+    results: dict[str, int] = {}
+
+    def run(name: str, act: Callable[[Actor], int]) -> None:
+        barrier.wait()
+        results[name] = act(dispatcher)
+
+    threads = [
+        threading.Thread(
+            target=run,
+            args=(
+                "remove",
+                lambda a: a.client.independent().mission.remove(mission["id"]).status_code,
+            ),
+        ),
+        threading.Thread(
+            target=run,
+            args=(
+                "start",
+                lambda a: a.client.independent().mission.start(mission["id"]).status_code,
+            ),
+        ),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(30)
+
+    # Either the delete won (start finds nothing) or the start won (delete sees a live mission).
+    assert (results["remove"], results["start"]) in {(204, 404), (409, 202)}
