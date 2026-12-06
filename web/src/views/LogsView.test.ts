@@ -1,0 +1,503 @@
+import { page, userEvent } from "vitest/browser";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { droneFaketory, logEntryFaketory, userFaketory } from "../../tests/faketories";
+import { fake } from "../../tests/fake-socket";
+import { fakeDb } from "../../tests/fake-db";
+import { logEndpoints } from "../../tests/fake-endpoints";
+import { renderComponent } from "../../tests/render";
+import { worker } from "../../tests/worker";
+import { useAuthStore } from "../stores/auth";
+import LogsView from "./LogsView.vue";
+
+// The live socket is the one thing the page reaches outside itself (it keeps the drone names).
+vi.mock("../realtime/socket", async () => await import("../../tests/fake-socket"));
+
+beforeEach(() => fake.reset());
+
+const C1 = "00000000-0000-4000-8000-0000000000c1";
+const C2 = "00000000-0000-4000-8000-0000000000c2";
+const C3 = "00000000-0000-4000-8000-0000000000c3";
+const M1 = "00000000-0000-4000-8000-0000000000b1";
+const M2 = "00000000-0000-4000-8000-0000000000b2";
+
+const command = logEntryFaketory.command;
+const event = logEntryFaketory.event;
+
+// Renders only the Logs page (its real header, tabs, tables and filters) on the app's router, as an admin.
+const render = () => renderComponent(LogsView, { route: "/logs", user: { role: "admin" } });
+const commandsPanel = () => page.getByRole("tabpanel", { name: "Commands" });
+const eventsPanel = () => page.getByRole("tabpanel", { name: "Mission events" });
+const commandsTable = () => page.getByRole("table", { name: "Commands" });
+const eventsTable = () => page.getByRole("table", { name: "Mission events" });
+const tab = (name: string) => page.getByRole("tab", { name });
+const button = (name: string | RegExp) => page.getByRole("button", { name });
+const openEvents = () => userEvent.click(tab("Mission events"));
+
+describe("LogsView", () => {
+  describe("Commands tab", () => {
+    it("lists the commands newest first, with the drone's name", async () => {
+      fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Courier 1" }));
+      fakeDb.logs.addCommands(
+        command({ id: C1, type: "ARM", created_at: "2026-01-01T00:00:00Z" }),
+        command({ id: C2, type: "LAND", created_at: "2026-01-01T00:10:00Z" }),
+        command({ id: C3, type: "TAKEOFF", created_at: "2026-01-01T00:05:00Z" }),
+      );
+
+      await render();
+
+      await expect.element(page.getByRole("row").nth(1)).toMatchTextContent("2026-01-01 00:10:00 UTC");
+      await expect.element(page.getByRole("row").nth(1)).toMatchTextContent("LAND");
+      await expect.element(page.getByRole("row").nth(1)).toMatchTextContent("Courier 1");
+      await expect.element(page.getByRole("row").nth(2)).toMatchTextContent("TAKEOFF");
+      await expect.element(page.getByRole("row").nth(3)).toMatchTextContent("ARM");
+    });
+
+    it("shows the duration in milliseconds, or a dash before a reply", async () => {
+      fakeDb.logs.addCommands(
+        command({ id: C1, status: "ACKED", mission_id: M2, duration_ms: 120, replied_at: "2026-01-01T00:00:01Z" }),
+        command({ id: C2, status: "SENT", duration_ms: null, mission_id: M1, created_at: "2025-12-31T00:00:00Z" }),
+      );
+
+      await render();
+
+      await expect.element(commandsTable().getByRole("cell", { name: "120 ms", exact: true })).toBeInTheDocument();
+      await expect.element(commandsTable().getByRole("cell", { name: "—", exact: true })).toBeInTheDocument();
+    });
+
+    it("names TIMED_OUT, NACKED and FAILED in words and marks a late reply as late", async () => {
+      fakeDb.logs.addCommands(
+        command({ id: C1, status: "TIMED_OUT", late: true }),
+        command({ id: C2, status: "NACKED", created_at: "2025-12-31T00:00:00Z" }),
+        command({ id: C3, status: "FAILED", created_at: "2025-12-30T00:00:00Z" }),
+      );
+
+      await render();
+
+      await expect.element(commandsTable().getByText("TIMED_OUT", { exact: true })).toBeInTheDocument();
+      await expect.element(commandsTable().getByText("NACKED", { exact: true })).toBeInTheDocument();
+      await expect.element(commandsTable().getByText("FAILED", { exact: true })).toBeInTheDocument();
+      await expect.element(commandsTable().getByText("late", { exact: true })).toBeInTheDocument();
+    });
+
+    it("shows who requested a command: you, or the user's id", async () => {
+      const other = "00000000-0000-4000-8000-000000000002";
+      fakeDb.logs.addCommands(command({ id: C1 }), command({ id: C2, requested_by: other, created_at: "2025-12-31T00:00:00Z" }));
+
+      await render();
+
+      await expect.element(commandsTable().getByRole("cell", { name: "you", exact: true })).toBeInTheDocument();
+      await expect.element(commandsTable().getByRole("cell", { name: other, exact: true })).toBeInTheDocument();
+    });
+
+    it("shows the mission id of a command that belongs to a mission, and a dash for the others", async () => {
+      fakeDb.logs.addCommands(command({ id: C1, mission_id: M1, duration_ms: 5 }), command({ id: C2, duration_ms: 5, created_at: "2025-12-31T00:00:00Z" }));
+
+      await render();
+
+      await expect.element(commandsTable().getByRole("cell", { name: M1, exact: true })).toBeInTheDocument();
+      await expect.element(commandsTable().getByRole("cell", { name: "—", exact: true })).toBeInTheDocument();
+    });
+
+    it("has no namespace column when every command is in one namespace", async () => {
+      fakeDb.logs.addCommands(command({ id: C1, namespace: "default" }), command({ id: C2, namespace: "default" }));
+
+      await render();
+
+      await expect.element(commandsTable()).toBeInTheDocument();
+      await expect.element(page.getByRole("columnheader", { name: "Namespace" })).not.toBeInTheDocument();
+    });
+
+    it("shows a namespace column when the commands span more than one namespace", async () => {
+      fakeDb.logs.addCommands(command({ id: C1, namespace: "default" }), command({ id: C2, namespace: "sbx-1" }));
+
+      await render();
+
+      await expect.element(page.getByRole("columnheader", { name: "Namespace" })).toBeInTheDocument();
+      await expect.element(commandsTable().getByRole("cell", { name: "sbx-1", exact: true })).toBeInTheDocument();
+    });
+
+    it("opens the details of a command: correlation id, NACK reason and detail, sent and replied times", async () => {
+      fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Courier 1" }));
+      fakeDb.logs.addCommands(
+        command({
+          id: C1,
+          status: "NACKED",
+          correlation_id: "00000000-0000-4000-8000-0000000000e9",
+          nack_reason: "INVALID_STATE",
+          nack_detail: "<b>not armed</b>",
+          sent_at: "2026-01-01T00:00:02Z",
+          replied_at: "2026-01-01T00:00:03Z",
+        }),
+      );
+      await render();
+      const toggle = button(/^Details of ARM to Courier 1/);
+      await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+
+      await userEvent.click(toggle);
+
+      await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
+      await expect.element(page.getByText("00000000-0000-4000-8000-0000000000e9", { exact: true })).toBeInTheDocument();
+      await expect.element(page.getByText("INVALID_STATE", { exact: true })).toBeInTheDocument();
+      // Drone text is shown as text, never as HTML.
+      await expect.element(page.getByText("<b>not armed</b>", { exact: true })).toBeInTheDocument();
+      await expect.element(page.getByText("2026-01-01 00:00:02 UTC", { exact: true })).toBeInTheDocument();
+      await expect.element(page.getByText("2026-01-01 00:00:03 UTC", { exact: true })).toBeInTheDocument();
+    });
+
+    it("closes the details again", async () => {
+      fakeDb.logs.addCommands(command({ id: C1, correlation_id: "00000000-0000-4000-8000-0000000000e9" }));
+      await render();
+      const toggle = button(/^Details of ARM/);
+      await userEvent.click(toggle);
+
+      await userEvent.click(toggle);
+
+      await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+      await expect.element(page.getByText("00000000-0000-4000-8000-0000000000e9", { exact: true })).not.toBeInTheDocument();
+    });
+
+    it("says there are no commands when the log is empty", async () => {
+      await render();
+
+      await expect.element(commandsPanel().getByText("No commands")).toBeInTheDocument();
+    });
+
+    it("sends no filter at first, and asks for the newest page", async () => {
+      await render();
+
+      await expect.poll(() => fakeDb.logs.listedCommands.length).toBe(1);
+      const query = fakeDb.logs.listedCommands[0]!;
+      expect([...query.keys()].sort()).toEqual(["limit"]);
+    });
+
+    it("asks the server for one drone when the drone filter changes", async () => {
+      fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Courier 1" }), droneFaketory.build({ id: "d2", name: "Courier 2" }));
+      fakeDb.logs.addCommands(
+        command({ id: C1, drone_id: "d1", type: "ARM" }),
+        command({ id: C2, drone_id: "d2", type: "LAND", created_at: "2025-12-31T00:00:00Z" }),
+      );
+      await render();
+      await expect.element(commandsTable().getByText("LAND", { exact: true })).toBeInTheDocument();
+
+      await userEvent.selectOptions(commandsPanel().getByLabelText("Drone"), "d2");
+
+      await expect.poll(() => fakeDb.logs.listedCommands.at(-1)?.get("drone_id")).toBe("d2");
+      await expect.element(commandsTable().getByText("ARM", { exact: true })).not.toBeInTheDocument();
+    });
+
+    it("asks the server for one type when the type filter changes", async () => {
+      await render();
+
+      await userEvent.selectOptions(commandsPanel().getByLabelText("Type"), "GOTO");
+
+      await expect.poll(() => fakeDb.logs.listedCommands.at(-1)?.get("type")).toBe("GOTO");
+    });
+
+    it("asks the server for one status when the status filter changes", async () => {
+      await render();
+
+      await userEvent.selectOptions(commandsPanel().getByLabelText("Status"), "TIMED_OUT");
+
+      await expect.poll(() => fakeDb.logs.listedCommands.at(-1)?.get("status")).toBe("TIMED_OUT");
+    });
+
+    it("asks for a time range, read as UTC, from the From and To fields", async () => {
+      await render();
+
+      await userEvent.fill(commandsPanel().getByLabelText("From (UTC)"), "2026-01-01T10:30");
+      await userEvent.fill(commandsPanel().getByLabelText("To (UTC)"), "2026-01-02T11:45");
+
+      await expect.poll(() => fakeDb.logs.listedCommands.at(-1)?.get("since")).toBe("2026-01-01T10:30:00.000Z");
+      await expect.poll(() => fakeDb.logs.listedCommands.at(-1)?.get("until")).toBe("2026-01-02T11:45:00.000Z");
+    });
+
+    it("drops the answer of an older filter that arrives after a newer one", async () => {
+      fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Courier 1" }), droneFaketory.build({ id: "d2", name: "Courier 2" }));
+      fakeDb.logs.addCommands(
+        command({ id: C1, drone_id: "d1", type: "ARM" }),
+        command({ id: C2, drone_id: "d2", type: "LAND", created_at: "2025-12-31T00:00:00Z" }),
+      );
+      const slow = logEndpoints.slowCommandsOf("d2");
+      worker.use(slow.handler);
+      await render();
+      await expect.element(commandsTable().getByText("ARM", { exact: true })).toBeInTheDocument();
+
+      await userEvent.selectOptions(commandsPanel().getByLabelText("Drone"), "d2");
+      await userEvent.selectOptions(commandsPanel().getByLabelText("Drone"), "d1");
+      slow.release();
+
+      await expect.element(commandsTable().getByText("ARM", { exact: true })).toBeInTheDocument();
+      await expect.element(commandsTable().getByText("LAND", { exact: true })).not.toBeInTheDocument();
+    });
+
+    it("loads the next page on Load more, with a note that more exist", async () => {
+      worker.use(logEndpoints.pagedCommands([command({ id: C1, type: "ARM" })], [command({ id: C2, type: "LAND" })]));
+      await render();
+      await expect.element(commandsPanel().getByText(/1 commands shown, more exist\./)).toBeInTheDocument();
+
+      await userEvent.click(button("Load more"));
+
+      await expect.element(commandsTable().getByText("LAND", { exact: true })).toBeInTheDocument();
+      await expect.element(commandsTable().getByText("ARM", { exact: true })).toBeInTheDocument();
+      await expect.element(button("Load more")).not.toBeInTheDocument();
+    });
+
+    it("tells the user when Load more fails, and keeps the rows and the button", async () => {
+      worker.use(logEndpoints.pagedCommandsFailingMore([command({ id: C1, type: "ARM" })]));
+      await render();
+
+      await userEvent.click(button("Load more"));
+
+      await expect.element(page.getByRole("alert")).toHaveTextContent("Could not load more commands");
+      await expect.element(commandsTable().getByText("ARM", { exact: true })).toBeInTheDocument();
+      await expect.element(button("Load more")).toBeInTheDocument();
+    });
+
+    it("reads the first page again on Refresh and shows what is new", async () => {
+      fakeDb.logs.addCommands(command({ id: C1, type: "ARM" }));
+      await render();
+      await expect.element(commandsTable().getByText("ARM", { exact: true })).toBeInTheDocument();
+      fakeDb.logs.addCommands(command({ id: C2, type: "LAND", created_at: "2026-02-01T00:00:00Z" }));
+
+      await userEvent.click(button("Refresh"));
+
+      await expect.element(commandsTable().getByText("LAND", { exact: true })).toBeInTheDocument();
+    });
+
+    it("says Not allowed when the server answers 403", async () => {
+      worker.use(...logEndpoints.failWith(403));
+
+      await render();
+
+      await expect.element(commandsPanel().getByText("Not allowed")).toBeInTheDocument();
+      await expect.element(commandsTable()).not.toBeInTheDocument();
+    });
+
+    it("offers Retry when the commands cannot be loaded", async () => {
+      worker.use(...logEndpoints.failWith(500));
+      await render();
+      await expect.element(page.getByRole("alert")).toMatchTextContent("Could not load the commands");
+      fakeDb.logs.addCommands(command({ id: C1, type: "ARM" }));
+      worker.use(...logEndpoints.happyPath);
+
+      await userEvent.click(button("Retry"));
+
+      await expect.element(commandsTable().getByText("ARM", { exact: true })).toBeInTheDocument();
+    });
+  });
+
+  describe("Mission events tab", () => {
+    it("lists the events newest first, with the mission's name or its id, and the drone's name", async () => {
+      fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Courier 1" }));
+      fakeDb.logs.addEvents(
+        event({ id: 1, mission_id: M1, mission_name: "Roof delivery", kind: "created", ts: "2026-01-01T00:00:00Z" }),
+        event({ id: 2, mission_id: M2, mission_name: null, kind: "state_changed", ts: "2026-01-01T00:10:00Z" }),
+      );
+      await render();
+
+      await openEvents();
+
+      await expect.element(eventsTable().getByRole("row").nth(1)).toMatchTextContent(M2);
+      await expect.element(eventsTable().getByRole("row").nth(1)).toMatchTextContent("state_changed");
+      await expect.element(eventsTable().getByRole("row").nth(1)).toMatchTextContent("Courier 1");
+      await expect.element(eventsTable().getByRole("row").nth(2)).toMatchTextContent("Roof delivery");
+      await expect.element(eventsTable().getByRole("row").nth(2)).toMatchTextContent("2026-01-01 00:00:00 UTC");
+    });
+
+    it("shows a short summary of the data, and all of it in the details", async () => {
+      const data = { from: "ACTIVE", to: "COMPLETED", reason: "x".repeat(100) };
+      fakeDb.logs.addEvents(event({ id: 1, kind: "state_changed", data }));
+      await render();
+      await openEvents();
+      await expect.element(eventsTable().getByText(/^from ACTIVE, to COMPLETED, reason x+…$/)).toBeInTheDocument();
+
+      await userEvent.click(button(/^Details of state_changed/));
+
+      await expect.element(eventsPanel().getByText(`from ACTIVE, to COMPLETED, reason ${"x".repeat(100)}`, { exact: true })).toBeInTheDocument();
+    });
+
+    it("shows the mission name and the data as plain text, never as HTML", async () => {
+      fakeDb.logs.addEvents(event({ id: 1, mission_name: "<b>bold</b>", data: { note: "<i>x</i>" } }));
+      await render();
+
+      await openEvents();
+
+      await expect.element(eventsTable().getByRole("cell", { name: "<b>bold</b>", exact: true })).toBeInTheDocument();
+      await expect.element(eventsTable().getByRole("cell", { name: "note <i>x</i>", exact: true })).toBeInTheDocument();
+    });
+
+    it("has no namespace column for one namespace and shows it for several", async () => {
+      fakeDb.logs.addEvents(event({ id: 1, namespace: "default" }), event({ id: 2, namespace: "sbx-1", ts: "2025-12-31T00:00:00Z" }));
+      await render();
+
+      await openEvents();
+
+      await expect.element(eventsPanel().getByRole("columnheader", { name: "Namespace" })).toBeInTheDocument();
+      await expect.element(eventsTable().getByRole("cell", { name: "sbx-1", exact: true })).toBeInTheDocument();
+    });
+
+    it("has no namespace column when every event is in one namespace", async () => {
+      fakeDb.logs.addEvents(event({ id: 1, namespace: "default" }), event({ id: 2, namespace: "default" }));
+      await render();
+
+      await openEvents();
+
+      await expect.element(eventsTable()).toBeInTheDocument();
+      await expect.element(eventsPanel().getByRole("columnheader", { name: "Namespace" })).not.toBeInTheDocument();
+    });
+
+    it("is read only when the tab is first opened, and not again when it is opened a second time", async () => {
+      await render();
+
+      await openEvents();
+      await userEvent.click(tab("Commands"));
+      await openEvents();
+
+      await expect.poll(() => fakeDb.logs.listedEvents.length).toBe(1);
+    });
+
+    it("asks the server for one mission when a whole mission id is pasted, and not for half of one", async () => {
+      await render();
+      await openEvents();
+      await expect.poll(() => fakeDb.logs.listedEvents.length).toBe(1);
+
+      await userEvent.fill(eventsPanel().getByLabelText("Mission id"), "00000000-0000");
+      await expect.element(eventsPanel().getByText("Not a mission id: the filter is not applied yet")).toBeInTheDocument();
+      expect(fakeDb.logs.listedEvents).toHaveLength(1);
+      await userEvent.fill(eventsPanel().getByLabelText("Mission id"), M1);
+
+      await expect.poll(() => fakeDb.logs.listedEvents.at(-1)?.get("mission_id")).toBe(M1);
+    });
+
+    it("asks the server for one drone when the drone filter changes", async () => {
+      fakeDb.drones.add(droneFaketory.build({ id: "d2", name: "Courier 2" }));
+      await render();
+      await openEvents();
+
+      await userEvent.selectOptions(eventsPanel().getByLabelText("Drone"), "d2");
+
+      await expect.poll(() => fakeDb.logs.listedEvents.at(-1)?.get("drone_id")).toBe("d2");
+    });
+
+    it("asks the server for one kind when the kind filter changes", async () => {
+      await render();
+      await openEvents();
+
+      await userEvent.selectOptions(eventsPanel().getByLabelText("Kind"), "renamed");
+
+      await expect.poll(() => fakeDb.logs.listedEvents.at(-1)?.get("kind")).toBe("renamed");
+    });
+
+    it("asks for a time range, read as UTC, from the From and To fields", async () => {
+      await render();
+      await openEvents();
+
+      await userEvent.fill(eventsPanel().getByLabelText("From (UTC)"), "2026-01-01T10:30");
+      await userEvent.fill(eventsPanel().getByLabelText("To (UTC)"), "2026-01-02T11:45");
+
+      await expect.poll(() => fakeDb.logs.listedEvents.at(-1)?.get("since")).toBe("2026-01-01T10:30:00.000Z");
+      await expect.poll(() => fakeDb.logs.listedEvents.at(-1)?.get("until")).toBe("2026-01-02T11:45:00.000Z");
+    });
+
+    it("loads the next page on Load more", async () => {
+      worker.use(logEndpoints.pagedEvents([event({ id: 1, kind: "created" })], [event({ id: 2, kind: "renamed" })]));
+      await render();
+      await openEvents();
+      await expect.element(eventsPanel().getByText(/1 events shown, more exist\./)).toBeInTheDocument();
+
+      await userEvent.click(eventsPanel().getByRole("button", { name: "Load more" }));
+
+      await expect.element(eventsTable().getByText("renamed", { exact: true })).toBeInTheDocument();
+      await expect.element(eventsTable().getByText("created", { exact: true })).toBeInTheDocument();
+    });
+
+    it("says Not allowed when the server answers 403", async () => {
+      worker.use(...logEndpoints.failWith(403));
+      await render();
+
+      await openEvents();
+
+      await expect.element(eventsPanel().getByText("Not allowed")).toBeInTheDocument();
+    });
+
+    it("reads the open tab again on Refresh", async () => {
+      await render();
+      await openEvents();
+      await expect.poll(() => fakeDb.logs.listedEvents.length).toBe(1);
+
+      await userEvent.click(button("Refresh"));
+
+      await expect.poll(() => fakeDb.logs.listedEvents.length).toBe(2);
+      expect(fakeDb.logs.listedCommands).toHaveLength(1);
+    });
+
+    it("keeps the Commands tab's filter and rows while the other tab is open", async () => {
+      fakeDb.logs.addCommands(command({ id: C1, type: "ARM" }));
+      await render();
+      await userEvent.selectOptions(commandsPanel().getByLabelText("Type"), "ARM");
+      await expect.poll(() => fakeDb.logs.listedCommands.length).toBe(2);
+
+      await openEvents();
+      await userEvent.click(tab("Commands"));
+
+      await expect.element(commandsPanel().getByLabelText("Type")).toHaveValue("ARM");
+      await expect.element(commandsTable().getByText("ARM", { exact: true }).first()).toBeInTheDocument();
+      expect(fakeDb.logs.listedCommands).toHaveLength(2);
+    });
+  });
+
+  describe("tabs", () => {
+    it("is a tab list with the Commands tab selected, and each panel is labelled by its tab", async () => {
+      await render();
+
+      await expect.element(page.getByRole("tablist", { name: "Logs" })).toBeInTheDocument();
+      await expect.element(tab("Commands")).toHaveAttribute("aria-selected", "true");
+      await expect.element(tab("Mission events")).toHaveAttribute("aria-selected", "false");
+      await expect.element(commandsPanel()).toBeInTheDocument();
+    });
+
+    it("moves between the tabs with the arrow keys, Home and End, and the focus follows", async () => {
+      await render();
+      tab("Commands").element().focus();
+
+      await userEvent.keyboard("{ArrowRight}");
+      await expect.element(tab("Mission events")).toHaveAttribute("aria-selected", "true");
+      await expect.element(tab("Mission events")).toHaveFocus();
+      await expect.element(eventsPanel()).toBeInTheDocument();
+
+      await userEvent.keyboard("{ArrowRight}");
+      await expect.element(tab("Commands")).toHaveFocus();
+
+      await userEvent.keyboard("{End}");
+      await expect.element(tab("Mission events")).toHaveFocus();
+
+      await userEvent.keyboard("{Home}");
+      await expect.element(tab("Commands")).toHaveFocus();
+
+      await userEvent.keyboard("{ArrowLeft}");
+      await expect.element(tab("Mission events")).toHaveAttribute("aria-selected", "true");
+    });
+
+    it("keeps only the selected tab in the tab order", async () => {
+      await render();
+
+      await expect.element(tab("Commands")).toHaveAttribute("tabindex", "0");
+      await expect.element(tab("Mission events")).toHaveAttribute("tabindex", "-1");
+    });
+  });
+
+  it("has the page heading, as a focus target", async () => {
+    await render();
+
+    await expect.element(page.getByRole("heading", { level: 1, name: "Logs" })).toHaveAttribute("tabindex", "-1");
+  });
+
+  it("leaves for the map when the signed-in role no longer reads the logs", async () => {
+    const { router, pinia } = await render();
+    await expect.element(commandsPanel().getByText("No commands")).toBeInTheDocument();
+
+    useAuthStore(pinia).user = userFaketory.build({ role: "dispatcher" });
+
+    await expect.poll(() => router.currentRoute.value.name).toBe("fleet");
+  });
+});

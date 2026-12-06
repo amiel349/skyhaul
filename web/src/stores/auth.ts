@@ -9,6 +9,7 @@ import { useCommandsStore } from "./commands";
 import { useConnectionStore } from "./connection";
 import { useFleetStore } from "./fleet";
 import { useFleetFilterStore } from "./fleetFilter";
+import { useLogsStore } from "./logs";
 import { useMapPickStore } from "./mapPick";
 import { useMissionsStore } from "./missions";
 import { useSandboxStore } from "./sandbox";
@@ -208,6 +209,7 @@ export const useAuthStore = defineStore("auth", () => {
     useCommandsStore().reset();
     useAlertsStore().reset();
     useMissionsStore().reset();
+    useLogsStore().reset();
   }
 
   /** Clear every store. `signOut` is the user's logout; this alone is what a dead session needs. */

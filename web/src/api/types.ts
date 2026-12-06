@@ -33,3 +33,7 @@ export type AlertFilter = components["schemas"]["AlertFilter"];
 export type AlertRemoveRequest = components["schemas"]["AlertRemoveRequest"];
 export type AlertRemovePreview = components["schemas"]["AlertRemovePreview"];
 export type AlertRemoveResult = components["schemas"]["AlertRemoveResult"];
+export type CommandType = components["schemas"]["CommandType"];
+export type CommandLogEntry = components["schemas"]["CommandLogEntry"];
+export type MissionEventKind = components["schemas"]["MissionEventKind"];
+export type MissionEventLogEntry = components["schemas"]["MissionEventLogEntry"];

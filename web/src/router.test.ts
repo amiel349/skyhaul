@@ -138,6 +138,46 @@ describe("router entry of the public demo", () => {
     expect(router.currentRoute.value.name).toBe("alerts");
   });
 
+  it("keeps the logs page behind sign-in, with ?next= for the login page", async () => {
+    const router = createAppRouter(createMemoryHistory());
+
+    await router.push("/logs");
+
+    expect(router.currentRoute.value.name).toBe("login");
+    expect(router.currentRoute.value.query.next).toBe("/logs");
+  });
+
+  it("opens the logs page for an admin", async () => {
+    const router = createAppRouter(createMemoryHistory());
+    const auth = useAuthStore();
+    auth.token = "tok-1";
+    auth.user = userFaketory.build({ role: "admin" });
+
+    await router.push("/logs");
+
+    expect(router.currentRoute.value.name).toBe("logs");
+  });
+
+  it.each(["dispatcher", "viewer", "visitor"] as const)("sends a %s away from the logs page to the map", async (role) => {
+    const router = createAppRouter(createMemoryHistory());
+    const auth = useAuthStore();
+    auth.token = "tok-1";
+    auth.user = userFaketory.build({ role });
+
+    await router.push("/logs");
+
+    expect(router.currentRoute.value.name).toBe("fleet");
+  });
+
+  it("sends a new visitor, made on the way in, to the map instead of the logs page", async () => {
+    fakeDb.sandbox.enable();
+    const router = createAppRouter(createMemoryHistory());
+
+    await router.push("/logs");
+
+    expect(router.currentRoute.value.name).toBe("fleet");
+  });
+
   it("keeps the drones page behind sign-in, and opens it for a signed-in user", async () => {
     const router = createAppRouter(createMemoryHistory());
 
