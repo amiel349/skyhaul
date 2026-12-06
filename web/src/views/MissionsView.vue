@@ -15,7 +15,7 @@ import { formatTimestamp } from "../components/format";
 import { MISSION_STATES, missionChip, progressText } from "../components/missionView";
 import StatusChip from "../components/StatusChip.vue";
 import { missionBlockedReason } from "../commands/availability";
-import { removeStep } from "../missions/removeStep";
+import { ABORT_FIRST, REMOVED_ELSEWHERE, removalText } from "../missions/removal";
 import { missionTitle } from "../missions/title";
 import { useAuthStore } from "../stores/auth";
 import { useConnectionStore } from "../stores/connection";
@@ -112,22 +112,34 @@ const hasMore = computed(
 
 const plural = (count: number): string => (count === 1 ? "mission" : "missions");
 const rowLabel = (mission: Mission): string => `Select ${missionTitle(mission)}`;
-const LIVE_REASON = "Abort it first";
 /** The table disables the checkbox of a live mission, so it never reaches a bulk delete. */
-const lockedReason = (mission: Mission): string | null => (isLive(mission.state) ? `Live: ${LIVE_REASON.toLowerCase()}` : null);
+const lockedReason = (mission: Mission): string | null => (isLive(mission.state) ? `${ABORT_FIRST} for ${missionTitle(mission)}` : null);
 
 /** Why a planned mission cannot be launched now (the same reasons as in the mission's page), or null. */
 const blockedReason = (mission: Mission): string | null =>
   missionBlockedReason(fleet.drones.get(mission.drone_id)?.state ?? null, connection.status === "live");
 
-// One mission: Delete asks first.
-const confirming = shallowRef<Mission | null>(null);
+// One mission: Delete asks first. The dialog follows the store's copy of the mission, so its text and its
+// confirm button change if the mission goes live meanwhile, and it closes if someone else removes it.
+const deletingId = ref<string | null>(null);
+const deleting = computed(() => (deletingId.value ? missions.byId.get(deletingId.value) : undefined));
+const waitingDrone = (mission: Mission): string | null =>
+  missions.waiting.has(mission.id) ? droneName(mission.drone_id) : null;
+/** Our own delete is running: the row leaving is its result, not someone else's removal. */
+let ownDelete = false;
 async function deleteOne(): Promise<void> {
-  const mission = confirming.value;
-  if (!mission) return;
-  await missions.remove(mission.id);
-  confirming.value = null;
+  const id = deletingId.value;
+  if (!id || missions.removing.has(id)) return;
+  ownDelete = true;
+  await missions.remove(id);
+  ownDelete = false;
+  deletingId.value = null;
 }
+watch(deleting, (now, before) => {
+  if (now !== undefined || before === undefined || ownDelete || missions.byId.has(before.id)) return;
+  deletingId.value = null;
+  missions.removedNotice = REMOVED_ELSEWHERE;
+});
 
 // Several: the same single-mission calls, one after the other, through the shared runner.
 const confirmingBulk = shallowRef<{ ids: string[]; liveSkipped: number } | null>(null);
@@ -154,12 +166,11 @@ async function deleteSelected(): Promise<void> {
   if (!asked) return;
   working.value = true;
   outcome.value = null;
-  // A mission may have gone live since it was selected: it is checked again right before its call and
-  // skipped (reported as not deleted), never sent.
+  // A mission may have gone live since it was selected: remove() checks its state again right before the
+  // call and does not send it (it counts as not deleted, with the reason).
   const result = await runBulk("Deleted", "delete", "mission", asked.ids, async (id) => {
-    const mission = missions.byId.get(id);
-    if (mission && !isRemovable(mission.state)) return { ok: false, message: "it is live, abort it first" };
-    return removeStep(await missions.remove(id));
+    // The store itself refuses a live mission without sending anything (LIVE_REMOVE_MESSAGE).
+    return await missions.remove(id);
   });
   working.value = false;
   clearAfterDelete(result.done);
@@ -201,6 +212,13 @@ async function loadMore(): Promise<void> {
       >
         Missions
       </h1>
+      <p
+        class="muted"
+        role="status"
+        data-testid="missions-page-notice"
+      >
+        {{ missions.removedNotice }}
+      </p>
       <p
         v-if="outcome"
         :class="outcome.failed ? 'err' : 'ok'"
@@ -286,7 +304,7 @@ async function loadMore(): Promise<void> {
               size="sm"
               variant="primary"
               :loading="missions.pending.get(row.id) === 'start'"
-              :disabled="missions.pending.has(row.id) || blockedReason(row) !== null"
+              :disabled="missions.pending.has(row.id) || missions.removing.has(row.id) || blockedReason(row) !== null"
               :aria-label="`Launch ${missionTitle(row)}`"
               :aria-describedby="blockedReason(row) ? `missions-page-launch-blocked-${row.id}` : undefined"
               :data-testid="`missions-page-launch-${row.id}`"
@@ -299,11 +317,12 @@ async function loadMore(): Promise<void> {
               size="sm"
               variant="danger"
               :loading="missions.removing.has(row.id)"
-              :disabled="!isRemovable(row.state)"
+              :disabled="missions.removing.has(row.id)"
+              :aria-disabled="isLive(row.state) ? 'true' : undefined"
               :aria-label="`Delete ${missionTitle(row)}`"
               :aria-describedby="isRemovable(row.state) ? undefined : `missions-page-live-${row.id}`"
               :data-testid="`missions-page-delete-${row.id}`"
-              @click="confirming = row"
+              @click="!isLive(row.state) && (deletingId = row.id)"
             >
               Delete
             </AppButton>
@@ -314,7 +333,7 @@ async function loadMore(): Promise<void> {
             class="muted"
             :data-testid="`missions-page-live-${row.id}`"
           >
-            {{ LIVE_REASON }}
+            {{ ABORT_FIRST }}<span class="sr-only"> for {{ missionTitle(row) }}</span>
           </p>
           <p
             v-if="canLaunch && row.state === 'PLANNED' && blockedReason(row)"
@@ -366,22 +385,16 @@ async function loadMore(): Promise<void> {
       </p>
     </main>
     <ConfirmDialog
-      :open="confirming !== null"
-      title="Delete this mission?"
+      :open="deleting !== undefined"
+      title="Delete the mission?"
       confirm-label="Delete"
-      :busy="confirming !== null && missions.removing.has(confirming.id)"
+      :busy="deleting ? missions.removing.has(deleting.id) : false"
+      :confirm-disabled="deleting ? isLive(deleting.state) : false"
       testid="missions-page-delete-dialog"
       @confirm="void deleteOne()"
-      @cancel="confirming = null"
+      @cancel="deletingId = null"
     >
-      <p v-if="confirming">
-        {{ missionTitle(confirming) }} is deleted for everyone.
-        {{
-          confirming.state === "PLANNED"
-            ? "It was never launched."
-            : "It has finished: its history is hidden from the lists."
-        }}
-      </p>
+      <p>{{ deleting ? removalText(deleting, waitingDrone(deleting)) : "" }}</p>
     </ConfirmDialog>
     <ConfirmDialog
       :open="confirmingBulk !== null"
@@ -466,6 +479,14 @@ p {
 }
 .muted {
   color: var(--muted);
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .warn {
   color: var(--warn);

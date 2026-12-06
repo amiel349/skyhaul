@@ -229,11 +229,103 @@ describe("MissionDetail", () => {
     },
   );
 
-  it.each(["DISPATCHING", "ACTIVE"] as const)("does not offer Delete on a %s mission", async (state) => {
+  it.each(["DISPATCHING", "ACTIVE"] as const)("disables Delete on a %s mission and says to abort it first", async (state) => {
     await renderDetail({ state });
 
-    await expect.element(button("Abort")).toBeInTheDocument();
+    await expect.element(button("Delete mission")).toHaveAttribute("aria-disabled", "true");
+    await expect.element(button("Delete mission")).toHaveAccessibleDescription("Abort the mission before deleting it");
+    await expect.element(page.getByText("Abort the mission before deleting it")).toBeVisible();
+  });
+
+  it("keeps a disabled Delete reachable by keyboard and opens no dialog when it is pressed", async () => {
+    await renderDetail({ state: "ACTIVE" });
+    button("Delete mission").element().focus();
+
+    await userEvent.keyboard("{Enter}");
+
+    await expect.element(button("Delete mission")).toHaveFocus();
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("disables the confirm button when the mission went live while the dialog was open", async () => {
+    const { id, missions } = await renderDetail({ state: "PLANNED" });
+    await userEvent.click(button("Delete mission"));
+
+    missions.applyUpdate(missionFaketory.build({ id, state: "ACTIVE" }));
+
+    await expect.element(page.getByRole("dialog")).toMatchTextContent("is live. Abort it first.");
+    await expect.element(page.getByRole("dialog").getByRole("button", { name: "Delete", exact: true })).toBeDisabled();
+  });
+
+  it("says to abort it first when the server answers 409 for a mission the page still showed as planned", async () => {
+    const { id } = await renderDetail({ state: "PLANNED" });
+    await userEvent.click(button("Delete mission"));
+    fakeDb.missions.move(id, "ACTIVE");
+
+    await userEvent.click(page.getByRole("dialog").getByRole("button", { name: "Delete", exact: true }));
+
+    await expect.element(page.getByRole("alert")).toHaveTextContent("The mission is live. Abort it first");
+  });
+
+  it("closes the dialog and says so when someone else removed the mission meanwhile", async () => {
+    const { id, missions } = await renderDetail({ state: "PLANNED" });
+    await userEvent.click(button("Delete mission"));
+
+    missions.applyRemoved(id);
+
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    await expect.element(page.getByText("This mission was already removed")).toBeInTheDocument();
+  });
+
+  it("gives the focus back to Delete mission when the delete fails", async () => {
+    worker.use(missionEndpoints.respondWith("remove", 403));
+    await renderDetail({ state: "PLANNED" });
+    await userEvent.click(button("Delete mission"));
+
+    await userEvent.click(page.getByRole("dialog").getByRole("button", { name: "Delete", exact: true }));
+
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Not allowed");
+    await expect.element(button("Delete mission")).toHaveFocus();
+  });
+
+  it("shows a viewer no Delete on a live mission", async () => {
+    await renderDetail({ state: "ACTIVE" }, "viewer");
+
     await expect.element(button("Delete mission")).not.toBeInTheDocument();
+    await expect.element(page.getByText("Abort the mission before deleting it")).not.toBeInTheDocument();
+  });
+
+  it("says a planned mission has not been launched in the confirmation", async () => {
+    await renderDetail({ state: "PLANNED", name: "Harbour run" });
+
+    await userEvent.click(button("Delete mission"));
+
+    await expect.element(page.getByRole("dialog")).toMatchTextContent(
+      '"Harbour run" has not been launched. It is removed for everyone and its history is hidden.',
+    );
+  });
+
+  it("says a finished mission is finished in the confirmation", async () => {
+    await renderDetail({ state: "COMPLETED", name: "Harbour run" });
+
+    await userEvent.click(button("Delete mission"));
+
+    await expect.element(page.getByRole("dialog")).toMatchTextContent(
+      '"Harbour run" is finished. It is removed for everyone and its history is hidden.',
+    );
+  });
+
+  it("says deleting a plan that waits for a drone to land also cancels the launch", async () => {
+    const { missions } = await renderDetail({ state: "ACTIVE" });
+    const saved = await missions.replaceLive("d1", missionFaketory.waypoints(1), null);
+    if (!saved?.ok) throw new Error("the plan was not saved");
+    missions.open(saved.mission.id);
+
+    await userEvent.click(button("Delete mission"));
+
+    await expect.element(page.getByRole("dialog")).toMatchTextContent(
+      "Deleting it also cancels the launch that waits for Alpha to land.",
+    );
   });
 
   it("asks before deleting, and deletes only after the confirmation", async () => {

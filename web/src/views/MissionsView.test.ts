@@ -216,23 +216,23 @@ describe("MissionsView", () => {
     await expect.element(cell("PLANNED")).toBeInTheDocument();
   });
 
-  it("asks before deleting a planned mission and says it was never launched", async () => {
+  it("asks before deleting a planned mission and says it has not been launched", async () => {
     fakeDb.missions.add(planned(M1, "Roof delivery"));
     await render();
 
     await userEvent.click(button("Delete Roof delivery"));
 
-    await expect.element(page.getByRole("dialog", { name: "Delete this mission?" })).toBeInTheDocument();
-    await expect.element(page.getByRole("dialog")).toMatchTextContent("It was never launched.");
+    await expect.element(page.getByRole("dialog", { name: "Delete the mission?" })).toBeInTheDocument();
+    await expect.element(page.getByRole("dialog")).toMatchTextContent("has not been launched");
     expect(fakeDb.missions.requests).toEqual([]);
   });
 
-  it("deletes a finished mission on confirm, saying its history is hidden", async () => {
+  it("deletes a finished mission on confirm, saying it is finished and its history is hidden", async () => {
     fakeDb.missions.add(finished(M1, "Done A"));
     await render();
 
     await userEvent.click(button("Delete Done A"));
-    await expect.element(page.getByRole("dialog")).toMatchTextContent("its history is hidden");
+    await expect.element(page.getByRole("dialog")).toMatchTextContent("is finished");
     await userEvent.click(confirm());
 
     await expect.element(cell("Done A")).not.toBeInTheDocument();
@@ -262,13 +262,59 @@ describe("MissionsView", () => {
     await expect.element(cell("Roof delivery")).toBeInTheDocument();
   });
 
-  it("disables Delete on a live mission and shows Abort it first, tied to the button", async () => {
+  it("shows Delete on a live mission as disabled, with the reason naming the mission", async () => {
     fakeDb.missions.add(live(M1, "Run A"));
 
     await render();
 
-    await expect.element(button("Delete Run A")).toBeDisabled();
-    await expect.element(button("Delete Run A")).toHaveAccessibleDescription("Abort it first");
+    await expect.element(button("Delete Run A")).toHaveAttribute("aria-disabled", "true");
+    await expect.element(button("Delete Run A")).toHaveAccessibleDescription("Abort the mission before deleting it for Run A");
+  });
+
+  it("ignores a click on the disabled Delete of a live mission", async () => {
+    fakeDb.missions.add(live(M1, "Run A"));
+    await render();
+
+    // Playwright waits for an enabled element, and aria-disabled is not "disabled": force the click through.
+    await userEvent.click(button("Delete Run A"), { force: true });
+
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    expect(fakeDb.missions.requests).toEqual([]);
+  });
+
+  it("disables the confirm button and says the mission is live when it goes live while the dialog is open", async () => {
+    fakeDb.missions.add(planned(M1, "Plan A"));
+    await render();
+    await userEvent.click(button("Delete Plan A"));
+
+    fake.handlers?.onMissionUpdated(live(M1, "Plan A"));
+
+    await expect.element(confirm()).toBeDisabled();
+    await expect.element(page.getByRole("dialog")).toMatchTextContent("is live");
+  });
+
+  it("closes the dialog and says so when someone else removed the mission meanwhile", async () => {
+    fakeDb.missions.add(planned(M1, "Plan A"));
+    await render();
+    await userEvent.click(button("Delete Plan A"));
+
+    fake.handlers?.onMissionRemoved({ id: M1, drone_id: "d1" });
+
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    await expect.element(page.getByText("This mission was already removed")).toBeInTheDocument();
+  });
+
+  it("disables Launch on a row while its delete is in flight", async () => {
+    let release = (): void => {};
+    worker.use(missionEndpoints.holdBack("remove", new Promise<void>((resolve) => (release = resolve))));
+    fakeDb.missions.add(planned(M1, "Plan A"));
+    await render();
+    await userEvent.click(button("Delete Plan A"));
+
+    await userEvent.click(confirm());
+
+    await expect.element(button("Launch Plan A")).toBeDisabled();
+    release();
   });
 
   it("does not let a live mission be selected, and says why", async () => {
@@ -277,7 +323,7 @@ describe("MissionsView", () => {
     await render();
 
     await expect.element(checkbox("Select Run A")).toBeDisabled();
-    await expect.element(checkbox("Select Run A")).toHaveAccessibleDescription(/abort it first/);
+    await expect.element(checkbox("Select Run A")).toHaveAccessibleDescription("Abort the mission before deleting it for Run A");
   });
 
   it("leaves live missions out of the selection made with the header checkbox", async () => {
@@ -329,7 +375,7 @@ describe("MissionsView", () => {
     await userEvent.click(confirm());
 
     await expect
-      .element(page.getByText(/Deleted 1 of 2 missions\. Could not delete 1: it is live, abort it first\./))
+      .element(page.getByText(/Deleted 1 of 2 missions\. Could not delete 1: The mission is live\. Abort it first/))
       .toBeInTheDocument();
     expect(fakeDb.missions.requests.map((r) => r.id)).toEqual([M1]);
   });

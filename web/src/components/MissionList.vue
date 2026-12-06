@@ -1,14 +1,16 @@
 <script setup lang="ts">
-import { computed, onMounted } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import type { Mission } from "../api/types";
 import { missionBlockedReason } from "../commands/availability";
 import { useAuthStore } from "../stores/auth";
 import { useConnectionStore } from "../stores/connection";
 import { useFleetStore } from "../stores/fleet";
-import { useMissionsStore, type MissionStateFilter } from "../stores/missions";
+import { isLive, isRemovable, useMissionsStore, type MissionStateFilter } from "../stores/missions";
 import AppButton from "./AppButton.vue";
+import ConfirmDialog from "./ConfirmDialog.vue";
 import AppSelect from "./AppSelect.vue";
 import { formatTimestamp } from "./format";
+import { ABORT_FIRST, REMOVED_ELSEWHERE, removalText } from "../missions/removal";
 import { missionTitle } from "../missions/title";
 import { MISSION_STATES, missionChip, progressText } from "./missionView";
 import StatusChip from "./StatusChip.vue";
@@ -36,6 +38,40 @@ const droneOptions = computed(() => {
 const blockedReason = (mission: Mission): string | null =>
   missionBlockedReason(fleet.drones.get(mission.drone_id)?.state ?? null, connection.status === "live");
 
+/** The mission whose Delete was pressed and waits for a yes. It closes by itself if the mission is removed meanwhile. */
+const deletingId = ref<string | null>(null);
+const deleting = computed(() => (deletingId.value ? missions.byId.get(deletingId.value) : undefined));
+const canRemove = computed(() => auth.can("mission:remove"));
+const waitingDrone = (mission: Mission): string | null =>
+  missions.waiting.has(mission.id) ? droneName(mission.drone_id) : null;
+
+async function focusHeading(): Promise<void> {
+  await nextTick();
+  document.getElementById("mission-list-heading")?.focus();
+}
+
+/** Our own delete is running: the row leaving is its result, not someone else's removal. */
+let ownDelete = false;
+
+async function removeMission(): Promise<void> {
+  const id = deletingId.value;
+  if (!id || missions.removing.has(id)) return;
+  ownDelete = true;
+  const result = await missions.remove(id);
+  ownDelete = false;
+  deletingId.value = null;
+  // The row is gone: the heading keeps the focus in the list (a failed delete gives it back to the button).
+  if (result.ok) await focusHeading();
+}
+
+// The mission left while its dialog was open and not by our delete: someone else removed it.
+watch(deleting, (now, before) => {
+  if (now !== undefined || before === undefined || ownDelete || missions.byId.has(before.id)) return;
+  deletingId.value = null;
+  missions.removedNotice = REMOVED_ELSEWHERE;
+  void focusHeading();
+});
+
 const summary = (mission: Mission): string => {
   const count = mission.waypoints.length;
   const points = `${count} ${count === 1 ? "waypoint" : "waypoints"}`;
@@ -55,6 +91,13 @@ const summary = (mission: Mission): string => {
     >
       All missions
     </h3>
+    <p
+      class="muted"
+      role="status"
+      data-testid="mission-list-notice"
+    >
+      {{ missions.removedNotice }}
+    </p>
     <div class="filters">
       <AppSelect
         :model-value="missions.filter.state"
@@ -117,7 +160,7 @@ const summary = (mission: Mission): string => {
             size="sm"
             variant="primary"
             :loading="missions.pending.get(mission.id) === 'start'"
-            :disabled="missions.pending.has(mission.id) || blockedReason(mission) !== null"
+            :disabled="missions.pending.has(mission.id) || missions.removing.has(mission.id) || blockedReason(mission) !== null"
             :aria-label="`Launch ${missionTitle(mission)}`"
             :aria-describedby="blockedReason(mission) ? `mission-launch-blocked-${mission.id}` : undefined"
             :data-testid="`mission-launch-${mission.id}`"
@@ -126,6 +169,36 @@ const summary = (mission: Mission): string => {
             Launch
           </AppButton>
         </template>
+        <template v-if="canRemove && (isRemovable(mission.state) || isLive(mission.state))">
+          <p
+            v-if="isLive(mission.state)"
+            :id="`mission-delete-blocked-${mission.id}`"
+            class="muted"
+            :data-testid="`mission-delete-blocked-${mission.id}`"
+          >
+            {{ ABORT_FIRST }}<span class="sr-only"> for {{ missionTitle(mission) }}</span>
+          </p>
+          <AppButton
+            size="sm"
+            variant="danger"
+            :disabled="missions.removing.has(mission.id)"
+            :aria-disabled="isLive(mission.state) ? 'true' : undefined"
+            :aria-label="`Delete ${missionTitle(mission)}`"
+            :aria-describedby="isLive(mission.state) ? `mission-delete-blocked-${mission.id}` : undefined"
+            :data-testid="`mission-delete-${mission.id}`"
+            @click="!isLive(mission.state) && (deletingId = mission.id)"
+          >
+            Delete
+          </AppButton>
+        </template>
+        <p
+          v-if="missions.removeError.get(mission.id)"
+          class="err"
+          role="alert"
+          :data-testid="`mission-delete-error-${mission.id}`"
+        >
+          {{ missions.removeError.get(mission.id) }}
+        </p>
         <p
           v-if="missions.actionError.get(mission.id) && mission.state === 'PLANNED'"
           class="err"
@@ -136,6 +209,18 @@ const summary = (mission: Mission): string => {
         </p>
       </li>
     </ul>
+    <ConfirmDialog
+      :open="deleting !== undefined"
+      title="Delete the mission?"
+      confirm-label="Delete"
+      :busy="deleting ? missions.removing.has(deleting.id) : false"
+      :confirm-disabled="deleting ? isLive(deleting.state) : false"
+      testid="mission-list-delete-dialog"
+      @confirm="removeMission"
+      @cancel="deletingId = null"
+    >
+      {{ deleting ? removalText(deleting, waitingDrone(deleting)) : "" }}
+    </ConfirmDialog>
   </section>
 </template>
 
@@ -193,6 +278,14 @@ ul {
 .meta {
   font-size: 12px;
   color: var(--muted);
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .muted,
 .err,

@@ -5,7 +5,9 @@ import { useConnectionStore } from "../stores/connection";
 import { useFleetStore } from "../stores/fleet";
 import { useMissionsStore } from "../stores/missions";
 import { fakeDb } from "../../tests/fake-db";
+import { missionEndpoints } from "../../tests/fake-endpoints";
 import { renderComponent } from "../../tests/render";
+import { worker } from "../../tests/worker";
 import MissionList from "./MissionList.vue";
 
 const row = (name: RegExp) => page.getByRole("button", { name });
@@ -89,6 +91,210 @@ describe("MissionList", () => {
     );
   });
 
+
+  const del = (name: string) => page.getByRole("button", { name, exact: true });
+  const confirmDelete = () => page.getByRole("dialog").getByRole("button", { name: "Delete", exact: true });
+
+  it("deletes a mission from its row after the confirmation and moves the focus to the heading", async () => {
+    fakeDb.missions.add(missionFaketory.build({ id: "m1", name: "Harbour run" }));
+    const { pinia } = await renderComponent(MissionList, { user: { role: "dispatcher" } });
+    await userEvent.click(del("Delete Harbour run"));
+    await expect.element(page.getByRole("dialog")).toMatchTextContent(
+      '"Harbour run" has not been launched. It is removed for everyone and its history is hidden.',
+    );
+    expect(fakeDb.missions.requests).toEqual([]);
+
+    await userEvent.click(confirmDelete());
+
+    await expect.poll(() => useMissionsStore(pinia).byId.has("m1")).toBe(false);
+    expect(fakeDb.missions.requests).toMatchObject([{ action: "remove", id: "m1" }]);
+    await expect.element(page.getByRole("heading", { name: "All missions" })).toHaveFocus();
+  });
+
+  it("does not delete when the confirmation is cancelled", async () => {
+    fakeDb.missions.add(missionFaketory.build({ id: "m1", name: "Harbour run" }));
+    await renderComponent(MissionList, { user: { role: "dispatcher" } });
+    await userEvent.click(del("Delete Harbour run"));
+
+    await userEvent.click(page.getByRole("dialog").getByRole("button", { name: "Cancel" }));
+
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    await expect.element(del("Delete Harbour run")).toHaveFocus();
+    expect(fakeDb.missions.requests).toEqual([]);
+  });
+
+  it("says a finished mission is finished in the confirmation", async () => {
+    fakeDb.missions.add(missionFaketory.build({ id: "m1", name: "Harbour run", state: "FAILED" }));
+    await renderComponent(MissionList, { user: { role: "dispatcher" } });
+
+    await userEvent.click(del("Delete Harbour run"));
+
+    await expect.element(page.getByRole("dialog")).toMatchTextContent('"Harbour run" is finished.');
+  });
+
+  it("says deleting a plan that waits for a drone to land also cancels the launch", async () => {
+    fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Alpha" }));
+    fakeDb.missions.add(missionFaketory.build({ id: "m1", name: "Old run", state: "ACTIVE" }));
+    const { pinia } = await renderComponent(MissionList, { user: { role: "dispatcher" } });
+    await useFleetStore(pinia).loadAll();
+    const saved = await useMissionsStore(pinia).replaceLive("d1", missionFaketory.waypoints(1), "New run");
+    if (!saved?.ok) throw new Error("the plan was not saved");
+
+    await userEvent.click(del("Delete New run"));
+
+    await expect.element(page.getByRole("dialog")).toMatchTextContent(
+      "Deleting it also cancels the launch that waits for Alpha to land.",
+    );
+  });
+
+  it("treats a 404 on delete as already gone", async () => {
+    worker.use(missionEndpoints.respondWith("remove", 404));
+    fakeDb.missions.add(missionFaketory.build({ id: "m1", name: "Harbour run" }));
+    const { pinia } = await renderComponent(MissionList, { user: { role: "dispatcher" } });
+    await userEvent.click(del("Delete Harbour run"));
+
+    await userEvent.click(confirmDelete());
+
+    await expect.poll(() => useMissionsStore(pinia).byId.has("m1")).toBe(false);
+    await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("keeps the row and says why when the delete is refused with 403", async () => {
+    worker.use(missionEndpoints.respondWith("remove", 403));
+    fakeDb.missions.add(missionFaketory.build({ id: "m1", name: "Harbour run" }));
+    await renderComponent(MissionList, { user: { role: "dispatcher" } });
+    await userEvent.click(del("Delete Harbour run"));
+
+    await userEvent.click(confirmDelete());
+
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Not allowed");
+    await expect.element(del("Delete Harbour run")).toBeInTheDocument();
+  });
+
+  it("disables Delete on a live mission and says to abort it first", async () => {
+    fakeDb.missions.add(missionFaketory.build({ id: "m1", name: "Harbour run", state: "ACTIVE" }));
+    await renderComponent(MissionList, { user: { role: "dispatcher" } });
+
+    await expect.element(del("Delete Harbour run")).toHaveAttribute("aria-disabled", "true");
+    await expect.element(page.getByText(/Abort the mission before deleting it/)).toBeVisible();
+  });
+
+  it("describes a disabled Delete with the reason and the mission it is for", async () => {
+    fakeDb.missions.add(missionFaketory.build({ id: "m1", name: "Harbour run", state: "ACTIVE" }));
+    await renderComponent(MissionList, { user: { role: "dispatcher" } });
+
+    await expect.element(del("Delete Harbour run")).toHaveAccessibleDescription(
+      "Abort the mission before deleting it for Harbour run",
+    );
+  });
+
+  it("keeps a disabled Delete reachable by keyboard and opens no dialog when it is pressed", async () => {
+    fakeDb.missions.add(missionFaketory.build({ id: "m1", name: "Harbour run", state: "ACTIVE" }));
+    await renderComponent(MissionList, { user: { role: "dispatcher" } });
+    const button = del("Delete Harbour run");
+    await expect.element(button).toBeInTheDocument();
+    button.element().focus();
+
+    await userEvent.keyboard("{Enter}");
+
+    await expect.element(button).toHaveFocus();
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("disables the confirm button when the mission went live while the dialog was open", async () => {
+    fakeDb.missions.add(missionFaketory.build({ id: "m1", name: "Harbour run" }));
+    const { pinia } = await renderComponent(MissionList, { user: { role: "dispatcher" } });
+    await userEvent.click(del("Delete Harbour run"));
+
+    useMissionsStore(pinia).applyUpdate(missionFaketory.build({ id: "m1", name: "Harbour run", state: "ACTIVE" }));
+
+    await expect.element(page.getByRole("dialog")).toMatchTextContent("is live. Abort it first.");
+    await expect.element(confirmDelete()).toBeDisabled();
+  });
+
+  it("says to abort it first when the server answers 409 for a mission the page still showed as planned", async () => {
+    fakeDb.missions.add(missionFaketory.build({ id: "m1", name: "Harbour run" }));
+    await renderComponent(MissionList, { user: { role: "dispatcher" } });
+    await userEvent.click(del("Delete Harbour run"));
+    fakeDb.missions.move("m1", "ACTIVE");
+
+    await userEvent.click(confirmDelete());
+
+    await expect.element(page.getByRole("alert")).toHaveTextContent("The mission is live. Abort it first");
+    await expect.element(del("Delete Harbour run")).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("closes the dialog and says so when someone else removed the mission meanwhile", async () => {
+    fakeDb.missions.add(missionFaketory.build({ id: "m1", name: "Harbour run" }));
+    const { pinia } = await renderComponent(MissionList, { user: { role: "dispatcher" } });
+    await userEvent.click(del("Delete Harbour run"));
+
+    useMissionsStore(pinia).applyRemoved("m1");
+
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    await expect.element(page.getByText("This mission was already removed")).toBeInTheDocument();
+  });
+
+  it("moves the focus to the heading when someone else removed the mission meanwhile", async () => {
+    fakeDb.missions.add(missionFaketory.build({ id: "m1", name: "Harbour run" }));
+    const { pinia } = await renderComponent(MissionList, { user: { role: "dispatcher" } });
+    await userEvent.click(del("Delete Harbour run"));
+
+    useMissionsStore(pinia).applyRemoved("m1");
+
+    await expect.element(page.getByRole("heading", { name: "All missions" })).toHaveFocus();
+  });
+
+  it("sends one request when the confirm button is pressed twice", async () => {
+    let release = (): void => {};
+    worker.use(missionEndpoints.holdBack("remove", new Promise<void>((resolve) => (release = resolve))));
+    fakeDb.missions.add(missionFaketory.build({ id: "m1", name: "Harbour run" }));
+    await renderComponent(MissionList, { user: { role: "dispatcher" } });
+    await userEvent.click(del("Delete Harbour run"));
+
+    await userEvent.dblClick(confirmDelete());
+    release();
+
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    expect(fakeDb.missions.requests.filter(({ action }) => action === "remove")).toHaveLength(1);
+  });
+
+  it("disables Launch on a row while its delete is in flight", async () => {
+    let release = (): void => {};
+    worker.use(missionEndpoints.holdBack("remove", new Promise<void>((resolve) => (release = resolve))));
+    fakeDb.missions.add(missionFaketory.build({ id: "m1", name: "Harbour run" }));
+    await renderComponent(MissionList, { user: { role: "dispatcher" } });
+    await userEvent.click(del("Delete Harbour run"));
+
+    await userEvent.click(confirmDelete());
+
+    await expect.element(del("Launch Harbour run")).toBeDisabled();
+    release();
+  });
+
+  it("shows a viewer no Delete, not even on a live mission", async () => {
+    fakeDb.missions.add(
+      missionFaketory.build({ id: "m1", name: "Harbour run", state: "ACTIVE" }),
+      missionFaketory.build({ id: "m2", name: "Night run", state: "PLANNED" }),
+    );
+    await renderComponent(MissionList, { user: { role: "viewer" } });
+    await expect.element(row(/Night run/)).toBeInTheDocument();
+
+    await expect.element(page.getByRole("button", { name: /Delete/ })).not.toBeInTheDocument();
+    await expect.element(page.getByText(/Abort the mission before deleting it/)).not.toBeInTheDocument();
+  });
+
+  it("gives the focus back to the Delete button when the delete fails", async () => {
+    worker.use(missionEndpoints.respondWith("remove", 403));
+    fakeDb.missions.add(missionFaketory.build({ id: "m1", name: "Harbour run" }));
+    await renderComponent(MissionList, { user: { role: "dispatcher" } });
+    await userEvent.click(del("Delete Harbour run"));
+
+    await userEvent.click(confirmDelete());
+
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Not allowed");
+    await expect.element(del("Delete Harbour run")).toHaveFocus();
+  });
 
   it("opens the mission that is picked", async () => {
     fakeDb.missions.add(missionFaketory.build());

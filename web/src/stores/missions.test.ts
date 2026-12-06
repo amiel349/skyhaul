@@ -405,6 +405,44 @@ describe("missions store review gaps", () => {
     return { store, setFlight };
   }
 
+  it("sends no start when the drone lands while the delete of the waiting plan is in flight", async () => {
+    const calls = serve();
+    let release = (): void => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    server.use(
+      http.delete(url(`/missions/${PLAN}`), async () => {
+        await gate;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const { store, setFlight } = await waitingStore();
+    const removal = store.remove(PLAN);
+    setFlight("LANDED");
+
+    store.applyEvent(old({ state: "ABORTED" }));
+    release();
+    await removal;
+    // A start request would reach the server a few ms later; give it the time to show up.
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    expect(calls).toEqual(["create", "abort"]);
+  });
+
+  it("does not resume the wait when the delete of a waiting plan fails, and keeps the plan PLANNED", async () => {
+    const calls = serve();
+    server.use(http.delete(url(`/missions/${PLAN}`), () => refusal(403, "forbidden")));
+    const { store, setFlight } = await waitingStore();
+
+    await store.remove(PLAN);
+    setFlight("LANDED");
+    store.applyEvent(old({ state: "ABORTED" }));
+
+    expect(calls).toEqual(["create", "abort"]);
+    expect(store.waiting.has(PLAN)).toBe(false);
+    expect(store.byId.get(PLAN)?.state).toBe("PLANNED");
+    expect(store.removeError.get(PLAN)).toBe("Not allowed");
+  });
+
   it.each(["COMPLETED", "FAILED", "CANCELLED"] as const)(
     "launches the plan when the old mission ends as %s and the drone has landed",
     async (state) => {
@@ -559,6 +597,36 @@ describe("missions store review gaps", () => {
     store.reset();
 
     expect(store.waiting.size).toBe(0);
+  });
+
+  it("does not ask the server to delete a mission it holds as live", async () => {
+    let asked = false;
+    server.use(
+      http.delete(url(`/missions/${ID}`), () => {
+        asked = true;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const store = useMissionsStore();
+    store.applyUpdate(missionFaketory.build({ state: "ACTIVE" }));
+
+    const result = await store.remove(ID);
+
+    expect(result).toEqual({ ok: false, message: "The mission is live. Abort it first" });
+    expect(asked).toBe(false);
+    expect(store.byId.has(ID)).toBe(true);
+    expect(store.removeError.get(ID)).toBe("The mission is live. Abort it first");
+  });
+
+  it("ends the wait of a plan that is removed", async () => {
+    server.use(http.delete(url(`/missions/${ID}`), () => new HttpResponse(null, { status: 204 })));
+    const store = useMissionsStore();
+    store.applyUpdate(missionFaketory.build({ state: "PLANNED" }));
+    store.waiting.set(ID, { droneId: "d1", oldId: "old" });
+
+    await store.remove(ID);
+
+    expect(store.waiting.has(ID)).toBe(false);
   });
 });
 
