@@ -77,6 +77,28 @@ export const alertEndpoints = {
       return HttpResponse.json<AlertRemoveResult>({ removed: ids.length, capped });
     }),
   ],
+  /** Override: GET /alerts answers `status` with an error body. */
+  failListWith(status: number) {
+    return http.get(apiUrl("/alerts"), () =>
+      HttpResponse.json<ApiError>(
+        { error: "internal_error", detail: "Error", request_id: "00000000-0000-4000-8000-0000000000f3" },
+        { status },
+      ),
+    );
+  },
+  /**
+   * Override: GET /alerts answers `first` with a next_cursor, and the request carrying that cursor
+   * answers `second` (the last page). Use with `worker.use(...)`.
+   */
+  pagedList(first: Alert[], second: Alert[]) {
+    return http.get(apiUrl("/alerts"), ({ request }) => {
+      const query = new URL(request.url).searchParams;
+      fakeDb.alerts.listed.push(query);
+      return query.get("cursor")
+        ? HttpResponse.json<Ok<"/alerts", "get">>({ items: second, next_cursor: null })
+        : HttpResponse.json<Ok<"/alerts", "get">>({ items: first, next_cursor: "page-2" });
+    });
+  },
   /** Override: DELETE and every POST /alerts/remove (dry runs too) answer `status`; nothing is removed. */
   failRemovalWith(status: number) {
     return [

@@ -7,3 +7,5 @@ export { missionFaketory } from "./mission";
 export { sandboxFaketory } from "./sandbox";
 export { userFaketory } from "./user";
 export { chatFaketory } from "./chat";
+export { tableRowFaketory } from "./table-row";
+export type { TableRow } from "./table-row";

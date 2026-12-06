@@ -109,6 +109,13 @@ describe("FleetView", () => {
     expect(router.currentRoute.value.fullPath).toBe("/drones/nope");
   });
 
+  it("shows the top-bar navigation with the map as the current page", async () => {
+    await renderView();
+
+    await expect.element(page.getByRole("link", { name: "Map" })).toHaveAttribute("aria-current", "page");
+    await expect.element(page.getByRole("link", { name: "Alerts" })).toHaveAttribute("href", "/alerts");
+  });
+
   it("says so when there are no drones, and shows the empty alerts placeholder", async () => {
     await renderView();
 

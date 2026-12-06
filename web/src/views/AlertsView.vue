@@ -1,0 +1,465 @@
+<script setup lang="ts">
+// The Alerts page: every alert in a table, from the same store as the alert panel on the map page.
+// Controls are hidden by role only; the server decides on every call.
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
+import type { Alert, AlertSeverity } from "../api/types";
+import AppButton from "../components/AppButton.vue";
+import AppNav from "../components/AppNav.vue";
+import AppSelect from "../components/AppSelect.vue";
+import ConfirmDialog from "../components/ConfirmDialog.vue";
+import ConnectionBadge from "../components/ConnectionBadge.vue";
+import DataTable from "../components/DataTable.vue";
+import type { Column } from "../components/dataTable";
+import { formatTimestamp } from "../components/format";
+import StatusChip from "../components/StatusChip.vue";
+import type { Tone } from "../components/status";
+import UserMenu from "../components/UserMenu.vue";
+import { useAlertsStore, type SeverityFilter } from "../stores/alerts";
+import { useAuthStore } from "../stores/auth";
+import { useFleetStore } from "../stores/fleet";
+import { useSandboxStore } from "../stores/sandbox";
+
+const alerts = useAlertsStore();
+const auth = useAuthStore();
+const fleet = useFleetStore();
+const sandbox = useSandboxStore();
+
+const canAck = computed(() => auth.can("alert:ack"));
+const canRemove = computed(() => auth.can("alert:remove"));
+
+// Same lifecycle as the map page: the drones for the names, and the socket for live alert events.
+const loading = ref(alerts.byId.size === 0);
+onMounted(async () => {
+  void fleet.loadAll();
+  fleet.startRealtime();
+  if (auth.can("sandbox:use")) void sandbox.init();
+  await alerts.refetch();
+  loading.value = false;
+});
+onBeforeUnmount(() => {
+  if (!auth.token) return;
+  sandbox.leave();
+  fleet.stopRealtime();
+});
+
+const TONE: Record<AlertSeverity, Tone> = { CRITICAL: "crit", WARNING: "warn", INFO: "neutral" };
+const SEVERITY_RANK: Record<AlertSeverity, number> = { CRITICAL: 0, WARNING: 1, INFO: 2 };
+const droneName = (id: string): string => fleet.drones.get(id)?.name ?? id;
+const needsAck = (alert: Alert): boolean => !alert.cleared_at && !alert.acknowledged_at;
+const ackedBy = (alert: Alert): string =>
+  alert.acknowledged_by && alert.acknowledged_by === auth.user?.id ? "you" : (alert.acknowledged_by ?? "unknown");
+const acknowledgedText = (alert: Alert): string =>
+  alert.acknowledged_at ? `${ackedBy(alert)} at ${formatTimestamp(alert.acknowledged_at)}` : "No";
+
+const columns = computed<Column<Alert>[]>(() => [
+  { key: "severity", header: "Severity", sortable: true, cell: (a) => a.severity, sortValue: (a) => SEVERITY_RANK[a.severity] },
+  { key: "code", header: "Code", sortable: true, cell: (a) => a.code },
+  { key: "drone", header: "Drone", sortable: true, cell: (a) => droneName(a.drone_id) },
+  { key: "message", header: "Message", sortable: true, cell: (a) => a.message },
+  { key: "raised", header: "Raised", sortable: true, cell: (a) => formatTimestamp(a.raised_at), sortValue: (a) => a.raised_at },
+  {
+    key: "acknowledged",
+    header: "Acknowledged",
+    sortable: true,
+    cell: acknowledgedText,
+    sortValue: (a) => a.acknowledged_at ?? "",
+  },
+  ...(canAck.value || canRemove.value ? [{ key: "actions", header: "Actions" }] : []),
+]);
+
+// Filters. Severity, drone and open/all are the store's (the same ones as the map panel, and what the
+// server is asked for); the text search is this page's own and works on the rows we hold.
+const search = ref("");
+const SEVERITIES: SeverityFilter[] = ["ALL", "CRITICAL", "WARNING", "INFO"];
+const severityOptions = SEVERITIES.map((value) => ({ value, label: value === "ALL" ? "All severities" : value }));
+const openOptions = [
+  { value: "open", label: "Open only" },
+  { value: "all", label: "All alerts" },
+];
+const droneOptions = computed(() => {
+  const ids = new Set<string>(fleet.drones.keys());
+  for (const alert of alerts.byId.values()) ids.add(alert.drone_id);
+  if (alerts.filter.droneId) ids.add(alerts.filter.droneId);
+  return [
+    { value: "", label: "All drones" },
+    ...[...ids].sort().map((id) => ({ value: id, label: droneName(id) })),
+  ];
+});
+
+const rows = computed(() => {
+  const text = search.value.trim().toLowerCase();
+  if (!text) return alerts.visible;
+  return alerts.visible.filter((a) => a.message.toLowerCase().includes(text) || a.code.toLowerCase().includes(text));
+});
+
+const plural = (count: number): string => (count === 1 ? "alert" : "alerts");
+const rowLabel = (alert: Alert): string => `Select ${alert.code} on ${droneName(alert.drone_id)}`;
+
+// One alert: Acknowledge goes straight to the server; Remove asks first.
+const confirming = shallowRef<Alert | null>(null);
+async function removeOne(): Promise<void> {
+  const alert = confirming.value;
+  if (!alert) return;
+  await alerts.remove(alert.id);
+  confirming.value = null;
+}
+
+// Several: the same single-alert calls, one after the other, so the server's checks and the store's
+// tombstones apply to each. The rows we have are the selection; the server may still say no to any.
+const confirmingBulk = shallowRef<string[] | null>(null);
+const working = ref(false);
+const outcome = ref<{ text: string; failed: boolean } | null>(null);
+
+const byKey = (keys: readonly string[]): Alert[] =>
+  keys.map((key) => alerts.byId.get(key)).filter((a): a is Alert => a !== undefined);
+
+async function ackSelected(keys: string[], clear: () => void): Promise<void> {
+  const targets = byKey(keys).filter(needsAck);
+  working.value = true;
+  outcome.value = null;
+  let failed = 0;
+  let reason = "";
+  for (const alert of targets) {
+    const result = await alerts.ack(alert.id);
+    if (!result.ok) {
+      failed += 1;
+      reason = result.message;
+    }
+  }
+  working.value = false;
+  outcome.value =
+    failed === 0
+      ? { text: `Acknowledged ${targets.length} ${plural(targets.length)}.`, failed: false }
+      : { text: `Could not acknowledge ${failed} of ${targets.length} ${plural(targets.length)}: ${reason}.`, failed: true };
+  clear();
+}
+
+let clearAfterRemove: () => void = () => undefined;
+function askToRemoveSelected(keys: string[], clear: () => void): void {
+  confirmingBulk.value = byKey(keys).map((a) => a.id);
+  clearAfterRemove = clear;
+}
+
+async function removeSelected(): Promise<void> {
+  const ids = confirmingBulk.value;
+  if (!ids) return;
+  working.value = true;
+  outcome.value = null;
+  let failed = 0;
+  let reason = "";
+  for (const id of ids) {
+    const result = await alerts.remove(id);
+    if (!result.ok) {
+      failed += 1;
+      reason = result.message;
+    }
+  }
+  working.value = false;
+  confirmingBulk.value = null;
+  outcome.value =
+    failed === 0
+      ? { text: `Removed ${ids.length} ${plural(ids.length)}.`, failed: false }
+      : { text: `Could not remove ${failed} of ${ids.length} ${plural(ids.length)}: ${reason}.`, failed: true };
+  clearAfterRemove();
+}
+</script>
+
+<template>
+  <div class="page">
+    <header class="topbar">
+      <div class="brand">
+        Sky<span>haul</span>
+      </div>
+      <AppNav />
+      <ConnectionBadge />
+      <div class="spacer" />
+      <UserMenu />
+    </header>
+    <main
+      class="main"
+      aria-labelledby="alerts-page-heading"
+    >
+      <h1 id="alerts-page-heading">
+        Alerts
+      </h1>
+      <p
+        v-if="outcome"
+        :class="outcome.failed ? 'err' : 'ok'"
+        :role="outcome.failed ? 'alert' : 'status'"
+        data-testid="alerts-page-outcome"
+      >
+        {{ outcome.text }}
+      </p>
+      <DataTable
+        :columns="columns"
+        :rows="rows"
+        :row-key="(alert: Alert) => alert.id"
+        caption="Alerts"
+        :selectable="canAck || canRemove"
+        :row-label="rowLabel"
+        :loading="loading"
+        :error="alerts.loadError.failed ? 'Could not load the alerts' : ''"
+        retryable
+        empty-message="No alerts"
+        @retry="void alerts.refetch()"
+      >
+        <template #filters>
+          <AppSelect
+            id="alerts-page-severity"
+            label="Severity"
+            :model-value="alerts.filter.severity"
+            :options="severityOptions"
+            data-testid="alerts-page-filter-severity"
+            @update:model-value="alerts.setFilter({ severity: $event as SeverityFilter })"
+          />
+          <AppSelect
+            id="alerts-page-open"
+            label="Show"
+            :model-value="alerts.filter.openOnly ? 'open' : 'all'"
+            :options="openOptions"
+            data-testid="alerts-page-filter-open"
+            @update:model-value="alerts.setFilter({ openOnly: $event === 'open' })"
+          />
+          <AppSelect
+            id="alerts-page-drone"
+            label="Drone"
+            :model-value="alerts.filter.droneId"
+            :options="droneOptions"
+            data-testid="alerts-page-filter-drone"
+            @update:model-value="alerts.setFilter({ droneId: $event })"
+          />
+          <div class="search-field">
+            <label for="alerts-page-search">Search</label>
+            <input
+              id="alerts-page-search"
+              v-model="search"
+              type="search"
+              class="search"
+              placeholder="Message or code"
+              data-testid="alerts-page-search"
+            >
+          </div>
+        </template>
+
+        <template #bulk="{ keys, clear }">
+          <AppButton
+            v-if="canAck"
+            size="sm"
+            :loading="working"
+            :disabled="byKey(keys).filter(needsAck).length === 0"
+            data-testid="alerts-page-ack-selected"
+            @click="void ackSelected(keys, clear)"
+          >
+            Acknowledge selected
+          </AppButton>
+          <AppButton
+            v-if="canRemove"
+            size="sm"
+            variant="danger"
+            :disabled="working"
+            data-testid="alerts-page-remove-selected"
+            @click="askToRemoveSelected(keys, clear)"
+          >
+            Remove selected
+          </AppButton>
+        </template>
+
+        <!-- Drone text is untrusted: every cell is interpolated, never HTML. -->
+        <template #cell-severity="{ row }">
+          <StatusChip
+            :text="row.severity"
+            :tone="TONE[row.severity]"
+          />
+        </template>
+        <template #cell-raised="{ row }">
+          <span class="mono">{{ formatTimestamp(row.raised_at) }}</span>
+          <div
+            v-if="row.cleared_at"
+            class="muted"
+          >
+            Cleared at {{ formatTimestamp(row.cleared_at) }}
+          </div>
+        </template>
+        <template #cell-actions="{ row }">
+          <span class="actions">
+            <AppButton
+              v-if="canAck && needsAck(row)"
+              size="sm"
+              :loading="alerts.acking.has(row.id)"
+              :aria-label="`Acknowledge ${row.code} on ${droneName(row.drone_id)}`"
+              :data-testid="`alerts-page-ack-${row.id}`"
+              @click="void alerts.ack(row.id)"
+            >
+              Acknowledge
+            </AppButton>
+            <AppButton
+              v-if="canRemove"
+              size="sm"
+              variant="danger"
+              :loading="alerts.removing.has(row.id)"
+              :aria-label="`Remove ${row.code} on ${droneName(row.drone_id)}`"
+              :data-testid="`alerts-page-remove-${row.id}`"
+              @click="confirming = row"
+            >
+              Remove
+            </AppButton>
+          </span>
+          <p
+            v-if="alerts.ackError.get(row.id)"
+            class="err"
+            role="alert"
+          >
+            {{ alerts.ackError.get(row.id) }}
+          </p>
+          <p
+            v-if="alerts.removeError.get(row.id)"
+            class="err"
+            role="alert"
+          >
+            {{ alerts.removeError.get(row.id) }}
+          </p>
+        </template>
+      </DataTable>
+      <p
+        v-if="alerts.hasMore"
+        class="more"
+        role="status"
+        data-testid="alerts-page-more"
+      >
+        More alerts exist than the ones loaded. Search, sorting and counts cover only what is loaded.
+        <AppButton
+          size="sm"
+          :loading="alerts.paging.loading"
+          data-testid="alerts-page-load-more"
+          @click="void alerts.loadMore()"
+        >
+          Load more
+        </AppButton>
+      </p>
+      <p
+        v-if="alerts.paging.failed"
+        class="err"
+        role="alert"
+      >
+        Could not load more alerts
+      </p>
+    </main>
+    <ConfirmDialog
+      :open="confirming !== null"
+      title="Remove this alert?"
+      confirm-label="Remove"
+      :busy="confirming !== null && alerts.removing.has(confirming.id)"
+      testid="alerts-page-remove-dialog"
+      @confirm="void removeOne()"
+      @cancel="confirming = null"
+    >
+      <p v-if="confirming">
+        {{ confirming.code }} on {{ droneName(confirming.drone_id) }} is removed for everyone. This cannot be undone.
+      </p>
+    </ConfirmDialog>
+    <ConfirmDialog
+      :open="confirmingBulk !== null"
+      :title="`Remove ${confirmingBulk?.length ?? 0} ${plural(confirmingBulk?.length ?? 0)}?`"
+      confirm-label="Remove"
+      :busy="working"
+      testid="alerts-page-remove-selected-dialog"
+      @confirm="void removeSelected()"
+      @cancel="confirmingBulk = null"
+    >
+      <p>
+        {{ confirmingBulk?.length ?? 0 }} selected {{ plural(confirmingBulk?.length ?? 0) }}
+        are removed for everyone. This cannot be undone.
+      </p>
+    </ConfirmDialog>
+  </div>
+</template>
+
+<style scoped>
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  min-height: 100vh;
+}
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.brand {
+  font-weight: 600;
+  font-size: 16px;
+}
+.brand span {
+  color: var(--accent);
+}
+.spacer {
+  flex: 1;
+}
+.main {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+h1 {
+  margin: 0;
+  font-size: 18px;
+}
+.search-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.search-field label {
+  font-size: 11px;
+  color: var(--muted);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.search {
+  height: 32px;
+  min-width: 200px;
+  background: var(--panel-2);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0 8px;
+  font: inherit;
+}
+.search:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.actions {
+  display: inline-flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.mono {
+  font-family: var(--font-mono);
+}
+.muted {
+  color: var(--muted);
+}
+.err {
+  margin: 4px 0 0;
+  color: var(--crit);
+}
+.ok {
+  margin: 0;
+}
+.more {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  color: var(--muted);
+}
+</style>

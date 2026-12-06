@@ -96,6 +96,11 @@ export const useAlertsStore = defineStore("alerts", () => {
   const retired = retiredNamespaces();
   /** Bumped by reset(): an answer that was in flight at sign-out is dropped. */
   let epoch = 0;
+  /**
+   * Where the next page of the current filter starts. Only the page that answered the filter we show
+   * counts: `forKey` names that filter, so a cursor of an older filter is never used.
+   */
+  const paging = reactive({ cursor: null as string | null, forKey: "", loading: false, failed: false });
 
   const sorted = computed(() => [...byId.values()].sort(order));
   /** What the table's filters ask the server for. */
@@ -104,6 +109,9 @@ export const useAlertsStore = defineStore("alerts", () => {
     ...(filter.droneId === "" ? {} : { drone_id: filter.droneId }),
     ...(filter.openOnly ? { open: true } : {}),
   }));
+  const filterKey = (query: AlertFilter): string => JSON.stringify([query.severity, query.drone_id, query.open]);
+  /** The server has more alerts for the current filters than the ones we hold. */
+  const hasMore = computed(() => paging.cursor !== null && paging.forKey === filterKey(activeFilter.value));
   const visible = computed(() => sorted.value.filter((alert) => matchesFilter(alert, activeFilter.value)));
   /** Unread = open (not cleared) and not yet acknowledged by anyone. */
   const unread = computed(() => sorted.value.filter(isUnread).length);
@@ -139,9 +147,9 @@ export const useAlertsStore = defineStore("alerts", () => {
     if (namespaceOf(filter.droneId) === namespace) filter.droneId = "";
   }
 
-  async function fetchPage(query: AlertFilter): Promise<AlertPage | null> {
+  async function fetchPage(query: AlertFilter, cursor?: string): Promise<AlertPage | null> {
     try {
-      const { data } = await api.GET("/alerts", { params: { query: { ...query, limit: 200 } } });
+      const { data } = await api.GET("/alerts", { params: { query: { ...query, limit: 200, cursor } } });
       if (!data) {
         loadError.failed = true;
         return null;
@@ -174,6 +182,33 @@ export const useAlertsStore = defineStore("alerts", () => {
       if (floor === undefined || alert.raised_at > floor) byId.delete(id);
     }
     for (const item of page.items) applyUpdate(item);
+    // The first page of the filter on screen says whether there is more.
+    if (filterKey(query) === filterKey(activeFilter.value)) {
+      paging.cursor = page.next_cursor ?? null;
+      paging.forKey = filterKey(query);
+      paging.failed = false;
+    }
+  }
+
+  /** Fetch the next page of the current filters and add it. Nothing is dropped: the page says nothing about other rows. */
+  async function loadMore(): Promise<void> {
+    const started = epoch;
+    const query = { ...activeFilter.value };
+    const key = filterKey(query);
+    const cursor = paging.cursor;
+    if (!cursor || paging.forKey !== key || paging.loading) return;
+    paging.loading = true;
+    paging.failed = false;
+    const page = await fetchPage(query, cursor);
+    if (started !== epoch) return;
+    paging.loading = false;
+    if (!page) {
+      paging.failed = true;
+      return;
+    }
+    for (const item of page.items) applyUpdate(item);
+    // The filter may have changed while this was on its way: then its cursor is no longer ours to move.
+    if (paging.forKey === key) paging.cursor = page.next_cursor ?? null;
   }
 
   /** Fetch what the current filters ask for (`?open=`, `?drone_id=`, `?severity=`). */
@@ -313,6 +348,10 @@ export const useAlertsStore = defineStore("alerts", () => {
     filter.severity = "ALL";
     filter.droneId = "";
     filter.openOnly = true;
+    paging.cursor = null;
+    paging.forKey = "";
+    paging.loading = false;
+    paging.failed = false;
   }
 
   return {
@@ -325,6 +364,9 @@ export const useAlertsStore = defineStore("alerts", () => {
     removeError,
     removing,
     visible,
+    hasMore,
+    paging,
+    loadMore,
     unread,
     visibleUnread,
     applyUpdate,

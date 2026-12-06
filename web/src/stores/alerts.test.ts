@@ -242,4 +242,68 @@ describe("alerts store", () => {
     expect(store.ackError.size).toBe(0);
     expect(store.byId.get("a1")?.acknowledged_by).toBe("u2");
   });
+
+  it("offers more when the first page has a cursor, and loadMore adds the next page with that cursor", async () => {
+    const seen: URLSearchParams[] = [];
+    server.use(
+      http.get(url("/alerts"), ({ request }) => {
+        const query = new URL(request.url).searchParams;
+        seen.push(query);
+        return query.get("cursor")
+          ? HttpResponse.json({ items: [alert("a2")], next_cursor: null })
+          : HttpResponse.json({ items: [alert("a1")], next_cursor: "c1" });
+      }),
+    );
+    const store = useAlertsStore();
+    await store.load();
+    expect(store.hasMore).toBe(true);
+
+    await store.loadMore();
+
+    expect(seen[1]?.get("cursor")).toBe("c1");
+    expect(seen[1]?.get("open")).toBe("true");
+    expect([...store.byId.keys()].sort()).toEqual(["a1", "a2"]);
+    expect(store.hasMore).toBe(false);
+  });
+
+  it("forgets the cursor when the filters change, until the new filters have answered", async () => {
+    server.use(
+      http.get(url("/alerts"), () => HttpResponse.json({ items: [alert("a1")], next_cursor: "c1" })),
+    );
+    const store = useAlertsStore();
+    await store.load();
+
+    store.filter.severity = "CRITICAL";
+
+    expect(store.hasMore).toBe(false);
+  });
+
+  it("keeps the cursor and says so when loading more fails", async () => {
+    let calls = 0;
+    server.use(
+      http.get(url("/alerts"), () =>
+        ++calls === 1
+          ? HttpResponse.json({ items: [alert("a1")], next_cursor: "c1" })
+          : HttpResponse.json({ error: "internal_error" }, { status: 500 }),
+      ),
+    );
+    const store = useAlertsStore();
+    await store.load();
+
+    await store.loadMore();
+
+    expect(store.paging.failed).toBe(true);
+    expect(store.hasMore).toBe(true);
+    expect(store.paging.loading).toBe(false);
+  });
+
+  it("logout forgets the cursor", async () => {
+    server.use(http.get(url("/alerts"), () => HttpResponse.json({ items: [alert("a1")], next_cursor: "c1" })));
+    const store = useAlertsStore();
+    await store.load();
+
+    store.reset();
+
+    expect(store.hasMore).toBe(false);
+  });
 });

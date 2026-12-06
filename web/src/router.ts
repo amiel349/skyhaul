@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from "vue-router";
 import type { RouterHistory } from "vue-router";
 import { useAuthStore } from "./stores/auth";
+import AlertsView from "./views/AlertsView.vue";
 import DemoLimitView from "./views/DemoLimitView.vue";
 import FleetView from "./views/FleetView.vue";
 import LoginView from "./views/LoginView.vue";
@@ -12,6 +13,7 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
       { path: "/", name: "fleet", component: FleetView },
       // Same component as "/": the page (and its socket) stays mounted while the selection moves.
       { path: "/drones/:id", name: "drone", component: FleetView },
+      { path: "/alerts", name: "alerts", component: AlertsView },
       { path: "/login", name: "login", component: LoginView, meta: { public: true } },
       { path: "/demo-limit", name: "demo-limit", component: DemoLimitView, meta: { public: true } },
       { path: "/:rest(.*)*", redirect: "/" },

@@ -1,0 +1,436 @@
+<script setup lang="ts" generic="Row">
+// The shared table of the full pages: client-side sort, row selection with a bulk-action bar, page size
+// and Previous/Next over the rows it was given, and loading, empty and error states. It never reads
+// the network: the page owns the rows. Cell text is always interpolated, never HTML.
+import { computed, ref, useId, watch } from "vue";
+import AppButton from "./AppButton.vue";
+import AppSelect from "./AppSelect.vue";
+import type { Column } from "./dataTable";
+
+const props = withDefaults(
+  defineProps<{
+    columns: Column<Row>[];
+    rows: Row[];
+    rowKey: (row: Row) => string;
+    /** Names the table for screen readers (a caption that is visible to them only). */
+    caption: string;
+    selectable?: boolean;
+    /** Accessible name of a row's checkbox, for example "Select LOW_BATTERY on d1". */
+    rowLabel?: (row: Row) => string;
+    loading?: boolean;
+    /** Set when the rows could not be loaded. The rows we do have stay visible. */
+    error?: string;
+    /** Show a Retry button with the error. */
+    retryable?: boolean;
+    emptyMessage?: string;
+    pageSizes?: number[];
+  }>(),
+  {
+    selectable: false,
+    rowLabel: () => "Select row",
+    loading: false,
+    error: "",
+    retryable: false,
+    emptyMessage: "Nothing to show",
+    pageSizes: () => [10, 25, 50],
+  },
+);
+const emit = defineEmits<{ retry: []; "update:selected": [keys: string[]] }>();
+defineSlots<{
+  /** Controls above the table. */
+  filters?(): unknown;
+  /** The bar that appears while rows are selected. */
+  bulk?(props: { count: number; keys: string[]; clear: () => void }): unknown;
+  [slot: `cell-${string}`]: ((props: { row: Row }) => unknown) | undefined;
+}>();
+
+const id = useId();
+const sort = ref<{ key: string; direction: "ascending" | "descending" } | null>(null);
+const pageSize = ref(props.pageSizes.includes(25) ? 25 : (props.pageSizes[0] ?? 25));
+const pageIndex = ref(0);
+const selected = ref(new Set<string>());
+
+const textOf = (row: Row, column: Column<Row>): string =>
+  column.cell ? column.cell(row) : String((row as Record<string, unknown>)[column.key] ?? "");
+
+function compare(a: string | number, b: string | number): number {
+  if (typeof a === "number" && typeof b === "number") return a - b;
+  return String(a).localeCompare(String(b), undefined, { sensitivity: "base", numeric: true });
+}
+
+const sorted = computed(() => {
+  const active = sort.value;
+  const column = active ? props.columns.find((c) => c.key === active.key) : undefined;
+  if (!active || !column) return props.rows;
+  const value = (row: Row): string | number => (column.sortValue ? column.sortValue(row) : textOf(row, column));
+  const sign = active.direction === "ascending" ? 1 : -1;
+  // Array.prototype.sort is stable: equal rows keep the order the page gave them.
+  return [...props.rows].sort((a, b) => sign * compare(value(a), value(b)));
+});
+
+const pageCount = computed(() => Math.max(1, Math.ceil(sorted.value.length / pageSize.value)));
+// Rows can shrink under us (a removal, a filter): stay on a page that exists.
+const page = computed(() => Math.min(pageIndex.value, pageCount.value - 1));
+const visible = computed(() => sorted.value.slice(page.value * pageSize.value, (page.value + 1) * pageSize.value));
+const from = computed(() => (sorted.value.length === 0 ? 0 : page.value * pageSize.value + 1));
+const to = computed(() => page.value * pageSize.value + visible.value.length);
+
+function setSelected(next: string[]): void {
+  selected.value = new Set(next);
+  emit("update:selected", next);
+}
+
+const keys = computed(() => props.rows.map(props.rowKey));
+// A row that left (removed, filtered out) is no longer selected: a bulk action never reaches a hidden row.
+watch(keys, (now) => {
+  const held = new Set(now);
+  const kept = [...selected.value].filter((key) => held.has(key));
+  if (kept.length !== selected.value.size) setSelected(kept);
+});
+
+const visibleKeys = computed(() => visible.value.map(props.rowKey));
+const selectedVisible = computed(() => visibleKeys.value.filter((key) => selected.value.has(key)).length);
+const allVisible = computed(() => visibleKeys.value.length > 0 && selectedVisible.value === visibleKeys.value.length);
+const someVisible = computed(() => selectedVisible.value > 0 && !allVisible.value);
+
+function toggleVisible(checked: boolean): void {
+  const next = new Set(selected.value);
+  for (const key of visibleKeys.value) {
+    if (checked) next.add(key);
+    else next.delete(key);
+  }
+  setSelected([...next]);
+}
+
+function toggleRow(key: string, checked: boolean): void {
+  const next = new Set(selected.value);
+  if (checked) next.add(key);
+  else next.delete(key);
+  setSelected([...next]);
+}
+
+const selectedKeys = computed(() => [...selected.value]);
+const clear = (): void => setSelected([]);
+
+function ariaSort(column: Column<Row>): "ascending" | "descending" | "none" | undefined {
+  if (!column.sortable) return undefined;
+  return sort.value?.key === column.key ? sort.value.direction : "none";
+}
+
+/** Ascending, then descending, then back to the order the page gave. */
+function toggleSort(column: Column<Row>): void {
+  const active = sort.value;
+  if (active?.key !== column.key) sort.value = { key: column.key, direction: "ascending" };
+  else if (active.direction === "ascending") sort.value = { key: column.key, direction: "descending" };
+  else sort.value = null;
+  pageIndex.value = 0;
+}
+
+const sizeOptions = computed(() => props.pageSizes.map((size) => ({ value: String(size), label: String(size) })));
+function setPageSize(value: string): void {
+  pageSize.value = Number(value);
+  pageIndex.value = 0;
+}
+
+const showTable = computed(() => !props.loading && props.rows.length > 0);
+</script>
+
+<template>
+  <section
+    class="table-wrap"
+    data-testid="data-table"
+  >
+    <div
+      v-if="$slots.filters"
+      class="filters"
+      data-testid="data-table-filters"
+    >
+      <slot name="filters" />
+    </div>
+    <div
+      v-if="selectable && selected.size > 0"
+      class="bulk"
+      role="region"
+      aria-label="Bulk actions"
+      data-testid="data-table-bulk"
+    >
+      <span
+        class="count"
+        role="status"
+        data-testid="data-table-selected-count"
+      >{{ selected.size }} selected</span>
+      <slot
+        name="bulk"
+        :count="selected.size"
+        :keys="selectedKeys"
+        :clear="clear"
+      />
+      <AppButton
+        variant="quiet"
+        size="sm"
+        data-testid="data-table-clear"
+        @click="clear"
+      >
+        Clear selection
+      </AppButton>
+    </div>
+    <div
+      v-if="error"
+      class="state err"
+      role="alert"
+      data-testid="data-table-error"
+    >
+      <span>{{ error }}</span>
+      <AppButton
+        v-if="retryable"
+        size="sm"
+        data-testid="data-table-retry"
+        @click="emit('retry')"
+      >
+        Retry
+      </AppButton>
+    </div>
+    <p
+      v-if="loading"
+      class="state"
+      role="status"
+      data-testid="data-table-loading"
+    >
+      Loading…
+    </p>
+    <p
+      v-else-if="rows.length === 0 && !error"
+      class="state"
+      role="status"
+      data-testid="data-table-empty"
+    >
+      {{ emptyMessage }}
+    </p>
+    <div
+      v-if="showTable"
+      class="scroll"
+    >
+      <table :aria-describedby="`${id}-range`">
+        <caption class="sr">
+          {{ caption }}
+        </caption>
+        <thead>
+          <tr>
+            <th
+              v-if="selectable"
+              scope="col"
+              class="check"
+            >
+              <input
+                type="checkbox"
+                aria-label="Select all rows on this page"
+                :checked="allVisible"
+                :indeterminate="someVisible"
+                data-testid="data-table-select-all"
+                @change="toggleVisible(($event.target as HTMLInputElement).checked)"
+              >
+            </th>
+            <th
+              v-for="column in columns"
+              :key="column.key"
+              scope="col"
+              :aria-sort="ariaSort(column)"
+              :data-testid="`data-table-header-${column.key}`"
+            >
+              <button
+                v-if="column.sortable"
+                type="button"
+                class="sort"
+                :data-testid="`data-table-sort-${column.key}`"
+                @click="toggleSort(column)"
+              >
+                {{ column.header }}
+                <span
+                  class="arrow"
+                  aria-hidden="true"
+                >{{ sort?.key === column.key ? (sort.direction === "ascending" ? "▲" : "▼") : "" }}</span>
+              </button>
+              <template v-else>
+                {{ column.header }}
+              </template>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr
+            v-for="row in visible"
+            :key="rowKey(row)"
+            :aria-selected="selectable ? selected.has(rowKey(row)) : undefined"
+            :data-testid="`data-table-row-${rowKey(row)}`"
+          >
+            <td
+              v-if="selectable"
+              class="check"
+            >
+              <input
+                type="checkbox"
+                :aria-label="rowLabel(row)"
+                :checked="selected.has(rowKey(row))"
+                :data-testid="`data-table-select-${rowKey(row)}`"
+                @change="toggleRow(rowKey(row), ($event.target as HTMLInputElement).checked)"
+              >
+            </td>
+            <td
+              v-for="column in columns"
+              :key="column.key"
+              :data-testid="`data-table-cell-${column.key}-${rowKey(row)}`"
+            >
+              <slot
+                :name="`cell-${column.key}`"
+                :row="row"
+              >
+                {{ textOf(row, column) }}
+              </slot>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div
+      v-if="showTable"
+      class="pager"
+    >
+      <AppSelect
+        :id="`${id}-size`"
+        label="Rows per page"
+        :model-value="String(pageSize)"
+        :options="sizeOptions"
+        data-testid="data-table-page-size"
+        @update:model-value="setPageSize"
+      />
+      <span
+        :id="`${id}-range`"
+        class="range"
+        data-testid="data-table-range"
+      >{{ from }}–{{ to }} of {{ sorted.length }}</span>
+      <AppButton
+        size="sm"
+        :disabled="page === 0"
+        data-testid="data-table-previous"
+        @click="pageIndex = page - 1"
+      >
+        Previous
+      </AppButton>
+      <AppButton
+        size="sm"
+        :disabled="page >= pageCount - 1"
+        data-testid="data-table-next"
+        @click="pageIndex = page + 1"
+      >
+        Next
+      </AppButton>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.table-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.filters,
+.pager,
+.bulk {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.bulk {
+  align-items: center;
+  padding: 8px 12px;
+  background: var(--panel-2);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+}
+.count {
+  font-weight: 600;
+}
+.state {
+  margin: 0;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.state.err {
+  color: var(--crit);
+}
+.scroll {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--panel);
+}
+th,
+td {
+  padding: 8px 12px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+th {
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.check {
+  width: 1%;
+}
+tbody tr[aria-selected="true"] {
+  background: var(--panel-2);
+}
+tbody tr:last-child td {
+  border-bottom: 0;
+}
+.sort {
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  cursor: pointer;
+  border-radius: 4px;
+}
+.sort:hover {
+  color: var(--ink);
+}
+.sort:focus-visible,
+input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.arrow {
+  display: inline-block;
+  min-width: 1em;
+}
+.range {
+  color: var(--muted);
+  margin-left: auto;
+}
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+</style>
