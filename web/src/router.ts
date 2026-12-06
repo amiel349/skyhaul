@@ -6,6 +6,7 @@ import DemoLimitView from "./views/DemoLimitView.vue";
 import DronesView from "./views/DronesView.vue";
 import FleetView from "./views/FleetView.vue";
 import LoginView from "./views/LoginView.vue";
+import MissionsView from "./views/MissionsView.vue";
 
 export function createAppRouter(history: RouterHistory = createWebHistory()) {
   const router = createRouter({
@@ -16,6 +17,7 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
       { path: "/drones/:id", name: "drone", component: FleetView },
       // The drones table. The route named "fleet" is the map page, so this one is "drones".
       { path: "/drones", name: "drones", component: DronesView },
+      { path: "/missions", name: "missions", component: MissionsView },
       { path: "/alerts", name: "alerts", component: AlertsView },
       { path: "/login", name: "login", component: LoginView, meta: { public: true } },
       { path: "/demo-limit", name: "demo-limit", component: DemoLimitView, meta: { public: true } },

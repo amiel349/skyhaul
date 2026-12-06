@@ -8,6 +8,7 @@ const route = useRoute();
 const LINKS = [
   { name: "fleet", label: "Map", testid: "nav-map", pages: ["fleet", "drone"] },
   { name: "drones", label: "Fleet", testid: "nav-fleet", pages: ["drones"] },
+  { name: "missions", label: "Missions", testid: "nav-missions", pages: ["missions"] },
   { name: "alerts", label: "Alerts", testid: "nav-alerts", pages: ["alerts"] },
 ] as const;
 

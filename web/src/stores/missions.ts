@@ -16,7 +16,15 @@ export type CreateResult =
   | { ok: false; message: string; fields?: Record<string, string[]> };
 
 export type RenameResult = { ok: true } | { ok: false; message: string; fields?: Record<string, string[]> };
-export type RemoveResult = { ok: true } | { ok: false; message: string };
+/** What the Missions page narrows its listing by. */
+export interface ListingQuery {
+  state?: MissionState;
+  droneId?: string;
+}
+/** `rateLimited` is the server's 429, `retryAfterS` its Retry-After: a bulk run stops there. */
+export type RemoveResult =
+  | { ok: true }
+  | { ok: false; message: string; rateLimited?: boolean; retryAfterS?: number };
 
 /** Said when a live mission is deleted: by the store before any request, or after the server's 409. */
 export const LIVE_REMOVE_MESSAGE = "The mission is live. Abort it first";
@@ -198,6 +206,99 @@ export const useMissionsStore = defineStore("missions", () => {
     }
   }
 
+  /**
+   * The Missions page's own listing: every state, narrowed by the page's filters, newest first. Like loadLive it
+   * only merges by id (the panel's list, filter and `status` are untouched). The cursor of the next page is kept
+   * here with the filter it belongs to, so a cursor of an older filter is never used.
+   */
+  const listing = reactive({
+    cursor: null as string | null,
+    forKey: "",
+    loading: false,
+    /** The first page of the current filter could not be read. */
+    failed: false,
+    /** Load more failed. */
+    moreFailed: false,
+    loaded: false,
+    /** What the page last asked for: a reconnect reads it again. */
+    query: {} as ListingQuery,
+  });
+  const listingKey = (query: ListingQuery): string => JSON.stringify([query.state, query.droneId]);
+
+  async function readListing(query: ListingQuery, cursor?: string) {
+    const { data } = await api.GET("/missions", {
+      params: { query: { state: query.state, drone_id: query.droneId || undefined, limit: 200, cursor } },
+    });
+    return data;
+  }
+
+  /**
+   * The first page for these filters. With `reconcile` (after a reconnect) a row we held that matches the
+   * filter and that the answer no longer contains is dropped: it was removed while we were away. With more
+   * pages to come the answer says nothing about rows at or below its last one (it is newest first).
+   */
+  async function loadAll(query: ListingQuery = {}, reconcile = false): Promise<void> {
+    const started = epoch;
+    const key = listingKey(query);
+    const heldBefore = [...byId.values()];
+    listing.forKey = key;
+    listing.query = query;
+    listing.cursor = null;
+    listing.failed = false;
+    listing.moreFailed = false;
+    // A load more of another filter may still be on its way: it must not block this one's.
+    listing.loading = false;
+    let data: Awaited<ReturnType<typeof readListing>>;
+    try {
+      data = await readListing(query);
+    } catch {
+      data = undefined;
+    }
+    if (started !== epoch || listing.forKey !== key) return;
+    listing.failed = !data;
+    if (!data) return;
+    listing.loaded = true;
+    if (reconcile) {
+      const listed = new Set(data.items.map((item) => item.id));
+      const floor = data.next_cursor ? data.items.at(-1)?.created_at : undefined;
+      for (const held of heldBefore) {
+        const matches =
+          (!query.state || held.state === query.state) && (!query.droneId || held.drone_id === query.droneId);
+        if (!matches || listed.has(held.id) || !byId.has(held.id)) continue;
+        if (floor === undefined || held.created_at > floor) byId.delete(held.id);
+      }
+    }
+    for (const item of data.items) applyUpdate(item);
+    listing.cursor = data.next_cursor ?? null;
+    for (const droneId of new Set(data.items.map((item) => item.drone_id))) checkWaiting(droneId);
+  }
+
+  /** The next page of the filters of the last loadAll. */
+  async function loadMore(query: ListingQuery = {}): Promise<void> {
+    const started = epoch;
+    const key = listingKey(query);
+    const cursor = listing.cursor;
+    if (!cursor || listing.forKey !== key || listing.loading) return;
+    listing.loading = true;
+    listing.moreFailed = false;
+    let data: Awaited<ReturnType<typeof readListing>>;
+    try {
+      data = await readListing(query, cursor);
+    } catch {
+      data = undefined;
+    }
+    if (started !== epoch) return;
+    // The filter changed meanwhile: the new filter's state is not ours to touch.
+    const current = listing.forKey === key;
+    if (current) listing.loading = false;
+    if (!data) {
+      if (current) listing.moreFailed = true;
+      return;
+    }
+    for (const item of data.items) applyUpdate(item);
+    if (current) listing.cursor = data.next_cursor ?? null;
+  }
+
   function setFilter(patch: Partial<typeof filter>): void {
     Object.assign(filter, patch);
     void load();
@@ -261,9 +362,14 @@ export const useMissionsStore = defineStore("missions", () => {
 
   /** After a reconnect: events sent while we were away are gone. Nothing to do before the first load. */
   async function refetch(): Promise<void> {
-    if (!status.loaded) return;
+    if (!status.loaded && !listing.loaded) return;
     const id = openId.value;
-    await Promise.all([load(), ...(id ? [fetchOne(id), loadEvents(id)] : [])]);
+    await Promise.all([
+      ...(status.loaded ? [load()] : []),
+      // The Missions page's own listing, if it was opened.
+      ...(listing.loaded ? [loadAll(listing.query, true)] : []),
+      ...(id ? [fetchOne(id), loadEvents(id)] : []),
+    ]);
   }
 
   /** Plan a mission, with `start` also launch it. Null when a save is already running. */
@@ -396,6 +502,7 @@ export const useMissionsStore = defineStore("missions", () => {
     // wait is not resumed; the plan stays PLANNED and the dispatcher can launch it by hand.
     endWait(id);
     let message: string;
+    let limit: { rateLimited: true; retryAfterS?: number } | undefined;
     try {
       const { error, response } = await api.DELETE("/missions/{mission_id}", { params: { path: { mission_id: id } } });
       if (started !== epoch) return { ok: true };
@@ -406,14 +513,20 @@ export const useMissionsStore = defineStore("missions", () => {
       if (response.status === 409) {
         message = LIVE_REMOVE_MESSAGE;
         await fetchOne(id);
-      } else message = failureText(response, error as ApiError | undefined, "Could not remove the mission");
+      } else {
+        message = failureText(response, error as ApiError | undefined, "Could not remove the mission");
+        if (response.status === 429) {
+          const wait = Number(response.headers.get("Retry-After"));
+          limit = { rateLimited: true, ...(wait > 0 ? { retryAfterS: wait } : {}) };
+        }
+      }
     } catch {
       message = UNREACHABLE;
     } finally {
       if (started === epoch) removing.delete(id);
     }
     if (started === epoch && byId.has(id)) removeError.set(id, message);
-    return { ok: false, message };
+    return { ok: false, message, ...limit };
   }
 
   /** The live mission of a drone, if we hold one. */
@@ -518,6 +631,7 @@ export const useMissionsStore = defineStore("missions", () => {
     filter.droneId = "";
     status.loaded = false;
     status.failed = false;
+    Object.assign(listing, { cursor: null, forKey: "", loading: false, failed: false, moreFailed: false, loaded: false, query: {} });
     removedNotice.value = "";
     saving.value = false;
     close();
@@ -550,6 +664,9 @@ export const useMissionsStore = defineStore("missions", () => {
     remove,
     load,
     loadLive,
+    listing,
+    loadAll,
+    loadMore,
     setFilter,
     loadEvents,
     open,

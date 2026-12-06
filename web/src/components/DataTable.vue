@@ -17,6 +17,11 @@ const props = withDefaults(
     selectable?: boolean;
     /** Accessible name of a row's checkbox, for example "Select LOW_BATTERY on d1". */
     rowLabel?: (row: Row) => string;
+    /**
+     * Why a row cannot be selected, or null when it can. A locked row has a disabled checkbox that names
+     * the reason, and is never part of the selection (the header checkbox skips it).
+     */
+    rowLockedReason?: (row: Row) => string | null;
     loading?: boolean;
     /** Set when the rows could not be loaded. The rows we do have stay visible. */
     error?: string;
@@ -33,6 +38,7 @@ const props = withDefaults(
   {
     selectable: false,
     rowLabel: () => "Select row",
+    rowLockedReason: () => null,
     loading: false,
     error: "",
     retryable: false,
@@ -87,10 +93,12 @@ function setSelected(next: string[]): void {
 }
 
 const visibleKeys = computed(() => visible.value.map(props.rowKey));
+const selectableKeys = computed(() => visible.value.filter((row) => !props.rowLockedReason(row)).map(props.rowKey));
 // The selection is what is on screen: a row that left the table or the page (removed, filtered, another
 // page, another sort or page size) is no longer selected, so a bulk action never reaches a row the user cannot see.
-watch(visibleKeys, (now) => {
-  const shown = new Set(now);
+watch([visibleKeys, selectableKeys], ([now]) => {
+  // A row that became locked while selected (a mission that went live) leaves the selection too.
+  const shown = new Set(selectableKeys.value.filter((key) => now.includes(key)));
   const kept = [...selected.value].filter((key) => shown.has(key));
   if (kept.length !== selected.value.size) setSelected(kept);
 });
@@ -99,13 +107,13 @@ watch(
   () => props.resetOn,
   () => (pageIndex.value = 0),
 );
-const selectedVisible = computed(() => visibleKeys.value.filter((key) => selected.value.has(key)).length);
-const allVisible = computed(() => visibleKeys.value.length > 0 && selectedVisible.value === visibleKeys.value.length);
+const selectedVisible = computed(() => selectableKeys.value.filter((key) => selected.value.has(key)).length);
+const allVisible = computed(() => selectableKeys.value.length > 0 && selectedVisible.value === selectableKeys.value.length);
 const someVisible = computed(() => selectedVisible.value > 0 && !allVisible.value);
 
 function toggleVisible(checked: boolean): void {
   const next = new Set(selected.value);
-  for (const key of visibleKeys.value) {
+  for (const key of selectableKeys.value) {
     if (checked) next.add(key);
     else next.delete(key);
   }
@@ -250,9 +258,16 @@ const showTable = computed(() => !props.loading && props.rows.length > 0);
                 aria-label="Select all rows on this page"
                 :checked="allVisible"
                 :indeterminate="someVisible"
+                :disabled="selectableKeys.length === 0"
+                :aria-describedby="selectableKeys.length === 0 ? `${id}-select-all-reason` : undefined"
                 data-testid="data-table-select-all"
                 @change="toggleVisible(($event.target as HTMLInputElement).checked)"
               >
+              <span
+                v-if="selectableKeys.length === 0"
+                :id="`${id}-select-all-reason`"
+                class="sr"
+              >No row on this page can be selected</span>
             </th>
             <th
               v-for="column in columns"
@@ -293,10 +308,18 @@ const showTable = computed(() => !props.loading && props.rows.length > 0);
               <input
                 type="checkbox"
                 :aria-label="rowLabel(row)"
+                :aria-describedby="rowLockedReason(row) ? `${id}-lock-${rowKey(row)}` : undefined"
+                :title="rowLockedReason(row) ?? undefined"
+                :disabled="rowLockedReason(row) !== null"
                 :checked="selected.has(rowKey(row))"
                 :data-testid="`data-table-select-${rowKey(row)}`"
                 @change="toggleRow(rowKey(row), ($event.target as HTMLInputElement).checked)"
               >
+              <span
+                v-if="rowLockedReason(row)"
+                :id="`${id}-lock-${rowKey(row)}`"
+                class="sr"
+              >{{ rowLockedReason(row) }}</span>
             </td>
             <td
               v-for="column in columns"

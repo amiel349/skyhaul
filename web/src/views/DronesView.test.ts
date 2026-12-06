@@ -151,6 +151,10 @@ describe("DronesView", () => {
       .element(page.getByText("No drones. Start a simulation with New simulation in the top bar", { exact: true }))
       .toBeInTheDocument();
     await expect.element(button("New simulation")).toBeInTheDocument();
+    // A visitor with no run gets one started by the page. Wait until the API has received that request: if
+    // the test ended first, its POST landed in the next test, after that test had set up its own simulation,
+    // and replaced it ("Starting" on screen is not enough, the chip shows it before the request is sent).
+    await expect.poll(() => fakeDb.sandbox.starts).toHaveLength(1);
   });
 
   it("starts the visitor's simulation view on this page", async () => {
