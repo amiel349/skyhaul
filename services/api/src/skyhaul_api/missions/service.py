@@ -15,9 +15,15 @@ from typing import Any, Final
 from flask import current_app
 from psycopg.errors import UniqueViolation
 from skyhaul_contracts.codec import Codec
-from skyhaul_fleet_core.missions import MISSION_UPDATED, failure_reason, mission_json
+from skyhaul_fleet_core.missions import (
+    MISSION_REMOVED,
+    MISSION_UPDATED,
+    failure_reason,
+    mission_json,
+)
 from skyhaul_fleet_core.models import Command, CommandStatus, Mission, MissionEvent, MissionState
 from skyhaul_fleet_core.transitions import cas_update
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -28,16 +34,47 @@ from skyhaul_api.commands.publisher import CommandPublisher, Outcome
 from skyhaul_api.commands.routes import CODEC_KEY, PUBLISHER_KEY
 from skyhaul_api.drones.routes import live_states
 from skyhaul_api.errors import ApiError
-from skyhaul_api.tenancy import Principal, get_scoped_or_404, scoped_select
+from skyhaul_api.tenancy import (
+    Principal,
+    find_scoped,
+    not_found,
+    scoped_live_missions,
+    scoped_select,
+    scoped_update,
+)
 
 LIVE_INDEX: Final = "uq_missions_live_drone"
 KEY_INDEX: Final = "uq_missions_created_by_idempotency_key"
 LAUNCH_TYPES: Final = ("ARM", "START_MISSION")
 ABORT_ACTIONS: Final = ("RETURN_HOME", "LAND")
+# A mission may be removed in these states; a live one (DISPATCHING, ACTIVE) must be aborted first.
+REMOVABLE: Final = (
+    MissionState.PLANNED,
+    MissionState.COMPLETED,
+    MissionState.ABORTED,
+    MissionState.FAILED,
+    MissionState.CANCELLED,
+)
 
 
 def mission_live() -> ApiError:
     return ApiError(409, "mission_live", "The drone already has a live mission.")
+
+
+def lost_transition(session: Session, caller: Principal, mission: Mission) -> ApiError:
+    """Why a compare-and-set moved nothing, read again: 404 if the mission was removed in
+    the meantime, else the 409 for the state it is in now (not the stale one read before)."""
+    session.expire(mission)
+    row = find_scoped(session, Mission, mission.id, caller)
+    if row is None or row.deleted_at is not None:
+        return not_found(Mission)
+    return illegal(row.state)
+
+
+def removal_refused(state: MissionState) -> ApiError:
+    return ApiError(
+        409, "mission_live", f"Abort the mission before removing it: it is {state.value}."
+    )
 
 
 def illegal(state: MissionState) -> ApiError:
@@ -65,13 +102,17 @@ def is_live_conflict(exc: IntegrityError) -> bool:
 def find(session: Session, caller: Principal, mission_id: uuid.UUID) -> Mission:
     """The caller's mission; 404 if it does not exist or is in another namespace.
 
-    Later writes to it by id (``cas_update``) need no second filter: the id came from here."""
-    return get_scoped_or_404(session, Mission, mission_id, caller)
+    Removed missions do not exist for the caller (ADR 0023). Later writes to it by id
+    (``cas_update``) need no second filter: the id came from here."""
+    mission = session.scalar(scoped_live_missions(caller).where(Mission.id == mission_id))
+    if mission is None:
+        raise not_found(Mission)
+    return mission
 
 
 def find_by_key(session: Session, caller: Principal, key: str) -> Mission | None:
     return session.scalars(
-        scoped_select(Mission, caller).where(
+        scoped_live_missions(caller).where(
             Mission.created_by == caller.user.id, Mission.idempotency_key == key
         )
     ).first()
@@ -114,6 +155,7 @@ def create(
     user_id: uuid.UUID,
     correlation_id: str,
     idempotency_key: str | None,
+    name: str | None = None,
 ) -> Mission:
     """Insert the mission (PLANNED, or DISPATCHING with ``start``) and commit.
     Raises IntegrityError on a live mission or a concurrent use of the same key."""
@@ -128,6 +170,7 @@ def create(
         created_by=user_id,
         started_at=now if start else None,
         idempotency_key=idempotency_key,
+        name=name,
     )
     session.add(mission)
     session.flush()
@@ -137,7 +180,7 @@ def create(
     return mission
 
 
-def start(session: Session, mission: Mission, user_id: uuid.UUID) -> None:
+def start(session: Session, caller: Principal, mission: Mission) -> None:
     """PLANNED to DISPATCHING (a CAS), committed. 409 from any other state, or when the
     drone has another live mission."""
     try:
@@ -155,22 +198,22 @@ def start(session: Session, mission: Mission, user_id: uuid.UUID) -> None:
         raise
     if not moved:
         session.rollback()
-        raise illegal(mission.state)
+        raise lost_transition(session, caller, mission)
     add_event(session, mission, "state_changed", {"state": MissionState.DISPATCHING.value})
-    _audit(session, "mission.start", mission, user_id)
+    _audit(session, "mission.start", mission, caller.user.id)
     session.commit()
     session.refresh(mission)
 
 
-def cancel(session: Session, mission: Mission, user_id: uuid.UUID) -> None:
+def cancel(session: Session, caller: Principal, mission: Mission) -> None:
     moved = cas_update(
         session, Mission, mission.id, MissionState.CANCELLED, ended_at=datetime.now(UTC)
     )
     if not moved:
         session.rollback()
-        raise illegal(mission.state)
+        raise lost_transition(session, caller, mission)
     add_event(session, mission, "state_changed", {"state": MissionState.CANCELLED.value})
-    _audit(session, "mission.cancel", mission, user_id)
+    _audit(session, "mission.cancel", mission, caller.user.id)
     session.commit()
     session.refresh(mission)
 
@@ -247,6 +290,65 @@ def fail(session: Session, mission: Mission, reason: str) -> None:
 
 def add_event(session: Session, mission: Mission, kind: str, data: dict[str, Any]) -> None:
     session.add(MissionEvent(mission_id=mission.id, ts=datetime.now(UTC), kind=kind, data=data))
+
+
+def rename(session: Session, caller: Principal, mission: Mission, name: str | None) -> Mission:
+    """Set or clear the name of a mission that is not removed. A no-op for the same name."""
+    if mission.name == name:
+        return mission
+    changed = session.execute(
+        scoped_update(Mission, caller)
+        .where(Mission.id == mission.id, Mission.deleted_at.is_(None))
+        .values(name=name)
+        .returning(Mission.id)
+        .execution_options(synchronize_session=False)
+    ).first()
+    if changed is None:  # removed after it was read
+        session.rollback()
+        raise not_found(Mission)
+    add_event(session, mission, "renamed", {"name": name})
+    _audit(session, "mission.rename", mission, caller.user.id)
+    session.commit()
+    session.refresh(mission)
+    return pushed(mission)
+
+
+def remove(session: Session, caller: Principal, mission_id: uuid.UUID) -> None:
+    """Soft-delete a PLANNED or finished mission (ADR 0023). One compare-and-set: of a delete
+    and a start (or two deletes) racing on the row, exactly one wins and only it audits and
+    pushes. A live mission is 409, a missing, removed or foreign one is 404. A mission that
+    left a live state between the compare-and-set and the re-read is tried once more."""
+    for _ in range(2):
+        removed = session.execute(
+            scoped_update(Mission, caller)
+            .where(
+                Mission.id == mission_id,
+                Mission.deleted_at.is_(None),
+                Mission.state.in_(REMOVABLE),
+            )
+            .values(deleted_at=func.now(), deleted_by=caller.user.id)
+            .returning(Mission.id, Mission.drone_id, Mission.namespace)
+            .execution_options(synchronize_session=False)
+        ).first()
+        if removed is not None:
+            break
+        session.rollback()
+        mission = find(session, caller, mission_id)  # 404 unless it is visible and not removed
+        if mission.state in (MissionState.DISPATCHING, MissionState.ACTIVE):
+            raise removal_refused(mission.state)
+    else:
+        raise removal_refused(mission.state)
+    record(
+        session,
+        action="mission.remove",
+        outcome="success",
+        actor=caller.user.id,
+        target_type="mission",
+        target_id=str(mission_id),
+        data={"drone_id": removed.drone_id},
+    )
+    session.commit()
+    events.push(MISSION_REMOVED, {"id": str(mission_id), "drone_id": removed.drone_id})
 
 
 def pushed(mission: Mission) -> Mission:

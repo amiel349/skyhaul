@@ -3,15 +3,24 @@ and read them back with their history. One live mission per drone (409 otherwise
 
 from __future__ import annotations
 
+import unicodedata
 import uuid
 from typing import Any
 
 from flask import Response, jsonify, request
 from flask_smorest import Blueprint
-from marshmallow import RAISE, Schema, ValidationError, fields, validate, validates_schema
+from marshmallow import (
+    RAISE,
+    Schema,
+    ValidationError,
+    fields,
+    validate,
+    validates,
+    validates_schema,
+)
 from skyhaul_contracts.topology import DRONE_ID_RE
 from skyhaul_fleet_core.commands import command_json
-from skyhaul_fleet_core.missions import mission_event_json, mission_json
+from skyhaul_fleet_core.missions import NAME_MAX, mission_event_json, mission_json
 from skyhaul_fleet_core.models import Command, Mission, MissionEvent, MissionState
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -33,14 +42,33 @@ from skyhaul_api.openapi import (
     schema_ref,
 )
 from skyhaul_api.pagination import paginate
-from skyhaul_api.tenancy import scoped_select
+from skyhaul_api.tenancy import scoped_live_missions
 from skyhaul_api.validation import idempotency_key, load_body, page_args
 
 blp = Blueprint("missions", __name__)
 
 MISSION_READ = {"x-permission": Permission.MISSION_READ.value}
 MISSION_WRITE = {"x-permission": Permission.MISSION_WRITE.value}
+MISSION_REMOVE = {"x-permission": Permission.MISSION_REMOVE.value}
 MAX_WAYPOINTS = 50
+
+
+# Never allowed in a name: control, format (zero-width, bidi), line and paragraph separators.
+_HIDDEN = ("C", "Zl", "Zp")
+BRAILLE_BLANK = "\u2800"
+
+
+def _clean_name(value: str | None) -> str | None:
+    """Trimmed, never blank, no control, zero-width or line-break characters (ADR 0023). A name
+    of spaces and blank-looking characters only is blank. ``None`` clears the name."""
+    if value is None:
+        return None
+    name = value.strip()
+    if any(unicodedata.category(char).startswith(_HIDDEN) for char in name):
+        raise ValidationError("Must not contain control or invisible characters.")
+    if not name.strip(BRAILLE_BLANK):
+        raise ValidationError("Must not be empty.")
+    return name
 
 
 class WaypointSchema(GeoPointSchema):
@@ -60,13 +88,29 @@ class MissionCreateSchema(Schema):
         required=True,
         validate=validate.Length(min=1, max=MAX_WAYPOINTS),
     )
+    name = fields.String(validate=validate.Length(max=NAME_MAX))
     start = fields.Boolean(load_default=False)
     expected_flight_state = fields.String(validate=validate.OneOf(("LANDED", "ARMED")))
+
+    @validates("name")
+    def check_name(self, value: str, **kwargs: Any) -> None:
+        _clean_name(value)
 
     @validates_schema
     def check_launch_precondition(self, data: dict[str, Any], **kwargs: Any) -> None:
         if "expected_flight_state" in data and not data["start"]:
             raise ValidationError("Requires start=true.", "expected_flight_state")
+
+
+class MissionUpdateSchema(Schema):
+    class Meta:
+        unknown = RAISE
+
+    name = fields.String(required=True, allow_none=True, validate=validate.Length(max=NAME_MAX))
+
+    @validates("name")
+    def check_name(self, value: str | None, **kwargs: Any) -> None:
+        _clean_name(value)
 
 
 class MissionAbortSchema(Schema):
@@ -121,6 +165,7 @@ def create_mission() -> Response:
             user_id=user_id,
             correlation_id=request_id(),
             idempotency_key=key,
+            name=_clean_name(body.get("name")),
         )
     except IntegrityError as exc:
         session.rollback()
@@ -152,7 +197,7 @@ def create_mission() -> Response:
 @require(Permission.MISSION_READ)
 def list_missions() -> Response:
     limit, cursor = page_args()
-    statement = scoped_select(Mission, principal())
+    statement = scoped_live_missions(principal())
     state = request.args.get("state")
     if state is not None:
         if state not in MissionState.__members__:
@@ -185,6 +230,51 @@ def list_missions() -> Response:
 @require(Permission.MISSION_READ)
 def get_mission(mission_id: uuid.UUID) -> Response:
     return jsonify(mission_json(service.find(db(), principal(), mission_id)))
+
+
+@blp.route("/missions/<uuid:mission_id>", methods=["PATCH"])
+@blp.doc(
+    operationId="updateMission",
+    summary="Rename a mission, or clear its name with null",
+    description=(
+        "Allowed in any state of a mission that is not removed (404 for a removed one). "
+        "Writes a renamed mission event and pushes mission.updated (ADR 0023)."
+    ),
+    parameters=[REQUEST_ID_PARAMETER],
+    requestBody=json_body("MissionUpdate"),
+    responses=error_doc(*PROTECTED_ERRORS, *BODY_ERRORS, 404),
+    **MISSION_WRITE,
+)
+@blp.response(200, schema_ref("Mission"), description="OK", headers=REQUEST_ID_HEADERS)
+@require(Permission.MISSION_WRITE)
+def update_mission(mission_id: uuid.UUID) -> Response:
+    session = db()
+    caller = principal()
+    mission = service.find(session, caller, mission_id)
+    body = load_body(MissionUpdateSchema())
+    return jsonify(
+        mission_json(service.rename(session, caller, mission, _clean_name(body["name"])))
+    )
+
+
+@blp.route("/missions/<uuid:mission_id>", methods=["DELETE"])
+@blp.doc(
+    operationId="removeMission",
+    summary="Remove a PLANNED or finished mission (soft delete)",
+    description=(
+        "The mission is never returned again and mission.removed is sent once. 409 mission_live "
+        "while it is DISPATCHING or ACTIVE: abort it first. 404 for a removed, missing or "
+        "foreign mission (ADR 0023)."
+    ),
+    parameters=[REQUEST_ID_PARAMETER],
+    responses=error_doc(*PROTECTED_ERRORS, 404, 409),
+    **MISSION_REMOVE,
+)
+@blp.response(204, description="Removed")
+@require(Permission.MISSION_REMOVE)
+def remove_mission(mission_id: uuid.UUID) -> Response:
+    service.remove(db(), principal(), mission_id)
+    return Response(status=204)
 
 
 @blp.route("/missions/<uuid:mission_id>/events", methods=["GET"])
@@ -230,7 +320,7 @@ def start_mission(mission_id: uuid.UUID) -> Response:
     session = db()
     mission = service.find(session, principal(), mission_id)
     user_id = principal().user.id
-    service.start(session, mission, user_id)
+    service.start(session, principal(), mission)
     sent = service.launch(session, mission, user_id)
     return _dispatch(202, service.pushed(mission), sent)
 
@@ -272,7 +362,7 @@ def abort_mission(mission_id: uuid.UUID) -> Response:
 def cancel_mission(mission_id: uuid.UUID) -> Response:
     session = db()
     mission = service.find(session, principal(), mission_id)
-    service.cancel(session, mission, principal().user.id)
+    service.cancel(session, principal(), mission)
     return jsonify(mission_json(service.pushed(mission)))
 
 

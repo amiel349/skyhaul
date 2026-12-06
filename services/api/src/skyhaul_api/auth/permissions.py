@@ -26,6 +26,7 @@ class Permission(StrEnum):
     MISSION_WRITE = "mission:write"
     ALERT_ACK = "alert:ack"
     ALERT_REMOVE = "alert:remove"
+    MISSION_REMOVE = "mission:remove"
     DRONE_ADMIN = "drone:admin"
     USER_ADMIN = "user:admin"
     AUDIT_READ = "audit:read"
@@ -38,6 +39,7 @@ _DISPATCHER = _VIEWER | {
     Permission.MISSION_WRITE,
     Permission.ALERT_ACK,
     Permission.ALERT_REMOVE,
+    Permission.MISSION_REMOVE,
 }
 # An admin may also run a sandbox of their own (#111). Like all staff they see no other
 # user's sandbox (``skyhaul_api.tenancy``); /sandbox and faults act only on their own.

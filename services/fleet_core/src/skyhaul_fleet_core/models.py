@@ -232,6 +232,12 @@ class Mission(Base):
     waypoint_index: Mapped[int | None]
     progress_pct: Mapped[float | None]
     idempotency_key: Mapped[str | None]
+    # Optional label up to NAME_MAX characters; the UI shows a computed title when null.
+    name: Mapped[str | None]
+    # Removal is soft, only for PLANNED and finished missions: a removed row is never
+    # returned or pushed (ADR 0023). Never live, so the live-drone index ignores it.
+    deleted_at: Mapped[datetime | None]
+    deleted_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
 
 
 class MissionEvent(Base):

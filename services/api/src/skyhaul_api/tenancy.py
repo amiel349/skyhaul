@@ -26,7 +26,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, Final, overload
 
-from skyhaul_fleet_core.missions import live_alerts
+from skyhaul_fleet_core.missions import live_alerts, live_missions
 from skyhaul_fleet_core.models import (
     LIVE_SANDBOX_STATES,
     Alert,
@@ -145,6 +145,11 @@ def scoped_select[M: (Drone, Mission, Alert, Command)](
     return scoped(select(model), principal)
 
 
+def scoped_live_missions(principal: Principal) -> Select[Mission]:
+    """The principal's missions that are not removed (ADR 0023)."""
+    return scoped(live_missions(), principal)
+
+
 def scoped_live_alerts(principal: Principal) -> Select[Alert]:
     """The principal's alerts that are not removed (ADR 0020)."""
     return scoped(live_alerts(), principal)
@@ -175,7 +180,11 @@ def referenced_by_fleet_rows(user_id: SQLColumnExpression[uuid.UUID]) -> ColumnE
     principal's view: pruning visitors (``auth.visitors.prune``) uses it to leave alone a
     user the foreign keys still need. Nothing of these rows is read or returned."""
     return or_(
-        exists(select(Mission.id).where(Mission.created_by == user_id)),
+        exists(
+            select(Mission.id).where(
+                or_(Mission.created_by == user_id, Mission.deleted_by == user_id)
+            )
+        ),
         exists(select(Command.id).where(Command.requested_by == user_id)),
         exists(
             select(Alert.id).where(

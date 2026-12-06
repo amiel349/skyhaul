@@ -120,6 +120,7 @@ def move_mission(
             Mission.id == mission_id,
             Mission.drone_id == drone_id,
             Mission.state.in_(allowed_from(MISSION_TRANSITIONS, target)),
+            Mission.deleted_at.is_(None),
         )
         .values(state=target, **values)
         .returning(Mission)
@@ -171,6 +172,7 @@ def apply_mission_status(session: Session, status: MissionUpdate) -> Mission | N
             Mission.id == status.mission_id,
             Mission.drone_id == status.drone_id,
             Mission.state == MissionState.ACTIVE,
+            Mission.deleted_at.is_(None),
             or_(Mission.progress_pct.is_(None), Mission.progress_pct <= status.progress_pct),
         )
         .values(**progress)
@@ -201,7 +203,11 @@ def sweep_missions(session: Session, *, started_before: datetime) -> list[Missio
     """DISPATCHING since before ``started_before`` without an ACTIVE: FAILED."""
     statement = (
         update(Mission)
-        .where(Mission.state == MissionState.DISPATCHING, Mission.started_at < started_before)
+        .where(
+            Mission.state == MissionState.DISPATCHING,
+            Mission.started_at < started_before,
+            Mission.deleted_at.is_(None),
+        )
         .values(state=MissionState.FAILED, failure_reason=DISPATCH_TIMEOUT, ended_at=func.now())
         .returning(Mission)
     )

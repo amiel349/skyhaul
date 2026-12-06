@@ -15,6 +15,12 @@ class MissionApi(ApiBase):
     def get(self, mission_id: Id, **options: Any) -> TestResponse:
         return self._get(f"/missions/{mission_id}", **options)
 
+    def rename(self, mission_id: Id, name: str | None, **options: Any) -> TestResponse:
+        return self._patch(f"/missions/{mission_id}", json={"name": name}, **options)
+
+    def remove(self, mission_id: Id, **options: Any) -> TestResponse:
+        return self._delete(f"/missions/{mission_id}", **options)
+
     def events(self, mission_id: Id, **options: Any) -> TestResponse:
         return self._get(f"/missions/{mission_id}/events", **options)
 

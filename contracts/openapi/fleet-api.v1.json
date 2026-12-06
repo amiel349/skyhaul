@@ -1135,6 +1135,108 @@
             "$ref": "#/components/parameters/RequestIdHeader"
           }
         ]
+      },
+      "patch": {
+        "operationId": "updateMission",
+        "tags": [
+          "missions"
+        ],
+        "summary": "Rename a mission, or clear its name with null",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Mission"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MissionUpdate"
+              }
+            }
+          }
+        },
+        "x-permission": "mission:write",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestIdHeader"
+          }
+        ],
+        "description": "Allowed in any state of a mission that is not removed (404 for a removed one). Writes a renamed mission event and pushes mission.updated (ADR 0023)."
+      },
+      "delete": {
+        "operationId": "removeMission",
+        "tags": [
+          "missions"
+        ],
+        "summary": "Remove a PLANNED or finished mission (soft delete)",
+        "description": "The mission is never returned again and mission.removed is sent once. 409 mission_live while it is DISPATCHING or ACTIVE: abort it first. 404 for a removed, missing or foreign mission (ADR 0023).",
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "x-permission": "mission:remove",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestIdHeader"
+          }
+        ]
       }
     },
     "/missions/{mission_id}/events": {
@@ -3151,6 +3253,12 @@
               "$ref": "#/components/schemas/Waypoint"
             }
           },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "description": "Optional label, at most 80 characters as sent; the server trims the ends. A name with control, zero-width or line-break characters, or a blank one, is 422 (ADR 0023)."
+          },
           "start": {
             "type": "boolean",
             "default": false,
@@ -3208,6 +3316,19 @@
           },
           "drone_id": {
             "$ref": "#/components/schemas/DroneId"
+          },
+          "name": {
+            "description": "Optional label, 1 to 80 characters, stored trimmed, plain text. Null when the mission has none; the UI then shows a title it computes (ADR 0023).",
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "state": {
             "$ref": "#/components/schemas/MissionLifecycleState"
@@ -3291,6 +3412,7 @@
         "required": [
           "id",
           "drone_id",
+          "name",
           "state",
           "waypoints",
           "correlation_id",
@@ -3343,7 +3465,8 @@
               "created",
               "state_changed",
               "command",
-              "status"
+              "status",
+              "renamed"
             ]
           },
           "data": {
@@ -3630,7 +3753,7 @@
         "$ref": "#/components/schemas/Command"
       },
       "MissionUpdatedEvent": {
-        "description": "Socket.IO event mission.updated.",
+        "description": "Socket.IO event mission.updated. It may arrive after mission.removed for the same mission; clients ignore it then (ADR 0023).",
         "$ref": "#/components/schemas/Mission"
       },
       "Namespace": {
@@ -3906,6 +4029,7 @@
           "mission:write",
           "alert:ack",
           "alert:remove",
+          "mission:remove",
           "drone:admin",
           "user:admin",
           "audit:read",
@@ -4209,6 +4333,45 @@
           "drone_id",
           "action"
         ]
+      },
+      "MissionUpdate": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The new name, or null to clear it. At most 80 characters as sent; the server trims the ends. A name with control, zero-width or line-break characters, or a blank one, is 422."
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "MissionRemovedEvent": {
+        "description": "Socket.IO event mission.removed: this mission was removed and is never shown again. Rooms: by the drone, as mission.updated (ADR 0023).",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Uuid"
+          },
+          "drone_id": {
+            "$ref": "#/components/schemas/DroneId"
+          }
+        },
+        "required": [
+          "id",
+          "drone_id"
+        ]
       }
     }
   },
@@ -4229,6 +4392,9 @@
       },
       "mission.updated": {
         "$ref": "#/components/schemas/MissionUpdatedEvent"
+      },
+      "mission.removed": {
+        "$ref": "#/components/schemas/MissionRemovedEvent"
       },
       "alert.raised": {
         "$ref": "#/components/schemas/AlertRaisedEvent"
@@ -4254,6 +4420,7 @@
       "mission:write",
       "alert:ack",
       "alert:remove",
+      "mission:remove",
       "drone:admin",
       "user:admin",
       "audit:read",
@@ -4266,7 +4433,8 @@
       "command:send",
       "mission:write",
       "alert:ack",
-      "alert:remove"
+      "alert:remove",
+      "mission:remove"
     ],
     "viewer": [
       "fleet:read",
@@ -4281,6 +4449,7 @@
       "mission:write",
       "alert:ack",
       "alert:remove",
+      "mission:remove",
       "sandbox:use"
     ]
   }

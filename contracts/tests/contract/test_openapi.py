@@ -99,6 +99,7 @@ def test_socket_events_are_named_component_schemas() -> None:
         "drone.state",
         "command.updated",
         "mission.updated",
+        "mission.removed",
         "alert.raised",
         "alert.updated",
         "alert.removed",
@@ -146,6 +147,7 @@ def test_visitor_is_viewer_plus_sandbox_writes_and_never_an_admin() -> None:
         "mission:write",
         "alert:ack",
         "alert:remove",
+        "mission:remove",
         "sandbox:use",
     }
     assert set(table["viewer"]) < set(table["visitor"])
@@ -168,6 +170,19 @@ def test_alert_remove_belongs_to_dispatcher_admin_and_visitor() -> None:
     assert holders == {"dispatcher", "admin", "visitor"}
     assert SPEC["paths"]["/alerts/{alert_id}"]["delete"]["x-permission"] == "alert:remove"
     assert SPEC["paths"]["/alerts/remove"]["post"]["x-permission"] == "alert:remove"
+
+
+def test_mission_remove_belongs_to_dispatcher_admin_and_visitor() -> None:
+    table = SPEC["x-role-permissions"]
+    holders = {role for role, permissions in table.items() if "mission:remove" in permissions}
+    assert holders == {"dispatcher", "admin", "visitor"}
+    assert SPEC["paths"]["/missions/{mission_id}"]["delete"]["x-permission"] == "mission:remove"
+    assert SPEC["paths"]["/missions/{mission_id}"]["patch"]["x-permission"] == "mission:write"
+
+
+def test_mission_remove_answers_409_for_a_live_mission_and_404_for_a_removed_one() -> None:
+    responses = SPEC["paths"]["/missions/{mission_id}"]["delete"]["responses"]
+    assert set(responses) == {"204", "400", "401", "403", "404", "409", "429"}
 
 
 def test_alert_list_filters_by_severity_with_the_alert_severity_enum() -> None:
