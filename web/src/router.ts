@@ -1,12 +1,21 @@
 import { createRouter, createWebHistory } from "vue-router";
 import type { RouterHistory } from "vue-router";
+import type { Permission } from "./auth/permissions";
 import { useAuthStore } from "./stores/auth";
 import AlertsView from "./views/AlertsView.vue";
 import DemoLimitView from "./views/DemoLimitView.vue";
 import DronesView from "./views/DronesView.vue";
 import FleetView from "./views/FleetView.vue";
 import LoginView from "./views/LoginView.vue";
+import LogsView from "./views/LogsView.vue";
 import MissionsView from "./views/MissionsView.vue";
+
+declare module "vue-router" {
+  interface RouteMeta {
+    /** The permission a page needs (role-only gating: the server still checks every call). */
+    permission?: Permission;
+  }
+}
 
 export function createAppRouter(history: RouterHistory = createWebHistory()) {
   const router = createRouter({
@@ -19,6 +28,8 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
       { path: "/drones", name: "drones", component: DronesView },
       { path: "/missions", name: "missions", component: MissionsView },
       { path: "/alerts", name: "alerts", component: AlertsView },
+      // Admin only. The guard and the nav hide it by role; the server refuses the calls (403) anyway.
+      { path: "/logs", name: "logs", component: LogsView, meta: { permission: "logs:read" } },
       { path: "/login", name: "login", component: LoginView, meta: { public: true } },
       { path: "/demo-limit", name: "demo-limit", component: DemoLimitView, meta: { public: true } },
       { path: "/:rest(.*)*", redirect: "/" },
@@ -28,6 +39,7 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
   // The one auth guard: every page but the public ones needs a token in memory.
   router.beforeEach(async (to) => {
     const auth = useAuthStore();
+    const allowed = (permission: Permission | undefined): boolean => permission === undefined || auth.can(permission);
     // A reload has no token in memory but may have a refresh cookie: ask once before deciding.
     await auth.restore();
     // The login page is how staff sign in: it never creates a visitor, and a visitor may open it.
@@ -35,11 +47,13 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
     if (!to.meta.public && !auth.token) {
       // No session at all: on a server with sandboxes on, this makes one (ADR 0019).
       const entry = await auth.enterAsVisitor();
-      if (entry === "ok") return true;
+      if (entry === "ok") return allowed(to.meta.permission) ? true : { name: "fleet" };
       if (entry === "daily_limit") return { name: "demo-limit" };
       return { name: "login", query: to.fullPath === "/" ? {} : { next: to.fullPath } };
     }
     if (to.meta.public && auth.token && !(to.name === "login" && auth.isVisitor)) return { name: "fleet" };
+    // A page that needs a permission is for those who hold it; anyone else goes to the map.
+    if (!allowed(to.meta.permission)) return { name: "fleet" };
     return true;
   });
   return router;
