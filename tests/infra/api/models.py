@@ -115,6 +115,14 @@ class Mission(ApiModel):
     progress_pct: float | None
     failure_reason: str | None
     created_by: str
+    name: str | None = None
+
+
+class MissionEvent(ApiModel):
+    """One entry of a mission's history. The Logs page addresses its rows by ``id``."""
+
+    id: int
+    kind: str
 
 
 class MissionDispatch(ApiModel):

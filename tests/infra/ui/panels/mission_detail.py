@@ -11,6 +11,23 @@ class MissionDetailLocators:
         self._root = root
 
     @property
+    def title(self) -> Locator:
+        """The mission's name, or "Mission to ..." until it has one."""
+        return self._root.get_by_role("heading", level=3)
+
+    @property
+    def rename_button(self) -> Locator:
+        return self._root.get_by_role("button", name="Rename", exact=True)
+
+    @property
+    def name_input(self) -> Locator:
+        return self._root.get_by_label("Mission name", exact=True)
+
+    @property
+    def save_name_button(self) -> Locator:
+        return self._root.get_by_role("button", name="Save name", exact=True)
+
+    @property
     def state(self) -> Locator:
         return self._root.get_by_test_id("mission-state")
 
@@ -34,6 +51,11 @@ class MissionDetail:
         self.locators = MissionDetailLocators(root)
         self.state = Chip(self.locators.state)
         self._abort_dialog = abort_dialog
+
+    def rename(self, name: str) -> None:
+        self.locators.rename_button.click()
+        self.locators.name_input.fill(name)
+        self.locators.save_name_button.click()
 
     def abort_and_return_home(self) -> None:
         """Abort, pick "Return home" and confirm. The drone reports the end later."""

@@ -7,6 +7,7 @@ from playwright.sync_api import Locator, Page
 
 from tests.infra.ui.pages.base import BasePage
 from tests.infra.ui.panels.alerts import AlertsPanel
+from tests.infra.ui.panels.app_nav import AppNav
 from tests.infra.ui.panels.break_something import BreakSomethingPanel
 from tests.infra.ui.panels.command_form import CommandForm
 from tests.infra.ui.panels.command_log import CommandLog
@@ -37,6 +38,10 @@ class FleetPageLocators:
     @property
     def top_bar(self) -> Locator:
         return self._page.get_by_role("banner")
+
+    @property
+    def nav(self) -> Locator:
+        return self._page.get_by_role("navigation", name="Main", exact=True)
 
     @property
     def fleet_list(self) -> Locator:
@@ -101,6 +106,7 @@ class FleetPage(BasePage):
     def __init__(self, page: Page) -> None:
         super().__init__(page)
         self.locators = FleetPageLocators(page)
+        self.nav = AppNav(self.locators.nav)
         self.user_menu = UserMenu(self.locators.top_bar)
         self.fleet_list = FleetListPanel(self.locators.fleet_list)
         self.map = FleetMapPanel(self.locators.fleet_map)

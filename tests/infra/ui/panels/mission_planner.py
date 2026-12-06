@@ -43,6 +43,10 @@ class MissionPlannerLocators:
         return self._root.get_by_role("group", name=f"Waypoint {number}", exact=True)
 
     @property
+    def save_plan_button(self) -> Locator:
+        return self._root.get_by_role("button", name="Save plan", exact=True)
+
+    @property
     def save_and_launch_button(self) -> Locator:
         return self._root.get_by_role("button", name="Save and launch", exact=True)
 
@@ -61,6 +65,10 @@ class MissionPlanner:
         for number, point in enumerate(points, start=1):
             self.locators.add_waypoint_button.click()
             self.waypoint(number).fill(point)
+
+    def save_plan(self) -> None:
+        """Keep the draft as a PLANNED mission, to launch later."""
+        self.locators.save_plan_button.click()
 
     def save_and_launch(self) -> None:
         self.locators.save_and_launch_button.click()
