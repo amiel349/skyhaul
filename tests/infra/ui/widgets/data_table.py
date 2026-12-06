@@ -106,11 +106,13 @@ class DataTable:
     def __init__(self, root: Locator) -> None:
         self.locators = DataTableLocators(root)
 
-    def select(self, key: str) -> None:
-        self.locators.checkbox(key).check()
+    def select(self, key: str, *, checked: bool = True) -> None:
+        """Check the row's box, or with ``checked=False`` uncheck it."""
+        self.locators.checkbox(key).set_checked(checked)
 
-    def select_all(self) -> None:
-        self.locators.select_all_checkbox.check()
+    def select_all(self, *, checked: bool = True) -> None:
+        """Check the select-all box, or with ``checked=False`` uncheck it."""
+        self.locators.select_all_checkbox.set_checked(checked)
 
     def clear_selection(self) -> None:
         self.locators.clear_selection_button.click()
