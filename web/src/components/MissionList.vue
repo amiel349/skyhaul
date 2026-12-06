@@ -1,13 +1,19 @@
 <script setup lang="ts">
 import { computed, onMounted } from "vue";
 import type { Mission } from "../api/types";
+import { missionBlockedReason } from "../commands/availability";
+import { useAuthStore } from "../stores/auth";
+import { useConnectionStore } from "../stores/connection";
 import { useFleetStore } from "../stores/fleet";
 import { useMissionsStore, type MissionStateFilter } from "../stores/missions";
+import AppButton from "./AppButton.vue";
 import AppSelect from "./AppSelect.vue";
 import { formatTimestamp } from "./format";
-import { MISSION_STATES, missionChip, progressText } from "./missionView";
+import { MISSION_STATES, missionChip, missionTitle, progressText } from "./missionView";
 import StatusChip from "./StatusChip.vue";
 
+const auth = useAuthStore();
+const connection = useConnectionStore();
 const fleet = useFleetStore();
 const missions = useMissionsStore();
 
@@ -24,6 +30,10 @@ const droneOptions = computed(() => {
     ...[...ids].sort().map((id) => ({ value: id, label: droneName(id) })),
   ];
 });
+
+/** Why a planned mission cannot be launched now (the same reasons as in its page), or null. */
+const blockedReason = (mission: Mission): string | null =>
+  missionBlockedReason(fleet.drones.get(mission.drone_id)?.state ?? null, connection.status === "live");
 
 const summary = (mission: Mission): string => {
   const count = mission.waypoints.length;
@@ -84,11 +94,42 @@ const summary = (mission: Mission): string => {
           :data-testid="`mission-row-${mission.id}`"
           @click="missions.open(mission.id)"
         >
-          <span class="name">{{ droneName(mission.drone_id) }}</span>
+          <span class="name">{{ missionTitle(mission) }}</span>
           <StatusChip v-bind="missionChip(mission.state)" />
-          <span class="meta">{{ summary(mission) }}</span>
+          <span class="meta">{{ droneName(mission.drone_id) }}, {{ summary(mission) }}</span>
           <span class="meta">{{ formatTimestamp(mission.created_at) }}</span>
         </button>
+        <template v-if="mission.state === 'PLANNED' && auth.can('mission:write')">
+          <p
+            v-if="blockedReason(mission)"
+            :id="`mission-launch-blocked-${mission.id}`"
+            class="warn"
+            role="status"
+            :data-testid="`mission-launch-blocked-${mission.id}`"
+          >
+            Launch is unavailable: {{ blockedReason(mission) }}.
+          </p>
+          <AppButton
+            size="sm"
+            variant="primary"
+            :loading="missions.pending.get(mission.id) === 'start'"
+            :disabled="missions.pending.has(mission.id) || blockedReason(mission) !== null"
+            :aria-label="`Launch ${missionTitle(mission)}`"
+            :aria-describedby="blockedReason(mission) ? `mission-launch-blocked-${mission.id}` : undefined"
+            :data-testid="`mission-launch-${mission.id}`"
+            @click="void missions.act(mission.id, 'start')"
+          >
+            Launch
+          </AppButton>
+        </template>
+        <p
+          v-if="missions.actionError.get(mission.id) && mission.state === 'PLANNED'"
+          class="err"
+          role="alert"
+          :data-testid="`mission-launch-error-${mission.id}`"
+        >
+          {{ missions.actionError.get(mission.id) }}
+        </p>
       </li>
     </ul>
   </section>
@@ -109,6 +150,12 @@ h3 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+}
+li {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
 }
 ul {
   display: flex;
@@ -144,9 +191,13 @@ ul {
   color: var(--muted);
 }
 .muted,
-.err {
+.err,
+.warn {
   margin: 0;
   font-size: 12px;
+}
+.warn {
+  color: var(--warn);
 }
 .muted {
   color: var(--muted);

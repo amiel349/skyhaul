@@ -4,6 +4,8 @@ import { defineStore } from "pinia";
 import { computed, reactive, ref, shallowReactive } from "vue";
 import { api } from "../api/client";
 import type { ApiError, Mission, MissionAbortAction, MissionEvent, MissionState, Waypoint } from "../api/types";
+import { missionTitle } from "../components/missionView";
+import { useFleetStore } from "./fleet";
 import { namespaceOf, retiredNamespaces } from "./namespace";
 
 export type MissionAction = "start" | "cancel" | "abort";
@@ -12,6 +14,12 @@ export type MissionStateFilter = MissionState | "ALL";
 export type CreateResult =
   | { ok: true; mission: Mission }
   | { ok: false; message: string; fields?: Record<string, string[]> };
+
+export type RenameResult = { ok: true } | { ok: false; message: string; fields?: Record<string, string[]> };
+export type RemoveResult = { ok: true } | { ok: false; message: string };
+
+/** How long a replacing plan waits for the old mission to end and the drone to land. */
+export const REPLACE_WAIT_MS = 10 * 60 * 1000;
 
 const LINK_DOWN = "Could not reach the drone link, try again";
 const UNREACHABLE = "Could not reach the server";
@@ -31,6 +39,9 @@ const RANK: Record<MissionState, number> = {
 };
 
 export const isFinal = (state: MissionState): boolean => RANK[state] === 3;
+export const isLive = (state: MissionState): boolean => state === "DISPATCHING" || state === "ACTIVE";
+/** A mission may be removed when it is not live (the server decides too: 409 mission_live). */
+export const isRemovable = (state: MissionState): boolean => state === "PLANNED" || isFinal(state);
 
 /** Whether `incoming` is older than what we hold. */
 function isStale(known: Mission, incoming: Mission): boolean {
@@ -71,6 +82,16 @@ export const useMissionsStore = defineStore("missions", () => {
   /** Missions whose abort command the server took; the final state comes from the drone. */
   const abortSent = shallowReactive(new Set<string>());
   const saving = ref(false);
+  const removing = shallowReactive(new Set<string>());
+  const removeError = shallowReactive(new Map<string, string>());
+  /**
+   * Removed ids, kept for the session: a late mission.updated or an old answer must not bring one
+   * back (ids are never reused, ADR 0023).
+   */
+  const tombstones = new Set<string>();
+  /** Plans that start by themselves once the old mission of their drone has ended and the drone has landed. */
+  const waiting = shallowReactive(new Map<string, { droneId: string; oldId: string }>());
+  const waitTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const retired = retiredNamespaces();
   /** Bumped by reset(): an answer that was in flight at sign-out is dropped. */
   let epoch = 0;
@@ -91,7 +112,7 @@ export const useMissionsStore = defineStore("missions", () => {
 
   /** Insert or merge by id. An older state changes nothing. */
   function applyUpdate(incoming: Mission): void {
-    if (retired.holds(incoming.drone_id)) return;
+    if (tombstones.has(incoming.id) || retired.holds(incoming.drone_id)) return;
     const known = byId.get(incoming.id);
     if (!known || !isStale(known, incoming)) byId.set(incoming.id, incoming);
   }
@@ -100,6 +121,18 @@ export const useMissionsStore = defineStore("missions", () => {
   function applyEvent(incoming: Mission): void {
     applyUpdate(incoming);
     if (openId.value === incoming.id) void loadEvents(incoming.id);
+    checkWaiting(incoming.drone_id);
+  }
+
+  /** The server removed this mission for everyone (mission.removed, or the answer to our own DELETE). Safe to repeat. */
+  function applyRemoved(id: string): void {
+    tombstones.add(id);
+    byId.delete(id);
+    events.delete(id);
+    for (const held of [eventsError, removing, pending, abortSent]) held.delete(id);
+    for (const held of [actionError, removeError]) held.delete(id);
+    endWait(id);
+    if (openId.value === id) close();
   }
 
   async function load(): Promise<void> {
@@ -190,16 +223,21 @@ export const useMissionsStore = defineStore("missions", () => {
   }
 
   /** Plan a mission, with `start` also launch it. Null when a save is already running. */
-  async function create(droneId: string, waypoints: Waypoint[], start: boolean): Promise<CreateResult | null> {
+  async function create(
+    droneId: string,
+    waypoints: Waypoint[],
+    start: boolean,
+    name: string | null = null,
+  ): Promise<CreateResult | null> {
     if (saving.value) return null;
     const started = epoch;
-    const fingerprint = JSON.stringify([droneId, waypoints, start]);
+    const fingerprint = JSON.stringify([droneId, waypoints, start, name]);
     if (attempt?.fingerprint !== fingerprint) attempt = { fingerprint, key: crypto.randomUUID() };
     saving.value = true;
     try {
       const { data, error, response } = await api.POST("/missions", {
         params: { header: { "Idempotency-Key": attempt.key } },
-        body: { drone_id: droneId, waypoints, start },
+        body: { drone_id: droneId, waypoints, start, ...(name ? { name } : {}) },
       });
       if (data) {
         attempt = null;
@@ -251,6 +289,7 @@ export const useMissionsStore = defineStore("missions", () => {
       if (mission) {
         applyUpdate(mission);
         if (action === "abort") abortSent.add(id);
+        checkWaiting(mission.drone_id);
       } else {
         actionError.set(id, failureText(response, error as ApiError | undefined, `Could not ${action} the mission`));
         if (response.status === 409 || response.status === 503) await fetchOne(id);
@@ -263,6 +302,129 @@ export const useMissionsStore = defineStore("missions", () => {
     }
   }
 
+  /** Rename a mission; `null` clears the name. */
+  async function rename(id: string, name: string | null): Promise<RenameResult> {
+    const started = epoch;
+    try {
+      const { data, error, response } = await api.PATCH("/missions/{mission_id}", {
+        params: { path: { mission_id: id } },
+        body: { name },
+      });
+      if (started !== epoch) return { ok: true };
+      if (data) {
+        const known = byId.get(id);
+        // The name is the answer's whatever its progress: an older state must not drop it.
+        if (known) byId.set(id, { ...known, name: data.name });
+        else applyUpdate(data);
+        if (openId.value === id) void loadEvents(id);
+        return { ok: true };
+      }
+      if (response.status === 404) {
+        applyRemoved(id);
+        return { ok: false, message: "This mission was removed" };
+      }
+      return {
+        ok: false,
+        message: failureText(response, error as ApiError | undefined, "Could not rename the mission"),
+        fields: response.status === 422 ? (error as ApiError | undefined)?.fields : undefined,
+      };
+    } catch {
+      return { ok: false, message: UNREACHABLE };
+    }
+  }
+
+  /** Remove a mission for everyone. The row leaves only once the server agreed (404: it was already gone). */
+  async function remove(id: string): Promise<RemoveResult> {
+    const started = epoch;
+    removeError.delete(id);
+    removing.add(id);
+    let message: string;
+    try {
+      const { error, response } = await api.DELETE("/missions/{mission_id}", { params: { path: { mission_id: id } } });
+      if (started !== epoch) return { ok: true };
+      if (response.ok || response.status === 404) {
+        applyRemoved(id);
+        return { ok: true };
+      }
+      if (response.status === 409) {
+        message = "The mission is live. Abort it first";
+        await fetchOne(id);
+      } else message = failureText(response, error as ApiError | undefined, "Could not remove the mission");
+    } catch {
+      message = UNREACHABLE;
+    } finally {
+      if (started === epoch) removing.delete(id);
+    }
+    if (started === epoch && byId.has(id)) removeError.set(id, message);
+    return { ok: false, message };
+  }
+
+  /** The live mission of a drone, if we hold one. */
+  function liveOf(droneId: string): Mission | undefined {
+    return [...byId.values()].find((m) => m.drone_id === droneId && isLive(m.state));
+  }
+
+  function endWait(planId: string): void {
+    clearTimeout(waitTimers.get(planId));
+    waitTimers.delete(planId);
+    waiting.delete(planId);
+  }
+
+  /**
+   * Replace the live mission of a drone. In this order, so that closing the page at any step loses
+   * nothing: save the plan as PLANNED, abort the live mission with RETURN_HOME, then wait (here, while
+   * the page is open) for it to end and the drone to land. A failure names its step and leaves the plan PLANNED.
+   */
+  async function replaceLive(droneId: string, waypoints: Waypoint[], name: string | null): Promise<CreateResult | null> {
+    const old = liveOf(droneId);
+    const saved = await create(droneId, waypoints, false, name);
+    if (!old || !saved?.ok) return saved;
+    const plan = saved.mission;
+    await act(old.id, "abort", "RETURN_HOME");
+    if (!abortSent.has(old.id)) {
+      const why = actionError.get(old.id) ?? "the abort was not sent";
+      actionError.set(plan.id, `Step 2 failed: could not abort "${missionTitle(old)}" (${why}). The new plan is saved as PLANNED.`);
+      return saved;
+    }
+    waiting.set(plan.id, { droneId, oldId: old.id });
+    waitTimers.set(
+      plan.id,
+      setTimeout(() => {
+        endWait(plan.id);
+        if (byId.get(plan.id)?.state !== "PLANNED") return;
+        actionError.set(plan.id, "Stopped waiting after 10 minutes. The plan is saved as PLANNED; launch it when the drone has landed.");
+      }, REPLACE_WAIT_MS),
+    );
+    checkWaiting(droneId);
+    return saved;
+  }
+
+  /** Start the plans waiting for this drone whose old mission has ended and that has landed. */
+  function checkWaiting(droneId: string): void {
+    for (const [planId, wait] of [...waiting]) {
+      if (wait.droneId !== droneId) continue;
+      const plan = byId.get(planId);
+      // Launched by hand, cancelled or removed meanwhile: nothing to wait for.
+      if (!plan || plan.state !== "PLANNED") {
+        endWait(planId);
+        continue;
+      }
+      const old = byId.get(wait.oldId);
+      const landed = useFleetStore().drones.get(droneId)?.state?.flight_state === "LANDED";
+      if (!landed || !old || old.state !== "ABORTED") continue;
+      endWait(planId);
+      void launchWaiting(planId);
+    }
+  }
+
+  async function launchWaiting(planId: string): Promise<void> {
+    await act(planId, "start");
+    const plan = byId.get(planId);
+    if (plan?.state === "PLANNED" && actionError.has(planId)) {
+      actionError.set(planId, `Step 4 failed: could not launch the new plan (${actionError.get(planId)}). It is saved as PLANNED.`);
+    }
+  }
+
   /** A sandbox run is over or was replaced: its missions are gone. */
   function purgeNamespace(namespace: string): void {
     retired.retire(namespace);
@@ -270,6 +432,7 @@ export const useMissionsStore = defineStore("missions", () => {
       if (namespaceOf(mission.drone_id) !== namespace) continue;
       byId.delete(mission.id);
       events.delete(mission.id);
+      endWait(mission.id);
       if (openId.value === mission.id) close();
     }
     if (namespaceOf(filter.droneId) === namespace) filter.droneId = "";
@@ -279,7 +442,11 @@ export const useMissionsStore = defineStore("missions", () => {
     epoch += 1;
     attempt = null;
     retired.clear();
-    for (const held of [byId, events, eventsError, pending, actionError, abortSent, reading]) held.clear();
+    for (const planId of [...waiting.keys()]) endWait(planId);
+    tombstones.clear();
+    for (const held of [byId, events, eventsError, pending, actionError, abortSent, reading, removing, removeError]) {
+      held.clear();
+    }
     filter.state = "ALL";
     filter.droneId = "";
     status.loaded = false;
@@ -300,9 +467,18 @@ export const useMissionsStore = defineStore("missions", () => {
     actionError,
     abortSent,
     saving,
+    removing,
+    removeError,
+    waiting,
     visible,
     applyUpdate,
     applyEvent,
+    applyRemoved,
+    checkWaiting,
+    liveOf,
+    replaceLive,
+    rename,
+    remove,
     load,
     setFilter,
     loadEvents,

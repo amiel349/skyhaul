@@ -293,13 +293,13 @@ describe("FleetView", () => {
     fakeDb.missions.add(missionFaketory.build({ drone_id: "d1", state: "DISPATCHING" }));
     await renderView();
     await userEvent.click(button("Missions"));
-    await expect.element(page.getByRole("button", { name: /Courier.*DISPATCHING/ })).toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: /DISPATCHING.*Courier/ })).toBeInTheDocument();
     await expect.element(page.getByRole("heading", { name: "Live map" })).toBeInTheDocument();
     await expect.element(page.getByText("Select a drone", { exact: true })).not.toBeInTheDocument();
 
     fake.handlers?.onMissionUpdated(fakeDb.missions.move(missionFaketory.build().id, "ACTIVE"));
 
-    await expect.element(page.getByRole("button", { name: /Courier.*ACTIVE/ })).toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: /ACTIVE.*Courier/ })).toBeInTheDocument();
     await userEvent.click(button("Drone view"));
     await expect.element(page.getByRole("region", { name: "Command log" })).toBeInTheDocument();
   });

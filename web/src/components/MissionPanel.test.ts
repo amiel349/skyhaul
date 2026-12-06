@@ -23,7 +23,7 @@ describe("MissionPanel", () => {
 
     await userEvent.click(button("Save and launch"));
 
-    await expect.element(page.getByRole("heading", { name: "Mission of Alpha" })).toBeInTheDocument();
+    await expect.element(page.getByRole("heading", { name: "Mission to 32.01000, 34.81000" })).toBeInTheDocument();
     await expect.element(shown("DISPATCHING")).toBeInTheDocument();
     const [mission] = [...fakeDb.missions.missions.values()];
     // What the fleet socket does with `mission.updated` (FleetView's own test covers the wiring).
@@ -31,7 +31,7 @@ describe("MissionPanel", () => {
     await expect.element(shown("ACTIVE")).toBeInTheDocument();
 
     await userEvent.click(button("Back to missions"));
-    await expect.element(page.getByRole("button", { name: /Alpha.*ACTIVE/ })).toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: /ACTIVE.*Alpha/ })).toBeInTheDocument();
   });
 
   it("shows a viewer the list without the planner", async () => {

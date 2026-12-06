@@ -1,9 +1,10 @@
-import { droneFaketory, liveStateFaketory } from "../../tests/faketories";
+import { droneFaketory, liveStateFaketory, missionFaketory } from "../../tests/faketories";
 import { page, userEvent } from "vitest/browser";
 import { describe, expect, it } from "vitest";
 import { useConnectionStore } from "../stores/connection";
 import { useFleetStore } from "../stores/fleet";
 import { useMapPickStore } from "../stores/mapPick";
+import { useMissionsStore } from "../stores/missions";
 import { useSelectionStore } from "../stores/selection";
 import { fakeDb } from "../../tests/fake-db";
 import { missionEndpoints } from "../../tests/fake-endpoints";
@@ -19,7 +20,7 @@ async function renderPlanner(state = liveStateFaketory.build()) {
   useSelectionStore(pinia).select("d1");
   useConnectionStore(pinia).set("live");
   await expect.element(page.getByText("For Alpha")).toBeInTheDocument();
-  return { pinia, mapPick: useMapPickStore(pinia) };
+  return { pinia, mapPick: useMapPickStore(pinia), missions: useMissionsStore(pinia) };
 }
 
 const button = (name: string) => page.getByRole("button", { name, exact: true });
@@ -74,6 +75,102 @@ describe("MissionPlanner", () => {
     open();
     await expect.element(button("Save and launch")).toBeEnabled();
   });
+
+  it("sends the trimmed name, and no name when the field is blank", async () => {
+    await renderPlanner();
+    await typeWaypoint();
+    await userEvent.fill(page.getByRole("textbox", { name: "Name (optional)" }), "  Harbour run ");
+    await userEvent.click(button("Save plan"));
+    await expect.poll(() => fakeDb.missions.requests).toHaveLength(1);
+
+    await userEvent.fill(page.getByRole("textbox", { name: "Name (optional)" }), "   ");
+    await userEvent.click(button("Save plan"));
+
+    await expect.poll(() => fakeDb.missions.requests).toHaveLength(2);
+    expect(fakeDb.missions.requests.map((r) => r.body)).toMatchObject([{ name: "Harbour run" }, { start: false }]);
+    expect(fakeDb.missions.requests[1]?.body).not.toHaveProperty("name");
+  });
+
+  it("stops the name at 80 characters", async () => {
+    await renderPlanner();
+
+    await userEvent.fill(page.getByRole("textbox", { name: "Name (optional)" }), "x".repeat(100));
+
+    await expect.element(page.getByRole("textbox", { name: "Name (optional)" })).toHaveValue("x".repeat(80));
+  });
+
+  it("shows the server's message for the name next to the field", async () => {
+    worker.use(missionEndpoints.respondWith("create", 422, { fields: { name: ["Name is not allowed"] } }));
+    await renderPlanner();
+    await typeWaypoint();
+
+    await userEvent.fill(page.getByRole("textbox", { name: "Name (optional)" }), "bad");
+    await userEvent.click(button("Save plan"));
+
+    await expect.element(page.getByText("Name is not allowed")).toBeInTheDocument();
+    await expect.element(page.getByRole("textbox", { name: "Name (optional)" })).toBeInvalid();
+  });
+
+  it("explains in one line what each save button does", async () => {
+    await renderPlanner();
+    await typeWaypoint();
+
+    await expect.element(button("Save plan")).toHaveAccessibleDescription("Keeps it as PLANNED. Launch it later from the list.");
+    await expect.element(button("Save and launch")).toHaveAccessibleDescription("Saves it and sends it to the drone now.");
+  });
+
+  it("asks before replacing a live mission and sends nothing until the dispatcher confirms", async () => {
+    const { missions } = await renderPlanner();
+    fakeDb.missions.add(missionFaketory.build({ id: "old", drone_id: "d1", state: "ACTIVE", name: "Harbour run" }));
+    await missions.load();
+    await typeWaypoint();
+
+    await userEvent.click(button("Save and launch"));
+
+    await expect.element(page.getByRole("dialog", { name: "Replace the live mission?" })).toMatchTextContent(
+      'Alpha is flying "Harbour run". Abort it with RETURN_HOME and launch the new plan when it lands?',
+    );
+    expect(fakeDb.missions.requests).toEqual([]);
+  });
+
+  it("saves the plan first, then aborts the live mission with RETURN_HOME", async () => {
+    const { missions } = await renderPlanner();
+    fakeDb.missions.add(missionFaketory.build({ id: "old", drone_id: "d1", state: "ACTIVE" }));
+    await missions.load();
+    await typeWaypoint();
+    await userEvent.click(button("Save and launch"));
+
+    await userEvent.click(button("Abort and replace"));
+
+    await expect.poll(() => fakeDb.missions.requests.map((r) => r.action)).toEqual(["create", "abort"]);
+    expect(fakeDb.missions.requests[0]?.body).toMatchObject({ start: false });
+    expect(fakeDb.missions.requests[1]).toMatchObject({ id: "old", body: { action: "RETURN_HOME" } });
+  });
+
+  it("sends nothing when the replace question is cancelled", async () => {
+    const { missions } = await renderPlanner();
+    fakeDb.missions.add(missionFaketory.build({ id: "old", drone_id: "d1", state: "ACTIVE" }));
+    await missions.load();
+    await typeWaypoint();
+    await userEvent.click(button("Save and launch"));
+
+    await userEvent.click(button("Cancel"));
+
+    await expect.element(page.getByRole("dialog", { name: "Replace the live mission?" })).not.toBeInTheDocument();
+    expect(fakeDb.missions.requests).toEqual([]);
+  });
+
+  it("saves a plan without asking when the drone has a live mission, and leaves that mission alone", async () => {
+    const { missions } = await renderPlanner();
+    fakeDb.missions.add(missionFaketory.build({ id: "old", drone_id: "d1", state: "ACTIVE" }));
+    await missions.load();
+    await typeWaypoint();
+
+    await userEvent.click(button("Save plan"));
+
+    await expect.poll(() => fakeDb.missions.requests.map((r) => r.action)).toEqual(["create"]);
+  });
+
 
   it("keeps Save disabled without a waypoint or with a coordinate out of range, and says why", async () => {
     await renderPlanner();
@@ -132,7 +229,7 @@ describe("MissionPlanner", () => {
 
     await expect.element(button("Save and launch")).toBeDisabled();
     await expect.element(button("Save and launch")).toHaveAccessibleDescription(
-      "Launch is unavailable: Battery below 15%.",
+      "Launch is unavailable: Battery below 15%. Saves it and sends it to the drone now.",
     );
     await expect.element(button("Save plan")).toBeEnabled();
   });

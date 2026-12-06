@@ -1,18 +1,18 @@
 <script setup lang="ts">
 // One mission: state, progress, the drone's link, the actions its state allows, its history and,
 // while this is shown, its route on the map.
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
 import type { MissionAbortAction } from "../api/types";
 import { missionBlockedReason } from "../commands/availability";
 import { useAuthStore } from "../stores/auth";
 import { useConnectionStore } from "../stores/connection";
 import { useFleetStore } from "../stores/fleet";
 import { useMapPickStore } from "../stores/mapPick";
-import { isFinal, useMissionsStore } from "../stores/missions";
+import { isFinal, isRemovable, useMissionsStore } from "../stores/missions";
 import AppButton from "./AppButton.vue";
 import ConfirmDialog from "./ConfirmDialog.vue";
 import { formatTimestamp, NO_DATA } from "./format";
-import { eventText, missionChip, progressText, waypointText } from "./missionView";
+import { eventText, missionChip, missionTitle, progressText, waypointText } from "./missionView";
 import { linkChip } from "./status";
 import StatusChip from "./StatusChip.vue";
 
@@ -36,6 +36,48 @@ const history = computed(() => (missions.openId ? (missions.events.get(missions.
 const pending = computed(() => (missions.openId ? missions.pending.get(missions.openId) : undefined));
 const actionError = computed(() => (missions.openId ? missions.actionError.get(missions.openId) : undefined));
 const canWrite = computed(() => auth.can("mission:write"));
+const canRemove = computed(() => auth.can("mission:remove"));
+const title = computed(() => (mission.value ? missionTitle(mission.value) : "Mission"));
+const removeError = computed(() => (missions.openId ? missions.removeError.get(missions.openId) : undefined));
+const removing = computed(() => (missions.openId ? missions.removing.has(missions.openId) : false));
+
+/** The name is being edited. */
+const renaming = ref(false);
+const draft = ref("");
+const renameError = ref<string | null>(null);
+const renameBusy = ref(false);
+const nameInput = useTemplateRef<HTMLInputElement>("nameInput");
+const deleting = ref(false);
+
+async function startRename(): Promise<void> {
+  draft.value = mission.value?.name ?? "";
+  renameError.value = null;
+  renaming.value = true;
+  await nextTick();
+  nameInput.value?.focus();
+}
+
+function stopRename(): void {
+  renaming.value = false;
+  renameError.value = null;
+}
+
+/** Blank clears the name (null): the title is then computed from the route. */
+async function saveName(): Promise<void> {
+  const id = mission.value?.id;
+  if (!id || renameBusy.value) return;
+  renameBusy.value = true;
+  const result = await missions.rename(id, draft.value.trim() || null);
+  renameBusy.value = false;
+  if (result.ok) stopRename();
+  else renameError.value = result.fields?.name?.join(", ") ?? result.message;
+}
+
+async function removeMission(): Promise<void> {
+  const id = mission.value?.id;
+  if (id) await missions.remove(id);
+  deleting.value = false;
+}
 const live = computed(() => mission.value?.state === "DISPATCHING" || mission.value?.state === "ACTIVE");
 const blocked = computed(() => missionBlockedReason(drone.value?.state ?? null, connection.status === "live"));
 
@@ -48,6 +90,13 @@ watch([() => missions.openId, live], () => {
   choosing.value = false;
   confirming.value = null;
 });
+watch(
+  () => missions.openId,
+  () => {
+    stopRename();
+    deleting.value = false;
+  },
+);
 
 watch(
   mission,
@@ -83,9 +132,70 @@ function abort(): void {
     >
       Back to missions
     </AppButton>
-    <h3 id="mission-heading">
-      Mission of {{ name || "..." }}
-    </h3>
+    <div class="title">
+      <h3 id="mission-heading">
+        {{ title }}
+      </h3>
+      <AppButton
+        v-if="mission && canWrite && !renaming"
+        size="sm"
+        variant="quiet"
+        data-testid="mission-rename"
+        @click="startRename"
+      >
+        Rename
+      </AppButton>
+    </div>
+    <form
+      v-if="mission && renaming"
+      class="rename"
+      novalidate
+      @submit.prevent="saveName"
+      @keydown.esc.stop="stopRename"
+    >
+      <label for="mission-rename-input">Mission name</label>
+      <input
+        id="mission-rename-input"
+        ref="nameInput"
+        v-model="draft"
+        type="text"
+        autocomplete="off"
+        maxlength="80"
+        :aria-invalid="renameError ? 'true' : 'false'"
+        :aria-describedby="renameError ? 'mission-rename-error' : 'mission-rename-help'"
+        data-testid="mission-rename-input"
+      >
+      <span
+        id="mission-rename-help"
+        class="muted"
+      >Leave it empty to use the computed title.</span>
+      <span
+        v-if="renameError"
+        id="mission-rename-error"
+        class="err"
+        role="alert"
+        data-testid="mission-rename-error"
+      >{{ renameError }}</span>
+      <div class="buttons">
+        <AppButton
+          type="submit"
+          variant="primary"
+          size="sm"
+          :loading="renameBusy"
+          data-testid="mission-rename-save"
+        >
+          Save name
+        </AppButton>
+        <AppButton
+          size="sm"
+          :disabled="renameBusy"
+          data-testid="mission-rename-cancel"
+          @click="stopRename"
+        >
+          Cancel
+        </AppButton>
+      </div>
+    </form>
     <p
       v-if="!mission"
       class="muted"
@@ -95,6 +205,12 @@ function abort(): void {
     </p>
     <template v-else>
       <dl class="facts">
+        <div>
+          <dt>Drone</dt>
+          <dd data-testid="mission-drone">
+            {{ name }}
+          </dd>
+        </div>
         <div>
           <dt>State</dt>
           <dd>
@@ -148,12 +264,28 @@ function abort(): void {
         Failure reason: {{ mission.failure_reason ?? NO_DATA }}
       </p>
       <p
+        v-if="missions.waiting.has(mission.id)"
+        class="muted"
+        role="status"
+        data-testid="mission-waiting"
+      >
+        Launches when {{ name }} lands
+      </p>
+      <p
         v-if="actionError"
         class="err"
         role="alert"
         data-testid="mission-action-error"
       >
         {{ actionError }}
+      </p>
+      <p
+        v-if="removeError"
+        class="err"
+        role="alert"
+        data-testid="mission-remove-error"
+      >
+        {{ removeError }}
       </p>
       <template v-if="canWrite && !isFinal(mission.state)">
         <template v-if="mission.state === 'PLANNED'">
@@ -220,6 +352,19 @@ function abort(): void {
           </div>
         </template>
       </template>
+      <div
+        v-if="canRemove && isRemovable(mission.state)"
+        class="buttons"
+      >
+        <AppButton
+          variant="danger"
+          :disabled="pending !== undefined"
+          data-testid="mission-delete"
+          @click="deleting = true"
+        >
+          Delete mission
+        </AppButton>
+      </div>
       <h4 id="mission-timeline-heading">
         Timeline
       </h4>
@@ -254,6 +399,17 @@ function abort(): void {
     >
       {{ name }} will stop the mission and {{ confirming ? ABORT_CHOICES[confirming].effect : "" }}.
     </ConfirmDialog>
+    <ConfirmDialog
+      :open="deleting"
+      title="Delete the mission?"
+      confirm-label="Delete"
+      :busy="removing"
+      testid="mission-delete-dialog"
+      @confirm="removeMission"
+      @cancel="deleting = false"
+    >
+      "{{ title }}" is removed for everyone and no longer shown.
+    </ConfirmDialog>
   </section>
 </template>
 
@@ -266,6 +422,35 @@ function abort(): void {
 }
 .back {
   align-self: flex-start;
+}
+.title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+.rename {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+label {
+  font-size: 11px;
+  color: var(--muted);
+}
+input {
+  width: 100%;
+  min-width: 0;
+  background: var(--panel-2);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 5px 6px;
+  font: inherit;
+  font-size: 12px;
+}
+input[aria-invalid="true"] {
+  border-color: var(--crit);
 }
 h3,
 h4 {
@@ -311,6 +496,7 @@ p {
 }
 .err {
   color: var(--crit);
+  font-size: 12px;
 }
 .warn {
   padding: 8px 10px;

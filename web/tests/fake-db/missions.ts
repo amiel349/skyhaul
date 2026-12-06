@@ -4,7 +4,7 @@ import { missionFaketory } from "../faketories/mission";
 import { registerReset } from "../reset";
 
 export interface MissionRequest {
-  /** "create", "start", "cancel" or "abort". */
+  /** "create", "start", "cancel", "abort", "rename" or "remove". */
   action: string;
   id: string | null;
   body: unknown;
@@ -24,10 +24,11 @@ export const missionsDb = {
   addEvents(...events: MissionEvent[]): void {
     this.events.push(...events);
   },
-  create(body: Pick<Mission, "drone_id" | "waypoints"> & { start?: boolean }): Mission {
+  create(body: Pick<Mission, "drone_id" | "waypoints"> & { start?: boolean; name?: string }): Mission {
     const mission = missionFaketory.build({
       id: `00000000-0000-4000-8000-0000000009${String(this.missions.size).padStart(2, "0")}`,
       drone_id: body.drone_id,
+      name: body.name ?? null,
       waypoints: body.waypoints,
       state: body.start ? "DISPATCHING" : "PLANNED",
     });

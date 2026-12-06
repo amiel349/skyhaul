@@ -2,7 +2,7 @@
 // Plan a mission for the selected drone: waypoints from clicks on the map or typed in, then "Save plan"
 // or "Save and launch". The limits are the contract's, the same as for GOTO (commands/payload.ts).
 import { computed, onBeforeUnmount, ref, watch } from "vue";
-import type { Waypoint } from "../api/types";
+import type { Mission, Waypoint } from "../api/types";
 import { missionBlockedReason } from "../commands/availability";
 import { parsePoint, validatePayload, type FieldName } from "../commands/payload";
 import { useConnectionStore } from "../stores/connection";
@@ -11,10 +11,14 @@ import { useMapPickStore } from "../stores/mapPick";
 import { useMissionsStore } from "../stores/missions";
 import { useSelectionStore } from "../stores/selection";
 import AppButton from "./AppButton.vue";
+import ConfirmDialog from "./ConfirmDialog.vue";
+import { missionTitle } from "./missionView";
 
 /** The contract's limit (MissionCreate.waypoints.maxItems). */
 const MAX_WAYPOINTS = 50;
 const DEFAULT_ALTITUDE_M = "30";
+/** The contract's limit (MissionCreate.name.maxLength). */
+const MAX_NAME = 80;
 
 const FIELDS = [
   { name: "lat", label: "Latitude" },
@@ -32,6 +36,11 @@ const selection = useSelectionStore();
 
 const drone = computed(() => (selection.selectedId ? fleet.drones.get(selection.selectedId) : undefined));
 const rows = ref<Row[]>([]);
+const name = ref("");
+/** The live mission the dispatcher is asked to replace, as it was when "Save and launch" was pressed. */
+const replacing = ref<Mission | null>(null);
+/** A replace is running (save, abort): the form stays shut until it is done. */
+const working = ref(false);
 /** The server's 422 messages by field path; any change of the draft clears them. */
 const serverFields = ref<Record<string, string[]>>({});
 const error = ref<string | null>(null);
@@ -54,6 +63,7 @@ const otherFields = computed(() =>
   Object.entries(serverFields.value)
     .filter(([path]) => {
       const match = /^waypoints\.(\d+)\.(lat|lon|altitude_m)$/.exec(path);
+      if (path === "name") return false;
       return !match || Number(match[1]) >= rows.value.length;
     })
     .map(([path, messages]) => `${path}: ${messages.join(", ")}`),
@@ -74,7 +84,7 @@ watch(
     if (point && mapPick.routing && !missions.saving) add(point.lat.toFixed(6), point.lon.toFixed(6));
   },
 );
-watch(rows, clearServerErrors, { deep: true });
+watch([rows, name], clearServerErrors, { deep: true });
 
 // A route is planned for one drone: another drone starts an empty one.
 watch(
@@ -98,13 +108,28 @@ onBeforeUnmount(() => {
   mapPick.setRoute(null);
 });
 
-async function save(start: boolean): Promise<void> {
+/** Blank is no name: the server shows a title computed from the route. */
+const sentName = (): string | null => name.value.trim() || null;
+
+/** "Save and launch" for a drone that is flying asks first; "Save plan" never touches the live mission. */
+function askOrSave(start: boolean): void {
+  const target = drone.value;
+  const live = target && start ? missions.liveOf(target.id) : undefined;
+  if (live) replacing.value = live;
+  else void save(start, false);
+}
+
+async function save(start: boolean, replace: boolean): Promise<void> {
   const target = drone.value;
   if (!target || !valid.value || (start && blocked.value)) return;
   const waypoints = checked.value.flatMap((result) => (result.ok ? [result.payload as Waypoint] : []));
   mapPick.endRoute();
   clearServerErrors();
-  const result = await missions.create(target.id, waypoints, start);
+  working.value = true;
+  const result = replace
+    ? await missions.replaceLive(target.id, waypoints, sentName())
+    : await missions.create(target.id, waypoints, start, sentName());
+  working.value = false;
   // No result: a save was already running. Not mounted: the dispatcher moved on while we waited.
   if (!result || !mounted) return;
   if (result.ok) {
@@ -113,6 +138,11 @@ async function save(start: boolean): Promise<void> {
   }
   serverFields.value = result.fields ?? {};
   error.value = result.message;
+}
+
+function confirmReplace(): void {
+  replacing.value = null;
+  void save(true, true);
 }
 </script>
 
@@ -137,7 +167,7 @@ async function save(start: boolean): Promise<void> {
       class="form"
       novalidate
       aria-labelledby="planner-heading"
-      @submit.prevent="save(false)"
+      @submit.prevent="save(false, false)"
     >
       <p
         class="muted"
@@ -147,8 +177,27 @@ async function save(start: boolean): Promise<void> {
       </p>
       <fieldset
         class="draft"
-        :disabled="missions.saving"
+        :disabled="missions.saving || working"
       >
+        <div class="field">
+          <label for="mission-name">Name (optional)</label>
+          <input
+            id="mission-name"
+            v-model="name"
+            type="text"
+            autocomplete="off"
+            :maxlength="MAX_NAME"
+            :aria-invalid="serverFields.name ? 'true' : 'false'"
+            :aria-describedby="serverFields.name ? 'mission-name-error' : undefined"
+            data-testid="mission-name"
+          >
+          <span
+            v-if="serverFields.name"
+            id="mission-name-error"
+            class="err"
+            data-testid="mission-name-error"
+          >{{ serverFields.name.join(", ") }}</span>
+        </div>
         <div class="buttons">
           <AppButton
             size="sm"
@@ -254,27 +303,56 @@ async function save(start: boolean): Promise<void> {
         Launch is unavailable: {{ blocked }}.
       </p>
       <div class="buttons">
-        <AppButton
-          type="submit"
-          :loading="missions.saving"
-          :disabled="!valid"
-          :aria-describedby="rows.length === 0 ? 'mission-no-waypoints' : undefined"
-          data-testid="mission-save"
-        >
-          Save plan
-        </AppButton>
-        <AppButton
-          variant="primary"
-          :loading="missions.saving"
-          :disabled="!valid || blocked !== null"
-          :aria-describedby="blocked ? 'mission-launch-blocked' : undefined"
-          data-testid="mission-save-launch"
-          @click="save(true)"
-        >
-          Save and launch
-        </AppButton>
+        <div class="action">
+          <AppButton
+            type="submit"
+            :loading="missions.saving || working"
+            :disabled="!valid"
+            :aria-describedby="rows.length === 0 ? 'mission-no-waypoints mission-save-help' : 'mission-save-help'"
+            data-testid="mission-save"
+          >
+            Save plan
+          </AppButton>
+          <p
+            id="mission-save-help"
+            class="muted"
+          >
+            Keeps it as PLANNED. Launch it later from the list.
+          </p>
+        </div>
+        <div class="action">
+          <AppButton
+            variant="primary"
+            :loading="missions.saving || working"
+            :disabled="!valid || blocked !== null"
+            :aria-describedby="blocked ? 'mission-launch-blocked mission-launch-help' : 'mission-launch-help'"
+            data-testid="mission-save-launch"
+            @click="askOrSave(true)"
+          >
+            Save and launch
+          </AppButton>
+          <p
+            id="mission-launch-help"
+            class="muted"
+          >
+            Saves it and sends it to the drone now.
+          </p>
+        </div>
       </div>
     </form>
+    <ConfirmDialog
+      :open="replacing !== null"
+      title="Replace the live mission?"
+      confirm-label="Abort and replace"
+      testid="mission-replace-dialog"
+      @confirm="confirmReplace"
+      @cancel="replacing = null"
+    >
+      <p v-if="replacing">
+        {{ drone?.name ?? replacing.drone_id }} is flying "{{ missionTitle(replacing) }}". Abort it with RETURN_HOME
+        and launch the new plan when it lands?
+      </p>
+    </ConfirmDialog>
   </section>
 </template>
 
@@ -344,6 +422,13 @@ input[aria-invalid="true"] {
 }
 .remove {
   margin-top: 4px;
+}
+.action {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  max-width: 200px;
 }
 .muted {
   color: var(--muted);

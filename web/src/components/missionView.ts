@@ -1,6 +1,6 @@
 // How a mission and its history read on screen.
 import type { Mission, MissionEvent, MissionState } from "../api/types";
-import { NO_DATA } from "./format";
+import { formatPoint, NO_DATA } from "./format";
 import type { ChipView, Tone } from "./status";
 
 const TONE: Record<MissionState, Tone> = {
@@ -45,4 +45,11 @@ export function eventText({ kind, data }: MissionEvent): string {
     case "renamed":
       return detail("Renamed", text("name"));
   }
+}
+
+/** The name the dispatcher gave, else "Mission to <lat, lon>" of the last waypoint (design note m5b). */
+export function missionTitle({ name, waypoints }: Pick<Mission, "name" | "waypoints">): string {
+  if (name) return name;
+  const last = waypoints.at(-1);
+  return last ? `Mission to ${formatPoint(last)}` : "Mission";
 }

@@ -17,6 +17,7 @@ export type Mission = components["schemas"]["Mission"];
 export type MissionState = components["schemas"]["MissionLifecycleState"];
 export type MissionEvent = components["schemas"]["MissionEvent"];
 export type MissionUpdatedEvent = components["schemas"]["MissionUpdatedEvent"];
+export type MissionRemovedEvent = components["schemas"]["MissionRemovedEvent"];
 export type Waypoint = components["schemas"]["Waypoint"];
 export type MissionAbortAction = components["schemas"]["MissionAbort"]["action"];
 export type CommandStatus = components["schemas"]["CommandStatus"];
