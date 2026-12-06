@@ -31,6 +31,7 @@ class Permission(StrEnum):
     USER_ADMIN = "user:admin"
     AUDIT_READ = "audit:read"
     SANDBOX_USE = "sandbox:use"
+    LOGS_READ = "logs:read"
 
 
 _VIEWER = frozenset({Permission.FLEET_READ, Permission.MISSION_READ, Permission.ALERT_READ})
@@ -43,11 +44,13 @@ _DISPATCHER = _VIEWER | {
 }
 # An admin may also run a sandbox of their own (#111). Like all staff they see no other
 # user's sandbox (``skyhaul_api.tenancy``); /sandbox and faults act only on their own.
+# ``logs:read`` (the command and mission event logs, ADR 0024) is the admin's only.
 _ADMIN = _DISPATCHER | {
     Permission.DRONE_ADMIN,
     Permission.USER_ADMIN,
     Permission.AUDIT_READ,
     Permission.SANDBOX_USE,
+    Permission.LOGS_READ,
 }
 # Not nested with the staff roles (ADR 0019): the dispatcher's writes, inside the visitor's own
 # namespace only (``skyhaul_api.tenancy``), plus their sandbox. Never an admin-only permission.

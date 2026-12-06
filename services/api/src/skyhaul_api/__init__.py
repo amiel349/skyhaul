@@ -22,6 +22,7 @@ from skyhaul_api.config import MAX_BODY_BYTES, Config, load_config
 from skyhaul_api.database import SESSIONS_KEY, init_database
 from skyhaul_api.drones import routes as drone_routes
 from skyhaul_api.errors import init_errors
+from skyhaul_api.logbook import routes as log_routes
 from skyhaul_api.logs import configure_logging, init_request_logging
 from skyhaul_api.missions import routes as mission_routes
 from skyhaul_api.openapi import API_PREFIX, make_api
@@ -113,6 +114,7 @@ def _create_routes_app() -> Flask:
         mission_routes.blp,
         alert_routes.blp,
         audit_routes.blp,
+        log_routes.blp,
         sandbox_routes.blp,
     ):
         api.register_blueprint(blueprint, url_prefix=API_PREFIX)

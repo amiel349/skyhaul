@@ -43,6 +43,9 @@
       "name": "audit"
     },
     {
+      "name": "logs"
+    },
+    {
       "name": "sandbox"
     },
     {
@@ -904,6 +907,72 @@
         "x-permission": "command:send"
       }
     },
+    "/commands": {
+      "get": {
+        "operationId": "listCommandLog",
+        "tags": [
+          "logs"
+        ],
+        "summary": "Command log, newest first",
+        "description": "Every command the caller may see, newest first by created_at; since and until bound created_at. Only the caller's namespaces (ADR 0019): every namespace outside the sandboxes, plus the caller's own sandbox; a filter value of another namespace matches nothing. The payload is left out (ADR 0024).",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/DroneIdQuery"
+          },
+          {
+            "$ref": "#/components/parameters/CommandTypeQuery"
+          },
+          {
+            "$ref": "#/components/parameters/CommandStatusQuery"
+          },
+          {
+            "$ref": "#/components/parameters/Since"
+          },
+          {
+            "$ref": "#/components/parameters/Until"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommandLogPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-permission": "logs:read"
+      }
+    },
     "/commands/{command_id}": {
       "parameters": [
         {
@@ -954,6 +1023,72 @@
             "$ref": "#/components/parameters/RequestIdHeader"
           }
         ]
+      }
+    },
+    "/mission-events": {
+      "get": {
+        "operationId": "listMissionEventLog",
+        "tags": [
+          "logs"
+        ],
+        "summary": "Mission event log, newest first",
+        "description": "Every mission event the caller may see, newest first by ts; since and until bound ts. Only the caller's namespaces (ADR 0019): every namespace outside the sandboxes, plus the caller's own sandbox; a filter value of another namespace matches nothing. Events of removed missions are never listed (ADR 0023).",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/MissionIdQuery"
+          },
+          {
+            "$ref": "#/components/parameters/DroneIdQuery"
+          },
+          {
+            "$ref": "#/components/parameters/MissionEventKindQuery"
+          },
+          {
+            "$ref": "#/components/parameters/Since"
+          },
+          {
+            "$ref": "#/components/parameters/Until"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MissionEventLogPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-permission": "logs:read"
       }
     },
     "/missions": {
@@ -2272,6 +2407,42 @@
           "$ref": "#/components/schemas/AlertSeverity"
         },
         "description": "Only alerts of this severity. Any other value is a 400."
+      },
+      "CommandTypeQuery": {
+        "name": "type",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "$ref": "#/components/schemas/CommandType"
+        },
+        "description": "Only commands of this type. Any other value is a 400."
+      },
+      "CommandStatusQuery": {
+        "name": "status",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "$ref": "#/components/schemas/CommandStatus"
+        },
+        "description": "Only commands in this status. Any other value is a 400."
+      },
+      "MissionIdQuery": {
+        "name": "mission_id",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "$ref": "#/components/schemas/Uuid"
+        },
+        "description": "Only this mission. Not a UUID: 400."
+      },
+      "MissionEventKindQuery": {
+        "name": "kind",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "$ref": "#/components/schemas/MissionEventKind"
+        },
+        "description": "Only events of this kind. Any other value is a 400."
       }
     },
     "responses": {
@@ -3238,6 +3409,125 @@
           "replied_at"
         ]
       },
+      "CommandLogEntry": {
+        "description": "One command in the command log (GET /commands, ADR 0024). The payload is left out to keep pages small; GET /commands/{command_id} returns it.",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Uuid",
+            "description": "Equals the message msg_id."
+          },
+          "drone_id": {
+            "$ref": "#/components/schemas/DroneId"
+          },
+          "namespace": {
+            "$ref": "#/components/schemas/Namespace"
+          },
+          "mission_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type": {
+            "$ref": "#/components/schemas/CommandType"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CommandStatus"
+          },
+          "correlation_id": {
+            "$ref": "#/components/schemas/Uuid"
+          },
+          "nack_reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NackReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "nack_detail": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 256
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "late": {
+            "type": "boolean",
+            "description": "The reply arrived after the command had become TIMED_OUT (or FAILED). The late reply still wins: status is then ACKED or NACKED, and duration_ms is the full latency to it."
+          },
+          "requested_by": {
+            "$ref": "#/components/schemas/Uuid"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "sent_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "replied_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "duration_ms": {
+            "description": "Milliseconds from created_at to replied_at (the drone's reply, a late one included), clamped at 0 because the two times come from different clocks. Null while there is no reply (PENDING, SENT, FAILED, or TIMED_OUT).",
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "drone_id",
+          "namespace",
+          "mission_id",
+          "type",
+          "status",
+          "correlation_id",
+          "nack_reason",
+          "nack_detail",
+          "late",
+          "requested_by",
+          "created_at",
+          "sent_at",
+          "replied_at",
+          "duration_ms"
+        ]
+      },
       "MissionCreate": {
         "type": "object",
         "additionalProperties": false,
@@ -3445,6 +3735,17 @@
           "commands"
         ]
       },
+      "MissionEventKind": {
+        "description": "What a mission event records.",
+        "type": "string",
+        "enum": [
+          "created",
+          "state_changed",
+          "command",
+          "status",
+          "renamed"
+        ]
+      },
       "MissionEvent": {
         "type": "object",
         "additionalProperties": false,
@@ -3460,14 +3761,7 @@
             "format": "date-time"
           },
           "kind": {
-            "type": "string",
-            "enum": [
-              "created",
-              "state_changed",
-              "command",
-              "status",
-              "renamed"
-            ]
+            "$ref": "#/components/schemas/MissionEventKind"
           },
           "data": {
             "type": "object"
@@ -3476,6 +3770,58 @@
         "required": [
           "id",
           "mission_id",
+          "ts",
+          "kind",
+          "data"
+        ]
+      },
+      "MissionEventLogEntry": {
+        "description": "One mission event in the mission event log (GET /mission-events, ADR 0024), with its mission's name, drone and namespace. Events of removed missions are never listed.",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "mission_id": {
+            "$ref": "#/components/schemas/Uuid"
+          },
+          "mission_name": {
+            "description": "The mission's current name; null when it has none (ADR 0023).",
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "drone_id": {
+            "$ref": "#/components/schemas/DroneId"
+          },
+          "namespace": {
+            "$ref": "#/components/schemas/Namespace"
+          },
+          "ts": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MissionEventKind"
+          },
+          "data": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "mission_id",
+          "mission_name",
+          "drone_id",
+          "namespace",
           "ts",
           "kind",
           "data"
@@ -3877,6 +4223,33 @@
           "next_cursor"
         ]
       },
+      "CommandLogPage": {
+        "description": "One page of CommandLogEntry items. Pass next_cursor back as ?cursor= for the next page; null means this is the last page.",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CommandLogEntry"
+            }
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Cursor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ]
+      },
       "MissionPage": {
         "description": "One page of Mission items. Pass next_cursor back as ?cursor= for the next page; null means this is the last page.",
         "type": "object",
@@ -3913,6 +4286,33 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/MissionEvent"
+            }
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Cursor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ]
+      },
+      "MissionEventLogPage": {
+        "description": "One page of MissionEventLogEntry items. Pass next_cursor back as ?cursor= for the next page; null means this is the last page.",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MissionEventLogEntry"
             }
           },
           "next_cursor": {
@@ -4033,7 +4433,8 @@
           "drone:admin",
           "user:admin",
           "audit:read",
-          "sandbox:use"
+          "sandbox:use",
+          "logs:read"
         ]
       },
       "AlertFilter": {
@@ -4424,7 +4825,8 @@
       "drone:admin",
       "user:admin",
       "audit:read",
-      "sandbox:use"
+      "sandbox:use",
+      "logs:read"
     ],
     "dispatcher": [
       "fleet:read",

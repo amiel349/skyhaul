@@ -17,13 +17,14 @@ export type Permission =
   | "drone:admin"
   | "user:admin"
   | "audit:read"
+  | "logs:read"
   | "sandbox:use";
 
 const VIEWER: readonly Permission[] = ["fleet:read", "mission:read", "alert:read"];
 const OPERATE: readonly Permission[] = ["command:send", "mission:write", "alert:ack", "alert:remove", "mission:remove"];
 
 export const ROLE_PERMISSIONS: Readonly<Record<Role, readonly Permission[]>> = {
-  admin: [...VIEWER, ...OPERATE, "drone:admin", "user:admin", "audit:read", "sandbox:use"],
+  admin: [...VIEWER, ...OPERATE, "drone:admin", "user:admin", "audit:read", "logs:read", "sandbox:use"],
   dispatcher: [...VIEWER, ...OPERATE],
   viewer: VIEWER,
   visitor: [...VIEWER, ...OPERATE, "sandbox:use"],

@@ -15,6 +15,7 @@ from api_support.domains.commands import CommandApi
 from api_support.domains.drones import DroneApi
 from api_support.domains.fleet import FleetApi
 from api_support.domains.health import HealthApi
+from api_support.domains.logs import LogApi
 from api_support.domains.missions import MissionApi
 from api_support.domains.probes import TestEndpoints
 from api_support.domains.sandbox import SandboxApi
@@ -34,6 +35,7 @@ class SkyhaulClient:
         self.alert = AlertApi(self._connection)
         self.user = UserApi(self._connection)
         self.audit = AuditApi(self._connection)
+        self.logs = LogApi(self._connection)
         self.sandbox = SandboxApi(self._connection)
         self.health = HealthApi(self._connection)
         self.test_endpoints = TestEndpoints(self._connection)
