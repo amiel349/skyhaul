@@ -72,9 +72,24 @@ describe("AppNav", () => {
     expect(router.currentRoute.value.name).toBe("alerts");
   });
 
-  it("has no link to pages that do not exist yet (Logs comes later)", async () => {
-    await render("/");
+  it.each(["dispatcher", "viewer", "visitor"] as const)("has no Logs link for a %s", async (role) => {
+    await render("/", role);
 
+    await expect.element(link("Logs")).not.toBeInTheDocument();
     await expect.element(page.getByRole("link")).toHaveLength(4);
+  });
+
+  it("links the logs page for an admin, last", async () => {
+    await render("/", "admin");
+
+    await expect.element(link("Logs")).toHaveAttribute("href", "/logs");
+    await expect.element(page.getByRole("link").nth(4)).toHaveTextContent("Logs");
+  });
+
+  it("marks Logs as the current page on the logs page", async () => {
+    await render("/logs", "admin");
+
+    await expect.element(link("Logs")).toHaveAttribute("aria-current", "page");
+    await expect.element(link("Map")).not.toHaveAttribute("aria-current");
   });
 });
