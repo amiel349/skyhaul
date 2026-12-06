@@ -66,6 +66,7 @@ SPEC_OPTIONS: Final[dict[str, Any]] = {
             "missions",
             "alerts",
             "audit",
+            "logs",
             "sandbox",
             "health",
         )

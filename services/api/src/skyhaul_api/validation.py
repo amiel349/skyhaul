@@ -6,11 +6,14 @@ Errors carry marshmallow's field messages, which never contain the input values.
 from __future__ import annotations
 
 import re
+import uuid
+from collections.abc import Collection
 from datetime import datetime
 from typing import Any, Final
 
 from flask import request
 from marshmallow import Schema, ValidationError
+from skyhaul_contracts.topology import DRONE_ID_RE
 
 from skyhaul_api.errors import ApiError, flatten_messages
 from skyhaul_api.pagination import DEFAULT_LIMIT, MAX_LIMIT
@@ -66,6 +69,31 @@ def idempotency_key() -> str | None:
     if not IDEMPOTENCY_KEY_RE.fullmatch(key):
         raise ApiError(400, "bad_request", "Idempotency-Key must be 1 to 64 of A-Z a-z 0-9 _ -.")
     return key
+
+
+def choice_arg(name: str, choices: Collection[str]) -> str | None:
+    """A query parameter that must be one of ``choices`` (400 otherwise, not echoing it)."""
+    raw = request.args.get(name)
+    if raw is not None and raw not in choices:
+        raise ApiError(400, "bad_request", f"{name} must be one of {', '.join(choices)}.")
+    return raw
+
+
+def drone_id_arg(name: str = "drone_id") -> str | None:
+    raw = request.args.get(name)
+    if raw is not None and not DRONE_ID_RE.fullmatch(raw):
+        raise ApiError(400, "bad_request", f"{name} must be a drone id.")
+    return raw
+
+
+def uuid_arg(name: str) -> uuid.UUID | None:
+    raw = request.args.get(name)
+    if raw is None:
+        return None
+    try:
+        return uuid.UUID(raw)
+    except ValueError:
+        raise ApiError(400, "bad_request", f"{name} must be a UUID.") from None
 
 
 def bool_arg(name: str) -> bool | None:

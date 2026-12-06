@@ -284,3 +284,57 @@ def test_sandbox_faults_are_three_fixed_actions_with_no_simulator_values() -> No
     assert op["x-permission"] == "sandbox:use"
     assert {"202", "404", "422", "429"} <= set(op["responses"])
     assert "content" not in op["responses"]["202"]
+
+
+LOG_LISTS = {
+    "/commands": ("CommandLogPage", ["DroneIdQuery", "CommandTypeQuery", "CommandStatusQuery"]),
+    "/mission-events": (
+        "MissionEventLogPage",
+        ["MissionIdQuery", "DroneIdQuery", "MissionEventKindQuery"],
+    ),
+}
+
+
+def test_logs_read_belongs_to_the_admin_only_and_guards_both_log_lists() -> None:
+    # ADR 0024: the Logs page is admin only.
+    table = SPEC["x-role-permissions"]
+    holders = {role for role, permissions in table.items() if "logs:read" in permissions}
+    assert holders == {"admin"}
+    for path in LOG_LISTS:
+        assert SPEC["paths"][path]["get"]["x-permission"] == "logs:read", path
+
+
+def test_log_lists_are_paged_and_filtered_as_the_plan_says() -> None:
+    for path, (page, filters) in LOG_LISTS.items():
+        op = SPEC["paths"][path]["get"]
+        names = [p["$ref"].rsplit("/", 1)[-1] for p in op["parameters"]]
+        assert names == ["RequestIdHeader", *filters, "Since", "Until", "Limit", "Cursor"], path
+        assert set(op["responses"]) == {"200", "400", "401", "403", "429"}, path
+        body = op["responses"]["200"]["content"]["application/json"]["schema"]
+        assert body == {"$ref": f"#/components/schemas/{page}"}, path
+
+
+def test_log_filters_use_the_enums_of_the_fields_they_match() -> None:
+    params = SPEC["components"]["parameters"]
+    expected = {
+        "CommandTypeQuery": ("type", "CommandType"),
+        "CommandStatusQuery": ("status", "CommandStatus"),
+        "MissionIdQuery": ("mission_id", "Uuid"),
+        "MissionEventKindQuery": ("kind", "MissionEventKind"),
+    }
+    for name, (query, schema) in expected.items():
+        param = params[name]
+        assert (param["in"], param["name"]) == ("query", query), name
+        assert param["schema"] == {"$ref": f"#/components/schemas/{schema}"}, name
+    kind = SPEC["components"]["schemas"]["MissionEvent"]["properties"]["kind"]
+    assert kind == {"$ref": "#/components/schemas/MissionEventKind"}
+
+
+def test_log_entries_carry_the_namespace_and_the_command_log_no_payload() -> None:
+    schemas = SPEC["components"]["schemas"]
+    for name in ("CommandLogEntry", "MissionEventLogEntry"):
+        entry = schemas[name]
+        assert entry["properties"]["namespace"] == {"$ref": "#/components/schemas/Namespace"}
+        assert entry["required"] == list(entry["properties"]), name
+        assert entry["additionalProperties"] is False, name
+    assert "payload" not in schemas["CommandLogEntry"]["properties"]

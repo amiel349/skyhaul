@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Final
 
-from sqlalchemy import Select, and_, or_
+from sqlalchemy import Row, Select, and_, or_
 from sqlalchemy.orm import InstrumentedAttribute, Session
 
 from skyhaul_api.errors import ApiError
@@ -57,6 +57,35 @@ def paginate[T](
 ) -> Page[T]:
     """One page of ``statement``'s rows, newest first (or oldest first). ``id_type`` parses
     the cursor's id (``uuid.UUID``, ``int`` or ``str``)."""
+    keyset = _keyset(statement, ts_column, id_column, id_type, limit, cursor, oldest_first)
+    return _page(list(session.scalars(keyset)), limit, ts_column, id_column)
+
+
+def paginate_rows(
+    session: Session,
+    statement: Select[Any],
+    *,
+    ts_column: InstrumentedAttribute[datetime],
+    id_column: InstrumentedAttribute[Any],
+    id_type: Callable[[str], Any],
+    limit: int,
+    cursor: str | None,
+) -> Page[Row[Any]]:
+    """``paginate`` for a statement of several columns, newest first: the items are rows,
+    and ``ts_column`` and ``id_column`` must be among the columns, under their own names."""
+    keyset = _keyset(statement, ts_column, id_column, id_type, limit, cursor, False)
+    return _page(list(session.execute(keyset)), limit, ts_column, id_column)
+
+
+def _keyset[T](
+    statement: Select[T],
+    ts_column: InstrumentedAttribute[datetime],
+    id_column: InstrumentedAttribute[Any],
+    id_type: Callable[[str], Any],
+    limit: int,
+    cursor: str | None,
+    oldest_first: bool,
+) -> Select[T]:
     if cursor is not None:
         ts, raw_id = decode_cursor(cursor)
         try:
@@ -72,8 +101,15 @@ def paginate[T](
         statement = statement.order_by(ts_column.asc(), id_column.asc())
     else:
         statement = statement.order_by(ts_column.desc(), id_column.desc())
-    statement = statement.limit(limit + 1)
-    rows = list(session.scalars(statement))
+    return statement.limit(limit + 1)
+
+
+def _page[T](
+    rows: list[T],
+    limit: int,
+    ts_column: InstrumentedAttribute[datetime],
+    id_column: InstrumentedAttribute[Any],
+) -> Page[T]:
     items = rows[:limit]
     if len(rows) <= limit:
         return Page(items, None)

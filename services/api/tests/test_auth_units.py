@@ -111,6 +111,14 @@ def test_role_permissions_follow_the_design() -> None:
     assert ROLE_PERMISSIONS[Role.VISITOR] == dispatcher | {Permission.SANDBOX_USE}
 
 
+def test_logs_read_belongs_to_the_admin_only() -> None:
+    # ADR 0024: the Logs page's command and mission event logs.
+    holders = {
+        role for role, granted in ROLE_PERMISSIONS.items() if Permission.LOGS_READ in granted
+    }
+    assert holders == {Role.ADMIN}
+
+
 def _api_routes(app: Flask) -> list[tuple[str, str, str]]:
     """(method, contract path, endpoint) of every API route."""
     routes = []

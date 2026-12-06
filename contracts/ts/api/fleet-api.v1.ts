@@ -221,6 +221,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/commands": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Command log, newest first
+         * @description Every command the caller may see, newest first by created_at; since and until bound created_at. Only the caller's namespaces (ADR 0019): every namespace outside the sandboxes, plus the caller's own sandbox; a filter value of another namespace matches nothing. The payload is left out (ADR 0024).
+         */
+        get: operations["listCommandLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/commands/{command_id}": {
         parameters: {
             query?: never;
@@ -232,6 +252,26 @@ export interface paths {
         };
         /** One command */
         get: operations["getCommand"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mission-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Mission event log, newest first
+         * @description Every mission event the caller may see, newest first by ts; since and until bound ts. Only the caller's namespaces (ADR 0019): every namespace outside the sandboxes, plus the caller's own sandbox; a filter value of another namespace matches nothing. Events of removed missions are never listed (ADR 0023).
+         */
+        get: operations["listMissionEventLog"];
         put?: never;
         post?: never;
         delete?: never;
@@ -734,6 +774,28 @@ export interface components {
             sent_at: string | null;
             replied_at: string | null;
         };
+        /** @description One command in the command log (GET /commands, ADR 0024). The payload is left out to keep pages small; GET /commands/{command_id} returns it. */
+        CommandLogEntry: {
+            /** @description Equals the message msg_id. */
+            id: components["schemas"]["Uuid"];
+            drone_id: components["schemas"]["DroneId"];
+            namespace: components["schemas"]["Namespace"];
+            mission_id: components["schemas"]["Uuid"] | null;
+            type: components["schemas"]["CommandType"];
+            status: components["schemas"]["CommandStatus"];
+            correlation_id: components["schemas"]["Uuid"];
+            nack_reason: components["schemas"]["NackReason"] | null;
+            nack_detail: string | null;
+            /** @description The reply arrived after TIMED_OUT. */
+            late: boolean;
+            requested_by: components["schemas"]["Uuid"];
+            /** Format: date-time */
+            created_at: string;
+            sent_at: string | null;
+            replied_at: string | null;
+            /** @description Milliseconds from created_at to the drone's reply (replied_at), never below 0. Null until a reply arrived. */
+            duration_ms: number | null;
+        };
         MissionCreate: {
             drone_id: components["schemas"]["DroneId"];
             waypoints: components["schemas"]["Waypoint"][];
@@ -779,13 +841,30 @@ export interface components {
             /** @description Commands this request published, in send order. Empty when nothing was sent. */
             commands: components["schemas"]["Command"][];
         };
+        /**
+         * @description What a mission event records.
+         * @enum {string}
+         */
+        MissionEventKind: "created" | "state_changed" | "command" | "status" | "renamed";
         MissionEvent: {
             id: number;
             mission_id: components["schemas"]["Uuid"];
             /** Format: date-time */
             ts: string;
-            /** @enum {string} */
-            kind: "created" | "state_changed" | "command" | "status" | "renamed";
+            kind: components["schemas"]["MissionEventKind"];
+            data: Record<string, never>;
+        };
+        /** @description One mission event in the mission event log (GET /mission-events, ADR 0024), with its mission's name, drone and namespace. Events of removed missions are never listed. */
+        MissionEventLogEntry: {
+            id: number;
+            mission_id: components["schemas"]["Uuid"];
+            /** @description The mission's current name; null when it has none (ADR 0023). */
+            mission_name: string | null;
+            drone_id: components["schemas"]["DroneId"];
+            namespace: components["schemas"]["Namespace"];
+            /** Format: date-time */
+            ts: string;
+            kind: components["schemas"]["MissionEventKind"];
             data: Record<string, never>;
         };
         Alert: {
@@ -879,6 +958,11 @@ export interface components {
             items: components["schemas"]["Command"][];
             next_cursor: components["schemas"]["Cursor"] | null;
         };
+        /** @description One page of CommandLogEntry items. Pass next_cursor back as ?cursor= for the next page; null means this is the last page. */
+        CommandLogPage: {
+            items: components["schemas"]["CommandLogEntry"][];
+            next_cursor: components["schemas"]["Cursor"] | null;
+        };
         /** @description One page of Mission items. Pass next_cursor back as ?cursor= for the next page; null means this is the last page. */
         MissionPage: {
             items: components["schemas"]["Mission"][];
@@ -887,6 +971,11 @@ export interface components {
         /** @description One page of MissionEvent items. Pass next_cursor back as ?cursor= for the next page; null means this is the last page. */
         MissionEventPage: {
             items: components["schemas"]["MissionEvent"][];
+            next_cursor: components["schemas"]["Cursor"] | null;
+        };
+        /** @description One page of MissionEventLogEntry items. Pass next_cursor back as ?cursor= for the next page; null means this is the last page. */
+        MissionEventLogPage: {
+            items: components["schemas"]["MissionEventLogEntry"][];
             next_cursor: components["schemas"]["Cursor"] | null;
         };
         /** @description One page of Alert items. Pass next_cursor back as ?cursor= for the next page; null means this is the last page. */
@@ -914,7 +1003,7 @@ export interface components {
          * @description A permission the server checks (x-permission on each operation). x-role-permissions at the top of this document maps each Role to its complete permission list (not inherited); the server's table must equal it (ADR 0011).
          * @enum {string}
          */
-        Permission: "fleet:read" | "mission:read" | "alert:read" | "command:send" | "mission:write" | "alert:ack" | "alert:remove" | "mission:remove" | "drone:admin" | "user:admin" | "audit:read" | "sandbox:use";
+        Permission: "fleet:read" | "mission:read" | "alert:read" | "command:send" | "mission:write" | "alert:ack" | "alert:remove" | "mission:remove" | "drone:admin" | "user:admin" | "audit:read" | "sandbox:use" | "logs:read";
         /** @description Which alerts a bulk removal matches. Every given field must match; an absent field matches any value. Same meaning as the GET /alerts query parameters of the same names. */
         AlertFilter: {
             drone_id?: components["schemas"]["DroneId"];
@@ -1204,6 +1293,14 @@ export interface components {
         RefreshCookie: string;
         /** @description Only alerts of this severity. Any other value is a 400. */
         AlertSeverityQuery: components["schemas"]["AlertSeverity"];
+        /** @description Only commands of this type. Any other value is a 400. */
+        CommandTypeQuery: components["schemas"]["CommandType"];
+        /** @description Only commands in this status. Any other value is a 400. */
+        CommandStatusQuery: components["schemas"]["CommandStatus"];
+        /** @description Only this mission. Not a UUID: 400. */
+        MissionIdQuery: components["schemas"]["Uuid"];
+        /** @description Only events of this kind. Any other value is a 400. */
+        MissionEventKindQuery: components["schemas"]["MissionEventKind"];
     };
     requestBodies: never;
     headers: {
@@ -1740,6 +1837,49 @@ export interface operations {
             503: components["responses"]["ServiceUnavailable"];
         };
     };
+    listCommandLog: {
+        parameters: {
+            query?: {
+                /** @description Only this drone. */
+                drone_id?: components["parameters"]["DroneIdQuery"];
+                /** @description Only commands of this type. Any other value is a 400. */
+                type?: components["parameters"]["CommandTypeQuery"];
+                /** @description Only commands in this status. Any other value is a 400. */
+                status?: components["parameters"]["CommandStatusQuery"];
+                /** @description Inclusive lower bound on ts. */
+                since?: components["parameters"]["Since"];
+                /** @description Exclusive upper bound on ts. */
+                until?: components["parameters"]["Until"];
+                /** @description Page size. */
+                limit?: components["parameters"]["Limit"];
+                /** @description next_cursor from the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Accepted if it is a UUID, otherwise replaced by a generated one. Echoed in the response and in every log line. */
+                "X-Request-ID"?: components["parameters"]["RequestIdHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommandLogPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
     getCommand: {
         parameters: {
             query?: never;
@@ -1768,6 +1908,49 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    listMissionEventLog: {
+        parameters: {
+            query?: {
+                /** @description Only this mission. Not a UUID: 400. */
+                mission_id?: components["parameters"]["MissionIdQuery"];
+                /** @description Only this drone. */
+                drone_id?: components["parameters"]["DroneIdQuery"];
+                /** @description Only events of this kind. Any other value is a 400. */
+                kind?: components["parameters"]["MissionEventKindQuery"];
+                /** @description Inclusive lower bound on ts. */
+                since?: components["parameters"]["Since"];
+                /** @description Exclusive upper bound on ts. */
+                until?: components["parameters"]["Until"];
+                /** @description Page size. */
+                limit?: components["parameters"]["Limit"];
+                /** @description next_cursor from the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Accepted if it is a UUID, otherwise replaced by a generated one. Echoed in the response and in every log line. */
+                "X-Request-ID"?: components["parameters"]["RequestIdHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MissionEventLogPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             429: components["responses"]["TooManyRequests"];
         };
     };

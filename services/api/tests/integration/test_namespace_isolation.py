@@ -212,6 +212,34 @@ def _list_alerts(w: World) -> None:
     _empty(w, w.me.client.alert.list(query={"drone_id": w.other.drone}))
 
 
+def _list_command_log(w: World) -> None:
+    """Admin only (ADR 0024): the caller's own command among the rows, no sandbox row but
+    theirs, and B's drone as a filter matches nothing."""
+    api = w.me.client.logs
+    if not w.may(Permission.LOGS_READ):
+        _forbidden(w, api.commands())
+        return
+    items = _pages(w, lambda query: api.commands(query=query))
+    _listed(w, items, w.me.command, lambda item: str(item["drone_id"]))
+    _empty(w, api.commands(query={"drone_id": w.other.drone}))
+
+
+def _list_mission_event_log(w: World) -> None:
+    """As the command log; the rows are events, so the caller's own is found by mission."""
+    api = w.me.client.logs
+    if not w.may(Permission.LOGS_READ):
+        _forbidden(w, api.mission_events())
+        return
+    items = _pages(w, lambda query: api.mission_events(query=query))
+    for item in items:
+        if item["mission_id"] != w.me.mission:
+            assert not is_sandbox_drone(item["drone_id"]), f"staff see event {item['id']}"
+    if w.me.mission:
+        assert w.me.mission in {item["mission_id"] for item in items}
+    _empty(w, api.mission_events(query={"mission_id": w.other.mission}))
+    _empty(w, api.mission_events(query={"drone_id": w.other.drone}))
+
+
 def _remove_alert(w: World) -> None:
     """Removed or not, B's alert is 404 (alert-removal.md, "For #82")."""
     expect = _missing if w.may(Permission.ALERT_REMOVE) else _forbidden
@@ -305,6 +333,8 @@ WALK: dict[tuple[str, str], Check] = {
     ("POST", "/drones/{drone_id}/commands"): _gate(
         P.COMMAND_SEND, lambda w: w.me.client.drone.send(w.other.drone, {"type": "LAND"}), _missing
     ),
+    ("GET", "/commands"): _list_command_log,
+    ("GET", "/mission-events"): _list_mission_event_log,
     ("GET", "/commands/{command_id}"): lambda w: _missing(
         w, w.me.client.command.get(w.other.command)
     ),

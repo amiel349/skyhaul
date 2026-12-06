@@ -150,6 +150,23 @@ def scoped_live_missions(principal: Principal) -> Select[Mission]:
     return scoped(live_missions(), principal)
 
 
+def scoped_live_mission_events(principal: Principal) -> Select[Any]:
+    """Events of the principal's missions that are not removed (ADR 0023): one row per event
+    (``id``, ``mission_id``, ``ts``, ``kind``, ``data``) with its mission's ``mission_name``,
+    ``drone_id`` and ``namespace``. Scoped on the mission, which holds the namespace."""
+    statement = live_missions().with_only_columns(
+        MissionEvent.id,
+        MissionEvent.mission_id,
+        MissionEvent.ts,
+        MissionEvent.kind,
+        MissionEvent.data,
+        Mission.name.label("mission_name"),
+        Mission.drone_id,
+        Mission.namespace,
+    )
+    return scoped(statement.where(MissionEvent.mission_id == Mission.id), principal)
+
+
 def scoped_live_alerts(principal: Principal) -> Select[Alert]:
     """The principal's alerts that are not removed (ADR 0020)."""
     return scoped(live_alerts(), principal)
