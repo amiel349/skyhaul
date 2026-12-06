@@ -4,16 +4,15 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
 import type { Alert, AlertSeverity } from "../api/types";
 import AppButton from "../components/AppButton.vue";
-import AppNav from "../components/AppNav.vue";
+import AppHeader from "../components/AppHeader.vue";
 import AppSelect from "../components/AppSelect.vue";
+import { runBulk, type Step } from "../components/bulkRun";
 import ConfirmDialog from "../components/ConfirmDialog.vue";
-import ConnectionBadge from "../components/ConnectionBadge.vue";
 import DataTable from "../components/DataTable.vue";
 import type { Column } from "../components/dataTable";
 import { formatTimestamp } from "../components/format";
 import StatusChip from "../components/StatusChip.vue";
 import type { Tone } from "../components/status";
-import UserMenu from "../components/UserMenu.vue";
 import { useAlertsStore, type SeverityFilter } from "../stores/alerts";
 import { useAuthStore } from "../stores/auth";
 import { useFleetStore } from "../stores/fleet";
@@ -113,14 +112,8 @@ const outcome = ref<{ text: string; failed: boolean } | null>(null);
 const byKey = (keys: readonly string[]): Alert[] =>
   keys.map((key) => alerts.byId.get(key)).filter((a): a is Alert => a !== undefined);
 
-type Step = { ok: true } | { ok: false; message: string; rateLimited?: boolean; retryAfterS?: number };
-
-/**
- * Run one call per id, in order. Other errors are collected and the run goes on; a 429 stops it (the
- * rest would only be refused too). The rows that went through are deselected, the others stay selected
- * for another try.
- */
-async function runBulk(
+/** One call per id through the shared runner; the rows that went through are deselected, the rest stay selected. */
+async function runSelected(
   past: string,
   verb: string,
   ids: string[],
@@ -129,41 +122,15 @@ async function runBulk(
 ): Promise<void> {
   working.value = true;
   outcome.value = null;
-  const done: string[] = [];
-  const reasons = new Set<string>();
-  let failed = 0;
-  let limit: { retryAfterS?: number } | null = null;
-  for (const id of ids) {
-    const result = await step(id);
-    if (result.ok) {
-      done.push(id);
-    } else if (result.rateLimited) {
-      limit = { retryAfterS: result.retryAfterS };
-      break;
-    } else {
-      failed += 1;
-      reasons.add(result.message);
-    }
-  }
+  const result = await runBulk(past, verb, "alert", ids, step);
   working.value = false;
-  clear(done);
-  if (failed === 0 && !limit) {
-    outcome.value = { text: `${past} ${done.length} ${plural(done.length)}.`, failed: false };
-    return;
-  }
-  let text = `${past} ${done.length} of ${ids.length} ${plural(ids.length)}.`;
-  if (failed > 0) text += ` Could not ${verb} ${failed}: ${[...reasons].join("; ")}.`;
-  if (limit) {
-    const skipped = ids.length - done.length - failed;
-    const wait = limit.retryAfterS ? `Wait ${limit.retryAfterS} s.` : "Try again shortly.";
-    text += ` Stopped at the rate limit: ${skipped} not attempted. ${wait}`;
-  }
-  outcome.value = { text, failed: true };
+  clear(result.done);
+  outcome.value = { text: result.text, failed: result.failed };
 }
 
 function ackSelected(keys: string[], clear: (keys?: string[]) => void): Promise<void> {
   const ids = byKey(keys).filter(needsAck).map((a) => a.id);
-  return runBulk("Acknowledged", "acknowledge", ids, (id) => alerts.ack(id), clear);
+  return runSelected("Acknowledged", "acknowledge", ids, (id) => alerts.ack(id), clear);
 }
 
 let clearAfterRemove: (keys?: string[]) => void = () => undefined;
@@ -175,7 +142,7 @@ function askToRemoveSelected(keys: string[], clear: (keys?: string[]) => void): 
 async function removeSelected(): Promise<void> {
   const ids = confirmingBulk.value;
   if (!ids) return;
-  await runBulk("Removed", "remove", ids, (id) => alerts.remove(id), clearAfterRemove);
+  await runSelected("Removed", "remove", ids, (id) => alerts.remove(id), clearAfterRemove);
   confirmingBulk.value = null;
 }
 
@@ -199,15 +166,7 @@ async function loadMore(): Promise<void> {
 
 <template>
   <div class="page">
-    <header class="topbar">
-      <div class="brand">
-        Sky<span>haul</span>
-      </div>
-      <AppNav />
-      <ConnectionBadge />
-      <div class="spacer" />
-      <UserMenu />
-    </header>
+    <AppHeader />
     <main
       class="main"
       aria-labelledby="alerts-page-heading"
@@ -420,26 +379,6 @@ async function loadMore(): Promise<void> {
   gap: 12px;
   padding: 12px;
   min-height: 100vh;
-}
-.topbar {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  flex-wrap: wrap;
-  padding: 10px 14px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-}
-.brand {
-  font-weight: 600;
-  font-size: 16px;
-}
-.brand span {
-  color: var(--accent);
-}
-.spacer {
-  flex: 1;
 }
 .main {
   display: flex;

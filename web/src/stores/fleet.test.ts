@@ -101,6 +101,80 @@ describe("fleet store", () => {
   });
 });
 
+describe("fleet store delete", () => {
+  const removal = (status: number, headers: Record<string, string> = {}) =>
+    http.delete(url("/drones/d1"), () => new HttpResponse(null, { status, headers }));
+
+  async function holdingD1() {
+    await signedIn();
+    const fleet = useFleetStore();
+    fleet.drones.set("d1", { id: "d1", name: "One", state: null });
+    return fleet;
+  }
+
+  it("takes the drone out of the list once the server deleted it", async () => {
+    const fleet = await holdingD1();
+    server.use(removal(204));
+
+    const result = await fleet.remove("d1");
+
+    expect(result).toEqual({ ok: true });
+    expect(fleet.drones.has("d1")).toBe(false);
+    expect(fleet.removing.has("d1")).toBe(false);
+  });
+
+  it("treats a 404 as already gone and takes the drone out of the list", async () => {
+    const fleet = await holdingD1();
+    server.use(removal(404));
+
+    const result = await fleet.remove("d1");
+
+    expect(result).toEqual({ ok: true });
+    expect(fleet.drones.has("d1")).toBe(false);
+  });
+
+  it("keeps the drone and records why when the server refuses", async () => {
+    const fleet = await holdingD1();
+    server.use(removal(403));
+
+    const result = await fleet.remove("d1");
+
+    expect(result).toEqual({ ok: false, message: "Not allowed" });
+    expect(fleet.drones.has("d1")).toBe(true);
+    expect(fleet.removeError.get("d1")).toBe("Not allowed");
+  });
+
+  it("reports a 429 as rate limited with the wait the server named", async () => {
+    const fleet = await holdingD1();
+    server.use(removal(429, { "Retry-After": "7" }));
+
+    const result = await fleet.remove("d1");
+
+    expect(result).toEqual({ ok: false, message: "Too many requests, wait 7 s", rateLimited: true, retryAfterS: 7 });
+  });
+
+  it("keeps the drone and says the server could not be reached on a network error", async () => {
+    const fleet = await holdingD1();
+    server.use(http.delete(url("/drones/d1"), () => HttpResponse.error()));
+
+    const result = await fleet.remove("d1");
+
+    expect(result).toEqual({ ok: false, message: "Could not reach the server" });
+    expect(fleet.drones.has("d1")).toBe(true);
+  });
+
+  it("clears an earlier failure when the next try starts", async () => {
+    const fleet = await holdingD1();
+    server.use(removal(403));
+    await fleet.remove("d1");
+    server.use(removal(204));
+
+    await fleet.remove("d1");
+
+    expect(fleet.removeError.has("d1")).toBe(false);
+  });
+});
+
 describe("fleet store trails", () => {
   let seconds = 0;
   /** A `drone.state` event, newer than the one before it, at `lat`. */
