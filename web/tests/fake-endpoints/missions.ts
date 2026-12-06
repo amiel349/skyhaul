@@ -1,6 +1,6 @@
 // Fake endpoints for missions, served from the fake mission table.
 import { http, HttpResponse } from "msw";
-import type { ApiError, MissionState } from "../../src/api/types";
+import type { ApiError, Mission, MissionState } from "../../src/api/types";
 import { apiUrl, type Body, type Ok } from "../api";
 import { fakeDb } from "../fake-db";
 import type { RespondWithOptions } from "./commands";
@@ -109,6 +109,50 @@ export const missionEndpoints = {
   /** Override: the write answers an error `status`. Use with `worker.use(...)`. */
   respondWith(action: MissionWrite, status: number, options: RespondWithOptions = {}) {
     return write(action, status, options);
+  },
+  /** Override: GET /missions answers `status` with an error body. */
+  failListWith(status: number) {
+    return http.get(apiUrl("/missions"), () =>
+      HttpResponse.json<ApiError>(
+        { error: "internal_error", detail: "Error", request_id: "00000000-0000-4000-8000-0000000000f3" },
+        { status },
+      ),
+    );
+  },
+  /** Override: GET /missions answers `first` with a next_cursor, and the request carrying that cursor answers `second`. */
+  pagedList(first: Mission[], second: Mission[]) {
+    return http.get(apiUrl("/missions"), ({ request }) => {
+      const query = new URL(request.url).searchParams;
+      fakeDb.missions.listed.push(query);
+      return query.get("cursor")
+        ? HttpResponse.json<Ok<"/missions", "get">>({ items: second, next_cursor: null })
+        : HttpResponse.json<Ok<"/missions", "get">>({ items: first, next_cursor: "page-2" });
+    });
+  },
+  /** Override: the DELETE of these ids answers `status`; the others fall through to the happy path. */
+  failRemovalOf(ids: string[], status: number) {
+    return http.delete(apiUrl("/missions/:id"), ({ params }) => {
+      const id = String(params.id);
+      if (!ids.includes(id)) return undefined;
+      fakeDb.missions.requests.push({ action: "remove", id, body: null, idempotencyKey: null });
+      return HttpResponse.json<ApiError>(
+        { error: "forbidden", detail: "Error", request_id: "00000000-0000-4000-8000-0000000000f3" },
+        { status },
+      );
+    });
+  },
+  /** Override: after `allowed` DELETEs went through, every one answers 429 (with Retry-After when given). */
+  rateLimitRemovalsAfter(allowed: number, retryAfterS?: number) {
+    let calls = 0;
+    return http.delete(apiUrl("/missions/:id"), ({ params }) => {
+      calls += 1;
+      if (calls <= allowed) return undefined;
+      fakeDb.missions.requests.push({ action: "remove", id: String(params.id), body: null, idempotencyKey: null });
+      return HttpResponse.json<ApiError>(
+        { error: "rate_limited", detail: "Error", request_id: "00000000-0000-4000-8000-0000000000f4" },
+        { status: 429, headers: retryAfterS ? { "Retry-After": String(retryAfterS) } : {} },
+      );
+    });
   },
   /** Override: the happy path, held back until the gate opens. */
   holdBack(action: MissionWrite, gate: Promise<void>) {

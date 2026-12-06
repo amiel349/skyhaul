@@ -22,6 +22,7 @@ const Host = defineComponent({
     retryable: Boolean,
     pageSizes: { type: Array as PropType<number[]>, default: undefined },
     resetOn: { type: String, default: "" },
+    lockedIds: { type: Array as PropType<string[]>, default: () => [] },
   },
   setup(props) {
     const retried = ref(0);
@@ -44,6 +45,7 @@ const Host = defineComponent({
             emptyMessage: "No things",
             pageSizes: props.pageSizes,
             resetOn: props.resetOn,
+            rowLockedReason: (r: TableRow) => (props.lockedIds.includes(r.id) ? `${r.name} is locked` : null),
             onRetry: () => (retried.value += 1),
           },
           {
@@ -192,6 +194,33 @@ describe("DataTable", () => {
     await userEvent.click(page.getByRole("checkbox", { name: "Select Row 1" }));
 
     await view.rerender({ rows: rows.slice(1), selectable: true });
+
+    await expect.element(page.getByRole("region", { name: "Bulk actions" })).not.toBeInTheDocument();
+  });
+
+  it("disables the checkbox of a locked row and names the reason", async () => {
+    await render({ rows: tableRowFaketory.many(2), selectable: true, lockedIds: ["row-1"] });
+
+    const box = page.getByRole("checkbox", { name: "Select Row 1" });
+    await expect.element(box).toBeDisabled();
+    await expect.element(box).toHaveAccessibleDescription("Row 1 is locked");
+  });
+
+  it("leaves a locked row out of the selection made with the header checkbox", async () => {
+    await render({ rows: tableRowFaketory.many(3), selectable: true, lockedIds: ["row-1"] });
+
+    await userEvent.click(page.getByRole("checkbox", { name: "Select all rows on this page" }));
+
+    await expect.element(page.getByText("2 selected")).toBeInTheDocument();
+    await expect.element(page.getByRole("checkbox", { name: "Select Row 1" })).not.toBeChecked();
+  });
+
+  it("drops a selected row from the selection when it becomes locked", async () => {
+    const rows = tableRowFaketory.many(2);
+    const view = await render({ rows, selectable: true });
+    await userEvent.click(page.getByRole("checkbox", { name: "Select Row 1" }));
+
+    await view.rerender({ rows, selectable: true, lockedIds: ["row-1"] });
 
     await expect.element(page.getByRole("region", { name: "Bulk actions" })).not.toBeInTheDocument();
   });

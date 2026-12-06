@@ -29,6 +29,15 @@ describe("router guard", () => {
     expect(router.currentRoute.value.name).toBe("fleet");
   });
 
+  it("keeps the missions page behind sign-in", async () => {
+    const router = createAppRouter(createMemoryHistory());
+
+    await router.push("/missions");
+
+    expect(router.currentRoute.value.name).toBe("login");
+    expect(router.currentRoute.value.query.next).toBe("/missions");
+  });
+
   it("keeps a drone link as ?next= for the login page", async () => {
     const router = createAppRouter(createMemoryHistory());
 

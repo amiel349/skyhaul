@@ -16,7 +16,12 @@ export type CreateResult =
   | { ok: false; message: string; fields?: Record<string, string[]> };
 
 export type RenameResult = { ok: true } | { ok: false; message: string; fields?: Record<string, string[]> };
-export type RemoveResult = { ok: true } | { ok: false; message: string };
+/** What the Missions page narrows its listing by. */
+export interface ListingQuery {
+  state?: MissionState;
+  droneId?: string;
+}
+export type RemoveResult ={ ok: true } | { ok: false; message: string };
 
 /** How long a replacing plan waits for the old mission to end and the drone to land. */
 export const REPLACE_WAIT_MS = 10 * 60 * 1000;
@@ -191,6 +196,76 @@ export const useMissionsStore = defineStore("missions", () => {
         // The column then shows what the store holds; a failed read is not worth an error here.
       }
     }
+  }
+
+  /**
+   * The Missions page's own listing: every state, narrowed by the page's filters, newest first. Like loadLive it
+   * only merges by id (the panel's list, filter and `status` are untouched). The cursor of the next page is kept
+   * here with the filter it belongs to, so a cursor of an older filter is never used.
+   */
+  const listing = reactive({
+    cursor: null as string | null,
+    forKey: "",
+    loading: false,
+    /** The first page of the current filter could not be read. */
+    failed: false,
+    /** Load more failed. */
+    moreFailed: false,
+    loaded: false,
+  });
+  const listingKey = (query: ListingQuery): string => JSON.stringify([query.state, query.droneId]);
+
+  async function readListing(query: ListingQuery, cursor?: string) {
+    const { data } = await api.GET("/missions", {
+      params: { query: { state: query.state, drone_id: query.droneId || undefined, limit: 200, cursor } },
+    });
+    return data;
+  }
+
+  /** The first page for these filters. */
+  async function loadAll(query: ListingQuery = {}): Promise<void> {
+    const started = epoch;
+    const key = listingKey(query);
+    listing.forKey = key;
+    listing.cursor = null;
+    listing.moreFailed = false;
+    let data: Awaited<ReturnType<typeof readListing>>;
+    try {
+      data = await readListing(query);
+    } catch {
+      data = undefined;
+    }
+    if (started !== epoch || listing.forKey !== key) return;
+    listing.failed = !data;
+    if (!data) return;
+    listing.loaded = true;
+    for (const item of data.items) applyUpdate(item);
+    listing.cursor = data.next_cursor ?? null;
+    for (const droneId of new Set(data.items.map((item) => item.drone_id))) checkWaiting(droneId);
+  }
+
+  /** The next page of the filters of the last loadAll. */
+  async function loadMore(query: ListingQuery = {}): Promise<void> {
+    const started = epoch;
+    const key = listingKey(query);
+    const cursor = listing.cursor;
+    if (!cursor || listing.forKey !== key || listing.loading) return;
+    listing.loading = true;
+    listing.moreFailed = false;
+    let data: Awaited<ReturnType<typeof readListing>>;
+    try {
+      data = await readListing(query, cursor);
+    } catch {
+      data = undefined;
+    }
+    if (started !== epoch) return;
+    listing.loading = false;
+    if (!data) {
+      listing.moreFailed = true;
+      return;
+    }
+    for (const item of data.items) applyUpdate(item);
+    if (listing.forKey === key) listing.cursor = data.next_cursor ?? null;
   }
 
   function setFilter(patch: Partial<typeof filter>): void {
@@ -500,6 +575,7 @@ export const useMissionsStore = defineStore("missions", () => {
     filter.droneId = "";
     status.loaded = false;
     status.failed = false;
+    Object.assign(listing, { cursor: null, forKey: "", loading: false, failed: false, moreFailed: false, loaded: false });
     saving.value = false;
     close();
   }
@@ -530,6 +606,9 @@ export const useMissionsStore = defineStore("missions", () => {
     remove,
     load,
     loadLive,
+    listing,
+    loadAll,
+    loadMore,
     setFilter,
     loadEvents,
     open,
