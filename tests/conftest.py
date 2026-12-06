@@ -17,7 +17,7 @@ import os
 import secrets
 import shutil
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +37,7 @@ from tests.infra.artifacts.browser_log import BrowserLog
 from tests.infra.artifacts.framework_log import FrameworkLog
 from tests.infra.artifacts.outcome import has_failed
 from tests.infra.artifacts.redaction import Redactor
+from tests.infra.copilot import ScriptedChat
 from tests.infra.db.postgres_db import PostgresDb, read_only_connector
 from tests.infra.db.redis_db import RedisDb
 from tests.infra.drones.broker import BrokerChannel
@@ -103,8 +104,12 @@ def waiter(settings: Settings, redactor: Redactor) -> Waiter:
 def api_sessions(
     settings: Settings, framework_log: FrameworkLog, redactor: Redactor
 ) -> Iterator[ApiSessions]:
-    with httpx.Client(base_url=settings.api_url, timeout=settings.timeouts.http) as client:
-        sessions = ApiSessions(client, framework_log, redactor)
+    timeout = settings.timeouts.http
+    with (
+        httpx.Client(base_url=settings.api_url, timeout=timeout) as client,
+        httpx.Client(base_url=settings.web_url, timeout=timeout) as web,
+    ):
+        sessions = ApiSessions(client, framework_log, redactor, copilot_origin=web)
         try:
             sessions.health().check_ready()
         except (ApiError, TransportError) as exc:
@@ -381,6 +386,20 @@ def browser_scope(
     scope.close(failed=has_failed(request.node))
 
 
+@pytest.fixture(scope="session")
+def fake_llm_transport(settings: Settings, framework_log: FrameworkLog) -> Iterator[HttpTransport]:
+    with httpx.Client(base_url=settings.fake_llm_url, timeout=settings.timeouts.http) as client:
+        yield HttpTransport(
+            client, framework_log, token=StaticToken(settings.fake_llm_control_token)
+        )
+
+
+@pytest.fixture
+def scripted_chat(fake_llm_transport: HttpTransport) -> Iterator[ScriptedChat]:
+    with ExitStack() as cleanup:
+        yield ScriptedChat(fake_llm_transport, cleanup)
+
+
 # --- the facade ---------------------------------------------------------------------------
 
 
@@ -395,6 +414,7 @@ def skyhaul(
     api_sessions: ApiSessions,
     skyhaul_api: SkyhaulApi,
     edge_probes: EdgeProbes,
+    scripted_chat: ScriptedChat,
     settings: Settings,
 ) -> Iterator[Skyhaul]:
     facade = Skyhaul(
@@ -409,6 +429,7 @@ def skyhaul(
         waiter=waiter,
         sessions=api_sessions.session_probe(),
         edge=edge_probes,
+        scripted_chat=scripted_chat,
         missions=MissionWaits(
             skyhaul_api.missions, waiter, timeout=settings.timeouts.slow_operation
         ),

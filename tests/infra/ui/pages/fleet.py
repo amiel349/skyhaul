@@ -10,6 +10,7 @@ from tests.infra.ui.panels.alerts import AlertsPanel
 from tests.infra.ui.panels.break_something import BreakSomethingPanel
 from tests.infra.ui.panels.command_form import CommandForm
 from tests.infra.ui.panels.command_log import CommandLog
+from tests.infra.ui.panels.copilot import CopilotPanel
 from tests.infra.ui.panels.drone_panel import DronePanel
 from tests.infra.ui.panels.fleet_list import FleetListPanel
 from tests.infra.ui.panels.fleet_map import FleetMapPanel
@@ -83,6 +84,10 @@ class FleetPageLocators:
         switch = self._page.get_by_role("group", name="Side panel", exact=True)
         return switch.get_by_role("button", name="Missions", exact=True)
 
+    @property
+    def ask_skyhaul(self) -> Locator:
+        return self.top_bar.get_by_role("button", name="Ask SkyhaulAI", exact=True)
+
     def dialog(self, title: str) -> Locator:
         return self._page.get_by_role("dialog", name=title, exact=True)
 
@@ -112,6 +117,7 @@ class FleetPage(BasePage):
             stop_dialog=self._dialog("Stop the simulation?"),
         )
         self.command_log = CommandLog(self.locators.command_log)
+        self.copilot = CopilotPanel(self.locators.dialog("Ask SkyhaulAI"))
         self.missions = MissionsPanel(
             self.locators.missions, abort_dialog=self._dialog("Abort the mission?")
         )
@@ -123,6 +129,9 @@ class FleetPage(BasePage):
 
     def show_missions(self) -> None:
         self.locators.missions_switch.click()
+
+    def open_copilot(self) -> None:
+        self.locators.ask_skyhaul.click()
 
     def _dialog(self, title: str) -> ConfirmDialog:
         return ConfirmDialog(self.locators.dialog(title))

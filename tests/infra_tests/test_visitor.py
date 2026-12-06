@@ -453,6 +453,7 @@ def test_the_facade_stops_the_visitors_when_the_test_ends() -> None:
         missions=Mock(),
         events=Mock(),
         edge=Mock(),
+        scripted_chat=Mock(),
     )
 
     facade.new_visitor()
@@ -530,6 +531,8 @@ def skyhaul_api(): return Mock()
 @pytest.fixture(scope="session")
 def edge_probes(): return Mock()
 @pytest.fixture
+def scripted_chat(): return Mock()
+@pytest.fixture
 def staff_workspace(): return Mock()
 @pytest.fixture
 def live_events(): return Mock()
@@ -580,10 +583,10 @@ def test_a_visitor_has_a_session_and_waits_and_no_simulator_handle() -> None:
     assert arguments == {"browser", "api", "waiter", "timeout"}
 
 
-def test_the_visitors_api_can_read_and_stop_a_simulation_but_never_start_or_reset_one() -> None:
+def test_the_visitors_api_manages_its_own_simulation_without_a_reset_handle() -> None:
     public = {name for name in dir(SandboxApi) if not name.startswith("_")}
 
-    assert public == {"current", "stop", "prefix"}
+    assert public == {"current", "start", "stop", "prefix"}
 
 
 VISITOR_FILES = (

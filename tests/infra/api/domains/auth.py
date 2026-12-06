@@ -8,6 +8,9 @@ class AuthApi(ApiBase):
         body = {"email": email, "password": password}
         return LoginResult.model_validate(self._post("/auth/login", body, expect=200))
 
+    def start_visitor(self) -> LoginResult:
+        return LoginResult.model_validate(self._post("/auth/visitor", {}, expect=201))
+
     def refresh(self, refresh_token: Secret, csrf_token: Secret) -> RefreshResult:
         """As the browser asks: the refresh cookie, and the CSRF token in its header. It
         spends the refresh token."""

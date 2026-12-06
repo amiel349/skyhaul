@@ -36,6 +36,9 @@ class FrameworkLog:
         entry = {"ts": self._now().isoformat(timespec="milliseconds"), "event": event, **fields}
         self._lines.append(self._redactor.redact(json.dumps(entry, default=str)))
 
+    def redact(self, value: str) -> str:
+        return self._redactor.redact(value)
+
     def clear(self) -> None:
         self._lines.clear()
         self._correlation_ids.clear()
