@@ -139,6 +139,28 @@ describe("logs store, commands", () => {
     expect(store.commands.items.map((c) => c.id)).toEqual(["a1"]);
   });
 
+  it("keeps the cursor of the same filter when a refresh fails, so Load more stays", async () => {
+    server.use(pagedCommands(["a1"], []));
+    const store = useLogsStore();
+    await store.loadCommands({});
+    server.use(http.get(url("/commands"), () => failure(500)));
+
+    await store.loadCommands({});
+
+    expect(store.commands.cursor).toBe("page-2");
+  });
+
+  it("has no cursor when another filter fails", async () => {
+    server.use(pagedCommands(["a1"], []));
+    const store = useLogsStore();
+    await store.loadCommands({});
+    server.use(http.get(url("/commands"), () => failure(500)));
+
+    await store.loadCommands({ type: "ARM" });
+
+    expect(store.commands.cursor).toBeNull();
+  });
+
   it("reports a failed next page without losing the first", async () => {
     server.use(
       http.get(url("/commands"), ({ request }) =>

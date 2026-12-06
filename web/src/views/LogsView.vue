@@ -4,7 +4,6 @@
 // Gated by role here (the router and the nav); the server refuses everyone else with 403, shown as "Not allowed".
 // Every cell is interpolated text, never HTML: names, details and event data come from drones and users.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { useRouter } from "vue-router";
 import type { CommandLogEntry, CommandStatus, CommandType, MissionEventKind, MissionEventLogEntry } from "../api/types";
 import AppButton from "../components/AppButton.vue";
 import AppHeader from "../components/AppHeader.vue";
@@ -23,6 +22,7 @@ import {
   EVENT_KINDS,
   hasSeveralNamespaces,
   isUuid,
+  rangeIsBackwards,
   STATUS_TONE,
   toUtcIso,
 } from "../logs/view";
@@ -35,7 +35,6 @@ const auth = useAuthStore();
 const fleet = useFleetStore();
 const logs = useLogsStore();
 const sandbox = useSandboxStore();
-const router = useRouter();
 
 // Same lifecycle as the other full pages: the drones for the names, the socket that keeps them, a sandbox
 // for those who have one, stop on leaving. The logs themselves have no live feed.
@@ -50,13 +49,10 @@ onBeforeUnmount(() => {
   sandbox.leave();
   fleet.stopRealtime();
 });
-// The role can change under an open page (a 403 refreshes the user): the page is not for the new role.
-watch(
-  () => auth.can("logs:read"),
-  (allowed) => {
-    if (!allowed) void router.replace({ name: "fleet" });
-  },
-);
+// The role can change under an open page (a 403 refreshes the user). The page stays and says so; the router
+// guard still keeps the page from a fresh navigation.
+const canRead = computed(() => auth.can("logs:read"));
+const ROLE_LOST = "Your account can no longer read the logs";
 
 const droneName = (id: string): string => fleet.drones.get(id)?.name ?? id;
 const when = (iso: string | null): string => (iso ? formatTimestamp(iso) : DASH);
@@ -126,13 +122,23 @@ const eventQuery = computed<EventQuery>(() => ({
   until: toUtcIso(eTo.value),
 }));
 
+const RANGE_HINT = "From is after To: the list is not updated";
+const commandRangeBackwards = computed(() => rangeIsBackwards(commandQuery.value.since, commandQuery.value.until));
+const eventRangeBackwards = computed(() => rangeIsBackwards(eventQuery.value.since, eventQuery.value.until));
+
 // A change of filter asks the server again from the first page (the store drops the answers of older filters).
-watch(commandQuery, (query) => void logs.loadCommands(query));
+// A range that runs backwards is not sent: the hint says so.
+watch(commandQuery, (query) => {
+  if (!commandRangeBackwards.value) void logs.loadCommands(query);
+});
 watch(eventQuery, (query) => {
-  if (eventsOpened) void logs.loadEvents(query);
+  if (eventsOpened && !eventRangeBackwards.value) void logs.loadEvents(query);
 });
 
-const refresh = (): void => void (tab.value === "commands" ? logs.loadCommands(commandQuery.value) : logs.loadEvents(eventQuery.value));
+function refresh(): void {
+  if (tab.value === "commands" && !commandRangeBackwards.value) void logs.loadCommands(commandQuery.value);
+  if (tab.value === "events" && !eventRangeBackwards.value) void logs.loadEvents(eventQuery.value);
+}
 
 const droneOptions = (held: readonly { drone_id: string }[], chosen: string) => {
   const ids = new Set<string>(fleet.drones.keys());
@@ -244,6 +250,7 @@ async function loadMore(which: LogTab): Promise<void> {
           </button>
         </div>
         <AppButton
+          v-if="canRead"
           size="sm"
           data-testid="logs-refresh"
           @click="refresh()"
@@ -263,7 +270,15 @@ async function loadMore(which: LogTab): Promise<void> {
         data-testid="logs-panel-commands"
       >
         <p
-          v-if="logs.commands.forbidden"
+          v-if="!canRead"
+          class="muted"
+          role="status"
+          data-testid="logs-commands-role-lost"
+        >
+          {{ ROLE_LOST }}
+        </p>
+        <p
+          v-else-if="logs.commands.forbidden"
           class="muted"
           role="status"
           data-testid="logs-commands-forbidden"
@@ -319,7 +334,7 @@ async function loadMore(which: LogTab): Promise<void> {
                 >
               </div>
               <div class="field">
-                <label for="logs-commands-to">To (UTC)</label>
+                <label for="logs-commands-to">To (UTC, before)</label>
                 <input
                   id="logs-commands-to"
                   v-model.lazy="cTo"
@@ -328,6 +343,13 @@ async function loadMore(which: LogTab): Promise<void> {
                   data-testid="logs-commands-filter-to"
                 >
               </div>
+              <p
+                class="hint err"
+                role="status"
+                data-testid="logs-commands-range-hint"
+              >
+                {{ commandRangeBackwards ? RANGE_HINT : "" }}
+              </p>
             </template>
 
             <template #cell-status="{ row }">
@@ -338,7 +360,7 @@ async function loadMore(which: LogTab): Promise<void> {
                 />
                 <StatusChip
                   v-if="row.late"
-                  text="late"
+                  text="late reply"
                   tone="warn"
                 />
               </span>
@@ -363,6 +385,10 @@ async function loadMore(which: LogTab): Promise<void> {
               >
                 <dt>Command id</dt>
                 <dd>{{ row.id }}</dd>
+                <template v-if="row.late">
+                  <dt>Late</dt>
+                  <dd>The reply came after the timeout</dd>
+                </template>
                 <dt>Correlation id</dt>
                 <dd>{{ row.correlation_id }}</dd>
                 <dt>NACK reason</dt>
@@ -413,7 +439,15 @@ async function loadMore(which: LogTab): Promise<void> {
         data-testid="logs-panel-events"
       >
         <p
-          v-if="logs.events.forbidden"
+          v-if="!canRead"
+          class="muted"
+          role="status"
+          data-testid="logs-events-role-lost"
+        >
+          {{ ROLE_LOST }}
+        </p>
+        <p
+          v-else-if="logs.events.forbidden"
           class="muted"
           role="status"
           data-testid="logs-events-forbidden"
@@ -481,7 +515,7 @@ async function loadMore(which: LogTab): Promise<void> {
                 >
               </div>
               <div class="field">
-                <label for="logs-events-to">To (UTC)</label>
+                <label for="logs-events-to">To (UTC, before)</label>
                 <input
                   id="logs-events-to"
                   v-model.lazy="eTo"
@@ -490,6 +524,13 @@ async function loadMore(which: LogTab): Promise<void> {
                   data-testid="logs-events-filter-to"
                 >
               </div>
+              <p
+                class="hint err"
+                role="status"
+                data-testid="logs-events-range-hint"
+              >
+                {{ eventRangeBackwards ? RANGE_HINT : "" }}
+              </p>
             </template>
 
             <template #cell-details="{ row }">

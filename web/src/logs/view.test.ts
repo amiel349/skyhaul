@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dataSummary, dataText, durationText, hasSeveralNamespaces, isUuid, toUtcIso } from "./view";
+import { dataSummary, rangeIsBackwards, dataText, durationText, hasSeveralNamespaces, isUuid, toUtcIso } from "./view";
 
 describe("toUtcIso", () => {
   it("reads a datetime-local value as UTC", () => {
@@ -48,6 +48,20 @@ describe("dataSummary", () => {
   it("cuts a long text with an ellipsis, and leaves a short one whole", () => {
     expect(dataSummary({ a: "x".repeat(100) }, 10)).toBe("a xxxxxxx…");
     expect(dataSummary({ a: "b" }, 10)).toBe("a b");
+  });
+});
+
+describe("dataSummary with an emoji", () => {
+  it("never cuts inside an emoji", () => {
+    expect(dataSummary({ a: "😀😀😀😀" }, 5)).toBe("a 😀😀…");
+  });
+});
+
+describe("rangeIsBackwards", () => {
+  it("is true only when From is later than To", () => {
+    expect(rangeIsBackwards("2026-01-02T00:00:00.000Z", "2026-01-01T00:00:00.000Z")).toBe(true);
+    expect(rangeIsBackwards("2026-01-01T00:00:00.000Z", "2026-01-02T00:00:00.000Z")).toBe(false);
+    expect(rangeIsBackwards(undefined, "2026-01-02T00:00:00.000Z")).toBe(false);
   });
 });
 

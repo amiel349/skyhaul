@@ -53,6 +53,10 @@ export function toUtcIso(local: string): string | undefined {
   return Number.isNaN(time) ? undefined : new Date(time).toISOString();
 }
 
+/** From is later than To: the server would answer 200 with nothing, which reads as an empty log. */
+export const rangeIsBackwards = (since: string | undefined, until: string | undefined): boolean =>
+  since !== undefined && until !== undefined && Date.parse(since) > Date.parse(until);
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const isUuid = (value: string): boolean => UUID.test(value);
 
@@ -74,8 +78,9 @@ export function dataText(data: Record<string, unknown>): string {
 export const SUMMARY_LENGTH = 60;
 /** The same text cut to a short length with an ellipsis. */
 export function dataSummary(data: Record<string, unknown>, max = SUMMARY_LENGTH): string {
-  const text = dataText(data);
-  return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+  // By code points, so an emoji at the cut is never split into a broken half.
+  const chars = Array.from(dataText(data));
+  return chars.length <= max ? chars.join("") : `${chars.slice(0, max - 1).join("")}…`;
 }
 
 /** More than one namespace among the entries: only then does a namespace column say anything. */

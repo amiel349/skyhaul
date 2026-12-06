@@ -86,6 +86,8 @@ function makeFeed<T extends { id: string | number }, Q>(read: Reader<T, Q>) {
   async function load(query: Q): Promise<void> {
     const mine = ++seq;
     const key = JSON.stringify(query);
+    // A refresh that fails keeps the rows, so it keeps the way to the deeper pages too.
+    const heldCursor = feed.key === key ? feed.cursor : null;
     if (feed.key !== key) {
       feed.items = [];
       feed.loaded = false;
@@ -102,6 +104,7 @@ function makeFeed<T extends { id: string | number }, Q>(read: Reader<T, Q>) {
     if (!data) {
       feed.forbidden = status === 403;
       feed.failed = status !== 403;
+      if (feed.failed) feed.cursor = heldCursor;
       return;
     }
     feed.items = data.items;

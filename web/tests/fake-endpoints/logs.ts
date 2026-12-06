@@ -88,6 +88,17 @@ export const logEndpoints = {
         : HttpResponse.json<Ok<"/commands", "get">>({ items: first, next_cursor: "page-2" });
     });
   },
+  /** Override: the first GET /commands answers `first` with a cursor; every later one fails with a 500. */
+  pagedCommandsThenFailing(first: CommandLogEntry[]) {
+    let calls = 0;
+    return http.get(commandsPath, ({ request }): Response => {
+      fakeDb.logs.listedCommands.push(new URL(request.url).searchParams);
+      calls += 1;
+      return calls === 1
+        ? HttpResponse.json<Ok<"/commands", "get">>({ items: first, next_cursor: "page-2" })
+        : failure(500);
+    });
+  },
   /** Override: GET /mission-events answers `first` with a next_cursor, and the request carrying a cursor answers `second`. */
   pagedEvents(first: MissionEventLogEntry[], second: MissionEventLogEntry[]) {
     return http.get(eventsPath, ({ request }) => {
@@ -101,16 +112,21 @@ export const logEndpoints = {
   /**
    * Override: GET /commands answers a request with `drone_id=<slowDrone>` only after `release()` is called
    * and every other request at once. It lets a test change the filter while an older answer is on its way.
+   * `sent()` is true once the slow answer has been sent, so a test can wait for it before it asserts.
    */
-  slowCommandsOf(slowDrone: string) {
+  slowCommandsOf(slowDrone: string | null) {
     let release = (): void => {};
+    let sent = false;
     const gate = new Promise<void>((resolve) => (release = resolve));
     const handler = http.get(commandsPath, async ({ request }) => {
       const query = new URL(request.url).searchParams;
       fakeDb.logs.listedCommands.push(query);
-      if (query.get("drone_id") === slowDrone) await gate;
+      if (query.get("drone_id") === slowDrone) {
+        await gate;
+        sent = true;
+      }
       return HttpResponse.json<Ok<"/commands", "get">>({ items: commandsFor(query), next_cursor: null });
     });
-    return { handler, release: () => release() };
+    return { handler, release: () => release(), sent: () => sent };
   },
 };

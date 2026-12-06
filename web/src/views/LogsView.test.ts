@@ -76,7 +76,7 @@ describe("LogsView", () => {
       await expect.element(commandsTable().getByText("TIMED_OUT", { exact: true })).toBeInTheDocument();
       await expect.element(commandsTable().getByText("NACKED", { exact: true })).toBeInTheDocument();
       await expect.element(commandsTable().getByText("FAILED", { exact: true })).toBeInTheDocument();
-      await expect.element(commandsTable().getByText("late", { exact: true })).toBeInTheDocument();
+      await expect.element(commandsTable().getByText("late reply", { exact: true })).toBeInTheDocument();
     });
 
     it("shows who requested a command: you, or the user's id", async () => {
@@ -205,7 +205,7 @@ describe("LogsView", () => {
       await render();
 
       await userEvent.fill(commandsPanel().getByLabelText("From (UTC)"), "2026-01-01T10:30");
-      await userEvent.fill(commandsPanel().getByLabelText("To (UTC)"), "2026-01-02T11:45");
+      await userEvent.fill(commandsPanel().getByLabelText("To (UTC, before)"), "2026-01-02T11:45");
 
       await expect.poll(() => fakeDb.logs.listedCommands.at(-1)?.get("since")).toBe("2026-01-01T10:30:00.000Z");
       await expect.poll(() => fakeDb.logs.listedCommands.at(-1)?.get("until")).toBe("2026-01-02T11:45:00.000Z");
@@ -225,9 +225,13 @@ describe("LogsView", () => {
       await userEvent.selectOptions(commandsPanel().getByLabelText("Drone"), "d2");
       await userEvent.selectOptions(commandsPanel().getByLabelText("Drone"), "d1");
       slow.release();
+      // The late d2 answer has been sent: only now does "LAND is absent" prove that it was dropped.
+      await expect.poll(slow.sent).toBe(true);
+      // Let the browser deliver the sent answer and the page draw it, before looking for it.
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
 
-      await expect.element(commandsTable().getByText("ARM", { exact: true })).toBeInTheDocument();
       await expect.element(commandsTable().getByText("LAND", { exact: true })).not.toBeInTheDocument();
+      await expect.element(commandsTable().getByText("ARM", { exact: true })).toBeInTheDocument();
     });
 
     it("loads the next page on Load more, with a note that more exist", async () => {
@@ -393,7 +397,7 @@ describe("LogsView", () => {
       await openEvents();
 
       await userEvent.fill(eventsPanel().getByLabelText("From (UTC)"), "2026-01-01T10:30");
-      await userEvent.fill(eventsPanel().getByLabelText("To (UTC)"), "2026-01-02T11:45");
+      await userEvent.fill(eventsPanel().getByLabelText("To (UTC, before)"), "2026-01-02T11:45");
 
       await expect.poll(() => fakeDb.logs.listedEvents.at(-1)?.get("since")).toBe("2026-01-01T10:30:00.000Z");
       await expect.poll(() => fakeDb.logs.listedEvents.at(-1)?.get("until")).toBe("2026-01-02T11:45:00.000Z");
@@ -492,12 +496,94 @@ describe("LogsView", () => {
     await expect.element(page.getByRole("heading", { level: 1, name: "Logs" })).toHaveAttribute("tabindex", "-1");
   });
 
-  it("leaves for the map when the signed-in role no longer reads the logs", async () => {
+  it("stays on the page and says why when the signed-in role no longer reads the logs", async () => {
     const { router, pinia } = await render();
     await expect.element(commandsPanel().getByText("No commands")).toBeInTheDocument();
 
     useAuthStore(pinia).user = userFaketory.build({ role: "dispatcher" });
 
-    await expect.poll(() => router.currentRoute.value.name).toBe("fleet");
+    await expect.element(commandsPanel().getByText("Your account can no longer read the logs")).toBeInTheDocument();
+    expect(router.currentRoute.value.name).toBe("logs");
+  });
+
+  it("says so for the Mission events tab too, and offers no Refresh", async () => {
+    const { pinia } = await render();
+    await openEvents();
+    await expect.element(eventsPanel().getByText("No mission events")).toBeInTheDocument();
+
+    useAuthStore(pinia).user = userFaketory.build({ role: "viewer" });
+
+    await expect.element(eventsPanel().getByText("Your account can no longer read the logs")).toBeInTheDocument();
+    await expect.element(button("Refresh")).not.toBeInTheDocument();
+  });
+
+  it("does not show rows that arrive after the role was lost", async () => {
+    fakeDb.logs.addCommands(command({ id: C1, type: "ARM" }));
+    const slow = logEndpoints.slowCommandsOf(null);
+    worker.use(slow.handler);
+    const { pinia } = await render();
+    useAuthStore(pinia).user = userFaketory.build({ role: "dispatcher" });
+
+    slow.release();
+    await expect.poll(slow.sent).toBe(true);
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+
+    await expect.element(commandsPanel().getByText("Your account can no longer read the logs")).toBeInTheDocument();
+    await expect.element(commandsTable()).not.toBeInTheDocument();
+  });
+
+  it("keeps plain Not allowed for a 403 while the role still reads the logs", async () => {
+    worker.use(...logEndpoints.failWith(403));
+
+    await render();
+
+    await expect.element(commandsPanel().getByText("Not allowed")).toBeInTheDocument();
+    await expect.element(page.getByText("Your account can no longer read the logs")).not.toBeInTheDocument();
+  });
+
+  it("keeps Load more after a refresh that fails", async () => {
+    worker.use(logEndpoints.pagedCommandsThenFailing([command({ id: C1, type: "ARM" })]));
+    await render();
+    await expect.element(button("Load more")).toBeInTheDocument();
+
+    await userEvent.click(button("Refresh"));
+
+    await expect.element(page.getByRole("alert")).toMatchTextContent("Could not load the commands");
+    await expect.element(commandsTable().getByText("ARM", { exact: true })).toBeInTheDocument();
+    await expect.element(button("Load more")).toBeInTheDocument();
+  });
+
+  it("says From is after To on the Commands tab, and sends no request for it", async () => {
+    await render();
+    await expect.poll(() => fakeDb.logs.listedCommands.length).toBe(1);
+
+    await userEvent.fill(commandsPanel().getByLabelText("To (UTC, before)"), "2026-01-01T10:00");
+    await expect.poll(() => fakeDb.logs.listedCommands.length).toBe(2);
+    await userEvent.fill(commandsPanel().getByLabelText("From (UTC)"), "2026-01-02T10:00");
+
+    await expect.element(commandsPanel().getByText(/From is after To/)).toBeInTheDocument();
+    expect(fakeDb.logs.listedCommands).toHaveLength(2);
+  });
+
+  it("says From is after To on the Mission events tab, and sends no request for it", async () => {
+    await render();
+    await openEvents();
+    await expect.poll(() => fakeDb.logs.listedEvents.length).toBe(1);
+
+    await userEvent.fill(eventsPanel().getByLabelText("To (UTC, before)"), "2026-01-01T10:00");
+    await expect.poll(() => fakeDb.logs.listedEvents.length).toBe(2);
+    await userEvent.fill(eventsPanel().getByLabelText("From (UTC)"), "2026-01-02T10:00");
+
+    await expect.element(eventsPanel().getByText(/From is after To/)).toBeInTheDocument();
+    expect(fakeDb.logs.listedEvents).toHaveLength(2);
+  });
+
+  it("explains a late reply in the details", async () => {
+    fakeDb.logs.addCommands(command({ id: C1, status: "ACKED", late: true }));
+    await render();
+
+    await userEvent.click(button(/^Details of ARM/));
+
+    await expect.element(page.getByText("The reply came after the timeout")).toBeInTheDocument();
   });
 });
