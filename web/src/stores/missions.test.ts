@@ -591,3 +591,52 @@ describe("missions store review gaps", () => {
     expect(store.waiting.has(ID)).toBe(false);
   });
 });
+
+describe("missions store live missions for a page", () => {
+  const live = (id: string, droneId: string, state: "ACTIVE" | "DISPATCHING") =>
+    missionFaketory.build({ id, drone_id: droneId, state });
+
+  it("loads the live missions of every drone, whatever the panel's filter is", async () => {
+    server.use(
+      http.get(url("/missions"), ({ request }) => {
+        const state = new URL(request.url).searchParams.get("state");
+        const items = state === "ACTIVE" ? [live("a1", "d1", "ACTIVE")] : state === "DISPATCHING" ? [live("a2", "d2", "DISPATCHING")] : [];
+        return HttpResponse.json({ items, next_cursor: null });
+      }),
+    );
+    const store = useMissionsStore();
+    store.filter.state = "COMPLETED";
+    store.filter.droneId = "d9";
+
+    await store.loadLive();
+
+    expect(store.liveOf("d1")?.id).toBe("a1");
+    expect(store.liveOf("d2")?.id).toBe("a2");
+    expect(store.filter).toMatchObject({ state: "COMPLETED", droneId: "d9" });
+  });
+
+  it("keeps what it loaded when the panel loads its own, narrower list afterwards", async () => {
+    server.use(
+      http.get(url("/missions"), ({ request }) => {
+        const state = new URL(request.url).searchParams.get("state");
+        return HttpResponse.json({ items: state === "ACTIVE" ? [live("a1", "d1", "ACTIVE")] : [], next_cursor: null });
+      }),
+    );
+    const store = useMissionsStore();
+    await store.loadLive();
+
+    store.setFilter({ state: "COMPLETED" });
+    await vi.waitFor(() => expect(store.status.loaded).toBe(true));
+
+    expect(store.liveOf("d1")?.id).toBe("a1");
+  });
+
+  it("leaves the panel's loaded flag alone", async () => {
+    server.use(http.get(url("/missions"), () => HttpResponse.json({ items: [], next_cursor: null })));
+    const store = useMissionsStore();
+
+    await store.loadLive();
+
+    expect(store.status.loaded).toBe(false);
+  });
+});

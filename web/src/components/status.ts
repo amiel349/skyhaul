@@ -18,6 +18,15 @@ export function linkChip(drone: FleetDrone): ChipView {
 export const LOW_BATTERY_PCT = 20;
 export const CRITICAL_BATTERY_PCT = 10;
 
+export type BatteryBand = "low" | "medium" | "high" | "unknown";
+
+/** The filter bands of the fleet page: low is under 20%, medium 20 to 50% (50 included), high over 50%. */
+export function batteryBand(pct: number | null | undefined): BatteryBand {
+  if (pct == null || Number.isNaN(pct)) return "unknown";
+  if (pct < LOW_BATTERY_PCT) return "low";
+  return pct <= 50 ? "medium" : "high";
+}
+
 export interface BatteryView {
   /** Width of the filled part, kept inside 0..100. */
   width: number;
