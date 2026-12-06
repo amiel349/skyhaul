@@ -25,7 +25,10 @@ services:
   redis:
     ports: !override
       - "127.0.0.1:26379:6379"
-    tmpfs: [/data]
+    # A tmpfs is root-owned by default and Redis runs as the redis user (uid 999, gid 1000 in
+    # the image), so its default background save (save 3600 1 ...) could not create the temp RDB
+    # file, then Redis refused every write (MISCONF) until restarted. Own it, and only for redis.
+    tmpfs: ["/data:uid=999,gid=1000,mode=0700"]
 
   # compose.yaml names this image skyhaul-api:local; building under that name would replace
   # the image of the dev stack with this checkout's code.
