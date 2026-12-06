@@ -1,14 +1,11 @@
 <script setup lang="ts">
 // The Fleet page: every drone in a table, from the same store and live socket as the map page.
-// Controls are hidden by role only; the server decides on every call.
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+// Read-only: the only action is to open a drone on the map.
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { DroneLiveState } from "../api/types";
-import AppButton from "../components/AppButton.vue";
 import AppHeader from "../components/AppHeader.vue";
 import AppSelect from "../components/AppSelect.vue";
 import BatteryBar from "../components/BatteryBar.vue";
-import { runBulk, type Step } from "../components/bulkRun";
-import ConfirmDialog from "../components/ConfirmDialog.vue";
 import DataTable from "../components/DataTable.vue";
 import type { Column } from "../components/dataTable";
 import { formatAgo, formatTimestamp, NO_DATA } from "../components/format";
@@ -27,7 +24,6 @@ const fleet = useFleetStore();
 const missions = useMissionsStore();
 const sandbox = useSandboxStore();
 
-const canDelete = computed(() => auth.can("drone:admin"));
 const emptyMessage = computed(() =>
   auth.can("sandbox:use") ? "No drones. Start a simulation with New simulation in the top bar" : "No drones",
 );
@@ -121,40 +117,6 @@ const rows = computed(() => {
   });
 });
 
-const plural = (count: number): string => (count === 1 ? "drone" : "drones");
-const nameOf = (id: string): string => fleet.drones.get(id)?.name ?? id;
-
-// One drone: Delete asks first.
-const confirming = shallowRef<FleetDrone | null>(null);
-async function deleteOne(): Promise<void> {
-  const drone = confirming.value;
-  if (!drone) return;
-  await fleet.remove(drone.id);
-  confirming.value = null;
-}
-
-// Several: the same single-drone calls, one after the other, through the shared bulk runner.
-const confirmingBulk = shallowRef<string[] | null>(null);
-const working = ref(false);
-const outcome = ref<{ text: string; failed: boolean } | null>(null);
-let clearAfterDelete: (keys?: string[]) => void = () => undefined;
-
-function askToDeleteSelected(keys: string[], clear: (keys?: string[]) => void): void {
-  confirmingBulk.value = keys.filter((key) => fleet.drones.has(key));
-  clearAfterDelete = clear;
-}
-
-async function deleteSelected(): Promise<void> {
-  const ids = confirmingBulk.value;
-  if (!ids) return;
-  working.value = true;
-  outcome.value = null;
-  const result = await runBulk("Deleted", "delete", "drone", ids, (id): Promise<Step> => fleet.remove(id));
-  working.value = false;
-  clearAfterDelete(result.done);
-  outcome.value = { text: result.text, failed: result.failed };
-  confirmingBulk.value = null;
-}
 </script>
 
 <template>
@@ -169,21 +131,11 @@ async function deleteSelected(): Promise<void> {
       <h1 id="drones-page-heading">
         Fleet
       </h1>
-      <p
-        v-if="outcome"
-        :class="outcome.failed ? 'err' : 'ok'"
-        :role="outcome.failed ? 'alert' : 'status'"
-        data-testid="drones-page-outcome"
-      >
-        {{ outcome.text }}
-      </p>
       <DataTable
         :columns="columns"
         :rows="rows"
         :row-key="(drone: FleetDrone) => drone.id"
         caption="Drones"
-        :selectable="canDelete"
-        :row-label="(drone: FleetDrone) => `Select ${drone.name}`"
         :loading="loading"
         :error="fleet.loaded.failed ? 'Could not load the drones' : ''"
         retryable
@@ -220,19 +172,6 @@ async function deleteSelected(): Promise<void> {
           </div>
         </template>
 
-        <template #bulk="{ keys, clear }">
-          <AppButton
-            v-if="canDelete"
-            size="sm"
-            variant="danger"
-            :disabled="working"
-            data-testid="drones-page-delete-selected"
-            @click="askToDeleteSelected(keys, clear)"
-          >
-            Delete selected
-          </AppButton>
-        </template>
-
         <!-- Drone names are untrusted: every cell is interpolated, never HTML. -->
         <template #cell-state="{ row }">
           <span class="chips">
@@ -267,64 +206,10 @@ async function deleteSelected(): Promise<void> {
             >
               Open on map
             </RouterLink>
-            <AppButton
-              v-if="canDelete"
-              size="sm"
-              variant="danger"
-              :loading="fleet.removing.has(row.id)"
-              :aria-label="`Delete ${row.name}`"
-              :data-testid="`drones-page-delete-${row.id}`"
-              @click="confirming = row"
-            >
-              Delete
-            </AppButton>
           </span>
-          <p
-            v-if="fleet.removeError.get(row.id)"
-            class="err"
-            role="alert"
-          >
-            {{ fleet.removeError.get(row.id) }}
-          </p>
         </template>
       </DataTable>
     </main>
-    <ConfirmDialog
-      :open="confirming !== null"
-      title="Delete this drone?"
-      confirm-label="Delete"
-      :busy="confirming !== null && fleet.removing.has(confirming.id)"
-      testid="drones-page-delete-dialog"
-      @confirm="void deleteOne()"
-      @cancel="confirming = null"
-    >
-      <p v-if="confirming">
-        {{ confirming.name }} is removed from the fleet. It is a soft delete: its id is never reused, and its
-        history is kept.
-      </p>
-    </ConfirmDialog>
-    <ConfirmDialog
-      :open="confirmingBulk !== null"
-      :title="`Delete ${confirmingBulk?.length ?? 0} ${plural(confirmingBulk?.length ?? 0)}?`"
-      confirm-label="Delete"
-      :busy="working"
-      testid="drones-page-delete-selected-dialog"
-      @confirm="void deleteSelected()"
-      @cancel="confirmingBulk = null"
-    >
-      <p>
-        {{ confirmingBulk?.length ?? 0 }} selected {{ plural(confirmingBulk?.length ?? 0) }}
-        are removed from the fleet. It is a soft delete: ids are never reused.
-      </p>
-      <ul class="names">
-        <li
-          v-for="id in (confirmingBulk ?? []).slice(0, 5)"
-          :key="id"
-        >
-          {{ nameOf(id) }}
-        </li>
-      </ul>
-    </ConfirmDialog>
   </div>
 </template>
 
@@ -389,16 +274,5 @@ h1 {
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
-}
-.names {
-  margin: 8px 0 0;
-  padding-left: 18px;
-}
-.err {
-  margin: 4px 0 0;
-  color: var(--crit);
-}
-.ok {
-  margin: 0;
 }
 </style>

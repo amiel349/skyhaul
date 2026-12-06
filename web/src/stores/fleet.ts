@@ -23,11 +23,6 @@ export interface FleetDrone {
   home?: Drone["home"];
 }
 
-/** `rateLimited`: the server said 429. `retryAfterS` is its Retry-After, when it sent one. */
-export type DeleteResult =
-  | { ok: true }
-  | { ok: false; message: string; rateLimited?: boolean; retryAfterS?: number };
-
 /** How long after the server closed or refused the socket it is opened again. */
 const REJOIN_MS = 1000;
 
@@ -43,11 +38,6 @@ export const useFleetStore = defineStore("fleet", () => {
   const list = computed(() => [...drones.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)));
   // Not reactive on purpose: every change comes with a change to `drones`, which is what the map watches.
   const trails = markRaw(new Map<string, Trail>());
-  /** Deletions in flight and the last failure of each, for the rows that show them. */
-  const removing = shallowReactive(new Set<string>());
-  const removeError = shallowReactive(new Map<string, string>());
-  /** Deleted ids, kept for the session: a late drone.state or an old answer must not bring one back (ids are never reused). */
-  const tombstones = new Set<string>();
   let hasConnected = false;
   const retired = retiredNamespaces();
   let rejoinTimer: ReturnType<typeof setTimeout> | undefined;
@@ -58,7 +48,7 @@ export const useFleetStore = defineStore("fleet", () => {
 
   /** Keep a state only if it is not older than the stored one (events may arrive out of order). */
   function applyState(event: DroneStateEvent): void {
-    if (retired.holds(event.drone_id) || tombstones.has(event.drone_id)) return;
+    if (retired.holds(event.drone_id)) return;
     const known = drones.get(event.drone_id);
     if (!known) {
       recordTrail(event);
@@ -86,7 +76,7 @@ export const useFleetStore = defineStore("fleet", () => {
     try {
       const { data, response } = await api.GET("/drones/{drone_id}", { params: { path: { drone_id: id } } });
       if (!data) return response.status === 404 ? "not_found" : "error";
-      if (retired.holds(id) || tombstones.has(id)) return "not_found";
+      if (retired.holds(id)) return "not_found";
       const kept = drones.get(id)?.state ?? null;
       const state = stamp(kept) > stamp(data.state) ? kept : data.state;
       drones.set(id, { id: data.id, name: data.name, home: data.home, state });
@@ -117,7 +107,7 @@ export const useFleetStore = defineStore("fleet", () => {
     const previous = new Map(drones);
     drones.clear();
     for (const item of items) {
-      if (retired.holds(item.id) || tombstones.has(item.id)) continue;
+      if (retired.holds(item.id)) continue;
       const kept = previous.get(item.id)?.state ?? null;
       // An event that already arrived may be newer than the page.
       const state = stamp(kept) > stamp(item.state) ? kept : item.state;
@@ -126,52 +116,6 @@ export const useFleetStore = defineStore("fleet", () => {
     for (const id of trails.keys()) if (!drones.has(id)) trails.delete(id); // removed drones
     loaded.done = true;
     loaded.failed = false;
-  }
-
-  /** Take a drone out of the list (it was deleted); a drone the server still knows comes back with the next load. */
-  function forget(id: string): void {
-    tombstones.add(id);
-    drones.delete(id);
-    trails.delete(id);
-    removeError.delete(id);
-  }
-
-  /**
-   * Soft-delete a drone (needs drone:admin; the server decides). The row leaves only once the server
-   * agreed. A 404 means it is already gone: that is the outcome asked for.
-   */
-  async function remove(id: string): Promise<DeleteResult> {
-    removeError.delete(id);
-    removing.add(id);
-    let failure: DeleteResult & { ok: false };
-    try {
-      const { response, error } = await api.DELETE("/drones/{drone_id}", { params: { path: { drone_id: id } } });
-      if (response.ok || response.status === 404) {
-        forget(id);
-        return { ok: true };
-      }
-      if (response.status === 429) {
-        const wait = Number(response.headers.get("Retry-After"));
-        const retryAfterS = Number.isFinite(wait) && wait > 0 ? wait : undefined;
-        failure = {
-          ok: false,
-          message: retryAfterS ? `Too many requests, wait ${retryAfterS} s` : "Too many requests, try again shortly",
-          rateLimited: true,
-          retryAfterS,
-        };
-      } else {
-        // 409 is the server explaining a conflict (for example a live mission): its words help.
-        const general = "Could not delete the drone";
-        const message = response.status === 403 ? "Not allowed" : response.status === 409 ? (error?.detail ?? general) : general;
-        failure = { ok: false, message };
-      }
-    } catch {
-      failure = { ok: false, message: "Could not reach the server" };
-    } finally {
-      removing.delete(id);
-    }
-    if (drones.has(id)) removeError.set(id, failure.message);
-    return failure;
   }
 
   /** socket.io gave up (the server closed the socket or refused it): connect again shortly. */
@@ -256,13 +200,10 @@ export const useFleetStore = defineStore("fleet", () => {
     retired.clear();
     drones.clear();
     trails.clear();
-    removing.clear();
-    removeError.clear();
-    tombstones.clear();
     loaded.done = false;
     loaded.failed = false;
     hasConnected = false;
   }
 
-  return { drones, list, trails, loaded, removing, removeError, remove, applyState, loadAll, loadOne, startRealtime, stopRealtime, purgeNamespace, clear };
+  return { drones, list, trails, loaded, applyState, loadAll, loadOne, startRealtime, stopRealtime, purgeNamespace, clear };
 });

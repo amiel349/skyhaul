@@ -27,9 +27,7 @@ const missionFilter = (patch: Partial<ReturnType<typeof useMissionsStore>["filte
 const renderWith = (plugin: Plugin) =>
   renderComponent(DronesView, { route: "/drones", user: { role: "admin" }, plugins: [plugin] });
 const button = (name: string) => page.getByRole("button", { name, exact: true });
-const checkbox = (name: string) => page.getByRole("checkbox", { name });
 const cell = (name: string | RegExp) => page.getByRole("cell", { name, exact: typeof name === "string" });
-const confirm = (name: string) => page.getByRole("dialog").getByRole("button", { name, exact: true });
 
 /** Drones of one namespace, so the namespace column stays out of the way. */
 const drone = (n: number, over: Partial<Drone> = {}): Drone =>
@@ -283,143 +281,14 @@ describe("DronesView", () => {
     expect(fake.open).toBe(false);
   });
 
-  it("asks before deleting, says it removes the drone from the fleet, and deletes on confirm", async () => {
-    fakeDb.drones.add(drone(1), drone(2));
-    await render();
-
-    await userEvent.click(button("Delete Courier 1"));
-    await expect.element(page.getByRole("dialog", { name: "Delete this drone?" })).toMatchTextContent("removed from the fleet");
-    await userEvent.click(confirm("Delete"));
-
-    await expect.element(cell("Courier 1")).not.toBeInTheDocument();
-    await expect.element(cell("Courier 2")).toBeInTheDocument();
-    expect(fakeDb.drones.deleted).toEqual(["ns-d1"]);
-  });
-
-  it("keeps the drone when the deletion is cancelled", async () => {
-    fakeDb.drones.add(drone(1));
-    await render();
-
-    await userEvent.click(button("Delete Courier 1"));
-    await userEvent.click(confirm("Cancel"));
-
-    await expect.element(cell("Courier 1")).toBeInTheDocument();
-    expect(fakeDb.drones.deleted).toEqual([]);
-  });
-
-  it("treats a drone that is already gone as deleted", async () => {
-    fakeDb.drones.add(drone(1));
-    await render();
-    await expect.element(cell("Courier 1")).toBeInTheDocument();
-    fakeDb.drones.remove("ns-d1"); // someone else deleted it meanwhile
-
-    await userEvent.click(button("Delete Courier 1"));
-    await userEvent.click(confirm("Delete"));
-
-    await expect.element(cell("Courier 1")).not.toBeInTheDocument();
-  });
-
-  it("shows why a deletion failed in the row and keeps the drone", async () => {
-    fakeDb.drones.add(drone(1));
-    worker.use(droneEndpoints.failDeleteOf(["ns-d1"], 403));
-    await render();
-
-    await userEvent.click(button("Delete Courier 1"));
-    await userEvent.click(confirm("Delete"));
-
-    await expect.element(page.getByRole("alert")).toMatchTextContent("Not allowed");
-    await expect.element(cell("Courier 1")).toBeInTheDocument();
-  });
-
-  it("shows the server's reason in the row when the deletion is in conflict", async () => {
-    fakeDb.drones.add(drone(1));
-    worker.use(droneEndpoints.failDeleteOf(["ns-d1"], 409, "Drone has a live mission"));
-    await render();
-
-    await userEvent.click(button("Delete Courier 1"));
-    await userEvent.click(confirm("Delete"));
-
-    await expect.element(page.getByRole("alert")).toMatchTextContent("Drone has a live mission");
-    await expect.element(cell("Courier 1")).toBeInTheDocument();
-  });
-
-  it("does not bring a deleted drone back when a late drone.state for it arrives", async () => {
-    fakeDb.drones.add(drone(1), drone(2));
-    await render();
-    await userEvent.click(button("Delete Courier 1"));
-    await userEvent.click(confirm("Delete"));
-    await expect.element(cell("Courier 1")).not.toBeInTheDocument();
-
-    fake.handlers?.onDroneState(droneStateEventFaketory.build({ drone_id: "ns-d1" }));
-
-    await expect.element(cell("Courier 2")).toBeInTheDocument();
-    await expect.element(page.getByRole("cell", { name: "ns-d1" })).not.toBeInTheDocument();
-  });
-
-  it("states the count in the confirmation and deletes only the selected drones", async () => {
-    fakeDb.drones.add(drone(1), drone(2), drone(3));
-    await render();
-    await userEvent.click(checkbox("Select Courier 1"));
-    await userEvent.click(checkbox("Select Courier 2"));
-
-    await userEvent.click(button("Delete selected"));
-    await expect.element(page.getByRole("dialog", { name: "Delete 2 drones?" })).toBeInTheDocument();
-    await userEvent.click(confirm("Delete"));
-
-    await expect.element(page.getByText("Deleted 2 drones.")).toBeInTheDocument();
-    await expect.element(cell("Courier 3")).toBeInTheDocument();
-    expect(fakeDb.drones.deleted.sort()).toEqual(["ns-d1", "ns-d2"]);
-  });
-
-  it("deletes nothing when the bulk confirmation is cancelled", async () => {
-    fakeDb.drones.add(drone(1));
-    await render();
-    await userEvent.click(checkbox("Select Courier 1"));
-
-    await userEvent.click(button("Delete selected"));
-    await userEvent.click(confirm("Cancel"));
-
-    await expect.element(cell("Courier 1")).toBeInTheDocument();
-    expect(fakeDb.drones.deleted).toEqual([]);
-  });
-
-  it("keeps the drones that failed selected after a bulk deletion, and says how many failed", async () => {
-    fakeDb.drones.add(drone(1), drone(2));
-    worker.use(droneEndpoints.failDeleteOf(["ns-d1"], 403));
-    await render();
-    await userEvent.click(checkbox("Select all rows on this page"));
-
-    await userEvent.click(button("Delete selected"));
-    await userEvent.click(confirm("Delete"));
-
-    await expect.element(page.getByText("Deleted 1 of 2 drones. Could not delete 1: Not allowed.")).toBeInTheDocument();
-    await expect.element(page.getByText("1 selected")).toBeInTheDocument();
-    await expect.element(checkbox("Select Courier 1")).toBeChecked();
-  });
-
-  it("stops a bulk deletion at the first 429 and says how many were not attempted and how long to wait", async () => {
-    fakeDb.drones.add(drone(1), drone(2), drone(3));
-    worker.use(droneEndpoints.rateLimitDeletesAfter(1, 12));
-    await render();
-    await userEvent.click(checkbox("Select all rows on this page"));
-
-    await userEvent.click(button("Delete selected"));
-    await userEvent.click(confirm("Delete"));
-
-    await expect
-      .element(page.getByText("Deleted 1 of 3 drones. Stopped at the rate limit: 2 not attempted. Wait 12 s."))
-      .toBeInTheDocument();
-    expect(fakeDb.drones.deleted).toHaveLength(2); // the one that went through and the one refused; the last was never sent
-  });
-
-  it.each<User["role"]>(["dispatcher", "viewer", "visitor"])("offers no delete or selection to a %s", async (role) => {
+  it("offers no delete or selection controls to anyone, admin included", async () => {
     fakeDb.drones.add(drone(1));
 
-    await render(role);
+    await render("admin");
 
     await expect.element(cell("Courier 1")).toBeInTheDocument();
-    await expect.element(button("Delete Courier 1")).not.toBeInTheDocument();
-    await expect.element(checkbox("Select all rows on this page")).not.toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: /Delete/ })).not.toBeInTheDocument();
+    await expect.element(page.getByRole("checkbox")).not.toBeInTheDocument();
     await expect.element(page.getByRole("link", { name: "Open on map: Courier 1" })).toBeInTheDocument();
   });
 });
