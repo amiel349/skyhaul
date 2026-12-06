@@ -19,10 +19,12 @@ of inactivity (issue 123).
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import partial
 from typing import Final, Protocol
 
-from tests.infra.api.client import ApiSessions, SkyhaulApi
+from tests.infra.api.client import ApiSessions, SkyhaulApi, VisitorSession
 from tests.infra.api.models import Drone, Mission, MissionState, Sandbox, SandboxState, User
+from tests.infra.missions import MissionWaits
 from tests.infra.ui.actor_ui import ActorUi
 from tests.infra.ui.scope import VisitorBrowser
 from tests.infra.ui.visitor_access import VisitorAccess
@@ -49,6 +51,7 @@ class Visitor:
         self._api = api
         self._waiter = waiter
         self._timeout = timeout
+        self.missions = MissionWaits(api.missions, waiter, timeout=timeout)
 
     @property
     def ui(self) -> ActorUi:
@@ -112,24 +115,7 @@ class Visitor:
         as finished only when the same ended simulation, or none, is read twice in a row."""
         if not self._access.entered:
             return
-        looks: list[str | None] = []
-
-        def settle() -> bool:
-            current = self._api.sandbox.current()
-            if current is not None and current.state in LIVE:
-                looks.clear()
-                if current.state is not SandboxState.STOPPING:
-                    self._api.sandbox.stop()
-                return False
-            looks.append(None if current is None else current.namespace)
-            return len(looks) >= SETTLED_LOOKS and len(set(looks[-SETTLED_LOOKS:])) == 1
-
-        self._waiter.wait_until(
-            settle,
-            bool,
-            description="the visitor's simulation to be over",
-            timeout=self._timeout,
-        )
+        _end_simulation(self._api, self._waiter, timeout=self._timeout)
 
 
 class Visitors:
@@ -142,14 +128,21 @@ class Visitors:
         self._sessions = sessions
         self._waiter = waiter
         self._timeout = timeout
-        self._made: list[Visitor] = []
+        self._made: list[Callable[[], None]] = []
 
     def new(self) -> Visitor:
         browser = self._browsers.visitor()
         api = self._sessions.acting_with(browser.access)
         visitor = Visitor(browser, api, self._waiter, timeout=self._timeout)
-        self._made.append(visitor)
+        self._made.append(visitor.end_simulation)
         return visitor
+
+    def new_api(self) -> VisitorSession:
+        session = self._sessions.new_visitor()
+        self._made.append(
+            partial(_end_simulation, session.api, self._waiter, timeout=self._timeout)
+        )
+        return session
 
     def end_simulations(self) -> None:
         """Stop what every visitor of the test still runs, also after a failure. All are
@@ -157,10 +150,31 @@ class Visitors:
         browser scope."""
         made, self._made = self._made, []
         failures: list[Exception] = []
-        for visitor in made:
-            _attempt(failures, visitor.end_simulation)
+        for end in made:
+            _attempt(failures, end)
         if failures:
             raise ExceptionGroup("could not stop the visitors' simulations", failures)
+
+
+def _end_simulation(api: SkyhaulApi, waiter: Waiter, *, timeout: float) -> None:
+    looks: list[str | None] = []
+
+    def settle() -> bool:
+        current = api.sandbox.current()
+        if current is not None and current.state in LIVE:
+            looks.clear()
+            if current.state is not SandboxState.STOPPING:
+                api.sandbox.stop()
+            return False
+        looks.append(None if current is None else current.namespace)
+        return len(looks) >= SETTLED_LOOKS and len(set(looks[-SETTLED_LOOKS:])) == 1
+
+    waiter.wait_until(
+        settle,
+        bool,
+        description="the visitor's simulation to be over",
+        timeout=timeout,
+    )
 
 
 def _is(sandbox: Sandbox | None, state: SandboxState, other_than: str | None) -> bool:

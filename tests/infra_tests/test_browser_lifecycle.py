@@ -140,6 +140,7 @@ def _skyhaul(scope: BrowserScope) -> Skyhaul:
         missions=Mock(),
         events=Mock(),
         edge=Mock(),
+        scripted_chat=Mock(),
     )
 
 

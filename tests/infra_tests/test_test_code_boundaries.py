@@ -19,6 +19,8 @@ WIRING_FIXTURES = frozenset(
         "framework_log",
         "api_sessions",
         "edge_probes",
+        "fake_llm_transport",
+        "scripted_chat",
         "actor_factory",
         "shared_actors",
         "actors",

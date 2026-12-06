@@ -23,10 +23,13 @@ def create_app() -> Flask:
     def health() -> Response:
         return jsonify(status="ok")
 
+    def authorized() -> bool:
+        presented = request.headers.get("Authorization", "").encode()
+        return hmac.compare_digest(presented, b"Bearer " + control_token)
+
     @app.post("/control/replies")
     def register() -> tuple[Response, int]:
-        presented = request.headers.get("Authorization", "").encode()
-        if not hmac.compare_digest(presented, b"Bearer " + control_token):
+        if not authorized():
             return jsonify(error="unauthorized"), 401
         script = request.get_json(silent=True)
         if not isinstance(script, dict):
@@ -47,6 +50,17 @@ def create_app() -> Flask:
                 return jsonify(error="script_capacity"), 503
             scripts[message] = (status, body)
         return jsonify(status="registered"), 201
+
+    @app.delete("/control/replies")
+    def discard() -> tuple[Response, int] | Response:
+        if not authorized():
+            return jsonify(error="unauthorized"), 401
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or not isinstance(message := body.get("message"), str):
+            return jsonify(error="invalid_script"), 422
+        with lock:
+            scripts.pop(message, None)
+        return Response(status=204)
 
     @app.post("/v1beta/interactions")
     def interact() -> tuple[Response, int]:

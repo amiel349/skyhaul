@@ -1,6 +1,6 @@
 # End-to-end test plans
 
-The regular suite has 11 API tests and 23 UI tests (34 in all). One API test and twelve UI tests use real simulator drones. Each existing case below names the test and links to its source file and explains the assertion, the boundary it exercises and the cost or timing risk. The intentional failure canary runs separately.
+The regular suite has 12 API tests and 24 UI tests (36 in all). Two API tests and thirteen UI tests use real simulator drones. Each existing case below names the test and links to its source file and explains the assertion, the boundary it exercises and the cost or timing risk. The intentional failure canary runs separately.
 
 | Domain | Existing API / UI | Next decision |
 |---|---:|---|
@@ -10,6 +10,7 @@ The regular suite has 11 API tests and 23 UI tests (34 in all). One API test and
 | [Missions](missions.md) | 0 / 3 | Active-mission link loss is checked in mission integration. |
 | [Staff sessions](sessions.md) | 0 / 3 | Keep rotation and replay timing in service integration. |
 | [Visitor sandboxes](visitors.md) | 0 / 7 | Nothing planned; idle expiry and the concurrency races stay in integration. |
+| [Copilot chat](copilot.md) | 1 / 1 | Eval cases and confirmation failures stay at lower layers. |
 | [Deployment and failure evidence](operations.md) | 3 / 0, plus the opt-in canary | Three API probes cover the deployed HTTP edge. |
 
 ## Change and cost

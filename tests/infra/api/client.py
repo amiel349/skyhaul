@@ -12,6 +12,7 @@ import httpx
 from tests.infra.api.domains.alerts import AlertsApi
 from tests.infra.api.domains.auth import AuthApi
 from tests.infra.api.domains.commands import CommandsApi
+from tests.infra.api.domains.copilot import CopilotApi
 from tests.infra.api.domains.drones import DronesApi
 from tests.infra.api.domains.health import HealthApi
 from tests.infra.api.domains.missions import MissionsApi
@@ -19,7 +20,7 @@ from tests.infra.api.domains.sandbox import SandboxApi
 from tests.infra.api.domains.users import UsersApi
 from tests.infra.api.models import User
 from tests.infra.api.session_probe import SessionProbe
-from tests.infra.api.transport import HttpTransport, TokenSource
+from tests.infra.api.transport import HttpTransport, StaticToken, TokenSource
 from tests.infra.artifacts.framework_log import FrameworkLog
 from tests.infra.artifacts.redaction import Redactor, Secret
 
@@ -70,13 +71,14 @@ class SessionToken:
 
 
 class SkyhaulApi:
-    """The fleet API with one user's token. Domains are added as tests need them."""
+    """The Fleet and Copilot APIs with one user's token."""
 
-    def __init__(self, transport: HttpTransport) -> None:
+    def __init__(self, transport: HttpTransport, *, copilot: HttpTransport | None = None) -> None:
         self.alerts = AlertsApi(transport)
         self.users = UsersApi(transport)
         self.drones = DronesApi(transport)
         self.commands = CommandsApi(transport)
+        self.copilot = CopilotApi(copilot or transport)
         self.missions = MissionsApi(transport)
         self.sandbox = SandboxApi(transport)
 
@@ -94,8 +96,16 @@ class Account:
     """The session's access token, for what is not the REST API (the live events)."""
 
 
+@dataclass(frozen=True)
+class VisitorSession:
+    """An API-only passwordless visit with its own token."""
+
+    user: User
+    api: SkyhaulApi = field(repr=False)
+
+
 class ApiSessions:
-    """Builds API clients over one shared connection pool."""
+    """Builds API clients over the shared connection pools for Fleet and Copilot."""
 
     def __init__(
         self,
@@ -103,8 +113,11 @@ class ApiSessions:
         log: FrameworkLog,
         redactor: Redactor,
         clock: Callable[[], float] = time.monotonic,
+        *,
+        copilot_origin: httpx.Client | None = None,
     ) -> None:
         self._client = client
+        self._copilot_origin = copilot_origin or client
         self._log = log
         self._redactor = redactor
         self._clock = clock
@@ -118,12 +131,21 @@ class ApiSessions:
     def acting_with(self, token: TokenSource) -> SkyhaulApi:
         """A client that uses a session somebody else holds, such as a browser's. It never
         signs in, so it cannot start a second session or touch the first one's cookie."""
-        return SkyhaulApi(HttpTransport(self._client, self._log, token=token))
+        return SkyhaulApi(
+            HttpTransport(self._client, self._log, token=token),
+            copilot=HttpTransport(self._copilot_origin, self._log, token=token),
+        )
+
+    def new_visitor(self) -> VisitorSession:
+        auth = AuthApi(HttpTransport(self._client, self._log))
+        session = auth.start_visitor()
+        token = StaticToken(self._redactor.secret(session.access_token.get_secret_value()))
+        return VisitorSession(session.user, self.acting_with(token))
 
     def sign_in(self, credentials: Credentials) -> Account:
         """A new session with a token of its own."""
         auth = AuthApi(HttpTransport(self._client, self._log))
         token = SessionToken(auth, credentials, self._redactor, self._clock)
         user = token.sign_in()  # now, so wrong credentials fail here
-        api = SkyhaulApi(HttpTransport(self._client, self._log, token=token))
+        api = self.acting_with(token)
         return Account(user, api, credentials, token)

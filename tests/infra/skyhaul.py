@@ -6,10 +6,11 @@ from dataclasses import dataclass
 
 from tests.infra.actor import Actor, ActorBrowser
 from tests.infra.actors import Actors
-from tests.infra.api.client import Account, SkyhaulApi
+from tests.infra.api.client import Account, SkyhaulApi, VisitorSession
 from tests.infra.api.edge import EdgeProbes
 from tests.infra.api.models import StaffRole
 from tests.infra.api.session_probe import SessionProbe
+from tests.infra.copilot import ScriptedChat
 from tests.infra.db.postgres_db import PostgresDb
 from tests.infra.db.redis_db import RedisDb
 from tests.infra.drones.factory import DroneFactory
@@ -47,6 +48,7 @@ class Skyhaul:
         missions: MissionWaits,
         events: Events,
         edge: EdgeProbes,
+        scripted_chat: ScriptedChat,
     ) -> None:
         self._actors = actors
         self._browser = browser
@@ -64,6 +66,7 @@ class Skyhaul:
         self.edge = edge
         """Fixed probes of the deployed HTTP edge: the API's own origin and the web origin's
         proxy."""
+        self.scripted_chat = scripted_chat
 
     @property
     def drones(self) -> DroneFactory:
@@ -115,6 +118,10 @@ class Skyhaul:
         the visitor's page opens. New for every call, so never shared or reused by a rerun.
         Whatever simulation it still runs is stopped when the test ends."""
         return self._visitors.new()
+
+    def new_api_visitor(self) -> VisitorSession:
+        """Create an anonymous API session whose simulation is stopped at teardown."""
+        return self._visitors.new_api()
 
     def signed_out_ui(self) -> ActorUi:
         """A tab with no session that records no artifacts: the only place a test may type a
