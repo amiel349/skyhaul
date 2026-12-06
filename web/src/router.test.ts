@@ -128,4 +128,25 @@ describe("router entry of the public demo", () => {
     await router.push("/alerts");
     expect(router.currentRoute.value.name).toBe("alerts");
   });
+
+  it("keeps the drones page behind sign-in, and opens it for a signed-in user", async () => {
+    const router = createAppRouter(createMemoryHistory());
+
+    await router.push("/drones");
+    expect(router.currentRoute.value.name).toBe("login");
+    expect(router.currentRoute.value.query.next).toBe("/drones");
+
+    useAuthStore().token = "tok-1";
+    await router.push("/drones");
+    expect(router.currentRoute.value.name).toBe("drones");
+  });
+
+  it("keeps the map's drone page at /drones/:id apart from the drones table", async () => {
+    const router = createAppRouter(createMemoryHistory());
+    useAuthStore().token = "tok-1";
+
+    await router.push("/drones/d1");
+
+    expect(router.currentRoute.value.name).toBe("drone");
+  });
 });

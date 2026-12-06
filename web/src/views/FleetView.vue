@@ -2,10 +2,9 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import AlertList from "../components/AlertList.vue";
-import AppNav from "../components/AppNav.vue";
+import AppHeader from "../components/AppHeader.vue";
 import AppButton from "../components/AppButton.vue";
 import ChatPanel from "../components/ChatPanel.vue";
-import ConnectionBadge from "../components/ConnectionBadge.vue";
 import DronePanel from "../components/DronePanel.vue";
 import FleetList from "../components/FleetList.vue";
 import FleetMap from "../components/FleetMap.vue";
@@ -15,7 +14,6 @@ import PanelSplitter from "../components/PanelSplitter.vue";
 import SandboxChip from "../components/SandboxChip.vue";
 import SandboxScreen from "../components/SandboxScreen.vue";
 import TryThis from "../components/TryThis.vue";
-import UserMenu from "../components/UserMenu.vue";
 import { useResizable } from "../layout/useResizable";
 import { useChatStore } from "../stores/chat";
 import { useAuthStore } from "../stores/auth";
@@ -121,13 +119,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="page">
-    <header class="topbar">
-      <div class="brand">
-        Sky<span>haul</span>
-      </div>
-      <AppNav />
-      <ConnectionBadge />
-      <div class="spacer" />
+    <AppHeader>
       <AppButton
         v-if="auth.can('sandbox:use')"
         ref="chatLauncher"
@@ -139,8 +131,7 @@ onBeforeUnmount(() => {
         Ask SkyhaulAI
       </AppButton>
       <SandboxChip />
-      <UserMenu />
-    </header>
+    </AppHeader>
     <ChatPanel
       v-if="auth.can('sandbox:use') && chatOpen"
       :available="chatNamespace !== null"
@@ -244,26 +235,6 @@ onBeforeUnmount(() => {
   gap: 12px;
   padding: 12px;
   min-height: 100vh;
-}
-.topbar {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  flex-wrap: wrap;
-  padding: 10px 14px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-}
-.brand {
-  font-weight: 600;
-  font-size: 16px;
-}
-.brand span {
-  color: var(--accent);
-}
-.spacer {
-  flex: 1;
 }
 .msg {
   margin: 0;

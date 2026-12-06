@@ -9,11 +9,12 @@ const render = (route: string, role: User["role"] = "dispatcher") => renderCompo
 const link = (name: string) => page.getByRole("link", { name });
 
 describe("AppNav", () => {
-  it("links the map and the alerts page, in a navigation landmark", async () => {
+  it("links the map, the fleet and the alerts pages, in a navigation landmark", async () => {
     await render("/");
 
     await expect.element(page.getByRole("navigation", { name: "Main" })).toBeInTheDocument();
     await expect.element(link("Map")).toHaveAttribute("href", "/");
+    await expect.element(link("Fleet")).toHaveAttribute("href", "/drones");
     await expect.element(link("Alerts")).toHaveAttribute("href", "/alerts");
   });
 
@@ -37,6 +38,14 @@ describe("AppNav", () => {
     await expect.element(link("Map")).not.toHaveAttribute("aria-current");
   });
 
+  it("marks Fleet as the current page on the fleet page", async () => {
+    await render("/drones");
+
+    await expect.element(link("Fleet")).toHaveAttribute("aria-current", "page");
+    await expect.element(link("Map")).not.toHaveAttribute("aria-current");
+    await expect.element(link("Alerts")).not.toHaveAttribute("aria-current");
+  });
+
   it("goes to the alerts page when its link is clicked, for a visitor too", async () => {
     const { router } = await render("/", "visitor");
 
@@ -55,9 +64,9 @@ describe("AppNav", () => {
     expect(router.currentRoute.value.name).toBe("alerts");
   });
 
-  it("has no link to pages that do not exist yet", async () => {
+  it("has no link to pages that do not exist yet (Logs comes later)", async () => {
     await render("/");
 
-    await expect.element(page.getByRole("link")).toHaveLength(2);
+    await expect.element(page.getByRole("link")).toHaveLength(3);
   });
 });

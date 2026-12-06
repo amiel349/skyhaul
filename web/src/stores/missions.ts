@@ -175,6 +175,24 @@ export const useMissionsStore = defineStore("missions", () => {
     }
   }
 
+  /**
+   * The live missions (DISPATCHING and ACTIVE) of every drone, whatever the panel's filter says, for a page
+   * that shows them next to the drones. It only merges by id: the panel's list and filter are untouched, and
+   * the panel's own loads never drop what this brought. `status` is the panel's, so it is not changed here.
+   */
+  async function loadLive(): Promise<void> {
+    const started = epoch;
+    for (const state of ["DISPATCHING", "ACTIVE"] as const) {
+      try {
+        const { data } = await api.GET("/missions", { params: { query: { state, limit: 200 } } });
+        if (started !== epoch) return;
+        for (const item of data?.items ?? []) applyUpdate(item);
+      } catch {
+        // The column then shows what the store holds; a failed read is not worth an error here.
+      }
+    }
+  }
+
   function setFilter(patch: Partial<typeof filter>): void {
     Object.assign(filter, patch);
     void load();
@@ -511,6 +529,7 @@ export const useMissionsStore = defineStore("missions", () => {
     rename,
     remove,
     load,
+    loadLive,
     setFilter,
     loadEvents,
     open,
