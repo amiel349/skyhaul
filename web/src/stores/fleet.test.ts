@@ -163,6 +163,43 @@ describe("fleet store delete", () => {
     expect(fleet.drones.has("d1")).toBe(true);
   });
 
+  it("shows the server's own words for a 409", async () => {
+    const fleet = await holdingD1();
+    server.use(
+      http.delete(url("/drones/d1"), () =>
+        HttpResponse.json({ error: "drone_busy", detail: "Drone has a live mission", request_id: "r1" }, { status: 409 }),
+      ),
+    );
+
+    const result = await fleet.remove("d1");
+
+    expect(result).toEqual({ ok: false, message: "Drone has a live mission" });
+    expect(fleet.removeError.get("d1")).toBe("Drone has a live mission");
+  });
+
+  it("ignores a drone.state for a deleted drone, and a later load that still lists it", async () => {
+    const fleet = await holdingD1();
+    server.use(removal(204));
+    await fleet.remove("d1");
+
+    fleet.applyState(droneStateEventFaketory.build({ drone_id: "d1" }));
+    server.use(listDrones([droneFaketory.build({ id: "d1" }), droneFaketory.build({ id: "d2" })]));
+    await fleet.loadAll();
+
+    expect([...fleet.drones.keys()]).toEqual(["d2"]);
+  });
+
+  it("forgets the deleted ids on clear", async () => {
+    const fleet = await holdingD1();
+    server.use(removal(204));
+    await fleet.remove("d1");
+
+    fleet.clear();
+    fleet.applyState(droneStateEventFaketory.build({ drone_id: "d1" }));
+
+    expect(fleet.drones.has("d1")).toBe(true);
+  });
+
   it("clears an earlier failure when the next try starts", async () => {
     const fleet = await holdingD1();
     server.use(removal(403));

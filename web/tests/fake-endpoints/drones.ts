@@ -21,14 +21,14 @@ export const droneEndpoints = {
       return fakeDb.drones.remove(id) ? new HttpResponse(null, { status: 204 }) : new HttpResponse(null, { status: 404 });
     }),
   ],
-  /** Override: DELETE of these ids answers `status` and removes nothing; any other id falls through to the happy path. */
-  failDeleteOf(ids: string[], status: number) {
+  /** Override: DELETE of these ids answers `status` (with `detail` as the error text) and removes nothing; any other id falls through to the happy path. */
+  failDeleteOf(ids: string[], status: number, detail = "Error") {
     return http.delete(apiUrl("/drones/:id"), ({ params }) => {
       const id = String(params.id);
       if (!ids.includes(id)) return undefined;
       fakeDb.drones.deleted.push(id);
       return HttpResponse.json<ApiError>(
-        { error: "internal_error", detail: "Error", request_id: "00000000-0000-4000-8000-0000000000f6" },
+        { error: "internal_error", detail, request_id: "00000000-0000-4000-8000-0000000000f6" },
         { status },
       );
     });

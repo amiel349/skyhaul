@@ -12,6 +12,7 @@ import ConfirmDialog from "../components/ConfirmDialog.vue";
 import DataTable from "../components/DataTable.vue";
 import type { Column } from "../components/dataTable";
 import { formatAgo, formatTimestamp, NO_DATA } from "../components/format";
+import SandboxChip from "../components/SandboxChip.vue";
 import StatusChip from "../components/StatusChip.vue";
 import { batteryBand, linkChip, type BatteryBand, type Tone } from "../components/status";
 import { missionTitle } from "../missions/title";
@@ -27,11 +28,15 @@ const missions = useMissionsStore();
 const sandbox = useSandboxStore();
 
 const canDelete = computed(() => auth.can("drone:admin"));
+const emptyMessage = computed(() =>
+  auth.can("sandbox:use") ? "No drones. Start a simulation with New simulation in the top bar" : "No drones",
+);
 
 // Same lifecycle as the map page: load, open the socket, a sandbox for those who have one, stop on leaving.
 onMounted(() => {
   void fleet.loadAll();
-  void missions.load();
+  // Not load(): that one follows the map panel's filter, and the Mission column needs every live mission.
+  void missions.loadLive();
   fleet.startRealtime();
   if (auth.can("sandbox:use")) void sandbox.init();
 });
@@ -51,7 +56,7 @@ watch(
 
 // "Last seen" is relative: it ages while the page is open.
 const now = ref(Date.now());
-const ticker = setInterval(() => (now.value = Date.now()), 30_000);
+const ticker = setInterval(() => (now.value = Date.now()), 10_000);
 
 const loading = computed(() => !fleet.loaded.done && !fleet.loaded.failed);
 
@@ -60,9 +65,8 @@ const stateOf = (drone: FleetDrone): string => drone.state?.flight_state ?? NO_D
 const missionOf = (drone: FleetDrone): string => {
   const live = missions.liveOf(drone.id);
   if (live) return missionTitle(live);
-  const id = drone.state?.mission_id;
-  if (!id) return "—";
-  return missions.byId.get(id)?.state ?? "On a mission";
+  const last = drone.state?.mission_id ? missions.byId.get(drone.state.mission_id) : undefined;
+  return last ? `Last: ${missionTitle(last)}` : "—";
 };
 const seenAt = (drone: FleetDrone): string | null => drone.state?.last_seen_at ?? null;
 const batteryOf = (drone: FleetDrone): number | null => drone.state?.battery_pct ?? null;
@@ -155,7 +159,9 @@ async function deleteSelected(): Promise<void> {
 
 <template>
   <div class="page">
-    <AppHeader />
+    <AppHeader>
+      <SandboxChip />
+    </AppHeader>
     <main
       class="main"
       aria-labelledby="drones-page-heading"
@@ -182,7 +188,7 @@ async function deleteSelected(): Promise<void> {
         :error="fleet.loaded.failed ? 'Could not load the drones' : ''"
         retryable
         :reset-on="[state, band, search].join('|')"
-        empty-message="No drones"
+        :empty-message="emptyMessage"
         @retry="void fleet.loadAll()"
       >
         <template #filters>
@@ -248,13 +254,15 @@ async function deleteSelected(): Promise<void> {
             :datetime="seenAt(row) ?? undefined"
             :title="formatTimestamp(seenAt(row))"
           >{{ formatAgo(seenAt(row), now) }}</time>
+          <!-- The tooltip is for the mouse; this is the same time for keyboard, touch and screen reader users. -->
+          <span class="sr">, {{ formatTimestamp(seenAt(row)) }}</span>
         </template>
         <template #cell-actions="{ row }">
           <span class="actions">
             <RouterLink
               :to="{ name: 'drone', params: { id: row.id } }"
               class="open"
-              :aria-label="`Open ${row.name} on the map`"
+              :aria-label="`Open on map: ${row.name}`"
               :data-testid="`drones-page-open-${row.id}`"
             >
               Open on map
@@ -373,6 +381,14 @@ h1 {
 }
 .open {
   color: var(--accent);
+}
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .names {
   margin: 8px 0 0;

@@ -1,12 +1,14 @@
 import { page, userEvent } from "vitest/browser";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { droneFaketory, droneStateEventFaketory, liveStateFaketory, missionFaketory } from "../../tests/faketories";
+import { droneFaketory, sandboxFaketory, droneStateEventFaketory, liveStateFaketory, missionFaketory } from "../../tests/faketories";
 import { fake } from "../../tests/fake-socket";
 import { fakeDb } from "../../tests/fake-db";
 import { droneEndpoints } from "../../tests/fake-endpoints";
 import { renderComponent } from "../../tests/render";
 import { worker } from "../../tests/worker";
+import type { Plugin } from "vue";
 import type { Drone, User } from "../api/types";
+import { useMissionsStore } from "../stores/missions";
 import DronesView from "./DronesView.vue";
 
 // The live socket is the one thing the page reaches outside itself.
@@ -15,7 +17,15 @@ vi.mock("../realtime/socket", async () => await import("../../tests/fake-socket"
 beforeEach(() => fake.reset());
 
 // Renders only the Fleet page (its real table, filters and dialogs) on the app's router.
-const render = (role: User["role"] = "admin") => renderComponent(DronesView, { route: "/fleet", user: { role } });
+const render = (role: User["role"] = "admin") => renderComponent(DronesView, { route: "/drones", user: { role } });
+/** Plugins install after Pinia and before the page mounts: set the map panel's mission filter there. */
+const missionFilter = (patch: Partial<ReturnType<typeof useMissionsStore>["filter"]>): Plugin => ({
+  install(app) {
+    Object.assign(useMissionsStore(app.config.globalProperties.$pinia).filter, patch);
+  },
+});
+const renderWith = (plugin: Plugin) =>
+  renderComponent(DronesView, { route: "/drones", user: { role: "admin" }, plugins: [plugin] });
 const button = (name: string) => page.getByRole("button", { name, exact: true });
 const checkbox = (name: string) => page.getByRole("checkbox", { name });
 const cell = (name: string | RegExp) => page.getByRole("cell", { name, exact: typeof name === "string" });
@@ -57,6 +67,14 @@ describe("DronesView", () => {
     await expect.element(page.getByText("5 min ago")).toHaveAttribute("title", expect.stringMatching(/ UTC$/));
   });
 
+  it("shows the exact last-seen time as text too, not only as a tooltip", async () => {
+    fakeDb.drones.add(drone(1, { state: liveStateFaketory.build({ last_seen_at: "2026-01-01T00:00:00Z" }) }));
+
+    await render();
+
+    await expect.element(page.getByText(", 2026-01-01 00:00:00 UTC")).toBeInTheDocument();
+  });
+
   it("shows the title of the drone's live mission", async () => {
     fakeDb.drones.add(drone(1));
     fakeDb.missions.add(missionFaketory.build({ drone_id: "ns-d1", state: "ACTIVE", name: "Roof delivery" }));
@@ -66,14 +84,38 @@ describe("DronesView", () => {
     await expect.element(cell("Roof delivery")).toBeInTheDocument();
   });
 
-  it("shows the state of the mission a drone reports when that mission is not live", async () => {
+  it("shows the title of the last mission a drone reports when that mission is not live and is held", async () => {
     const id = "00000000-0000-4000-8000-0000000000b9";
     fakeDb.drones.add(drone(1, { state: liveStateFaketory.build({ mission_id: id }) }));
-    fakeDb.missions.add(missionFaketory.build({ id, drone_id: "ns-d1", state: "COMPLETED" }));
+    const mission = missionFaketory.build({ id, drone_id: "ns-d1", state: "ACTIVE", name: "Old run" });
+    fakeDb.missions.add(mission);
+    await render();
+    await expect.element(cell("Old run")).toBeInTheDocument();
+
+    fake.handlers?.onMissionUpdated({ ...mission, state: "COMPLETED" });
+
+    await expect.element(cell("Last: Old run")).toBeInTheDocument();
+  });
+
+  it("shows a dash when the mission a drone reports is not held", async () => {
+    fakeDb.drones.add(drone(1, { state: liveStateFaketory.build({ mission_id: "00000000-0000-4000-8000-0000000000b8" }) }));
 
     await render();
 
-    await expect.element(cell("COMPLETED")).toBeInTheDocument();
+    await expect.element(cell("—")).toBeInTheDocument();
+  });
+
+  it("shows every drone's live mission although the map panel's mission filter is set to something else", async () => {
+    fakeDb.drones.add(drone(1), drone(2));
+    fakeDb.missions.add(
+      missionFaketory.build({ id: "00000000-0000-4000-8000-0000000000b1", drone_id: "ns-d1", state: "ACTIVE", name: "Roof delivery" }),
+      missionFaketory.build({ id: "00000000-0000-4000-8000-0000000000b2", drone_id: "ns-d2", state: "DISPATCHING", name: "Pier run" }),
+    );
+
+    await renderWith(missionFilter({ state: "COMPLETED", droneId: "ns-d1" }));
+
+    await expect.element(cell("Roof delivery")).toBeInTheDocument();
+    await expect.element(cell("Pier run")).toBeInTheDocument();
   });
 
   it("shows a Namespace column when the drones come from more than one namespace", async () => {
@@ -102,8 +144,27 @@ describe("DronesView", () => {
     await expect.element(cell("<b>bold</b>")).toBeInTheDocument();
   });
 
+  it("tells a role with a simulation how to get drones, and shows the simulation controls", async () => {
+    fakeDb.sandbox.enable();
+
+    await render("visitor");
+
+    await expect
+      .element(page.getByText("No drones. Start a simulation with New simulation in the top bar", { exact: true }))
+      .toBeInTheDocument();
+    await expect.element(button("New simulation")).toBeInTheDocument();
+  });
+
+  it("starts the visitor's simulation view on this page", async () => {
+    fakeDb.sandbox.enable(sandboxFaketory.build({ drone_count: 2 }));
+
+    await render("visitor");
+
+    await expect.element(page.getByText("Running", { exact: true })).toBeInTheDocument();
+  });
+
   it("says so when there are no drones", async () => {
-    await render();
+    await render("viewer");
 
     await expect.element(page.getByText("No drones", { exact: true })).toBeInTheDocument();
   });
@@ -196,7 +257,7 @@ describe("DronesView", () => {
     fakeDb.drones.add(drone(1));
     const { router } = await render();
 
-    await userEvent.click(page.getByRole("link", { name: "Open Courier 1 on the map" }));
+    await userEvent.click(page.getByRole("link", { name: "Open on map: Courier 1" }));
 
     expect(router.currentRoute.value.fullPath).toBe("/drones/ns-d1");
   });
@@ -270,6 +331,31 @@ describe("DronesView", () => {
     await expect.element(cell("Courier 1")).toBeInTheDocument();
   });
 
+  it("shows the server's reason in the row when the deletion is in conflict", async () => {
+    fakeDb.drones.add(drone(1));
+    worker.use(droneEndpoints.failDeleteOf(["ns-d1"], 409, "Drone has a live mission"));
+    await render();
+
+    await userEvent.click(button("Delete Courier 1"));
+    await userEvent.click(confirm("Delete"));
+
+    await expect.element(page.getByRole("alert")).toMatchTextContent("Drone has a live mission");
+    await expect.element(cell("Courier 1")).toBeInTheDocument();
+  });
+
+  it("does not bring a deleted drone back when a late drone.state for it arrives", async () => {
+    fakeDb.drones.add(drone(1), drone(2));
+    await render();
+    await userEvent.click(button("Delete Courier 1"));
+    await userEvent.click(confirm("Delete"));
+    await expect.element(cell("Courier 1")).not.toBeInTheDocument();
+
+    fake.handlers?.onDroneState(droneStateEventFaketory.build({ drone_id: "ns-d1" }));
+
+    await expect.element(cell("Courier 2")).toBeInTheDocument();
+    await expect.element(page.getByRole("cell", { name: "ns-d1" })).not.toBeInTheDocument();
+  });
+
   it("states the count in the confirmation and deletes only the selected drones", async () => {
     fakeDb.drones.add(drone(1), drone(2), drone(3));
     await render();
@@ -334,6 +420,6 @@ describe("DronesView", () => {
     await expect.element(cell("Courier 1")).toBeInTheDocument();
     await expect.element(button("Delete Courier 1")).not.toBeInTheDocument();
     await expect.element(checkbox("Select all rows on this page")).not.toBeInTheDocument();
-    await expect.element(page.getByRole("link", { name: "Open Courier 1 on the map" })).toBeInTheDocument();
+    await expect.element(page.getByRole("link", { name: "Open on map: Courier 1" })).toBeInTheDocument();
   });
 });

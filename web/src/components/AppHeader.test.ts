@@ -5,7 +5,7 @@ import AppHeader from "./AppHeader.vue";
 
 // Renders only the header, on the app's router, signed in as a dispatcher.
 const render = (slots?: Record<string, string>) =>
-  renderComponent(AppHeader, { route: "/fleet", user: { role: "dispatcher" }, slots });
+  renderComponent(AppHeader, { route: "/drones", user: { role: "dispatcher" }, slots });
 
 describe("AppHeader", () => {
   it("shows the brand", async () => {

@@ -46,6 +46,8 @@ export const useFleetStore = defineStore("fleet", () => {
   /** Deletions in flight and the last failure of each, for the rows that show them. */
   const removing = shallowReactive(new Set<string>());
   const removeError = shallowReactive(new Map<string, string>());
+  /** Deleted ids, kept for the session: a late drone.state or an old answer must not bring one back (ids are never reused). */
+  const tombstones = new Set<string>();
   let hasConnected = false;
   const retired = retiredNamespaces();
   let rejoinTimer: ReturnType<typeof setTimeout> | undefined;
@@ -56,7 +58,7 @@ export const useFleetStore = defineStore("fleet", () => {
 
   /** Keep a state only if it is not older than the stored one (events may arrive out of order). */
   function applyState(event: DroneStateEvent): void {
-    if (retired.holds(event.drone_id)) return;
+    if (retired.holds(event.drone_id) || tombstones.has(event.drone_id)) return;
     const known = drones.get(event.drone_id);
     if (!known) {
       recordTrail(event);
@@ -84,7 +86,7 @@ export const useFleetStore = defineStore("fleet", () => {
     try {
       const { data, response } = await api.GET("/drones/{drone_id}", { params: { path: { drone_id: id } } });
       if (!data) return response.status === 404 ? "not_found" : "error";
-      if (retired.holds(id)) return "not_found";
+      if (retired.holds(id) || tombstones.has(id)) return "not_found";
       const kept = drones.get(id)?.state ?? null;
       const state = stamp(kept) > stamp(data.state) ? kept : data.state;
       drones.set(id, { id: data.id, name: data.name, home: data.home, state });
@@ -115,7 +117,7 @@ export const useFleetStore = defineStore("fleet", () => {
     const previous = new Map(drones);
     drones.clear();
     for (const item of items) {
-      if (retired.holds(item.id)) continue;
+      if (retired.holds(item.id) || tombstones.has(item.id)) continue;
       const kept = previous.get(item.id)?.state ?? null;
       // An event that already arrived may be newer than the page.
       const state = stamp(kept) > stamp(item.state) ? kept : item.state;
@@ -128,6 +130,7 @@ export const useFleetStore = defineStore("fleet", () => {
 
   /** Take a drone out of the list (it was deleted); a drone the server still knows comes back with the next load. */
   function forget(id: string): void {
+    tombstones.add(id);
     drones.delete(id);
     trails.delete(id);
     removeError.delete(id);
@@ -255,6 +258,7 @@ export const useFleetStore = defineStore("fleet", () => {
     trails.clear();
     removing.clear();
     removeError.clear();
+    tombstones.clear();
     loaded.done = false;
     loaded.failed = false;
     hasConnected = false;

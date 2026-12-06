@@ -14,8 +14,8 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
       { path: "/", name: "fleet", component: FleetView },
       // Same component as "/": the page (and its socket) stays mounted while the selection moves.
       { path: "/drones/:id", name: "drone", component: FleetView },
-      // The drones table. The name "fleet" belongs to the map page (the first route), so this one is "drones".
-      { path: "/fleet", name: "drones", component: DronesView },
+      // The drones table. The route named "fleet" is the map page, so this one is "drones".
+      { path: "/drones", name: "drones", component: DronesView },
       { path: "/alerts", name: "alerts", component: AlertsView },
       { path: "/login", name: "login", component: LoginView, meta: { public: true } },
       { path: "/demo-limit", name: "demo-limit", component: DemoLimitView, meta: { public: true } },

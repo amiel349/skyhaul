@@ -14,7 +14,7 @@ describe("AppNav", () => {
 
     await expect.element(page.getByRole("navigation", { name: "Main" })).toBeInTheDocument();
     await expect.element(link("Map")).toHaveAttribute("href", "/");
-    await expect.element(link("Fleet")).toHaveAttribute("href", "/fleet");
+    await expect.element(link("Fleet")).toHaveAttribute("href", "/drones");
     await expect.element(link("Alerts")).toHaveAttribute("href", "/alerts");
   });
 
@@ -39,7 +39,7 @@ describe("AppNav", () => {
   });
 
   it("marks Fleet as the current page on the fleet page", async () => {
-    await render("/fleet");
+    await render("/drones");
 
     await expect.element(link("Fleet")).toHaveAttribute("aria-current", "page");
     await expect.element(link("Map")).not.toHaveAttribute("aria-current");
