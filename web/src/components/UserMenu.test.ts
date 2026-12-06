@@ -23,6 +23,21 @@ const avatar = () => page.getByRole("button", { name: "Account menu for a@skyhau
 const menu = () => page.getByRole("menu", { name: "Account" });
 const themeToggle = () => page.getByRole("menuitemcheckbox", { name: "Dark mode" });
 
+/** Left edge of the glyphs, so leading whitespace in the template does not count. */
+function inkLeft(root: Element, label: string): number {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const text = node.textContent ?? "";
+    const at = text.indexOf(label);
+    if (at < 0) continue;
+    const range = document.createRange();
+    range.setStart(node, at);
+    range.setEnd(node, at + label.length);
+    return range.getBoundingClientRect().left;
+  }
+  throw new Error(`no ink for ${label}`);
+}
+
 describe("UserMenu", () => {
   it("shows the initials in the avatar and the login and role in the menu", async () => {
     await renderMenu();
@@ -70,6 +85,14 @@ describe("UserMenu", () => {
     await expect.element(themeToggle()).toHaveAttribute("aria-checked", "false");
     expect(document.documentElement.getAttribute("data-theme")).toBe("light");
     expect(localStorage.getItem(THEME_KEY)).toBe("light");
+  });
+
+  it("lines Log out up with Dark mode", async () => {
+    await renderMenu();
+    await userEvent.click(avatar());
+
+    const menuEl = menu().element();
+    expect(inkLeft(menuEl, "Log out")).toBeCloseTo(inkLeft(menuEl, "Dark mode"), 0);
   });
 
   it("logs out from the menu: the server is told, the session is cleared and the menu closes", async () => {
