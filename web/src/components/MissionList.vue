@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import type { Mission } from "../api/types";
 import { missionBlockedReason } from "../commands/availability";
 import { useAuthStore } from "../stores/auth";
@@ -10,7 +10,7 @@ import AppButton from "./AppButton.vue";
 import ConfirmDialog from "./ConfirmDialog.vue";
 import AppSelect from "./AppSelect.vue";
 import { formatTimestamp } from "./format";
-import { ABORT_FIRST, removalText } from "../missions/removal";
+import { ABORT_FIRST, REMOVED_ELSEWHERE, removalText } from "../missions/removal";
 import { missionTitle } from "../missions/title";
 import { MISSION_STATES, missionChip, progressText } from "./missionView";
 import StatusChip from "./StatusChip.vue";
@@ -45,15 +45,32 @@ const canRemove = computed(() => auth.can("mission:remove"));
 const waitingDrone = (mission: Mission): string | null =>
   missions.waiting.has(mission.id) ? droneName(mission.drone_id) : null;
 
-async function removeMission(): Promise<void> {
-  const id = deletingId.value;
-  const result = id ? await missions.remove(id) : null;
-  deletingId.value = null;
-  if (!result?.ok) return;
-  // The row is gone: the heading keeps the focus in the list (a failed delete gives it back to the button).
+async function focusHeading(): Promise<void> {
   await nextTick();
   document.getElementById("mission-list-heading")?.focus();
 }
+
+/** Our own delete is running: the row leaving is its result, not someone else's removal. */
+let ownDelete = false;
+
+async function removeMission(): Promise<void> {
+  const id = deletingId.value;
+  if (!id || missions.removing.has(id)) return;
+  ownDelete = true;
+  const result = await missions.remove(id);
+  ownDelete = false;
+  deletingId.value = null;
+  // The row is gone: the heading keeps the focus in the list (a failed delete gives it back to the button).
+  if (result.ok) await focusHeading();
+}
+
+// The mission left while its dialog was open and not by our delete: someone else removed it.
+watch(deleting, (now, before) => {
+  if (now !== undefined || before === undefined || ownDelete || missions.byId.has(before.id)) return;
+  deletingId.value = null;
+  missions.removedNotice = REMOVED_ELSEWHERE;
+  void focusHeading();
+});
 
 const summary = (mission: Mission): string => {
   const count = mission.waypoints.length;
@@ -74,6 +91,13 @@ const summary = (mission: Mission): string => {
     >
       All missions
     </h3>
+    <p
+      class="muted"
+      role="status"
+      data-testid="mission-list-notice"
+    >
+      {{ missions.removedNotice }}
+    </p>
     <div class="filters">
       <AppSelect
         :model-value="missions.filter.state"
@@ -136,7 +160,7 @@ const summary = (mission: Mission): string => {
             size="sm"
             variant="primary"
             :loading="missions.pending.get(mission.id) === 'start'"
-            :disabled="missions.pending.has(mission.id) || blockedReason(mission) !== null"
+            :disabled="missions.pending.has(mission.id) || missions.removing.has(mission.id) || blockedReason(mission) !== null"
             :aria-label="`Launch ${missionTitle(mission)}`"
             :aria-describedby="blockedReason(mission) ? `mission-launch-blocked-${mission.id}` : undefined"
             :data-testid="`mission-launch-${mission.id}`"
@@ -152,16 +176,17 @@ const summary = (mission: Mission): string => {
             class="muted"
             :data-testid="`mission-delete-blocked-${mission.id}`"
           >
-            {{ ABORT_FIRST }}
+            {{ ABORT_FIRST }}<span class="sr-only"> for {{ missionTitle(mission) }}</span>
           </p>
           <AppButton
             size="sm"
             variant="danger"
-            :disabled="isLive(mission.state) || missions.removing.has(mission.id)"
+            :disabled="missions.removing.has(mission.id)"
+            :aria-disabled="isLive(mission.state) ? 'true' : undefined"
             :aria-label="`Delete ${missionTitle(mission)}`"
             :aria-describedby="isLive(mission.state) ? `mission-delete-blocked-${mission.id}` : undefined"
             :data-testid="`mission-delete-${mission.id}`"
-            @click="deletingId = mission.id"
+            @click="!isLive(mission.state) && (deletingId = mission.id)"
           >
             Delete
           </AppButton>
@@ -189,6 +214,7 @@ const summary = (mission: Mission): string => {
       title="Delete the mission?"
       confirm-label="Delete"
       :busy="deleting ? missions.removing.has(deleting.id) : false"
+      :confirm-disabled="deleting ? isLive(deleting.state) : false"
       testid="mission-list-delete-dialog"
       @confirm="removeMission"
       @cancel="deletingId = null"
@@ -252,6 +278,14 @@ ul {
 .meta {
   font-size: 12px;
   color: var(--muted);
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .muted,
 .err,

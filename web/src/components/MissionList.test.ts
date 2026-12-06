@@ -175,9 +175,101 @@ describe("MissionList", () => {
     fakeDb.missions.add(missionFaketory.build({ id: "m1", name: "Harbour run", state: "ACTIVE" }));
     await renderComponent(MissionList, { user: { role: "dispatcher" } });
 
-    await expect.element(del("Delete Harbour run")).toBeDisabled();
-    await expect.element(del("Delete Harbour run")).toHaveAccessibleDescription("Abort it first");
-    await expect.element(page.getByText("Abort it first")).toBeVisible();
+    await expect.element(del("Delete Harbour run")).toHaveAttribute("aria-disabled", "true");
+    await expect.element(page.getByText(/Abort the mission before deleting it/)).toBeVisible();
+  });
+
+  it("describes a disabled Delete with the reason and the mission it is for", async () => {
+    fakeDb.missions.add(missionFaketory.build({ id: "m1", name: "Harbour run", state: "ACTIVE" }));
+    await renderComponent(MissionList, { user: { role: "dispatcher" } });
+
+    await expect.element(del("Delete Harbour run")).toHaveAccessibleDescription(
+      "Abort the mission before deleting it for Harbour run",
+    );
+  });
+
+  it("keeps a disabled Delete reachable by keyboard and opens no dialog when it is pressed", async () => {
+    fakeDb.missions.add(missionFaketory.build({ id: "m1", name: "Harbour run", state: "ACTIVE" }));
+    await renderComponent(MissionList, { user: { role: "dispatcher" } });
+    const button = del("Delete Harbour run");
+    await expect.element(button).toBeInTheDocument();
+    button.element().focus();
+
+    await userEvent.keyboard("{Enter}");
+
+    await expect.element(button).toHaveFocus();
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("disables the confirm button when the mission went live while the dialog was open", async () => {
+    fakeDb.missions.add(missionFaketory.build({ id: "m1", name: "Harbour run" }));
+    const { pinia } = await renderComponent(MissionList, { user: { role: "dispatcher" } });
+    await userEvent.click(del("Delete Harbour run"));
+
+    useMissionsStore(pinia).applyUpdate(missionFaketory.build({ id: "m1", name: "Harbour run", state: "ACTIVE" }));
+
+    await expect.element(page.getByRole("dialog")).toMatchTextContent("is live. Abort it first.");
+    await expect.element(confirmDelete()).toBeDisabled();
+  });
+
+  it("says to abort it first when the server answers 409 for a mission the page still showed as planned", async () => {
+    fakeDb.missions.add(missionFaketory.build({ id: "m1", name: "Harbour run" }));
+    await renderComponent(MissionList, { user: { role: "dispatcher" } });
+    await userEvent.click(del("Delete Harbour run"));
+    fakeDb.missions.move("m1", "ACTIVE");
+
+    await userEvent.click(confirmDelete());
+
+    await expect.element(page.getByRole("alert")).toHaveTextContent("The mission is live. Abort it first");
+    await expect.element(del("Delete Harbour run")).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("closes the dialog and says so when someone else removed the mission meanwhile", async () => {
+    fakeDb.missions.add(missionFaketory.build({ id: "m1", name: "Harbour run" }));
+    const { pinia } = await renderComponent(MissionList, { user: { role: "dispatcher" } });
+    await userEvent.click(del("Delete Harbour run"));
+
+    useMissionsStore(pinia).applyRemoved("m1");
+
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    await expect.element(page.getByText("This mission was already removed")).toBeInTheDocument();
+  });
+
+  it("moves the focus to the heading when someone else removed the mission meanwhile", async () => {
+    fakeDb.missions.add(missionFaketory.build({ id: "m1", name: "Harbour run" }));
+    const { pinia } = await renderComponent(MissionList, { user: { role: "dispatcher" } });
+    await userEvent.click(del("Delete Harbour run"));
+
+    useMissionsStore(pinia).applyRemoved("m1");
+
+    await expect.element(page.getByRole("heading", { name: "All missions" })).toHaveFocus();
+  });
+
+  it("sends one request when the confirm button is pressed twice", async () => {
+    let release = (): void => {};
+    worker.use(missionEndpoints.holdBack("remove", new Promise<void>((resolve) => (release = resolve))));
+    fakeDb.missions.add(missionFaketory.build({ id: "m1", name: "Harbour run" }));
+    await renderComponent(MissionList, { user: { role: "dispatcher" } });
+    await userEvent.click(del("Delete Harbour run"));
+
+    await userEvent.dblClick(confirmDelete());
+    release();
+
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    expect(fakeDb.missions.requests.filter(({ action }) => action === "remove")).toHaveLength(1);
+  });
+
+  it("disables Launch on a row while its delete is in flight", async () => {
+    let release = (): void => {};
+    worker.use(missionEndpoints.holdBack("remove", new Promise<void>((resolve) => (release = resolve))));
+    fakeDb.missions.add(missionFaketory.build({ id: "m1", name: "Harbour run" }));
+    await renderComponent(MissionList, { user: { role: "dispatcher" } });
+    await userEvent.click(del("Delete Harbour run"));
+
+    await userEvent.click(confirmDelete());
+
+    await expect.element(del("Launch Harbour run")).toBeDisabled();
+    release();
   });
 
   it("shows a viewer no Delete, not even on a live mission", async () => {
@@ -189,20 +281,19 @@ describe("MissionList", () => {
     await expect.element(row(/Night run/)).toBeInTheDocument();
 
     await expect.element(page.getByRole("button", { name: /Delete/ })).not.toBeInTheDocument();
-    await expect.element(page.getByText("Abort it first")).not.toBeInTheDocument();
+    await expect.element(page.getByText(/Abort the mission before deleting it/)).not.toBeInTheDocument();
   });
 
-  it("does not delete a mission that went live while the dialog was open, and says to abort it first", async () => {
+  it("gives the focus back to the Delete button when the delete fails", async () => {
+    worker.use(missionEndpoints.respondWith("remove", 403));
     fakeDb.missions.add(missionFaketory.build({ id: "m1", name: "Harbour run" }));
-    const { pinia } = await renderComponent(MissionList, { user: { role: "dispatcher" } });
+    await renderComponent(MissionList, { user: { role: "dispatcher" } });
     await userEvent.click(del("Delete Harbour run"));
-    useMissionsStore(pinia).applyUpdate(missionFaketory.build({ id: "m1", name: "Harbour run", state: "ACTIVE" }));
 
     await userEvent.click(confirmDelete());
 
-    await expect.element(page.getByRole("alert")).toHaveTextContent("The mission is live. Abort it first");
-    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
-    expect(fakeDb.missions.requests).toEqual([]);
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Not allowed");
+    await expect.element(del("Delete Harbour run")).toHaveFocus();
   });
 
   it("opens the mission that is picked", async () => {

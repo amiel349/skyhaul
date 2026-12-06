@@ -75,7 +75,7 @@ const blocked = computed(() => props.disabled || props.loading);
   background: transparent;
   color: var(--accent);
 }
-.btn:hover:not(:disabled) {
+.btn:hover:not(:disabled):not([aria-disabled="true"]) {
   filter: brightness(1.12);
 }
 .v-secondary:hover:not(:disabled),
@@ -86,7 +86,8 @@ const blocked = computed(() => props.disabled || props.loading);
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
-.btn:disabled {
+.btn:disabled,
+.btn[aria-disabled="true"] {
   opacity: 0.55;
   cursor: not-allowed;
 }

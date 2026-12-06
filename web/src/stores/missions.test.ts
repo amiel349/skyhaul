@@ -405,6 +405,42 @@ describe("missions store review gaps", () => {
     return { store, setFlight };
   }
 
+  it("sends no start when the drone lands while the delete of the waiting plan is in flight", async () => {
+    const calls = serve();
+    let release = (): void => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    server.use(
+      http.delete(url(`/missions/${PLAN}`), async () => {
+        await gate;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const { store, setFlight } = await waitingStore();
+    const removal = store.remove(PLAN);
+    setFlight("LANDED");
+
+    store.applyEvent(old({ state: "ABORTED" }));
+    release();
+    await removal;
+
+    expect(calls).toEqual(["create", "abort"]);
+  });
+
+  it("does not resume the wait when the delete of a waiting plan fails, and keeps the plan PLANNED", async () => {
+    const calls = serve();
+    server.use(http.delete(url(`/missions/${PLAN}`), () => refusal(403, "forbidden")));
+    const { store, setFlight } = await waitingStore();
+
+    await store.remove(PLAN);
+    setFlight("LANDED");
+    store.applyEvent(old({ state: "ABORTED" }));
+
+    expect(calls).toEqual(["create", "abort"]);
+    expect(store.waiting.has(PLAN)).toBe(false);
+    expect(store.byId.get(PLAN)?.state).toBe("PLANNED");
+    expect(store.removeError.get(PLAN)).toBe("Not allowed");
+  });
+
   it.each(["COMPLETED", "FAILED", "CANCELLED"] as const)(
     "launches the plan when the old mission ends as %s and the drone has landed",
     async (state) => {

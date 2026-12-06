@@ -4,7 +4,9 @@ import { isFinal } from "../stores/missions";
 import { missionTitle } from "./title";
 
 /** Shown next to a disabled Delete on a live mission. */
-export const ABORT_FIRST = "Abort it first";
+export const ABORT_FIRST = "Abort the mission before deleting it";
+/** Said when the mission was removed by someone else while its delete dialog was open. */
+export const REMOVED_ELSEWHERE = "This mission was already removed";
 
 /** `droneName` is set when the mission is a plan that waits to launch when that drone lands. */
 export function removalText(mission: Mission, droneName: string | null): string {
