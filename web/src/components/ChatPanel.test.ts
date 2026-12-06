@@ -23,6 +23,13 @@ describe("ChatPanel", () => {
     await expect.element(acknowledgement()).not.toBeChecked();
   });
 
+  it("says a simulation is needed, and hides the message form, when none is running", async () => {
+    await renderComponent(ChatPanel, { user: { role: "admin" }, props: { available: false } });
+
+    await expect.element(page.getByRole("status")).toMatchTextContent("Start one with New simulation");
+    await expect.element(message()).not.toBeInTheDocument();
+  });
+
   it("sends the age and notice acknowledgement when the visitor opts in", async () => {
     await renderPanel();
 

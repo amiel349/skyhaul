@@ -181,15 +181,39 @@ def patrol(index: int, home: dict[str, float]) -> list[dict[str, float]]:
     return points
 
 
+def live_missions(token: str) -> dict[str, str]:
+    """The drone id -> state of every live mission in the API (DISPATCHING or ACTIVE).
+
+    The API is the authority: it allows one live mission per drone, and a mission outlives a
+    simulator restart, so the simulator's own view of a drone says nothing about it.
+    """
+    live: dict[str, str] = {}
+    for state in ("DISPATCHING", "ACTIVE"):
+        status, body = api("GET", f"/missions?state={state}&limit=200", None, token)
+        if status != 200:
+            fail(f"could not list {state} missions (HTTP {status})")
+        live.update({m["drone_id"]: state for m in body.get("items", [])})
+    return live
+
+
+def drones_for_patrol(
+    drones: list[dict[str, Any]], live: dict[str, str]
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Split the drones: those that need a patrol, and the ids that already have a live mission."""
+    needed = [d for d in drones if d["drone_id"] not in live]
+    flying = [d["drone_id"] for d in drones if d["drone_id"] in live]
+    return needed, flying
+
+
 def start_patrols(
     drones: list[dict[str, Any]], homes: dict[str, dict[str, float]], token: str
 ) -> None:
-    """Launch a patrol mission for every drone that is not already flying one."""
+    """Launch a patrol mission for every drone that has no live mission in the API."""
+    needed, flying = drones_for_patrol(drones, live_missions(token))
+    for drone_id in flying:
+        print(f"{drone_id} already has a live mission; leaving it. Abort it in the UI to replace.")
     started = 0
-    for index, drone in enumerate(drones):
-        mission = drone.get("mission")
-        if mission and mission.get("state") == "ACTIVE":
-            continue  # an earlier run is still flying it
+    for index, drone in enumerate(needed):
         drone_id = drone["drone_id"]
         body = {"drone_id": drone_id, "waypoints": patrol(index, homes[drone_id]), "start": True}
         status, _ = api("POST", "/missions", body, token)

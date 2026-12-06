@@ -1,4 +1,4 @@
-"""`random_homes` of the seed script: pure, so it runs without the stack."""
+"""Pure helpers of the seed script: they run without the stack."""
 
 from __future__ import annotations
 
@@ -56,3 +56,13 @@ def test_the_seed_refuses_the_reserved_sandbox_prefix() -> None:
     seed.check_namespace(seed.NAMESPACE)
     with pytest.raises(SystemExit, match="reserved"):
         seed.check_namespace("sbabcdefghij")
+
+
+def test_a_drone_with_a_live_mission_in_the_api_gets_no_new_patrol() -> None:
+    drones = [{"drone_id": "dev-d001"}, {"drone_id": "dev-d002"}, {"drone_id": "dev-d003"}]
+    live = {"dev-d001": "ACTIVE", "dev-d003": "DISPATCHING"}
+
+    needed, flying = seed.drones_for_patrol(drones, live)
+
+    assert needed == [{"drone_id": "dev-d002"}]
+    assert flying == ["dev-d001", "dev-d003"]

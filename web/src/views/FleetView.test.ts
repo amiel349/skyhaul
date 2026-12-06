@@ -220,7 +220,15 @@ describe("FleetView", () => {
     fake.handlers?.onSandboxUpdated(fakeDb.sandbox.move({ state: "STOPPING" }));
 
     await expect.element(drawer).not.toBeInTheDocument();
-    await expect.element(button("Ask SkyhaulAI")).not.toBeInTheDocument();
+    await expect.element(button("Ask SkyhaulAI")).toBeInTheDocument();
+  });
+
+  it("offers the chat to an admin without a simulation and says what it needs", async () => {
+    await renderViewAs("admin");
+
+    await userEvent.click(button("Ask SkyhaulAI"));
+
+    await expect.element(page.getByRole("dialog", { name: "Ask SkyhaulAI" })).toMatchTextContent("Start one with New simulation");
   });
 
   it("gives a visitor the starting screen until their drones fly, then the fleet", async () => {
