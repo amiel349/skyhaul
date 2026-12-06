@@ -422,6 +422,8 @@ describe("missions store review gaps", () => {
     store.applyEvent(old({ state: "ABORTED" }));
     release();
     await removal;
+    // A start request would reach the server a few ms later; give it the time to show up.
+    await new Promise((resolve) => setTimeout(resolve, 60));
 
     expect(calls).toEqual(["create", "abort"]);
   });
