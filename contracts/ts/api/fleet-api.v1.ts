@@ -737,7 +737,7 @@ export interface components {
         MissionCreate: {
             drone_id: components["schemas"]["DroneId"];
             waypoints: components["schemas"]["Waypoint"][];
-            /** @description Optional label. Trimmed by the server; an empty or control-character name is 422 (ADR 0023). */
+            /** @description Optional label, at most 80 characters as sent; the server trims the ends. A name with control, zero-width or line-break characters, or a blank one, is 422 (ADR 0023). */
             name?: string;
             /**
              * @description Launch at once: ARM (if the drone is LANDED) and START_MISSION are pipelined without waiting.
@@ -758,7 +758,7 @@ export interface components {
             /** @description Sent to the drone as mission_id. */
             id: components["schemas"]["Uuid"];
             drone_id: components["schemas"]["DroneId"];
-            /** @description Optional label, 1 to 80 characters after trimming, plain text without control characters. Null when the mission has none; the UI then shows a title it computes (ADR 0023). */
+            /** @description Optional label, 1 to 80 characters, stored trimmed, plain text. Null when the mission has none; the UI then shows a title it computes (ADR 0023). */
             name: string | null;
             state: components["schemas"]["MissionLifecycleState"];
             waypoints: components["schemas"]["Waypoint"][];
@@ -851,7 +851,7 @@ export interface components {
         };
         /** @description Socket.IO event command.updated. Sent to ns:<namespace> of the drone, and, unless the drone is in a sandbox, to the dispatcher and admin rooms (visitors hold command:send in their own namespace; an admin gets their own sandbox's replies in its room, #111). */
         CommandUpdatedEvent: components["schemas"]["Command"];
-        /** @description Socket.IO event mission.updated. */
+        /** @description Socket.IO event mission.updated. It may arrive after mission.removed for the same mission; clients ignore it then (ADR 0023). */
         MissionUpdatedEvent: components["schemas"]["Mission"];
         /** @description A simulator namespace: the part of a drone id before the first '-' (drone ids are <namespace>-dNNN). Visitor sandboxes use sb plus 10 base32 characters; the sb prefix is reserved for them (ADR 0019). */
         Namespace: string;
@@ -1014,7 +1014,7 @@ export interface components {
             action: components["schemas"]["SandboxFaultAction"];
         };
         MissionUpdate: {
-            /** @description The new name, or null to clear it. Trimmed by the server; an empty or control-character name is 422. */
+            /** @description The new name, or null to clear it. At most 80 characters as sent; the server trims the ends. A name with control, zero-width or line-break characters, or a blank one, is 422. */
             name: string | null;
         };
         /** @description Socket.IO event mission.removed: this mission was removed and is never shown again. Rooms: by the drone, as mission.updated (ADR 0023). */

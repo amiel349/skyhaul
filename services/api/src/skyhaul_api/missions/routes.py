@@ -53,15 +53,21 @@ MISSION_REMOVE = {"x-permission": Permission.MISSION_REMOVE.value}
 MAX_WAYPOINTS = 50
 
 
+# Never allowed in a name: control, format (zero-width, bidi), line and paragraph separators.
+_HIDDEN = ("C", "Zl", "Zp")
+BRAILLE_BLANK = "\u2800"
+
+
 def _clean_name(value: str | None) -> str | None:
-    """Trimmed, never empty, no control characters (ADR 0023). ``None`` clears the name."""
+    """Trimmed, never blank, no control, zero-width or line-break characters (ADR 0023). A name
+    of spaces and blank-looking characters only is blank. ``None`` clears the name."""
     if value is None:
         return None
     name = value.strip()
-    if not name:
+    if any(unicodedata.category(char).startswith(_HIDDEN) for char in name):
+        raise ValidationError("Must not contain control or invisible characters.")
+    if not name.strip(BRAILLE_BLANK):
         raise ValidationError("Must not be empty.")
-    if any(unicodedata.category(char).startswith("C") for char in name):
-        raise ValidationError("Must not contain control characters.")
     return name
 
 
@@ -314,7 +320,7 @@ def start_mission(mission_id: uuid.UUID) -> Response:
     session = db()
     mission = service.find(session, principal(), mission_id)
     user_id = principal().user.id
-    service.start(session, mission, user_id)
+    service.start(session, principal(), mission)
     sent = service.launch(session, mission, user_id)
     return _dispatch(202, service.pushed(mission), sent)
 
@@ -356,7 +362,7 @@ def abort_mission(mission_id: uuid.UUID) -> Response:
 def cancel_mission(mission_id: uuid.UUID) -> Response:
     session = db()
     mission = service.find(session, principal(), mission_id)
-    service.cancel(session, mission, principal().user.id)
+    service.cancel(session, principal(), mission)
     return jsonify(mission_json(service.pushed(mission)))
 
 

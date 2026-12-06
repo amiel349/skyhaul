@@ -62,7 +62,13 @@ VISITOR_ENDPOINT: Final = "auth.start_visitor_session"
 # ``rl:sbx:<namespace>:`` so its stop finds and deletes them.
 SANDBOX_START_ENDPOINT: Final = "sandbox.start_sandbox"
 SANDBOX_STARTS_PER_USER: Final = "5/hour"
-MISSION_WRITE_ENDPOINTS: Final = (*MISSION_COMMAND_ENDPOINTS, "missions.cancel_mission")
+MISSION_WRITE_ENDPOINTS: Final = (
+    *MISSION_COMMAND_ENDPOINTS,
+    "missions.cancel_mission",
+    # Rename and removal (ADR 0023): each writes an event or an audit row.
+    "missions.update_mission",
+    "missions.remove_mission",
+)
 SANDBOX_MISSION_WRITES: Final = "20/minute"
 MISSION_WRITE_SCOPE: Final = "missions"
 # Fault actions (ADR 0019): 6/min per sandbox, every attempt counted.

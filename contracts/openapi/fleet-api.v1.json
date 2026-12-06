@@ -3257,7 +3257,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 80,
-            "description": "Optional label. Trimmed by the server; an empty or control-character name is 422 (ADR 0023)."
+            "description": "Optional label, at most 80 characters as sent; the server trims the ends. A name with control, zero-width or line-break characters, or a blank one, is 422 (ADR 0023)."
           },
           "start": {
             "type": "boolean",
@@ -3318,7 +3318,7 @@
             "$ref": "#/components/schemas/DroneId"
           },
           "name": {
-            "description": "Optional label, 1 to 80 characters after trimming, plain text without control characters. Null when the mission has none; the UI then shows a title it computes (ADR 0023).",
+            "description": "Optional label, 1 to 80 characters, stored trimmed, plain text. Null when the mission has none; the UI then shows a title it computes (ADR 0023).",
             "anyOf": [
               {
                 "type": "string",
@@ -3753,7 +3753,7 @@
         "$ref": "#/components/schemas/Command"
       },
       "MissionUpdatedEvent": {
-        "description": "Socket.IO event mission.updated.",
+        "description": "Socket.IO event mission.updated. It may arrive after mission.removed for the same mission; clients ignore it then (ADR 0023).",
         "$ref": "#/components/schemas/Mission"
       },
       "Namespace": {
@@ -4349,7 +4349,7 @@
                 "type": "null"
               }
             ],
-            "description": "The new name, or null to clear it. Trimmed by the server; an empty or control-character name is 422."
+            "description": "The new name, or null to clear it. At most 80 characters as sent; the server trims the ends. A name with control, zero-width or line-break characters, or a blank one, is 422."
           }
         },
         "required": [

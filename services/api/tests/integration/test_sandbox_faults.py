@@ -140,3 +140,23 @@ def test_six_faults_a_minute_per_sandbox_then_429_and_a_stop_clears_the_counter(
     sandboxes.settle()
     assert not list(client.scan_iter(match=pattern))
     client.close()
+
+
+def test_a_sandbox_rename_is_counted_with_its_other_mission_writes_and_ends_429(
+    sandboxes: Sandboxes, make_actor: MakeActor
+) -> None:
+    visitor = make_actor(Role.VISITOR)
+    sandbox = running(sandboxes, visitor)
+    waypoints = [{"lat": 32.07, "lon": 34.8, "altitude_m": 30.0}]
+    planned = visitor.client.mission.create(
+        {"drone_id": sandbox["drone_ids"][0], "waypoints": waypoints}
+    )
+    assert planned.status_code == 201, planned.get_json()
+    mission_id = planned.get_json()["mission"]["id"]
+
+    statuses = [
+        visitor.client.mission.rename(mission_id, f"Run {n}").status_code for n in range(25)
+    ]
+
+    # The creation spent one of the 20 writes a minute.
+    assert statuses == [200] * 19 + [429] * 6

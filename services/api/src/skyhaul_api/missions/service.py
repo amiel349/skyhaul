@@ -36,6 +36,7 @@ from skyhaul_api.drones.routes import live_states
 from skyhaul_api.errors import ApiError
 from skyhaul_api.tenancy import (
     Principal,
+    find_scoped,
     not_found,
     scoped_live_missions,
     scoped_select,
@@ -58,6 +59,16 @@ REMOVABLE: Final = (
 
 def mission_live() -> ApiError:
     return ApiError(409, "mission_live", "The drone already has a live mission.")
+
+
+def lost_transition(session: Session, caller: Principal, mission: Mission) -> ApiError:
+    """Why a compare-and-set moved nothing, read again: 404 if the mission was removed in
+    the meantime, else the 409 for the state it is in now (not the stale one read before)."""
+    session.expire(mission)
+    row = find_scoped(session, Mission, mission.id, caller)
+    if row is None or row.deleted_at is not None:
+        return not_found(Mission)
+    return illegal(row.state)
 
 
 def removal_refused(state: MissionState) -> ApiError:
@@ -169,7 +180,7 @@ def create(
     return mission
 
 
-def start(session: Session, mission: Mission, user_id: uuid.UUID) -> None:
+def start(session: Session, caller: Principal, mission: Mission) -> None:
     """PLANNED to DISPATCHING (a CAS), committed. 409 from any other state, or when the
     drone has another live mission."""
     try:
@@ -187,22 +198,22 @@ def start(session: Session, mission: Mission, user_id: uuid.UUID) -> None:
         raise
     if not moved:
         session.rollback()
-        raise illegal(mission.state)
+        raise lost_transition(session, caller, mission)
     add_event(session, mission, "state_changed", {"state": MissionState.DISPATCHING.value})
-    _audit(session, "mission.start", mission, user_id)
+    _audit(session, "mission.start", mission, caller.user.id)
     session.commit()
     session.refresh(mission)
 
 
-def cancel(session: Session, mission: Mission, user_id: uuid.UUID) -> None:
+def cancel(session: Session, caller: Principal, mission: Mission) -> None:
     moved = cas_update(
         session, Mission, mission.id, MissionState.CANCELLED, ended_at=datetime.now(UTC)
     )
     if not moved:
         session.rollback()
-        raise illegal(mission.state)
+        raise lost_transition(session, caller, mission)
     add_event(session, mission, "state_changed", {"state": MissionState.CANCELLED.value})
-    _audit(session, "mission.cancel", mission, user_id)
+    _audit(session, "mission.cancel", mission, caller.user.id)
     session.commit()
     session.refresh(mission)
 
@@ -305,21 +316,27 @@ def rename(session: Session, caller: Principal, mission: Mission, name: str | No
 def remove(session: Session, caller: Principal, mission_id: uuid.UUID) -> None:
     """Soft-delete a PLANNED or finished mission (ADR 0023). One compare-and-set: of a delete
     and a start (or two deletes) racing on the row, exactly one wins and only it audits and
-    pushes. A live mission is 409, a missing, removed or foreign one is 404."""
-    removed = session.execute(
-        scoped_update(Mission, caller)
-        .where(
-            Mission.id == mission_id,
-            Mission.deleted_at.is_(None),
-            Mission.state.in_(REMOVABLE),
-        )
-        .values(deleted_at=func.now(), deleted_by=caller.user.id)
-        .returning(Mission.id, Mission.drone_id, Mission.namespace)
-        .execution_options(synchronize_session=False)
-    ).first()
-    if removed is None:
+    pushes. A live mission is 409, a missing, removed or foreign one is 404. A mission that
+    left a live state between the compare-and-set and the re-read is tried once more."""
+    for _ in range(2):
+        removed = session.execute(
+            scoped_update(Mission, caller)
+            .where(
+                Mission.id == mission_id,
+                Mission.deleted_at.is_(None),
+                Mission.state.in_(REMOVABLE),
+            )
+            .values(deleted_at=func.now(), deleted_by=caller.user.id)
+            .returning(Mission.id, Mission.drone_id, Mission.namespace)
+            .execution_options(synchronize_session=False)
+        ).first()
+        if removed is not None:
+            break
         session.rollback()
         mission = find(session, caller, mission_id)  # 404 unless it is visible and not removed
+        if mission.state in (MissionState.DISPATCHING, MissionState.ACTIVE):
+            raise removal_refused(mission.state)
+    else:
         raise removal_refused(mission.state)
     record(
         session,

@@ -10,12 +10,16 @@ Dispatchers want to name a mission, rename it later and take missions they no lo
 
 ## Decision
 
-- **`missions.name`** is optional: 1 to 80 characters after trimming, plain text, no control characters. A name that is empty after trimming, or holds a control character, is 422 `validation_failed`. `null` means no name; the UI computes a title. The name is set on `POST /missions` and changed with `PATCH /missions/{id}` (`{"name": string | null}`) in any state of a mission that is not removed.
+- **`missions.name`** is optional: 1 to 80 characters as sent (the ends are trimmed before it is stored), plain text. A name is refused (422 `validation_failed`) when it holds a control, zero-width or bidi character or a line or paragraph separator (Unicode categories C*, Zl, Zp), or when only spaces and blank-looking characters (U+2800) remain after trimming. `null` means no name; the UI computes a title. The name is set on `POST /missions` and changed with `PATCH /missions/{id}` (`{"name": string | null}`) in any state of a mission that is not removed.
 - **Rename** writes a mission event of kind `renamed`, an audit entry `mission.rename` and pushes `mission.updated`. Renaming to the current name changes nothing and writes nothing. It needs `mission:write`.
 - **Removal is soft.** `missions` gets `deleted_at` and `deleted_by`. `DELETE /missions/{id}` is allowed for PLANNED, COMPLETED, ABORTED, FAILED and CANCELLED. A DISPATCHING or ACTIVE mission is 409 `mission_live`: abort it first. A removed, missing or foreign mission is 404 (so deleting twice is 404, unlike alerts). A removed mission is never returned by list, get, events or any write, and keeps its events and commands.
 - **One compare-and-set decides** (`UPDATE ... WHERE id AND deleted_at IS NULL AND state IN (removable) RETURNING`): of a delete racing a start, a cancel or another delete, one caller wins, and only that caller writes `mission.remove` and pushes `mission.removed {id, drone_id}`. `cas_update` also requires `deleted_at IS NULL`, so a start that arrives after a removal moves nothing.
 - **`mission:remove`** belongs to dispatcher, visitor (inside their own namespace) and admin, not viewer. Owner decision of 2026-12-06: not limited to the creator. It is in the contract's `x-role-permissions`.
 - **`mission.removed`** is routed by the drone, like `mission.updated`.
+- **Writes are rate limited like cancel:** rename and delete count in the sandbox's 20 mission writes a minute (ADR 0019), because each writes an event or an audit row.
+- **A start or cancel that loses to a removal is 404**, not the stale 409 of the state it read before: the transition is read again after the compare-and-set fails. A delete that finds the mission left a live state meanwhile is tried once more.
+- **Idempotency keys:** a retried `POST /missions` with the key of a removed mission is 409 `idempotency_key_reused`, because the key's mission no longer exists for the caller. It does not create a second mission under that key.
+- **Push order:** pushes are after commit and best-effort, so a `mission.updated` from a rename can arrive after `mission.removed`. The UI keeps removed mission ids as tombstones for the session and ignores a later update for them, as it does for alerts (ADR 0020).
 
 ## Consequences
 

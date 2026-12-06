@@ -9,6 +9,7 @@ drones, the 60 s dispatch timeout end to end (covered on Postgres in the ingesto
 
 from __future__ import annotations
 
+import json
 import os
 import secrets
 import socket
@@ -22,13 +23,18 @@ from typing import Any
 
 import pika
 import pytest
+import redis
 from api_support.skyhaul_client import Actor, SkyhaulClient
 from sim_support.control_client import ControlClient
+from skyhaul_api.errors import ApiError
+from skyhaul_api.missions import service
+from skyhaul_api.tenancy import principal_for
 from skyhaul_contracts.codec import Codec
 from skyhaul_contracts.topology import TELEMETRY_EXCHANGE
 from skyhaul_contracts.types import MessageType
 from skyhaul_contracts.v1 import AlertPayload
-from skyhaul_fleet_core.models import AuditEntry, Command, Drone, Telemetry
+from skyhaul_fleet_core.keys import EVENTS_CHANNEL
+from skyhaul_fleet_core.models import AuditEntry, Command, Drone, Mission, Telemetry
 from skyhaul_ingestor.config import IngestorConfig
 from skyhaul_ingestor.consumer import run
 from sqlalchemy import create_engine, func, select
@@ -432,7 +438,20 @@ def test_a_mission_is_named_trimmed_renamed_and_cleared_with_one_event_per_chang
 
 
 @pytest.mark.usefixtures("sim")
-@pytest.mark.parametrize("name", ["   ", "", "x" * 81, "bell\x07", "line\nbreak"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "   ",
+        "",
+        "x" * 81,
+        "bell\x07",
+        "line\nbreak",
+        "a\u2028b",
+        "a\u200bb",
+        "\u2800\u2800",
+        " \u2800 ",
+    ],
+)
 def test_a_blank_long_or_control_character_name_is_422_and_nothing_changes(
     dispatcher: Actor, name: str
 ) -> None:
@@ -535,3 +554,90 @@ def test_a_delete_racing_a_start_has_one_winner(dispatcher: Actor) -> None:
     # The delete won (the start finds nothing, or loses its transition) or the start won (the
     # delete sees a live mission). Never both: no 204 with a 202.
     assert (results["remove"], results["start"]) in {(204, 404), (204, 409), (409, 202)}
+
+
+@pytest.fixture
+def pushes(stack: Stack) -> Iterator[Callable[[], list[dict[str, Any]]]]:
+    """The events pushed on the Redis channel since the last call (what the socket relays),
+    drone state included: filter what you need."""
+    client = redis.Redis.from_url(stack.redis_url)
+    subscription = client.pubsub()
+    subscription.subscribe(EVENTS_CHANNEL)
+    subscription.get_message(timeout=2)  # the subscribe confirmation
+
+    def drain() -> list[dict[str, Any]]:
+        seen: list[dict[str, Any]] = []
+        while (message := subscription.get_message(timeout=0.5)) is not None:
+            if message["type"] == "message":
+                seen.append(json.loads(message["data"]))
+        return seen
+
+    yield drain
+    subscription.close()
+    client.close()
+
+
+@pytest.mark.usefixtures("sim")
+def test_a_rename_pushes_mission_updated_once_and_the_same_name_pushes_nothing(
+    dispatcher: Actor, pushes: Callable[[], list[dict[str, Any]]]
+) -> None:
+    mission = plan(dispatcher)
+    pushes()
+
+    dispatcher.client.mission.rename(mission["id"], "Pier 4")
+    dispatcher.client.mission.rename(mission["id"], "Pier 4")
+
+    mine = [
+        e
+        for e in pushes()
+        if e["event"].startswith("mission.") and e["data"]["id"] == mission["id"]
+    ]
+    assert [(e["event"], e["data"]["name"]) for e in mine] == [("mission.updated", "Pier 4")]
+
+
+@pytest.mark.usefixtures("sim")
+def test_a_removal_pushes_mission_removed_exactly_once(
+    dispatcher: Actor, pushes: Callable[[], list[dict[str, Any]]]
+) -> None:
+    mission = plan(dispatcher)
+    pushes()
+
+    dispatcher.client.mission.remove(mission["id"])
+    dispatcher.client.mission.remove(mission["id"])
+
+    mine = [
+        e
+        for e in pushes()
+        if e["event"].startswith("mission.") and e["data"]["id"] == mission["id"]
+    ]
+    assert mine == [
+        {"event": "mission.removed", "data": {"id": mission["id"], "drone_id": REMOVER}}
+    ]
+
+
+@pytest.mark.usefixtures("sim")
+@pytest.mark.parametrize("move", ["start", "cancel"])
+def test_a_start_or_cancel_that_lost_to_a_removal_is_404_not_a_stale_409(
+    dispatcher: Actor, session: Session, move: str
+) -> None:
+    mission = plan(dispatcher)
+    stale = session.get(Mission, uuid.UUID(mission["id"]))
+    assert stale is not None
+    dispatcher.client.mission.remove(mission["id"])
+
+    with pytest.raises(ApiError) as lost:
+        getattr(service, move)(session, principal_for(dispatcher.user), stale)
+
+    assert lost.value.status == 404
+
+
+@pytest.mark.usefixtures("sim")
+def test_an_idempotency_key_of_a_removed_mission_is_409_key_reused(dispatcher: Actor) -> None:
+    key = {"Idempotency-Key": secrets.token_hex(8)}
+    body = {"drone_id": REMOVER, "waypoints": [waypoint(30)]}
+    first = dispatcher.client.mission.create(body, headers=key)
+    dispatcher.client.mission.remove(first.json["mission"]["id"])
+
+    again = dispatcher.client.mission.create(body, headers=key)
+
+    assert (again.status_code, again.json["error"]) == (409, "idempotency_key_reused")
