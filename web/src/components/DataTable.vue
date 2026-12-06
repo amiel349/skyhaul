@@ -258,9 +258,16 @@ const showTable = computed(() => !props.loading && props.rows.length > 0);
                 aria-label="Select all rows on this page"
                 :checked="allVisible"
                 :indeterminate="someVisible"
+                :disabled="selectableKeys.length === 0"
+                :aria-describedby="selectableKeys.length === 0 ? `${id}-select-all-reason` : undefined"
                 data-testid="data-table-select-all"
                 @change="toggleVisible(($event.target as HTMLInputElement).checked)"
               >
+              <span
+                v-if="selectableKeys.length === 0"
+                :id="`${id}-select-all-reason`"
+                class="sr"
+              >No row on this page can be selected</span>
             </th>
             <th
               v-for="column in columns"

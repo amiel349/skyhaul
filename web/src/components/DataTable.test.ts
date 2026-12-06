@@ -206,6 +206,14 @@ describe("DataTable", () => {
     await expect.element(box).toHaveAccessibleDescription("Row 1 is locked");
   });
 
+  it("disables the header checkbox and names the reason when no row on the page can be selected", async () => {
+    await render({ rows: tableRowFaketory.many(2), selectable: true, lockedIds: ["row-1", "row-2"] });
+
+    const box = page.getByRole("checkbox", { name: "Select all rows on this page" });
+    await expect.element(box).toBeDisabled();
+    await expect.element(box).toHaveAccessibleDescription("No row on this page can be selected");
+  });
+
   it("leaves a locked row out of the selection made with the header checkbox", async () => {
     await render({ rows: tableRowFaketory.many(3), selectable: true, lockedIds: ["row-1"] });
 

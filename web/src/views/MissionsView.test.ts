@@ -9,6 +9,7 @@ import { worker } from "../../tests/worker";
 import type { User } from "../api/types";
 import { useConnectionStore } from "../stores/connection";
 import { useFleetStore } from "../stores/fleet";
+import { useMissionsStore } from "../stores/missions";
 import MissionsView from "./MissionsView.vue";
 
 // The live socket is the one thing the page reaches outside itself.
@@ -162,11 +163,11 @@ describe("MissionsView", () => {
     expect(titles).toEqual(["Newer", "Older"]);
   });
 
-  it("links Open to the page of the mission's drone", async () => {
+  it("links Open on map to the page of the mission's drone", async () => {
     fakeDb.missions.add(planned(M1, "Roof delivery", { drone_id: "d1" }));
     await render();
 
-    await expect.element(page.getByRole("link", { name: "Open Roof delivery" })).toHaveAttribute("href", "/drones/d1");
+    await expect.element(page.getByRole("link", { name: "Open on map: Roof delivery" })).toHaveAttribute("href", "/drones/d1");
   });
 
   it("launches a planned mission from its row", async () => {
@@ -275,6 +276,7 @@ describe("MissionsView", () => {
     fakeDb.missions.add(live(M1, "Run A"));
     await render();
 
+    await expect.element(button("Delete Run A")).toHaveAttribute("aria-disabled", "true");
     // Playwright waits for an enabled element, and aria-disabled is not "disabled": force the click through.
     await userEvent.click(button("Delete Run A"), { force: true });
 
@@ -315,6 +317,87 @@ describe("MissionsView", () => {
 
     await expect.element(button("Launch Plan A")).toBeDisabled();
     release();
+  });
+
+  it("moves the focus to the page heading after a single delete", async () => {
+    fakeDb.missions.add(planned(M1, "Plan A"));
+    await render();
+    await userEvent.click(button("Delete Plan A"));
+
+    await userEvent.click(confirm());
+
+    await expect.element(page.getByRole("heading", { name: "Missions" })).toHaveFocus();
+  });
+
+  it("moves the focus to the page heading when someone else removed the mission meanwhile", async () => {
+    fakeDb.missions.add(planned(M1, "Plan A"));
+    await render();
+    await userEvent.click(button("Delete Plan A"));
+
+    fake.handlers?.onMissionRemoved({ id: M1, drone_id: "d1" });
+
+    await expect.element(page.getByRole("heading", { name: "Missions" })).toHaveFocus();
+  });
+
+  it("moves the focus to the page heading after a bulk delete", async () => {
+    fakeDb.missions.add(planned(M1, "Plan A"));
+    await render();
+    await userEvent.click(checkbox("Select Plan A"));
+    await userEvent.click(button("Delete selected"));
+
+    await userEvent.click(confirm());
+
+    await expect.element(page.getByRole("heading", { name: "Missions" })).toHaveFocus();
+  });
+
+  it("disables the header checkbox and says why when every mission on the page is live", async () => {
+    fakeDb.missions.add(live(M1, "Run A"), live(M2, "Run B"));
+
+    await render();
+
+    const all = checkbox("Select all rows on this page");
+    await expect.element(all).toBeDisabled();
+    await expect.element(all).toHaveAccessibleDescription("No row on this page can be selected");
+  });
+
+  it("says in the bulk confirmation how many waiting plans have their launch cancelled", async () => {
+    fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Alpha" }));
+    fakeDb.missions.add(live(M1, "Old run"), planned(M3, "Other plan", { drone_id: "d2" }));
+    const { pinia } = await render();
+    await useFleetStore(pinia).loadAll();
+    const saved = await useMissionsStore(pinia).replaceLive("d1", missionFaketory.waypoints(1), "New run");
+    if (!saved?.ok) throw new Error("the plan was not saved");
+    await userEvent.click(checkbox("Select all rows on this page"));
+
+    await userEvent.click(button("Delete selected"));
+
+    await expect.element(page.getByRole("dialog")).toMatchTextContent("1 of them is a plan waiting to launch when its drone lands");
+  });
+
+  it("shows no waiting-plan note in the bulk confirmation when no plan waits", async () => {
+    fakeDb.missions.add(planned(M1, "Plan A"));
+    await render();
+    await userEvent.click(checkbox("Select Plan A"));
+
+    await userEvent.click(button("Delete selected"));
+
+    await expect.element(page.getByRole("dialog", { name: "Delete 1 mission?" })).toBeInTheDocument();
+    await expect.element(page.getByText(/waiting to launch/)).not.toBeInTheDocument();
+  });
+
+  it("shows the server's rows again after the socket reconnects", async () => {
+    fakeDb.missions.add(planned(M1, "Plan A"), live(M2, "Run B"));
+    await render();
+    await expect.element(cell("Plan A")).toBeInTheDocument();
+    fake.handlers?.onConnect();
+    fakeDb.missions.missions.delete(M1);
+    fakeDb.missions.move(M2, "ABORTED");
+
+    fake.handlers?.onConnect();
+
+    await expect.element(cell("Plan A")).not.toBeInTheDocument();
+    await expect.element(cell("ABORTED")).toBeInTheDocument();
+    await expect.element(button("Delete Run B")).not.toHaveAttribute("aria-disabled");
   });
 
   it("does not let a live mission be selected, and says why", async () => {
@@ -420,13 +503,13 @@ describe("MissionsView", () => {
     expect(fakeDb.missions.requests).toHaveLength(2); // the one that went through and the one refused; the last was never sent
   });
 
-  it("offers a viewer no launch, delete or selection, only Open", async () => {
+  it("offers a viewer no launch, delete or selection, only Open on map", async () => {
     fakeDb.missions.add(planned(M1, "Roof delivery"));
 
     await render("viewer");
 
     await expect.element(cell("Roof delivery")).toBeInTheDocument();
-    await expect.element(page.getByRole("link", { name: "Open Roof delivery" })).toBeInTheDocument();
+    await expect.element(page.getByRole("link", { name: "Open on map: Roof delivery" })).toBeInTheDocument();
     await expect.element(button("Launch Roof delivery")).not.toBeInTheDocument();
     await expect.element(button("Delete Roof delivery")).not.toBeInTheDocument();
     await expect.element(checkbox("Select all rows on this page")).not.toBeInTheDocument();

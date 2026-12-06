@@ -125,33 +125,43 @@ const deletingId = ref<string | null>(null);
 const deleting = computed(() => (deletingId.value ? missions.byId.get(deletingId.value) : undefined));
 const waitingDrone = (mission: Mission): string | null =>
   missions.waiting.has(mission.id) ? droneName(mission.drone_id) : null;
+/** After a delete the row (and the button that opened the dialog) is gone: the heading keeps the focus on the page. */
+async function focusHeading(): Promise<void> {
+  await nextTick();
+  heading.value?.focus();
+}
 /** Our own delete is running: the row leaving is its result, not someone else's removal. */
 let ownDelete = false;
 async function deleteOne(): Promise<void> {
   const id = deletingId.value;
   if (!id || missions.removing.has(id)) return;
   ownDelete = true;
-  await missions.remove(id);
+  const result = await missions.remove(id);
   ownDelete = false;
   deletingId.value = null;
+  // A failed delete leaves the row: the dialog gives the focus back to its Delete button.
+  if (result.ok) await focusHeading();
 }
 watch(deleting, (now, before) => {
   if (now !== undefined || before === undefined || ownDelete || missions.byId.has(before.id)) return;
   deletingId.value = null;
   missions.removedNotice = REMOVED_ELSEWHERE;
+  void focusHeading();
 });
 
 // Several: the same single-mission calls, one after the other, through the shared runner.
-const confirmingBulk = shallowRef<{ ids: string[]; liveSkipped: number } | null>(null);
+const confirmingBulk = shallowRef<{ ids: string[]; liveSkipped: number; waitingPlans: number } | null>(null);
 const working = ref(false);
 const outcome = ref<{ text: string; failed: boolean } | null>(null);
 let clearAfterDelete: (keys?: string[]) => void = () => undefined;
 
 /** The missions of `keys` that may be deleted now, and how many live ones were left out. */
-function split(keys: readonly string[]): { ids: string[]; liveSkipped: number } {
+function split(keys: readonly string[]): { ids: string[]; liveSkipped: number; waitingPlans: number } {
   const held = keys.map((key) => missions.byId.get(key)).filter((m): m is Mission => m !== undefined);
   return {
     ids: held.filter((m) => isRemovable(m.state)).map((m) => m.id),
+    // Plans that launch by themselves when their drone lands: deleting one cancels that launch.
+    waitingPlans: held.filter((m) => isRemovable(m.state) && missions.waiting.has(m.id)).length,
     liveSkipped: held.filter((m) => !isRemovable(m.state)).length,
   };
 }
@@ -178,6 +188,7 @@ async function deleteSelected(): Promise<void> {
   const note = skipped > 0 ? ` ${skipped} live ${plural(skipped)} skipped: abort them first.` : "";
   outcome.value = { text: result.text + note, failed: result.failed || skipped > 0 };
   confirmingBulk.value = null;
+  await focusHeading();
 }
 
 // Load more drops the focus (the button is disabled while it works): put it back, on the button if there
@@ -294,10 +305,10 @@ async function loadMore(): Promise<void> {
             <RouterLink
               :to="{ name: 'drone', params: { id: row.drone_id } }"
               class="open"
-              :aria-label="`Open ${missionTitle(row)}`"
+              :aria-label="`Open on map: ${missionTitle(row)}`"
               :data-testid="`missions-page-open-${row.id}`"
             >
-              Open
+              Open on map
             </RouterLink>
             <AppButton
               v-if="canLaunch && row.state === 'PLANNED'"
@@ -409,6 +420,11 @@ async function loadMore(): Promise<void> {
       <p>
         {{ confirmingBulk?.ids.length ?? 0 }} selected {{ plural(confirmingBulk?.ids.length ?? 0) }}
         are deleted for everyone: planned ones were never launched, finished ones are hidden from the lists.
+      </p>
+      <p v-if="(confirmingBulk?.waitingPlans ?? 0) > 0">
+        {{ confirmingBulk?.waitingPlans }} of them {{ confirmingBulk?.waitingPlans === 1 ? "is a plan" : "are plans" }}
+        waiting to launch when {{ confirmingBulk?.waitingPlans === 1 ? "its drone lands" : "their drones land" }}:
+        deleting {{ confirmingBulk?.waitingPlans === 1 ? "it" : "them" }} cancels {{ confirmingBulk?.waitingPlans === 1 ? "that launch" : "those launches" }}.
       </p>
       <p v-if="(confirmingBulk?.liveSkipped ?? 0) > 0">
         {{ confirmingBulk?.liveSkipped }} live {{ plural(confirmingBulk?.liveSkipped ?? 0) }} skipped: abort them first.

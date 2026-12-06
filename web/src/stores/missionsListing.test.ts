@@ -108,4 +108,119 @@ describe("missions store listing", () => {
     expect(store.status.loaded).toBe(false);
     expect(store.filter).toMatchObject({ state: "ALL", droneId: "" });
   });
+
+  it("clears an old failure as soon as the next load starts", async () => {
+    server.use(http.get(url("/missions"), () => failure()));
+    const store = useMissionsStore();
+    await store.loadAll();
+    server.use(paged(["a1"], []));
+
+    const next = store.loadAll({ state: "ACTIVE" });
+
+    expect(store.listing.failed).toBe(false);
+    await next;
+  });
+
+  it("ignores the late answer of an old filter's load more, which must not block the new filter's", async () => {
+    let release = (): void => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    server.use(
+      http.get(url("/missions"), async ({ request }) => {
+        const query = new URL(request.url).searchParams;
+        if (query.get("cursor")) {
+          await gate;
+          return HttpResponse.json({ items: [missionFaketory.build({ id: "late", drone_id: "d1" })], next_cursor: null });
+        }
+        return HttpResponse.json({ items: [missionFaketory.build({ id: "a1" })], next_cursor: "page-2" });
+      }),
+    );
+    const store = useMissionsStore();
+    await store.loadAll({ state: "ACTIVE" });
+    const old = store.loadMore({ state: "ACTIVE" });
+
+    await store.loadAll({ state: "COMPLETED" });
+    release();
+    await old;
+
+    expect(store.listing.loading).toBe(false);
+    expect(store.listing.cursor).toBe("page-2");
+  });
+
+  it("does not report an old filter's failed load more on the new filter", async () => {
+    let release = (): void => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    server.use(
+      http.get(url("/missions"), async ({ request }) => {
+        if (new URL(request.url).searchParams.get("cursor")) {
+          await gate;
+          return failure();
+        }
+        return HttpResponse.json({ items: [missionFaketory.build({ id: "a1" })], next_cursor: "page-2" });
+      }),
+    );
+    const store = useMissionsStore();
+    await store.loadAll({ state: "ACTIVE" });
+    const old = store.loadMore({ state: "ACTIVE" });
+
+    await store.loadAll({ state: "COMPLETED" });
+    release();
+    await old;
+
+    expect(store.listing.moreFailed).toBe(false);
+  });
+});
+
+describe("missions store refetch of the listing", () => {
+  it("reads the page's listing again with its last filter, and drops a mission removed meanwhile", async () => {
+    const store = useMissionsStore();
+    const everything = (ids: string[]) =>
+      http.get(url("/missions"), () =>
+        HttpResponse.json({ items: ids.map((id) => missionFaketory.build({ id, drone_id: "d1" })), next_cursor: null }),
+      );
+    server.use(everything(["a1", "a2"]));
+    await store.loadAll({ droneId: "d1" });
+    server.use(everything(["a2"]));
+
+    await store.refetch();
+
+    expect([...store.byId.keys()]).toEqual(["a2"]);
+    expect(store.listing.query).toEqual({ droneId: "d1" });
+  });
+
+  it("keeps a held row below the last row of a page that has more to come", async () => {
+    const store = useMissionsStore();
+    server.use(paged(["a1"], []));
+    await store.loadAll();
+    store.applyUpdate(missionFaketory.build({ id: "old", created_at: "2025-01-01T00:00:00Z" }));
+    server.use(
+      http.get(url("/missions"), () =>
+        HttpResponse.json({ items: [missionFaketory.build({ id: "a1" })], next_cursor: "page-2" }),
+      ),
+    );
+
+    await store.refetch();
+
+    expect(store.byId.has("old")).toBe(true);
+  });
+
+  it("moves a mission that ended meanwhile to its final state", async () => {
+    const store = useMissionsStore();
+    server.use(http.get(url("/missions"), () => HttpResponse.json({ items: [missionFaketory.build({ id: "a1", state: "ACTIVE" })], next_cursor: null })));
+    await store.loadAll();
+    server.use(http.get(url("/missions"), () => HttpResponse.json({ items: [missionFaketory.build({ id: "a1", state: "ABORTED" })], next_cursor: null })));
+
+    await store.refetch();
+
+    expect(store.byId.get("a1")?.state).toBe("ABORTED");
+  });
+
+  it("does nothing before any list was loaded", async () => {
+    let asked = 0;
+    server.use(http.get(url("/missions"), () => (asked += 1, HttpResponse.json({ items: [], next_cursor: null }))));
+    const store = useMissionsStore();
+
+    await store.refetch();
+
+    expect(asked).toBe(0);
+  });
 });
