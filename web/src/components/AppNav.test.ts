@@ -1,0 +1,63 @@
+import { page, userEvent } from "vitest/browser";
+import { describe, expect, it } from "vitest";
+import { renderComponent } from "../../tests/render";
+import type { User } from "../api/types";
+import AppNav from "./AppNav.vue";
+
+// Renders only the navigation, on the app's router (no page component is rendered beside it).
+const render = (route: string, role: User["role"] = "dispatcher") => renderComponent(AppNav, { route, user: { role } });
+const link = (name: string) => page.getByRole("link", { name });
+
+describe("AppNav", () => {
+  it("links the map and the alerts page, in a navigation landmark", async () => {
+    await render("/");
+
+    await expect.element(page.getByRole("navigation", { name: "Main" })).toBeInTheDocument();
+    await expect.element(link("Map")).toHaveAttribute("href", "/");
+    await expect.element(link("Alerts")).toHaveAttribute("href", "/alerts");
+  });
+
+  it("marks the map as the current page on the map page", async () => {
+    await render("/");
+
+    await expect.element(link("Map")).toHaveAttribute("aria-current", "page");
+    await expect.element(link("Alerts")).not.toHaveAttribute("aria-current");
+  });
+
+  it("still marks the map as current while a drone is open on it", async () => {
+    await render("/drones/d1");
+
+    await expect.element(link("Map")).toHaveAttribute("aria-current", "page");
+  });
+
+  it("marks Alerts as the current page on the alerts page", async () => {
+    await render("/alerts");
+
+    await expect.element(link("Alerts")).toHaveAttribute("aria-current", "page");
+    await expect.element(link("Map")).not.toHaveAttribute("aria-current");
+  });
+
+  it("goes to the alerts page when its link is clicked, for a visitor too", async () => {
+    const { router } = await render("/", "visitor");
+
+    await userEvent.click(link("Alerts"));
+
+    await expect.element(link("Alerts")).toHaveAttribute("aria-current", "page");
+    expect(router.currentRoute.value.name).toBe("alerts");
+  });
+
+  it("can be reached and used from the keyboard", async () => {
+    const { router } = await render("/");
+    link("Alerts").element().focus();
+
+    await userEvent.keyboard("{Enter}");
+
+    expect(router.currentRoute.value.name).toBe("alerts");
+  });
+
+  it("has no link to pages that do not exist yet", async () => {
+    await render("/");
+
+    await expect.element(page.getByRole("link")).toHaveLength(2);
+  });
+});

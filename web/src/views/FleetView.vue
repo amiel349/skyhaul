@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import AlertList from "../components/AlertList.vue";
+import AppNav from "../components/AppNav.vue";
 import AppButton from "../components/AppButton.vue";
 import ChatPanel from "../components/ChatPanel.vue";
 import ConnectionBadge from "../components/ConnectionBadge.vue";
@@ -124,6 +125,7 @@ onBeforeUnmount(() => {
       <div class="brand">
         Sky<span>haul</span>
       </div>
+      <AppNav />
       <ConnectionBadge />
       <div class="spacer" />
       <AppButton

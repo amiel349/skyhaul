@@ -116,4 +116,16 @@ describe("router entry of the public demo", () => {
 
     expect(router.currentRoute.value.name).toBe("login");
   });
+
+  it("keeps the alerts page behind sign-in, and opens it for a signed-in user", async () => {
+    const router = createAppRouter(createMemoryHistory());
+
+    await router.push("/alerts");
+    expect(router.currentRoute.value.name).toBe("login");
+    expect(router.currentRoute.value.query.next).toBe("/alerts");
+
+    useAuthStore().token = "tok-1";
+    await router.push("/alerts");
+    expect(router.currentRoute.value.name).toBe("alerts");
+  });
 });

@@ -77,6 +77,65 @@ export const alertEndpoints = {
       return HttpResponse.json<AlertRemoveResult>({ removed: ids.length, capped });
     }),
   ],
+  /** Override: DELETE of these ids answers `status`; any other id falls through to the happy path. */
+  failRemovalOf(ids: string[], status: number) {
+    return http.delete(apiUrl("/alerts/:id"), ({ params }) => {
+      const id = String(params.id);
+      if (!ids.includes(id)) return undefined;
+      fakeDb.alerts.deleted.push(id);
+      return removalError(status);
+    });
+  },
+  /**
+   * Override: after `allowed` DELETEs went through, every one answers 429 (with Retry-After when given).
+   * The ones that went through fall through to the happy path.
+   */
+  rateLimitRemovalsAfter(allowed: number, retryAfterS?: number) {
+    let calls = 0;
+    return http.delete(apiUrl("/alerts/:id"), ({ params }) => {
+      calls += 1;
+      if (calls <= allowed) return undefined;
+      fakeDb.alerts.deleted.push(String(params.id));
+      return HttpResponse.json<ApiError>(
+        { error: "rate_limited", detail: "Error", request_id: "00000000-0000-4000-8000-0000000000f4" },
+        { status: 429, headers: retryAfterS ? { "Retry-After": String(retryAfterS) } : {} },
+      );
+    });
+  },
+  /** Override: GET /alerts answers `first` with a next_cursor, and the request carrying that cursor fails with a 500. */
+  pagedListFailingMore(first: Alert[]) {
+    return http.get(apiUrl("/alerts"), ({ request }): Response => {
+      const query = new URL(request.url).searchParams;
+      fakeDb.alerts.listed.push(query);
+      if (!query.get("cursor")) return HttpResponse.json<Ok<"/alerts", "get">>({ items: first, next_cursor: "page-2" });
+      return HttpResponse.json<ApiError>(
+        { error: "internal_error", detail: "Error", request_id: "00000000-0000-4000-8000-0000000000f5" },
+        { status: 500 },
+      );
+    });
+  },
+  /** Override: GET /alerts answers `status` with an error body. */
+  failListWith(status: number) {
+    return http.get(apiUrl("/alerts"), () =>
+      HttpResponse.json<ApiError>(
+        { error: "internal_error", detail: "Error", request_id: "00000000-0000-4000-8000-0000000000f3" },
+        { status },
+      ),
+    );
+  },
+  /**
+   * Override: GET /alerts answers `first` with a next_cursor, and the request carrying that cursor
+   * answers `second` (the last page). Use with `worker.use(...)`.
+   */
+  pagedList(first: Alert[], second: Alert[]) {
+    return http.get(apiUrl("/alerts"), ({ request }) => {
+      const query = new URL(request.url).searchParams;
+      fakeDb.alerts.listed.push(query);
+      return query.get("cursor")
+        ? HttpResponse.json<Ok<"/alerts", "get">>({ items: second, next_cursor: null })
+        : HttpResponse.json<Ok<"/alerts", "get">>({ items: first, next_cursor: "page-2" });
+    });
+  },
   /** Override: DELETE and every POST /alerts/remove (dry runs too) answer `status`; nothing is removed. */
   failRemovalWith(status: number) {
     return [

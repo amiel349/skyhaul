@@ -1,7 +1,8 @@
-import { page } from "vitest/browser";
-import { describe, expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App.vue";
 import { useAuthStore } from "./stores/auth";
+import { fake } from "../tests/fake-socket";
 import { renderComponent } from "../tests/render";
 import { fakeDb } from "../tests/fake-db";
 import { userFaketory } from "../tests/faketories";
@@ -17,6 +18,8 @@ async function renderApp(route: string, signedIn = false) {
   });
   return { pinia, router };
 }
+
+beforeEach(() => fake.reset());
 
 describe("App", () => {
   it("renders the page of the current route inside the app shell", async () => {
@@ -52,5 +55,19 @@ describe("App", () => {
 
     await expect.element(page.getByRole("button", { name: "Sign in" })).toBeInTheDocument();
     expect(router.currentRoute.value.name).toBe("login");
+  });
+
+  it("opens the socket once per page and closes the one it leaves, on a Map, Alerts, Map round trip", async () => {
+    await renderApp("/", true);
+    await expect.poll(() => fake.opened).toBe(1);
+
+    await userEvent.click(page.getByRole("link", { name: "Alerts" }));
+    await expect.element(page.getByRole("heading", { name: "Alerts", level: 1 })).toBeInTheDocument();
+    await userEvent.click(page.getByRole("link", { name: "Map" }));
+    await expect.element(page.getByRole("list").first()).toBeInTheDocument();
+
+    expect(fake.opened).toBe(3);
+    expect(fake.closed).toBe(2);
+    expect(fake.open).toBe(true);
   });
 });

@@ -242,4 +242,156 @@ describe("alerts store", () => {
     expect(store.ackError.size).toBe(0);
     expect(store.byId.get("a1")?.acknowledged_by).toBe("u2");
   });
+
+  it("offers more when the first page has a cursor, and loadMore adds the next page with that cursor", async () => {
+    const seen: URLSearchParams[] = [];
+    server.use(
+      http.get(url("/alerts"), ({ request }) => {
+        const query = new URL(request.url).searchParams;
+        seen.push(query);
+        return query.get("cursor")
+          ? HttpResponse.json({ items: [alert("a2")], next_cursor: null })
+          : HttpResponse.json({ items: [alert("a1")], next_cursor: "c1" });
+      }),
+    );
+    const store = useAlertsStore();
+    await store.load();
+    expect(store.hasMore).toBe(true);
+
+    await store.loadMore();
+
+    expect(seen[1]?.get("cursor")).toBe("c1");
+    expect(seen[1]?.get("open")).toBe("true");
+    expect([...store.byId.keys()].sort()).toEqual(["a1", "a2"]);
+    expect(store.hasMore).toBe(false);
+  });
+
+  it("forgets the cursor when the filters change, until the new filters have answered", async () => {
+    server.use(
+      http.get(url("/alerts"), () => HttpResponse.json({ items: [alert("a1")], next_cursor: "c1" })),
+    );
+    const store = useAlertsStore();
+    await store.load();
+
+    store.filter.severity = "CRITICAL";
+
+    expect(store.hasMore).toBe(false);
+  });
+
+  it("keeps the cursor and says so when loading more fails", async () => {
+    let calls = 0;
+    server.use(
+      http.get(url("/alerts"), () =>
+        ++calls === 1
+          ? HttpResponse.json({ items: [alert("a1")], next_cursor: "c1" })
+          : HttpResponse.json({ error: "internal_error" }, { status: 500 }),
+      ),
+    );
+    const store = useAlertsStore();
+    await store.load();
+
+    await store.loadMore();
+
+    expect(store.paging.failed).toBe(true);
+    expect(store.hasMore).toBe(true);
+    expect(store.paging.loading).toBe(false);
+  });
+
+  it("logout forgets the cursor", async () => {
+    server.use(http.get(url("/alerts"), () => HttpResponse.json({ items: [alert("a1")], next_cursor: "c1" })));
+    const store = useAlertsStore();
+    await store.load();
+
+    store.reset();
+
+    expect(store.hasMore).toBe(false);
+  });
+
+  it("a failed load more sets its own flag and leaves the table's error alone", async () => {
+    let calls = 0;
+    server.use(
+      http.get(url("/alerts"), () =>
+        ++calls === 1
+          ? HttpResponse.json({ items: [alert("a1")], next_cursor: "c1" })
+          : HttpResponse.json({ error: "internal_error" }, { status: 500 }),
+      ),
+    );
+    const store = useAlertsStore();
+    await store.load();
+
+    await store.loadMore();
+
+    expect(store.paging.failed).toBe(true);
+    expect(store.loadError.failed).toBe(false);
+  });
+
+  it("a refetch keeps the deeper cursor while the filters are unchanged", async () => {
+    const seen: (string | null)[] = [];
+    server.use(
+      http.get(url("/alerts"), ({ request }) => {
+        const cursor = new URL(request.url).searchParams.get("cursor");
+        seen.push(cursor);
+        if (cursor === "c1") return HttpResponse.json({ items: [alert("a2")], next_cursor: "c2" });
+        if (cursor === "c2") return HttpResponse.json({ items: [alert("a3")], next_cursor: null });
+        return HttpResponse.json({ items: [alert("a1")], next_cursor: "c1" });
+      }),
+    );
+    const store = useAlertsStore();
+    await store.load();
+    await store.loadMore();
+
+    await store.refetch();
+    await store.loadMore();
+
+    expect(seen.filter((cursor) => cursor !== null)).toEqual(["c1", "c2"]);
+    expect([...store.byId.keys()].sort()).toEqual(["a1", "a2", "a3"]);
+  });
+
+  it("a refetch that finishes while load more is on its way does not undo the cursor load more sets", async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    server.use(
+      http.get(url("/alerts"), async ({ request }) => {
+        if (new URL(request.url).searchParams.get("cursor") === "c1") {
+          await gate;
+          return HttpResponse.json({ items: [alert("a2")], next_cursor: "c2" });
+        }
+        return HttpResponse.json({ items: [alert("a1")], next_cursor: "c1" });
+      }),
+    );
+    const store = useAlertsStore();
+    await store.load();
+    const more = store.loadMore();
+
+    await store.refetch();
+    release();
+    await more;
+
+    expect(store.paging.cursor).toBe("c2");
+  });
+
+  it("reads a 429 on acknowledge and on remove as rate limited, with the wait", async () => {
+    server.use(
+      http.post(url("/alerts/a1/ack"), () => HttpResponse.json({ error: "rate_limited" }, { status: 429, headers: { "Retry-After": "7" } })),
+      http.delete(url("/alerts/a1"), () => HttpResponse.json({ error: "rate_limited" }, { status: 429, headers: { "Retry-After": "12" } })),
+    );
+    const store = useAlertsStore();
+    store.applyUpdate(alert("a1"));
+
+    const acked = await store.ack("a1");
+    const removed = await store.remove("a1");
+
+    expect(acked).toMatchObject({ ok: false, rateLimited: true, retryAfterS: 7, message: "Too many requests, wait 7 s" });
+    expect(removed).toMatchObject({ ok: false, rateLimited: true, retryAfterS: 12, message: "Too many requests, wait 12 s" });
+  });
+
+  it("says to try again shortly on a 429 without Retry-After", async () => {
+    server.use(http.delete(url("/alerts/a1"), () => HttpResponse.json({ error: "rate_limited" }, { status: 429 })));
+    const store = useAlertsStore();
+    store.applyUpdate(alert("a1"));
+
+    const removed = await store.remove("a1");
+
+    expect(removed).toMatchObject({ rateLimited: true, message: "Too many requests, try again shortly" });
+  });
 });
