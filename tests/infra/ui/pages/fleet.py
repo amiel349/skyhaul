@@ -7,6 +7,7 @@ from playwright.sync_api import Locator, Page
 
 from tests.infra.ui.pages.base import BasePage
 from tests.infra.ui.panels.alerts import AlertsPanel
+from tests.infra.ui.panels.app_nav import AppNav
 from tests.infra.ui.panels.break_something import BreakSomethingPanel
 from tests.infra.ui.panels.command_form import CommandForm
 from tests.infra.ui.panels.command_log import CommandLog
@@ -96,10 +97,11 @@ class FleetPage(BasePage):
     """The dispatcher's one working page: fleet list, map, alerts, the selected drone and
     the missions."""
 
+    nav_label: ClassVar[str | None] = "Map"
     path: ClassVar[str] = "/"
 
-    def __init__(self, page: Page) -> None:
-        super().__init__(page)
+    def __init__(self, page: Page, nav: AppNav) -> None:
+        super().__init__(page, nav)
         self.locators = FleetPageLocators(page)
         self.user_menu = UserMenu(self.locators.top_bar)
         self.fleet_list = FleetListPanel(self.locators.fleet_list)
@@ -122,10 +124,10 @@ class FleetPage(BasePage):
             self.locators.missions, abort_dialog=self._dialog("Abort the mission?")
         )
 
-    def wait_until_ready(self) -> None:
-        """Signed in and live: from here on, what happens in the system is pushed to the
-        page, so a test can act and then watch it arrive."""
-        self.locators.live_connection.wait_for()
+    def identity(self) -> tuple[Locator, ...]:
+        """The map, and the badge that says the socket is up: from there on, what happens in
+        the system is pushed to the page, so a test can act and then watch it arrive."""
+        return (self.locators.fleet_map, self.locators.live_connection)
 
     def show_missions(self) -> None:
         self.locators.missions_switch.click()

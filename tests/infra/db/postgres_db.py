@@ -40,6 +40,12 @@ class CommandRow:
 
 
 @dataclass(frozen=True)
+class MissionRow:
+    state: str
+    deleted: bool
+
+
+@dataclass(frozen=True)
 class AuditRow:
     action: str
     outcome: str
@@ -83,6 +89,9 @@ _SANDBOX: Final = """
 """
 _COMMAND: Final = """
     SELECT status::text, correlation_id::text, requested_by::text FROM commands WHERE id = %s
+"""
+_MISSION: Final = """
+    SELECT state::text, deleted_at IS NOT NULL AS deleted FROM missions WHERE id = %s
 """
 _COMMAND_AUDIT: Final = """
     SELECT action, outcome, actor_user_id::text, data->>'request_id' AS request_id
@@ -137,6 +146,11 @@ class PostgresDb:
     def command(self, command_id: str) -> CommandRow | None:
         rows = self._query("command", _COMMAND, command_id)
         return CommandRow(**rows[0]) if rows else None
+
+    def mission(self, mission_id: str) -> MissionRow | None:
+        """A mission's row, soft-deleted or not: the API never returns a deleted one."""
+        rows = self._query("mission", _MISSION, mission_id)
+        return MissionRow(**rows[0]) if rows else None
 
     def command_audit(self, command_id: str) -> tuple[AuditRow, ...]:
         rows = self._query("command_audit", _COMMAND_AUDIT, command_id)

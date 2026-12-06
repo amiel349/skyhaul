@@ -43,8 +43,8 @@ class LoginPage(BasePage):
         self.locators = LoginPageLocators(page)
         self._may_type_password = may_type_password
 
-    def wait_until_ready(self) -> None:
-        self.locators.form.wait_for()
+    def identity(self) -> tuple[Locator, ...]:
+        return (self.locators.form,)
 
     def sign_in(self, credentials: Credentials) -> None:
         """Fill in the form and submit it. What happens next is for the test to assert."""
