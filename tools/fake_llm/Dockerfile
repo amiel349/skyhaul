@@ -3,6 +3,8 @@ COPY --from=ghcr.io/astral-sh/uv:0.13.7 /uv /usr/local/bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 WORKDIR /app
 COPY pyproject.toml uv.lock .python-version ./
+COPY contracts/pyproject.toml ./contracts/pyproject.toml
+COPY contracts/src ./contracts/src
 COPY services/copilot ./services/copilot
 RUN uv sync --frozen --no-dev --package skyhaul-copilot --no-editable
 
