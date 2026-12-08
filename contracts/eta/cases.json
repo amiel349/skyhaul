@@ -1,0 +1,666 @@
+{
+  "$comment": "Shared ETA test vectors. Formula: contracts/eta/README.md. Schema: cases.schema.json. Python (fleet API) and TypeScript (web) run every case.",
+  "version": 1,
+  "constants": {
+    "earth_radius_m": 6371008.8,
+    "climb_mps": 3.0,
+    "descend_mps": 2.0,
+    "battery_warning_ratio": 0.8,
+    "tolerance_s": 1
+  },
+  "cases": [
+    {
+      "name": "flying-to-place-at-cruise",
+      "description": "FLYING at 40 m toward one place at the default 10 m/s.",
+      "input": {
+        "position": {
+          "lat": 32.067,
+          "lon": 34.796
+        },
+        "altitude_m": 40.0,
+        "flight_state": "FLYING",
+        "link": "UP",
+        "cruise_mps": 10.0,
+        "takeoff_altitude_m": null,
+        "targets": [
+          {
+            "lat": 32.0837,
+            "lon": 34.7982
+          }
+        ],
+        "lands_at_end": false,
+        "home": {
+          "lat": 32.06,
+          "lon": 34.8
+        },
+        "est_remaining_s": 1600
+      },
+      "expected": {
+        "eta_s": 187,
+        "stops_s": [
+          187
+        ],
+        "battery_warning": false
+      }
+    },
+    {
+      "name": "hovering-goto-card",
+      "description": "Card for a GOTO: a HOVERING drone and one place. Airborne, so no climb.",
+      "input": {
+        "position": {
+          "lat": 32.0718,
+          "lon": 34.7878
+        },
+        "altitude_m": 40.0,
+        "flight_state": "HOVERING",
+        "link": "UP",
+        "cruise_mps": 10.0,
+        "takeoff_altitude_m": null,
+        "targets": [
+          {
+            "lat": 32.1031,
+            "lon": 34.7999
+          }
+        ],
+        "lands_at_end": false,
+        "home": {
+          "lat": 32.06,
+          "lon": 34.8
+        },
+        "est_remaining_s": 1600
+      },
+      "expected": {
+        "eta_s": 366,
+        "stops_s": [
+          366
+        ],
+        "battery_warning": false
+      }
+    },
+    {
+      "name": "mission-remaining-legs",
+      "description": "FLYING an active mission: the current target and the two stops after it.",
+      "input": {
+        "position": {
+          "lat": 32.067,
+          "lon": 34.796
+        },
+        "altitude_m": 40.0,
+        "flight_state": "FLYING",
+        "link": "UP",
+        "cruise_mps": 10.0,
+        "takeoff_altitude_m": null,
+        "targets": [
+          {
+            "lat": 32.074,
+            "lon": 34.7912
+          },
+          {
+            "lat": 32.0837,
+            "lon": 34.7982
+          },
+          {
+            "lat": 32.0834,
+            "lon": 34.8011
+          }
+        ],
+        "lands_at_end": false,
+        "home": {
+          "lat": 32.06,
+          "lon": 34.8
+        },
+        "est_remaining_s": 1600
+      },
+      "expected": {
+        "eta_s": 244,
+        "stops_s": [
+          90,
+          216,
+          244
+        ],
+        "battery_warning": false
+      }
+    },
+    {
+      "name": "mission-last-leg",
+      "description": "FLYING the last stop of a mission. Missions end hovering, so no descent.",
+      "input": {
+        "position": {
+          "lat": 32.0812,
+          "lon": 34.7958
+        },
+        "altitude_m": 55.0,
+        "flight_state": "FLYING",
+        "link": "UP",
+        "cruise_mps": 10.0,
+        "takeoff_altitude_m": null,
+        "targets": [
+          {
+            "lat": 32.0834,
+            "lon": 34.8011
+          }
+        ],
+        "lands_at_end": false,
+        "home": {
+          "lat": 32.06,
+          "lon": 34.8
+        },
+        "est_remaining_s": 1600
+      },
+      "expected": {
+        "eta_s": 56,
+        "stops_s": [
+          56
+        ],
+        "battery_warning": false
+      }
+    },
+    {
+      "name": "landed-one-stop-mission",
+      "description": "Card for a LANDED drone: one-stop mission at 40 m. Climb 40/3 s, then the leg.",
+      "input": {
+        "position": {
+          "lat": 32.06,
+          "lon": 34.8
+        },
+        "altitude_m": 0.0,
+        "flight_state": "LANDED",
+        "link": "UP",
+        "cruise_mps": 10.0,
+        "takeoff_altitude_m": 40.0,
+        "targets": [
+          {
+            "lat": 32.0697,
+            "lon": 34.8152
+          }
+        ],
+        "lands_at_end": false,
+        "home": {
+          "lat": 32.06,
+          "lon": 34.8
+        },
+        "est_remaining_s": 1600
+      },
+      "expected": {
+        "eta_s": 193,
+        "stops_s": [
+          193
+        ],
+        "battery_warning": false
+      }
+    },
+    {
+      "name": "armed-multi-stop-mission",
+      "description": "Card for an ARMED drone: three stops at 60 m. Climb 60/3 s, then the legs.",
+      "input": {
+        "position": {
+          "lat": 32.095,
+          "lon": 34.82
+        },
+        "altitude_m": 0.0,
+        "flight_state": "ARMED",
+        "link": "UP",
+        "cruise_mps": 10.0,
+        "takeoff_altitude_m": 60.0,
+        "targets": [
+          {
+            "lat": 32.1045,
+            "lon": 34.7992
+          },
+          {
+            "lat": 32.1028,
+            "lon": 34.7956
+          },
+          {
+            "lat": 32.0837,
+            "lon": 34.7982
+          }
+        ],
+        "lands_at_end": false,
+        "home": {
+          "lat": 32.095,
+          "lon": 34.82
+        },
+        "est_remaining_s": 1800
+      },
+      "expected": {
+        "eta_s": 495,
+        "stops_s": [
+          243,
+          281,
+          495
+        ],
+        "battery_warning": false
+      }
+    },
+    {
+      "name": "returning-home-lands",
+      "description": "RETURNING at 40 m: fly home, then descend 40/2 s. No way home to add.",
+      "input": {
+        "position": {
+          "lat": 32.1031,
+          "lon": 34.7999
+        },
+        "altitude_m": 40.0,
+        "flight_state": "RETURNING",
+        "link": "UP",
+        "cruise_mps": 10.0,
+        "takeoff_altitude_m": null,
+        "targets": [
+          {
+            "lat": 32.06,
+            "lon": 34.8
+          }
+        ],
+        "lands_at_end": true,
+        "home": {
+          "lat": 32.06,
+          "lon": 34.8
+        },
+        "est_remaining_s": 1600
+      },
+      "expected": {
+        "eta_s": 499,
+        "stops_s": [
+          479
+        ],
+        "battery_warning": false
+      }
+    },
+    {
+      "name": "return-home-card-from-mission",
+      "description": "Card for abort then RETURN_HOME from a drone on a mission at 80 m.",
+      "input": {
+        "position": {
+          "lat": 32.1045,
+          "lon": 34.7992
+        },
+        "altitude_m": 80.0,
+        "flight_state": "FLYING",
+        "link": "UP",
+        "cruise_mps": 10.0,
+        "takeoff_altitude_m": null,
+        "targets": [
+          {
+            "lat": 32.06,
+            "lon": 34.8
+          }
+        ],
+        "lands_at_end": true,
+        "home": {
+          "lat": 32.06,
+          "lon": 34.8
+        },
+        "est_remaining_s": 2000
+      },
+      "expected": {
+        "eta_s": 535,
+        "stops_s": [
+          495
+        ],
+        "battery_warning": false
+      }
+    },
+    {
+      "name": "arriving-zero-distance",
+      "description": "FLYING with the target at its own position: 0 s, shown as arriving.",
+      "input": {
+        "position": {
+          "lat": 32.074,
+          "lon": 34.7912
+        },
+        "altitude_m": 40.0,
+        "flight_state": "FLYING",
+        "link": "UP",
+        "cruise_mps": 10.0,
+        "takeoff_altitude_m": null,
+        "targets": [
+          {
+            "lat": 32.074,
+            "lon": 34.7912
+          }
+        ],
+        "lands_at_end": false,
+        "home": {
+          "lat": 32.06,
+          "lon": 34.8
+        },
+        "est_remaining_s": 1600
+      },
+      "expected": {
+        "eta_s": 0,
+        "stops_s": [
+          0
+        ],
+        "battery_warning": false
+      }
+    },
+    {
+      "name": "link-lost",
+      "description": "Link LOST: the last position is stale, so no estimate.",
+      "input": {
+        "position": {
+          "lat": 32.067,
+          "lon": 34.796
+        },
+        "altitude_m": 40.0,
+        "flight_state": "FLYING",
+        "link": "LOST",
+        "cruise_mps": 10.0,
+        "takeoff_altitude_m": null,
+        "targets": [
+          {
+            "lat": 32.0837,
+            "lon": 34.7982
+          }
+        ],
+        "lands_at_end": false,
+        "home": {
+          "lat": 32.06,
+          "lon": 34.8
+        },
+        "est_remaining_s": 1600
+      },
+      "expected": {
+        "eta_s": null,
+        "stops_s": [],
+        "battery_warning": false
+      }
+    },
+    {
+      "name": "hovering-no-target",
+      "description": "HOVERING with no target: nothing to estimate.",
+      "input": {
+        "position": {
+          "lat": 32.0718,
+          "lon": 34.7878
+        },
+        "altitude_m": 40.0,
+        "flight_state": "HOVERING",
+        "link": "UP",
+        "cruise_mps": 10.0,
+        "takeoff_altitude_m": null,
+        "targets": [],
+        "lands_at_end": false,
+        "home": {
+          "lat": 32.06,
+          "lon": 34.8
+        },
+        "est_remaining_s": 1600
+      },
+      "expected": {
+        "eta_s": null,
+        "stops_s": [],
+        "battery_warning": false
+      }
+    },
+    {
+      "name": "landed-no-plan",
+      "description": "LANDED with no plan: nothing to estimate.",
+      "input": {
+        "position": {
+          "lat": 32.06,
+          "lon": 34.8
+        },
+        "altitude_m": 0.0,
+        "flight_state": "LANDED",
+        "link": "UP",
+        "cruise_mps": 10.0,
+        "takeoff_altitude_m": null,
+        "targets": [],
+        "lands_at_end": false,
+        "home": {
+          "lat": 32.06,
+          "lon": 34.8
+        },
+        "est_remaining_s": 1600
+      },
+      "expected": {
+        "eta_s": null,
+        "stops_s": [],
+        "battery_warning": false
+      }
+    },
+    {
+      "name": "landing-in-place",
+      "description": "LANDING: seconds away, not shown.",
+      "input": {
+        "position": {
+          "lat": 32.0718,
+          "lon": 34.7878
+        },
+        "altitude_m": 20.0,
+        "flight_state": "LANDING",
+        "link": "UP",
+        "cruise_mps": 10.0,
+        "takeoff_altitude_m": null,
+        "targets": [
+          {
+            "lat": 32.0718,
+            "lon": 34.7878
+          }
+        ],
+        "lands_at_end": true,
+        "home": {
+          "lat": 32.06,
+          "lon": 34.8
+        },
+        "est_remaining_s": 1600
+      },
+      "expected": {
+        "eta_s": null,
+        "stops_s": [],
+        "battery_warning": false
+      }
+    },
+    {
+      "name": "custom-cruise-slow",
+      "description": "Cruise 4.5 m/s after SET_SPEED: same leg as flying-to-place-at-cruise, slower.",
+      "input": {
+        "position": {
+          "lat": 32.067,
+          "lon": 34.796
+        },
+        "altitude_m": 40.0,
+        "flight_state": "FLYING",
+        "link": "UP",
+        "cruise_mps": 4.5,
+        "takeoff_altitude_m": null,
+        "targets": [
+          {
+            "lat": 32.0837,
+            "lon": 34.7982
+          }
+        ],
+        "lands_at_end": false,
+        "home": {
+          "lat": 32.06,
+          "lon": 34.8
+        },
+        "est_remaining_s": 1600
+      },
+      "expected": {
+        "eta_s": 415,
+        "stops_s": [
+          415
+        ],
+        "battery_warning": false
+      }
+    },
+    {
+      "name": "custom-cruise-fast-mission",
+      "description": "Cruise 20 m/s after SET_SPEED on a two-stop mission.",
+      "input": {
+        "position": {
+          "lat": 32.0697,
+          "lon": 34.8152
+        },
+        "altitude_m": 40.0,
+        "flight_state": "FLYING",
+        "link": "UP",
+        "cruise_mps": 20.0,
+        "takeoff_altitude_m": null,
+        "targets": [
+          {
+            "lat": 32.0734,
+            "lon": 34.793
+          },
+          {
+            "lat": 32.0774,
+            "lon": 34.7869
+          }
+        ],
+        "lands_at_end": false,
+        "home": {
+          "lat": 32.06,
+          "lon": 34.8
+        },
+        "est_remaining_s": 900
+      },
+      "expected": {
+        "eta_s": 143,
+        "stops_s": [
+          107,
+          143
+        ],
+        "battery_warning": false
+      }
+    },
+    {
+      "name": "battery-warning-just-over",
+      "description": "Trip plus way home just above 80% of est_remaining_s: warning.",
+      "input": {
+        "position": {
+          "lat": 32.1031,
+          "lon": 34.7999
+        },
+        "altitude_m": 40.0,
+        "flight_state": "FLYING",
+        "link": "UP",
+        "cruise_mps": 10.0,
+        "takeoff_altitude_m": null,
+        "targets": [
+          {
+            "lat": 32.0697,
+            "lon": 34.8152
+          }
+        ],
+        "lands_at_end": false,
+        "home": {
+          "lat": 32.06,
+          "lon": 34.8
+        },
+        "est_remaining_s": 741
+      },
+      "expected": {
+        "eta_s": 398,
+        "stops_s": [
+          398
+        ],
+        "battery_warning": true
+      }
+    },
+    {
+      "name": "battery-warning-just-under",
+      "description": "Trip plus way home just below 80% of est_remaining_s: no warning.",
+      "input": {
+        "position": {
+          "lat": 32.1031,
+          "lon": 34.7999
+        },
+        "altitude_m": 40.0,
+        "flight_state": "FLYING",
+        "link": "UP",
+        "cruise_mps": 10.0,
+        "takeoff_altitude_m": null,
+        "targets": [
+          {
+            "lat": 32.0697,
+            "lon": 34.8152
+          }
+        ],
+        "lands_at_end": false,
+        "home": {
+          "lat": 32.06,
+          "lon": 34.8
+        },
+        "est_remaining_s": 752
+      },
+      "expected": {
+        "eta_s": 398,
+        "stops_s": [
+          398
+        ],
+        "battery_warning": false
+      }
+    },
+    {
+      "name": "battery-return-home-adds-no-way-home",
+      "description": "A return home ends landed at home, so no way home is added: no warning. Adding a way home (one more descent) would cross 80%.",
+      "input": {
+        "position": {
+          "lat": 32.1045,
+          "lon": 34.7992
+        },
+        "altitude_m": 40.0,
+        "flight_state": "RETURNING",
+        "link": "UP",
+        "cruise_mps": 10.0,
+        "takeoff_altitude_m": null,
+        "targets": [
+          {
+            "lat": 32.06,
+            "lon": 34.8
+          }
+        ],
+        "lands_at_end": true,
+        "home": {
+          "lat": 32.06,
+          "lon": 34.8
+        },
+        "est_remaining_s": 656
+      },
+      "expected": {
+        "eta_s": 515,
+        "stops_s": [
+          495
+        ],
+        "battery_warning": false
+      }
+    },
+    {
+      "name": "battery-unknown",
+      "description": "est_remaining_s null (no BATTERY yet): never a warning.",
+      "input": {
+        "position": {
+          "lat": 32.067,
+          "lon": 34.796
+        },
+        "altitude_m": 40.0,
+        "flight_state": "FLYING",
+        "link": "UP",
+        "cruise_mps": 10.0,
+        "takeoff_altitude_m": null,
+        "targets": [
+          {
+            "lat": 32.0837,
+            "lon": 34.7982
+          }
+        ],
+        "lands_at_end": false,
+        "home": {
+          "lat": 32.06,
+          "lon": 34.8
+        },
+        "est_remaining_s": null
+      },
+      "expected": {
+        "eta_s": 187,
+        "stops_s": [
+          187
+        ],
+        "battery_warning": false
+      }
+    }
+  ]
+}

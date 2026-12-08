@@ -1,0 +1,255 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ETA test vectors",
+  "description": "Shared cases for the time-to-destination function (contracts/eta/README.md). Both implementations run every case.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$comment": {
+      "type": "string"
+    },
+    "version": {
+      "const": 1
+    },
+    "constants": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "earth_radius_m": {
+          "const": 6371008.8
+        },
+        "climb_mps": {
+          "const": 3.0
+        },
+        "descend_mps": {
+          "const": 2.0
+        },
+        "battery_warning_ratio": {
+          "const": 0.8
+        },
+        "tolerance_s": {
+          "const": 1
+        }
+      },
+      "required": [
+        "earth_radius_m",
+        "climb_mps",
+        "descend_mps",
+        "battery_warning_ratio",
+        "tolerance_s"
+      ]
+    },
+    "cases": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/Case"
+      }
+    }
+  },
+  "required": [
+    "version",
+    "constants",
+    "cases"
+  ],
+  "$defs": {
+    "GeoPoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "lat": {
+          "type": "number",
+          "minimum": -90,
+          "maximum": 90
+        },
+        "lon": {
+          "type": "number",
+          "minimum": -180,
+          "exclusiveMaximum": 180
+        }
+      },
+      "required": [
+        "lat",
+        "lon"
+      ]
+    },
+    "Seconds": {
+      "description": "Whole seconds, rounded half up: floor(x + 0.5).",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 86400
+    },
+    "Case": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "input": {
+          "$ref": "#/$defs/Input"
+        },
+        "expected": {
+          "$ref": "#/$defs/Expected"
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "input",
+        "expected"
+      ]
+    },
+    "Input": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "position": {
+          "description": "The drone's last reported position.",
+          "$ref": "#/$defs/GeoPoint"
+        },
+        "altitude_m": {
+          "description": "Altitude above home in meters (POSITION altitude_m).",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 150
+        },
+        "flight_state": {
+          "type": "string",
+          "enum": [
+            "LANDED",
+            "ARMED",
+            "TAKING_OFF",
+            "HOVERING",
+            "FLYING",
+            "RETURNING",
+            "LANDING"
+          ]
+        },
+        "link": {
+          "type": "string",
+          "enum": [
+            "UP",
+            "LOST"
+          ]
+        },
+        "cruise_mps": {
+          "description": "The drone's cruise speed: its last accepted SET_SPEED, else the simulator default 10.",
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 20
+        },
+        "takeoff_altitude_m": {
+          "description": "Altitude the plan climbs to when the drone starts on the ground (LANDED or ARMED). Null when airborne.",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 5,
+              "maximum": 120
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "targets": {
+          "description": "The stops still to fly, in order, the current target first. Empty when there is none.",
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "$ref": "#/$defs/GeoPoint"
+          }
+        },
+        "lands_at_end": {
+          "description": "The plan ends with a landing at the last target (a return home).",
+          "type": "boolean"
+        },
+        "home": {
+          "description": "The drone's home point, for the way home in the battery check.",
+          "$ref": "#/$defs/GeoPoint"
+        },
+        "est_remaining_s": {
+          "description": "BATTERY est_remaining_s, or null before the first BATTERY.",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "position",
+        "altitude_m",
+        "flight_state",
+        "link",
+        "cruise_mps",
+        "takeoff_altitude_m",
+        "targets",
+        "lands_at_end",
+        "home",
+        "est_remaining_s"
+      ],
+      "if": {
+        "properties": {
+          "flight_state": {
+            "enum": [
+              "LANDED",
+              "ARMED"
+            ]
+          },
+          "targets": {
+            "minItems": 1
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "takeoff_altitude_m": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    "Expected": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "eta_s": {
+          "description": "Seconds to the end of the plan, or null when there is no estimate.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Seconds"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stops_s": {
+          "description": "Seconds to reach each target, in input order. Empty when eta_s is null.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Seconds"
+          }
+        },
+        "battery_warning": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "eta_s",
+        "stops_s",
+        "battery_warning"
+      ]
+    }
+  }
+}
