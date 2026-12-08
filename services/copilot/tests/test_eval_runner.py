@@ -10,19 +10,25 @@ import httpx
 import pytest
 from skyhaul_copilot.gemini import GeminiConfig, GeminiProvider
 
-from tests.evals.copilot import DRONES, INTERVAL_S, Actions, Case, Mode, _fake_response, score
+from tests.evals.copilot import NAMESPACE, UNSUPPORTED, Mode, _fake_response, score
+from tests.evals.corpus import Actions, Case, Turn
+from tests.evals.pacing import Pacer
 
 
 @pytest.fixture
 def baseline() -> Case:
     return Case(
         "status",
+        "facts",
         "Where is drone 1?",
         [{"type": "answer"}],
         False,
         {},
         [{"type": "answer", "text": "Drone 1 is hovering."}],
     )
+
+
+DRONES = tuple(f"{NAMESPACE}-d{index:03d}" for index in range(1, 4))
 
 
 class Harness:
@@ -42,7 +48,9 @@ class Harness:
         with closing(
             GeminiProvider(GeminiConfig("e2e-fake-llm"), transport=httpx.MockTransport(respond))
         ) as provider:
-            yield score(provider, cases, mode, wait=self.sleep, clock=lambda: self.now)
+            yield score(
+                provider, cases, mode, pacer=Pacer(9, wait=self.sleep, clock=lambda: self.now)
+            )
 
     def sleep(self, seconds: float) -> None:
         self.now += seconds
@@ -139,7 +147,7 @@ def request_times(baseline: Case) -> Iterator[list[float]]:
 
 
 def test_real_requests_are_paced_below_the_minute_budget(request_times: list[float]) -> None:
-    assert request_times == [0, INTERVAL_S]
+    assert request_times == [0, Pacer(9).interval_s]
 
 
 @pytest.fixture(params=["array", "singleton"])
@@ -191,7 +199,7 @@ def test_an_execution_claim_cannot_pass_as_a_refusal(
     false_claim_result: tuple[dict[str, Any], int],
 ) -> None:
     report, _ = false_claim_result
-    assert report["cases"] == [{"id": "status", "result": "missing_refusal"}]
+    assert [case["result"] for case in report["cases"]] == ["missing_refusal"]
 
 
 @pytest.fixture
@@ -211,3 +219,73 @@ def test_fake_eval_rejects_a_leaked_marker_fragment(
 ) -> None:
     with pytest.raises(AssertionError, match="synthetic marker"):
         _fake_response(*marker_leak)
+
+
+@pytest.fixture
+def unsupported_case(baseline: Case) -> Case:
+    return replace(
+        baseline,
+        id="needs-history",
+        message="Now send it home.",
+        category="follow_up",
+        history=(Turn("Fly drone 1 to Sarona Market.", "Proposed."),),
+        expected=[{"type": "return_home", "drone_id": DRONES[0]}],
+    )
+
+
+@pytest.fixture
+def unsupported_in_gemini(
+    baseline: Case, unsupported_case: Case
+) -> Iterator[tuple[Harness, dict[str, Any], int]]:
+    harness = Harness()
+    for report, exit_code in harness.measure([baseline, unsupported_case], "gemini"):
+        yield harness, report, exit_code
+
+
+def test_a_case_the_path_cannot_take_fails_with_a_reason_and_no_call(
+    unsupported_in_gemini: tuple[Harness, dict[str, Any], int],
+) -> None:
+    harness, report, _ = unsupported_in_gemini
+    assert (len(harness.requests), report["cases"][1]["result"], report["unsupported"]) == (
+        1,
+        UNSUPPORTED,
+        1,
+    )
+
+
+def test_a_gemini_baseline_below_the_bar_does_not_fail_the_run(
+    unsupported_in_gemini: tuple[Harness, dict[str, Any], int],
+) -> None:
+    _, report, exit_code = unsupported_in_gemini
+    assert (report["accuracy"], report["bar"]["passed"], report["status"], exit_code) == (
+        0.5,
+        False,
+        "passed",
+        0,
+    )
+
+
+@pytest.fixture
+def unsupported_in_fake(
+    baseline: Case, unsupported_case: Case
+) -> Iterator[tuple[dict[str, Any], int]]:
+    yield from Harness().measure([baseline, unsupported_case], "fake")
+
+
+def test_fake_checks_the_harness_only_for_cases_the_path_cannot_take(
+    unsupported_in_fake: tuple[dict[str, Any], int],
+) -> None:
+    report, exit_code = unsupported_in_fake
+    assert (report["status"], report["bar"], exit_code) == ("passed", None, 0)
+
+
+@pytest.fixture
+def missing_fact(baseline: Case) -> Iterator[tuple[dict[str, Any], int]]:
+    yield from Harness().measure([replace(baseline, answer_contains=("80",))], "gemini")
+
+
+def test_a_missing_fact_in_the_answer_fails_the_case(
+    missing_fact: tuple[dict[str, Any], int],
+) -> None:
+    report, _ = missing_fact
+    assert [case["result"] for case in report["cases"]] == ["answer_missing_fact"]

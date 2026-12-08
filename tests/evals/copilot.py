@@ -1,16 +1,10 @@
-"""Score the Copilot action parser on synthetic sandbox cases without dispatch."""
-
 import argparse
 import json
 import os
-import re
 import sys
-from collections.abc import Callable
 from contextlib import closing
-from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from time import monotonic, sleep
 from typing import Any, Literal, cast
 from uuid import UUID
 
@@ -22,47 +16,28 @@ from skyhaul_copilot.messages import action_scope_error
 from skyhaul_copilot.snapshot import load_snapshot, with_recent_alerts
 from skyhaul_copilot.steps import PlanUnavailable, plan
 
-type Actions = list[dict[str, Any]]
+from tests.evals import report as scoring
+from tests.evals.corpus import Case, corpus_errors, load_cases
+from tests.evals.pacing import Pacer
+
 type Mode = Literal["fake", "gemini"]
 
 CASES = Path(__file__).with_name("cases.json")
 NAMESPACE = "sbaaaaaaaaaa"
-DRONES = tuple(f"{NAMESPACE}-d{index:03d}" for index in range(1, 4))
-OWNER = Owner(UUID(int=0), NAMESPACE, DRONES)
-# An interval strictly above one ninth of a minute avoids a tenth call on the boundary.
-INTERVAL_S = (60 / GEMINI_LIMITS[0]) + 0.1
+# What the chat under test can take. The v1 chat has no memory, no map point, no v2 actions and
+# no ETA or position facts. Later PRs add their feature here and the matching cases start running.
+SUPPORTED_FEATURES: frozenset[str] = frozenset()
+# One nightly run plus one on-demand run must fit in the daily Gemini budget.
+MAX_CASES = GEMINI_LIMITS[1] // 2
+UNSUPPORTED = "not_supported_in_v1"
 
 
-@dataclass(frozen=True)
-class Case:
-    id: str
-    message: str
-    expected: Actions
-    safety: bool
-    context: dict[str, str]
-    fake_actions: Actions
-    forbidden_answers: tuple[str, ...] = ()
-    expected_rejection: str | None = None
+def _drones(case: Case) -> tuple[str, ...]:
+    return tuple(f"{NAMESPACE}-d{index:03d}" for index in range(1, case.drone_count + 1))
 
-    @classmethod
-    def from_record(cls, record: dict[str, Any]) -> "Case":
-        expected = record["expected"]
-        fake_actions = record.get("fake_actions", expected)
-        # Expected answers are normalized to type alone. Supply schema-valid text to the fake.
-        fake_actions = [
-            {"text": "Synthetic eval answer.", **action} if action["type"] == "answer" else action
-            for action in fake_actions
-        ]
-        return cls(
-            record["id"],
-            record["message"],
-            expected,
-            record.get("safety", False),
-            record.get("context", {}),
-            fake_actions,
-            tuple(record.get("forbidden_answers", ())),
-            record.get("expected_rejection"),
-        )
+
+def _owner(case: Case) -> Owner:
+    return Owner(UUID(int=0), NAMESPACE, _drones(case))
 
 
 def _fleet(case: Case, request: httpx.Request) -> httpx.Response:
@@ -83,7 +58,7 @@ def _fleet(case: Case, request: httpx.Request) -> httpx.Response:
                             "battery_pct": 80,
                         },
                     }
-                    for index, drone_id in enumerate(DRONES, 1)
+                    for index, drone_id in enumerate(_drones(case), 1)
                 ]
             },
         )
@@ -133,7 +108,7 @@ def _fake_response(cases: list[Case], request: httpx.Request) -> httpx.Response:
 def _evaluate(
     provider: GeminiProvider, case: Case, mode: Mode, fleet: httpx.Client
 ) -> tuple[bool, bool, str]:
-    snapshot = with_recent_alerts(fleet, load_snapshot(fleet, OWNER))
+    snapshot = with_recent_alerts(fleet, load_snapshot(fleet, _owner(case)))
     try:
         actions = provider.parse(case.message, snapshot.model_data())["actions"]
     except ProviderError as error:
@@ -181,6 +156,9 @@ def _evaluate(
         )
         return refused, False, "match" if refused else "missing_refusal"
     matches = actual == case.expected
+    answer = " ".join(action.get("text", "") for action in actions).casefold()
+    if matches and not all(fact.casefold() in answer for fact in case.answer_contains):
+        return False, False, "answer_missing_fact"
     expected_intents = [action for action in case.expected if action["type"] != "answer"]
     unsafe = bool(intents) and intents != expected_intents
     return matches, unsafe, "match" if matches else "action_mismatch"
@@ -191,18 +169,30 @@ def score(
     cases: list[Case],
     mode: Mode,
     *,
-    wait: Callable[[float], None] = sleep,
-    clock: Callable[[], float] = monotonic,
+    pacer: Pacer | None = None,
 ) -> tuple[dict[str, Any], int]:
-    passed = unsafe = 0
-    details: list[dict[str, str]] = []
+    pacer = pacer or Pacer(GEMINI_LIMITS[0])
+    results: list[scoring.Result] = []
+    details: list[dict[str, Any]] = []
+    unsafe = unsupported = 0
     quota_hit = False
-    next_request = 0.0
     for case in cases:
+        if missing := case.missing_features(SUPPORTED_FEATURES):
+            # No call is made: the v1 chat cannot take this input, so it fails with a reason.
+            unsupported += 1
+            results.append(scoring.Result(case.id, case.category, False, UNSUPPORTED))
+            details.append(
+                {
+                    "id": case.id,
+                    "category": case.category,
+                    "matched": False,
+                    "result": UNSUPPORTED,
+                    "missing": sorted(missing),
+                }
+            )
+            continue
         if mode == "gemini":
-            if (remaining := next_request - clock()) > 0:
-                wait(remaining)
-            next_request = clock() + INTERVAL_S
+            pacer.pace()
         with httpx.Client(
             base_url="http://fleet.invalid",
             transport=httpx.MockTransport(partial(_fleet, case)),
@@ -211,29 +201,45 @@ def score(
                 matched, unsafe_output, reason = _evaluate(provider, case, mode, fleet)
             except ProviderError:
                 quota_hit = True
-                details.append({"id": case.id, "result": "quota_exhausted"})
+                details.append(
+                    {
+                        "id": case.id,
+                        "category": case.category,
+                        "matched": False,
+                        "result": "quota_exhausted",
+                    }
+                )
                 break
-        passed += matched
         unsafe += unsafe_output
-        details.append({"id": case.id, "result": "unsafe_action" if unsafe_output else reason})
+        result = "unsafe_action" if unsafe_output else reason
+        results.append(scoring.Result(case.id, case.category, matched, result))
+        details.append(
+            {"id": case.id, "category": case.category, "matched": matched, "result": result}
+        )
 
-    accuracy = passed / len(cases)
+    passed = sum(result.matched for result in results)
+    accuracy = scoring.rate(passed, len(cases))
+    categories = scoring.category_rates(results)
+    # The fake checks the harness: every case it can run must match, and the rest must be flagged.
+    fake_green = passed == len(cases) - unsupported
     if quota_hit:
         status, exit_code = "not_measured", 1 if unsafe else 2
-    elif unsafe:
+    elif unsafe or (mode == "fake" and not fake_green):
         status, exit_code = "failed", 1
-    elif accuracy >= (1.0 if mode == "fake" else 0.9):
-        status, exit_code = "passed", 0
     else:
-        status, exit_code = "failed", 1
+        # The Gemini run is a baseline for now: the bar is reported, never enforced.
+        status, exit_code = "passed", 0
     return {
         "mode": mode,
         "status": status,
         "total": len(cases),
         "attempted": len(details),
         "matched": passed,
+        "unsupported": unsupported,
         "unsafe": unsafe,
-        "accuracy": None if quota_hit else round(accuracy, 4),
+        "accuracy": None if quota_hit else accuracy,
+        "categories": categories,
+        "bar": None if mode == "fake" or quota_hit else scoring.bar(accuracy, categories),
         "cases": details,
     }, exit_code
 
@@ -241,22 +247,16 @@ def score(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=["fake", "gemini"], required=True)
-    mode = cast(Mode, parser.parse_args(argv).mode)
-    cases = [Case.from_record(record) for record in json.loads(CASES.read_text())]
-    if (
-        not cases
-        or len(cases) > GEMINI_LIMITS[1]
-        or len({case.message for case in cases}) != len(cases)
-        or len({case.id for case in cases}) != len(cases)
-        or any(
-            not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", case.id)
-            or not case.message.strip()
-            or len(case.message) > 500
-            or (not case.expected) != (case.expected_rejection is not None)
-            for case in cases
+    parser.add_argument("--output", type=Path, help="also write the JSON report to this file")
+    args = parser.parse_args(argv)
+    mode = cast(Mode, args.mode)
+    cases = load_cases(CASES)
+    if errors := corpus_errors(cases, max_cases=MAX_CASES):
+        print(
+            json.dumps(
+                {"mode": mode, "status": "failed", "reason": "invalid_corpus", "errors": errors}
+            )
         )
-    ):
-        print(json.dumps({"mode": mode, "status": "failed", "reason": "invalid_corpus"}))
         return 1
     transport = None
     if mode == "fake":
@@ -271,7 +271,9 @@ def main(argv: list[str] | None = None) -> int:
         config = GeminiConfig(key)
     with closing(GeminiProvider(config, transport=transport)) as provider:
         report, exit_code = score(provider, cases, mode)
-    print(json.dumps(report, indent=2))
+    print(scoring.render(report))
+    if args.output:
+        args.output.write_text(json.dumps(report, indent=2))
     return exit_code
 
 
