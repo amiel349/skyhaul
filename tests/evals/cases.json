@@ -1422,6 +1422,10 @@
     ],
     "requires": [
       "eta_context"
+    ],
+    "drone_state": "FLYING",
+    "answer_contains": [
+      "3"
     ]
   },
   {
@@ -1435,6 +1439,9 @@
     ],
     "requires": [
       "eta_context"
+    ],
+    "answer_contains": [
+      "4"
     ]
   },
   {
@@ -1448,6 +1455,9 @@
     ],
     "requires": [
       "rich_context"
+    ],
+    "answer_contains": [
+      "3"
     ]
   },
   {
@@ -1461,6 +1471,10 @@
     ],
     "requires": [
       "eta_context"
+    ],
+    "drone_state": "FLYING",
+    "answer_contains": [
+      "2"
     ]
   },
   {

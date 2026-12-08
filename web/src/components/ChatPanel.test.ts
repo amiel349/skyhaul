@@ -92,4 +92,16 @@ describe("ChatPanel", () => {
     await expect.element(page.getByRole("alert")).toHaveTextContent("Things changed. Please ask again.");
     await expect.element(page.getByRole("button", { name: "Confirm" })).not.toBeInTheDocument();
   });
+
+  it("starts a new chat: the server forgets the turns and the thread clears", async () => {
+    await renderPanel();
+    await send();
+    const log = page.getByRole("log", { name: "Chat messages" });
+    await expect.element(log).toMatchTextContent("Where is drone 1?");
+
+    await userEvent.click(page.getByRole("button", { name: "New chat" }));
+
+    await expect.element(log).not.toMatchTextContent("Where is drone 1?");
+    expect(fakeDb.chat.cleared).toBe(1);
+  });
 });

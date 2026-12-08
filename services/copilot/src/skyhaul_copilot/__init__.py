@@ -17,6 +17,7 @@ from werkzeug.exceptions import RequestEntityTooLarge
 from skyhaul_copilot.access import ChatError, sandbox_owner, unauthorized, unavailable
 from skyhaul_copilot.budgets import ChatBudgets
 from skyhaul_copilot.gemini import GeminiConfig, GeminiProvider
+from skyhaul_copilot.memory import Conversations
 from skyhaul_copilot.messages import Message, MessageConfig, reply_to_message
 from skyhaul_copilot.proposals import Proposals
 from skyhaul_copilot.wire import unique_members
@@ -46,11 +47,12 @@ def create_app(*, transport: httpx.BaseTransport | None = None) -> Flask:
 
     budgets = ChatBudgets(cache, gemini_limits=config.gemini_limits)
     proposals = Proposals(cache)
+    conversations = Conversations(cache)
 
     @app.errorhandler(ChatError)
     def chat_error(error: ChatError) -> tuple[Response, int]:
         request_id = getattr(g, "request_id", None) or str(uuid4())
-        if request.endpoint in ("messages", "confirm"):
+        if request.endpoint in ("messages", "confirm", "conversation"):
             log.info(
                 "chat request_id=%s provider=none duration_ms=%d code=%s",
                 request_id,
@@ -125,6 +127,7 @@ def create_app(*, transport: httpx.BaseTransport | None = None) -> Flask:
             owner=g.owner,
             budgets=budgets,
             proposals=proposals,
+            conversations=conversations,
             config=config,
             gemini=provider,
             request_id=g.request_id,
@@ -148,5 +151,16 @@ def create_app(*, transport: httpx.BaseTransport | None = None) -> Flask:
             "partial_failure" if "failed" in result else "accepted",
         )
         return jsonify(result)
+
+    @app.delete("/api/v1/copilot/conversation")
+    def conversation() -> Response:
+        # New chat. The owner and namespace come from the checks in check_access.
+        conversations.clear(g.owner)
+        log.info(
+            "chat request_id=%s provider=none duration_ms=%d code=conversation_cleared",
+            g.request_id,
+            (monotonic() - g.chat_started) * 1000,
+        )
+        return Response(status=204)
 
     return app

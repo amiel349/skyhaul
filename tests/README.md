@@ -76,22 +76,31 @@ tests for counters shared between workers.
 
 Each case in `cases.json` has a `category` (rephrasing, typo, hebrew, multi_drone, follow_up,
 clarify, refusal, facts, eta, map_pin). Expected results follow the approved SkyhaulAI v2
-behaviour (ADR 0025), so cases the v1 chat cannot do (history, `map_point`, v2 actions, ETA and
-position facts) are scored `not_supported_in_v1`: they fail in Gemini mode with no call, and the
-fake treats them as a harness check only. A path that gains a feature adds it to
-`SUPPORTED_FEATURES` in `tests/evals/copilot.py` and those cases start running. The harness
-already sends `history` as earlier turns and `map_point` as the place `map-pin` in the model
-data, and the fake fails if either is missing on the wire. The v2 schema, the `clarify` and v2
-actions and `map-pin` in the server's scope check come with PRs 5 and 6; the fake emits schema
-version 2 for v2 cases, so those PRs finish the wiring when they enable the feature.
+behaviour (ADR 0025). `SUPPORTED_FEATURES` in `tests/evals/copilot.py` lists what the chat can
+take today: `history`, `rich_context` and `eta_context` (PR 4). Cases that need `map_point` or
+v2 actions are scored `not_supported_in_v1`: they fail in Gemini mode with no call, and the fake
+treats them as a harness check only. The v2 schema, `clarify` and `map-pin` in the server's scope
+check come with PRs 5 and 6, which add their feature here.
+
+The harness calls Gemini the way the service does: the service's model context
+(`skyhaul_copilot.context.model_context`), the case history as earlier `user_input` and
+`model_output` steps (`skyhaul_copilot.memory.Turn`), and the service's retry rule
+(`skyhaul_copilot.messages.ask_gemini`: one retry after a timeout, a lost connection or a 5xx).
+Every call, retries included, goes through the pacer, and retries may use only the calls a run's
+share of the daily budget (`MAX_CASES`) leaves after its cases. The fake fleet gives every drone a
+position, a home, a cruise speed and a battery estimate; a FLYING drone flies to Azrieli Towers.
+ETA cases check the server's number in the answer (`answer_contains`). The fake fails if the
+history is missing from the earlier turns or the map pin from the places.
 A Gemini run with any provider failure never reports `passed`: it is `failed`, or
-`not_measured` when half or more of the calls failed.
+`not_measured` when half or more of the calls failed. The report counts failed attempts by
+reason code (`timeout`, `unavailable`, `http_4xx`, `http_5xx`, `rate_limited`, `incomplete`,
+`invalid_output`), retried or final, and lists each failed case with its codes.
 
 The workflow on `main` calls Gemini with the repository Actions secret `GEMINI_API_KEY`, on a
 nightly schedule and on demand (`gh workflow run copilot-evals.yml --ref main`, or the Actions
 tab). It reports the pass rate per category and overall, and whether the done bar (90% overall,
 no category under 80%) holds. The bar is reported only: the run is a baseline and fails only on
 an unsafe action. A quota response stops the run and reports "not measured". Calls are paced
-under 9 a minute, one attempt per case. The report (JSON, kept 90 days as the
+under 9 a minute, with at most one retry per case. The report (JSON, kept 90 days as the
 `copilot-eval-report` artifact) contains case IDs and scores. Prompts, provider replies and
 credentials stay out of it.

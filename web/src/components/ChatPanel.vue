@@ -26,6 +26,11 @@ function confirm(turnId: number) {
   void chat.confirm(turnId);
 }
 
+function newChat() {
+  input.value?.focus();
+  void chat.newChat();
+}
+
 function choose(text: string) {
   draft.value = text;
   input.value?.focus();
@@ -54,14 +59,25 @@ watch(
   >
     <header>
       <h2>Ask SkyhaulAI</h2>
-      <AppButton
-        variant="quiet"
-        size="sm"
-        aria-label="Close chat"
-        @click="$emit('close')"
-      >
-        Close
-      </AppButton>
+      <div class="actions">
+        <AppButton
+          v-if="available"
+          variant="quiet"
+          size="sm"
+          :disabled="chat.busy"
+          @click="newChat"
+        >
+          New chat
+        </AppButton>
+        <AppButton
+          variant="quiet"
+          size="sm"
+          aria-label="Close chat"
+          @click="$emit('close')"
+        >
+          Close
+        </AppButton>
+      </div>
     </header>
     <p
       v-if="!available"
@@ -106,6 +122,13 @@ watch(
           {{ suggestion }}
         </AppButton>
       </div>
+      <p
+        v-if="chat.newChatError"
+        class="failure"
+        role="alert"
+      >
+        {{ chat.newChatError }}
+      </p>
       <div
         role="log"
         aria-label="Chat messages"
@@ -196,6 +219,7 @@ watch(
 header, form { padding: 14px 16px; }
 header { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); }
 h2 { margin: 0; font-size: 18px; }
+.actions { display: flex; gap: 6px; }
 .history { flex: 1; min-height: 0; overflow-y: auto; padding: 16px; }
 p { margin: 0; }
 .notice { font-size: 13px; padding: 12px; border: 1px solid var(--line); border-radius: 6px; }

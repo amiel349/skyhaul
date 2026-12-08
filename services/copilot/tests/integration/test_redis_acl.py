@@ -11,6 +11,7 @@ import pytest
 import redis
 from skyhaul_copilot.access import ChatError, Owner
 from skyhaul_copilot.budgets import PACIFIC, ChatBudgets
+from skyhaul_copilot.memory import Conversations, Turn
 from skyhaul_copilot.proposals import Proposals
 from skyhaul_copilot.steps import Step
 from testcontainers.community.redis import RedisContainer
@@ -181,3 +182,51 @@ def test_a_new_sandbox_cannot_consume_an_old_proposal(
         store.take(restarted, proposal_id)
 
     assert exc.value.status == 404
+
+
+@pytest.fixture
+def owner() -> Owner:
+    return Owner(uuid4(), "sbaaaaaaaaaa", ("sbaaaaaaaaaa-d001",))
+
+
+def test_memory_keeps_the_last_six_turns_with_a_ttl(
+    copilot_cache: redis.Redis, owner: Owner
+) -> None:
+    memory = Conversations(copilot_cache)
+    for index in range(8):
+        memory.remember(owner, Turn(f"message {index}", "reply"))
+
+    assert [turn.user for turn in memory.history(owner)] == [f"message {i}" for i in range(2, 8)]
+    assert 895 <= copilot_cache.ttl(f"copilot:conv:{owner.user_id}:{owner.namespace}") <= 900
+
+
+def test_parallel_tabs_leave_six_turns_and_a_ttl(
+    copilot_cache: redis.Redis, owner: Owner, pool: ThreadPoolExecutor
+) -> None:
+    memories = [Conversations(copilot_cache) for _ in range(12)]
+
+    list(pool.map(lambda memory: memory.remember(owner, Turn("tab", "reply")), memories))
+
+    key = f"copilot:conv:{owner.user_id}:{owner.namespace}"
+    assert (len(memories[0].history(owner)), copilot_cache.ttl(key) > 0) == (6, True)
+
+
+def test_memory_is_private_to_the_user_and_the_sandbox(
+    copilot_cache: redis.Redis, owner: Owner
+) -> None:
+    memory = Conversations(copilot_cache)
+    memory.remember(owner, Turn("mine", "reply"))
+    other_user = Owner(uuid4(), owner.namespace, owner.drone_ids)
+    restarted = Owner(owner.user_id, "sbbbbbbbbbbb", ("sbbbbbbbbbbb-d001",))
+
+    assert (memory.history(other_user), memory.history(restarted)) == ((), ())
+
+
+def test_new_chat_clears_the_turns_and_can_repeat(copilot_cache: redis.Redis, owner: Owner) -> None:
+    memory = Conversations(copilot_cache)
+    memory.remember(owner, Turn("mine", "reply"))
+
+    memory.clear(owner)
+    memory.clear(owner)
+
+    assert memory.history(owner) == ()
