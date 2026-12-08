@@ -3,7 +3,8 @@
 The transaction stores telemetry, applies ACK and NACK replies to their commands and
 MISSION_STATUS to missions (forward-only CAS updates, in arrival order), and inserts drone
 alerts once per msg_id, then clears the battery alerts a BATTERY message shows recovered
-(``battery.py``). Redis then gets the latest state and the ``command.updated``,
+(``battery.py``). Redis then gets the latest state (with the cruise speed of each SET_SPEED
+the transaction moved to ACKED) and the ``command.updated``,
 ``mission.updated``, ``alert.raised`` and ``alert.updated`` events.
 Nothing is acked before the commit. A failed flush keeps the batch for the next attempt;
 the insert skips stored msg_ids and the Redis writes are idempotent, so a retry is safe.
@@ -31,7 +32,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from skyhaul_ingestor import store
 from skyhaul_ingestor.battery import BATTERY_CODES, Key, OpenBatteryAlerts
-from skyhaul_ingestor.handlers import Handled, MissionUpdate, Reply
+from skyhaul_ingestor.handlers import Handled, MissionUpdate, Reply, StateUpdate, cruise_update
 from skyhaul_ingestor.logs import log_command_updates
 from skyhaul_ingestor.registry import RegistryCache
 from skyhaul_ingestor.state import StateWriter
@@ -56,6 +57,8 @@ class Batch:
     # Events of committed changes not yet published; kept if the Redis step fails, because
     # the retried transaction finds the commands already moved and returns none again.
     events: list[dict[str, Any]] = field(default_factory=list)
+    # The same for the cruise speeds of committed SET_SPEED ACKs (drone id, state update).
+    speeds: list[tuple[str, StateUpdate]] = field(default_factory=list)
 
     def add(self, item: Pending, now: float) -> None:
         if not self.items:
@@ -102,20 +105,22 @@ class Flusher:
             }
             inserted = store.insert_telemetry(session, list(rows.values()))
             applied = Counter[str]()
-            events, alerts = self._apply(session, batch, known, applied)
+            events, alerts, speeds = self._apply(session, batch, known, applied)
             cleared, open_battery = self._clear_battery(session, batch, known, alerts)
         # Only once committed: a failed flush is retried with the same events and open set.
         log_command_updates(log, events)
         batch.events.extend(events + cleared)
+        batch.speeds.extend(speeds)
         self._battery.replace(open_battery)
         updates = [
             (item.drone_id, state)
             for item in batch.items
             if item.drone_id in known and (state := item.handled.state) is not None
         ]
-        self._state.write(updates, self._wall_clock())
+        self._state.write(updates + batch.speeds, self._wall_clock())
         self._state.publish(batch.events)
         batch.events.clear()
+        batch.speeds.clear()
         ack(batch.items[-1].tag)
         if self._on_heartbeats is not None:
             heard = {i.drone_id for i in batch.items if i.handled.heartbeat and i.drone_id in known}
@@ -136,17 +141,18 @@ class Flusher:
 
     def _apply(
         self, session: Session, batch: Batch, known: set[str], applied: Counter[str]
-    ) -> tuple[list[dict[str, Any]], list[Alert]]:
+    ) -> tuple[list[dict[str, Any]], list[Alert], list[tuple[str, StateUpdate]]]:
         """Apply replies, mission statuses and alerts in arrival order, with one event per
         change. Unknown, duplicate, mismatched or out-of-order messages change nothing.
-        Returns the events and the new alerts."""
+        Returns the events, the new alerts and the cruise speeds of applied SET_SPEED ACKs."""
         events: list[dict[str, Any]] = []
+        speeds: list[tuple[str, StateUpdate]] = []
         for item in batch.items:
             if item.drone_id not in known:
                 continue
             handled = item.handled
             if handled.reply is not None:
-                events += self._apply_reply(session, handled.reply, applied)
+                events += self._apply_reply(session, handled.reply, applied, speeds)
             if handled.mission is not None:
                 events += self._apply_mission(session, handled.mission, applied)
         alerts = store.insert_alerts(
@@ -155,7 +161,7 @@ class Flusher:
         )
         applied["alerts"] += len(alerts)
         events += [{"event": ALERT_RAISED, "data": alert_json(a)} for a in alerts]
-        return events, alerts
+        return events, alerts, speeds
 
     def _clear_battery(
         self, session: Session, batch: Batch, known: set[str], alerts: list[Alert]
@@ -175,7 +181,11 @@ class Flusher:
         return events, open_battery
 
     def _apply_reply(
-        self, session: Session, reply: Reply, applied: Counter[str]
+        self,
+        session: Session,
+        reply: Reply,
+        applied: Counter[str],
+        speeds: list[tuple[str, StateUpdate]],
     ) -> list[dict[str, Any]]:
         command = store.apply_reply(session, reply)
         if command is None:
@@ -190,6 +200,8 @@ class Flusher:
             return []
         applied["replies"] += 1
         events = [{"event": COMMAND_UPDATED, "data": command_json(command)}]
+        if (speed := cruise_update(command, reply)) is not None:
+            speeds.append((command.drone_id, speed))
         mission = store.apply_start_reply(session, command)
         if mission is not None:
             events.append({"event": MISSION_UPDATED, "data": mission_json(mission)})

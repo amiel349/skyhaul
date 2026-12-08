@@ -15,6 +15,7 @@ from skyhaul_copilot.steps import PlanUnavailable, Step, plan, waypoint
 
 LIFETIME_S = 60
 ASK_AGAIN = "Things changed. Please ask again."
+BATTERY_WARNING = "Battery may not last the trip"
 
 
 def _key(owner: Owner, proposal_id: UUID) -> str:
@@ -29,6 +30,8 @@ class Proposals:
         self, owner: Owner, actions: list[dict[str, Any]], steps: tuple[Step, ...]
     ) -> dict[str, Any]:
         proposal_id = uuid4()
+        # The stored steps are the card's steps, one for one. The ETA is left out: confirm
+        # re-plans from the drone's new position, so its estimate always differs a little.
         record = {"actions": actions, "steps": [step.identity() for step in steps]}
         try:
             seconds, micros = self._cache.time()
@@ -39,11 +42,15 @@ class Proposals:
                 raise unavailable()
         except redis.RedisError:
             raise unavailable() from None
+        # Name drones by number, not by their stored name, which is untrusted text.
+        low = sorted({int(step.drone_id[-3:]) for step in steps if step.eta.battery_warning})
+        warning = f"{BATTERY_WARNING}: " + ", ".join(f"drone {n}" for n in low) if low else None
         return {
             "kind": "proposal",
             "proposal_id": str(proposal_id),
             "expires_at": datetime.fromtimestamp(expires_ms / 1000, UTC).isoformat(),
-            "steps": [step.card() for step in steps],
+            "steps": [step.display() for step in steps],
+            **({"warning": warning} if warning else {}),
         }
 
     def take(self, owner: Owner, proposal_id: UUID) -> tuple[list[dict[str, Any]], list[object]]:

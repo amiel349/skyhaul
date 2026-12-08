@@ -713,6 +713,8 @@ export interface components {
             target: components["schemas"]["GeoPoint"] | null;
             mission_id: components["schemas"]["Uuid"] | null;
             link: components["schemas"]["LinkState"];
+            /** @description Cruise speed in m/s for the time to destination (contracts/eta/README.md): the speed of the drone's last accepted SET_SPEED, else the simulator default 10. Not the instant ground speed. */
+            cruise_mps?: number;
             last_heartbeat_at: string | null;
             last_seen_at: string | null;
             ts: components["schemas"]["Timestamp"] | null;

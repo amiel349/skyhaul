@@ -19,7 +19,7 @@ from skyhaul_fleet_core.models import Command, CommandStatus
 from skyhaul_fleet_core.transitions import COMMAND_TRANSITIONS
 from skyhaul_ingestor import store
 from skyhaul_ingestor.batch import Batch, Flusher, Pending
-from skyhaul_ingestor.handlers import Reply, handle
+from skyhaul_ingestor.handlers import Reply, StateUpdate, handle
 from skyhaul_ingestor.registry import RegistryCache
 from sqlalchemy.exc import OperationalError
 
@@ -28,8 +28,8 @@ codec = Codec()
 DRONE = "u-d001"
 
 
-def ack(command_id: uuid.UUID, drone_id: str = DRONE) -> Any:
-    payload = AckPayload(command_msg_id=str(command_id), command_type="ARM")
+def ack(command_id: uuid.UUID, drone_id: str = DRONE, command_type: str = "ARM") -> Any:
+    payload = AckPayload(command_msg_id=str(command_id), command_type=command_type)
     return codec.new(MessageType.ACK, drone_id, payload, str(uuid.uuid4()))
 
 
@@ -46,11 +46,15 @@ class Sessions:
 
 
 class State:
-    def __init__(self, log: list[str]) -> None:
-        self.log = log
+    def __init__(self, log: list[str], fail_write: bool = False) -> None:
+        self.log, self.fail_write = log, fail_write
         self.published: list[dict[str, Any]] = []
+        self.written: list[tuple[str, StateUpdate]] = []
 
-    def write(self, _updates: object, _seen: datetime) -> int:
+    def write(self, updates: list[tuple[str, StateUpdate]], _seen: datetime) -> int:
+        if self.fail_write:
+            raise ConnectionError("redis down")
+        self.written.extend(updates)
         return 0
 
     def publish(self, events: list[dict[str, Any]]) -> None:
@@ -58,12 +62,17 @@ class State:
         self.published.extend(events)
 
 
-def command(command_id: uuid.UUID, status: CommandStatus) -> Command:
+def command(
+    command_id: uuid.UUID,
+    status: CommandStatus,
+    type: str = "ARM",
+    payload: dict[str, Any] | None = None,
+) -> Command:
     return Command(
         id=command_id,
         drone_id=DRONE,
-        type="ARM",
-        payload={},
+        type=type,
+        payload=payload or {},
         correlation_id=uuid.uuid4(),
         status=status,
         late=False,
@@ -100,7 +109,9 @@ def test_nack_carries_reason_and_detail_as_plain_text() -> None:
     )
     nack = codec.new(MessageType.NACK, DRONE, payload, str(uuid.uuid4()))
     reply = handle(nack, NOW).reply
-    assert reply == Reply(command_id, DRONE, CommandStatus.NACKED, NOW, "BATTERY_TOO_LOW", detail)
+    assert reply == Reply(
+        command_id, DRONE, CommandStatus.NACKED, NOW, "BATTERY_TOO_LOW", detail, ts=nack.ts
+    )
 
 
 def test_flush_applies_a_reply_once_ignores_unknown_and_mismatched_and_counts_them(
@@ -174,3 +185,69 @@ def test_the_sweeper_moves_are_forward_moves_of_the_transition_table() -> None:
     assert CommandStatus.FAILED in COMMAND_TRANSITIONS[CommandStatus.PENDING]
     # A late reply after the sweep still wins.
     assert CommandStatus.ACKED in COMMAND_TRANSITIONS[CommandStatus.TIMED_OUT]
+
+
+def batch_of(msg: Any) -> Batch:
+    batch = Batch()
+    batch.add(Pending(1, msg.drone_id, handle(msg, NOW)), now=0.0)
+    return batch
+
+
+def flush(state: State, batch: Batch) -> None:
+    flusher = Flusher(Sessions([]), RegistryCache(), state, Counter())  # type: ignore[arg-type]
+    flusher.flush(batch, lambda _tag: None)
+
+
+def test_an_acked_set_speed_writes_its_speed_as_the_cruise_speed(
+    known_commands: dict[uuid.UUID, Command],
+) -> None:
+    mine = uuid.uuid4()
+    known_commands[mine] = command(mine, CommandStatus.SENT, "SET_SPEED", {"speed_mps": 7.5})
+    state, reply = State([]), ack(mine, command_type="SET_SPEED")
+
+    flush(state, batch_of(reply))
+
+    assert state.written == [(DRONE, StateUpdate("spd", reply.ts, {"cruise_mps": 7.5}))]
+
+
+def test_a_nacked_set_speed_leaves_the_cruise_speed(
+    known_commands: dict[uuid.UUID, Command],
+) -> None:
+    mine = uuid.uuid4()
+    known_commands[mine] = command(mine, CommandStatus.SENT, "SET_SPEED", {"speed_mps": 7.5})
+    payload = NackPayload(
+        command_msg_id=str(mine), command_type="SET_SPEED", reason="INVALID_STATE", detail="no"
+    )
+    state = State([])
+
+    flush(state, batch_of(codec.new(MessageType.NACK, DRONE, payload, str(uuid.uuid4()))))
+
+    assert state.written == []
+
+
+def test_an_ack_of_another_command_type_leaves_the_cruise_speed(
+    known_commands: dict[uuid.UUID, Command],
+) -> None:
+    mine = uuid.uuid4()
+    known_commands[mine] = command(mine, CommandStatus.SENT)
+    state = State([])
+
+    flush(state, batch_of(ack(mine)))
+
+    assert state.written == []
+
+
+def test_a_failed_redis_write_keeps_the_committed_cruise_speed_for_the_retry(
+    known_commands: dict[uuid.UUID, Command],
+) -> None:
+    # The retried transaction finds the command already ACKED and returns nothing again.
+    mine = uuid.uuid4()
+    known_commands[mine] = command(mine, CommandStatus.SENT, "SET_SPEED", {"speed_mps": 7.5})
+    reply = ack(mine, command_type="SET_SPEED")
+    batch, state = batch_of(reply), State([])
+    with pytest.raises(ConnectionError):
+        flush(State([], fail_write=True), batch)
+
+    flush(state, batch)
+
+    assert state.written == [(DRONE, StateUpdate("spd", reply.ts, {"cruise_mps": 7.5}))]

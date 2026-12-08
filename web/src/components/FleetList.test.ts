@@ -106,4 +106,24 @@ describe("FleetList", () => {
     await expect.element(page.getByText(hostile, { exact: true })).toBeInTheDocument();
     expect(page.getByRole("img").elements()).toHaveLength(0);
   });
+
+  it("shows the time to the target on the row of a drone that is flying to one", async () => {
+    await renderList(
+      droneFaketory.build({ id: "d1", state: liveStateFaketory.build({ target: { lat: 32.009, lon: 34.8 } }) }),
+      droneFaketory.build({ id: "d2", state: liveStateFaketory.build({ target: null }) }),
+      droneFaketory.build({ id: "d3", state: liveStateFaketory.build({ flight_state: "LANDING", target: { lat: 32.009, lon: 34.8 } }) }),
+    );
+
+    await expect.element(row("d1").getByText("ETA about 2 min", { exact: true })).toBeInTheDocument();
+    await expect.element(row("d2").getByText(/ETA/)).not.toBeInTheDocument();
+    await expect.element(row("d3").getByText(/ETA/)).not.toBeInTheDocument();
+  });
+
+  it("says unknown on the row of a drone whose link is lost", async () => {
+    await renderList(
+      droneFaketory.build({ id: "d1", state: liveStateFaketory.build({ link: "LOST", target: { lat: 32.009, lon: 34.8 } }) }),
+    );
+
+    await expect.element(row("d1").getByText("ETA unknown", { exact: true })).toBeInTheDocument();
+  });
 });

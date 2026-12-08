@@ -3133,6 +3133,12 @@
           "link": {
             "$ref": "#/components/schemas/LinkState"
           },
+          "cruise_mps": {
+            "description": "Cruise speed in m/s for the time to destination (contracts/eta/README.md): the speed of the drone's last accepted SET_SPEED, else the simulator default 10. Not the instant ground speed.",
+            "type": "number",
+            "minimum": 0.5,
+            "maximum": 20
+          },
           "last_heartbeat_at": {
             "anyOf": [
               {

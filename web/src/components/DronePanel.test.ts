@@ -232,4 +232,42 @@ describe("DronePanel", () => {
     await expect.element(shown(hostile)).toBeInTheDocument();
     expect(page.getByRole("img").elements()).toHaveLength(0);
   });
+
+  // 1000 m north of the faketory position at the default 10 m/s: 100 s, "about 2 min".
+  const TARGET = { lat: 32.009, lon: 34.8 };
+
+  it("shows the time to the target while FLYING toward one", async () => {
+    await renderPanel("d1", droneFaketory.build({ id: "d1", state: liveStateFaketory.build({ target: TARGET }) }));
+
+    await expect.element(await fact("Time to target")).toHaveTextContent("about 2 min");
+  });
+
+  it("adds the landing to the time of a RETURNING drone", async () => {
+    // 400 m at 2 m/s plus 20 m of descent at 2 m/s: 210 s.
+    const state = liveStateFaketory.build({ flight_state: "RETURNING", target: { lat: 32.0036, lon: 34.8 }, cruise_mps: 2 });
+
+    await renderPanel("d1", droneFaketory.build({ id: "d1", state }));
+
+    await expect.element(await fact("Time to target")).toHaveTextContent("about 4 min");
+  });
+
+  it.each(["HOVERING", "LANDING", "LANDED", "ARMED"] as const)("hides the time to the target when %s", async (flight_state) => {
+    await renderPanel("d1", droneFaketory.build({ id: "d1", state: liveStateFaketory.build({ flight_state, target: TARGET }) }));
+
+    await expect.element(shown("Flight state")).toBeInTheDocument();
+    await expect.element(shown("Time to target")).not.toBeInTheDocument();
+  });
+
+  it("hides the time to the target when the drone has none", async () => {
+    await renderPanel("d1", droneFaketory.build({ id: "d1", state: liveStateFaketory.build({ target: null }) }));
+
+    await expect.element(shown("Flight state")).toBeInTheDocument();
+    await expect.element(shown("Time to target")).not.toBeInTheDocument();
+  });
+
+  it("says unknown when the link is lost", async () => {
+    await renderPanel("d1", droneFaketory.build({ id: "d1", state: liveStateFaketory.build({ target: TARGET, link: "LOST" }) }));
+
+    await expect.element(await fact("Time to target")).toHaveTextContent("unknown");
+  });
 });

@@ -14,6 +14,7 @@ import StatusChip from "../components/StatusChip.vue";
 import { batteryBand, linkChip, type BatteryBand, type Tone } from "../components/status";
 import { missionTitle } from "../missions/title";
 import { useAuthStore } from "../stores/auth";
+import { useEtaStore } from "../stores/eta";
 import { useFleetStore, type FleetDrone } from "../stores/fleet";
 import { useMissionsStore } from "../stores/missions";
 import { namespaceOf } from "../stores/namespace";
@@ -21,6 +22,7 @@ import { useSandboxStore } from "../stores/sandbox";
 
 const auth = useAuthStore();
 const fleet = useFleetStore();
+const eta = useEtaStore();
 const missions = useMissionsStore();
 const sandbox = useSandboxStore();
 
@@ -86,6 +88,7 @@ const columns = computed<Column<FleetDrone>[]>(() => [
     cell: (d) => formatAgo(seenAt(d), now.value),
     sortValue: (d) => (seenAt(d) ? Date.parse(seenAt(d)!) : 0),
   },
+  { key: "eta", header: "Time to target", cell: (d) => eta.forDrone(d.id) ?? "" },
   { key: "mission", header: "Mission", sortable: true, cell: missionOf },
   ...(manyNamespaces.value ? [{ key: "namespace", header: "Namespace", sortable: true, cell: (d: FleetDrone) => namespaceOf(d.id) }] : []),
   { key: "actions", header: "Actions" },

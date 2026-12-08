@@ -440,4 +440,29 @@ describe("MissionDetail", () => {
     await expect.element(button("Launch")).not.toBeInTheDocument();
     await expect.element(button("Cancel mission")).not.toBeInTheDocument();
   });
+
+  it("shows the time to the next stop and to the end of an active mission", async () => {
+    const { pinia } = await renderDetail({ state: "ACTIVE", waypoint_index: 0, progress_pct: 10 });
+    useFleetStore(pinia).applyState(
+      droneStateEventFaketory.build({ drone_id: "d1", state: liveStateFaketory.build({ ts: "2026-01-01T00:02:00Z" }) }),
+    );
+
+    await expect.element(await fact("Next stop in")).toHaveTextContent("about 2 min");
+    await expect.element(await fact("Mission ends in")).toHaveTextContent("about 4 min");
+  });
+
+  it("says unknown when the drone's link is lost", async () => {
+    const { pinia } = await renderDetail({ state: "ACTIVE", waypoint_index: 0, progress_pct: 10 });
+    useFleetStore(pinia).applyState(
+      droneStateEventFaketory.build({ drone_id: "d1", state: liveStateFaketory.build({ link: "LOST", ts: "2026-01-01T00:02:00Z" }) }),
+    );
+
+    await expect.element(await fact("Next stop in")).toHaveTextContent("unknown");
+  });
+
+  it("shows no time for a mission that is not active", async () => {
+    await renderDetail({ state: "PLANNED" });
+
+    await expect.element(page.getByText("Next stop in", { exact: true })).not.toBeInTheDocument();
+  });
 });

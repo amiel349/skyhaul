@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { useAuthStore } from "../stores/auth";
+import { useEtaStore } from "../stores/eta";
 import { useFleetStore } from "../stores/fleet";
 import { useSelectionStore } from "../stores/selection";
 import BatteryBar from "./BatteryBar.vue";
@@ -13,9 +14,12 @@ import { linkChip } from "./status";
 
 const auth = useAuthStore();
 const fleet = useFleetStore();
+const etaStore = useEtaStore();
 const selection = useSelectionStore();
 const drone = computed(() => (selection.selectedId ? fleet.drones.get(selection.selectedId) : undefined));
 const state = computed(() => drone.value?.state ?? null);
+// Recomputed with every telemetry message; the store keeps the text steady between refreshes.
+const eta = computed(() => (drone.value ? etaStore.forDrone(drone.value.id) : null));
 const position = computed(() => state.value?.position ?? null);
 // Without command:send there is no command UI at all.
 const canCommand = computed(() => auth.can("command:send"));
@@ -183,6 +187,15 @@ const armed = computed(() => (state.value?.armed == null ? NO_DATA : state.value
               data-testid="drone-panel-target"
             >
               {{ formatPoint(state?.target) }}
+            </dd>
+          </div>
+          <div v-if="eta">
+            <dt>Time to target</dt>
+            <dd
+              class="muted"
+              data-testid="drone-panel-eta"
+            >
+              {{ eta }}
             </dd>
           </div>
           <div>

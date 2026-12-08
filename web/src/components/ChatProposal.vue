@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import type { components } from "@contracts/api/copilot-api.v1";
+import { formatPlanned } from "../eta/display";
 import { useCommandsStore } from "../stores/commands";
 import AppButton from "./AppButton.vue";
 
@@ -33,12 +34,36 @@ const rows = computed(() => props.proposal.steps.map((step, index) => {
     aria-label="Proposed steps"
   >
     <p>{{ proposal.text }}</p>
+    <p
+      v-if="proposal.warning"
+      class="warning"
+      role="note"
+      data-testid="chat-proposal-warning"
+    >
+      Warning: {{ proposal.warning }}
+    </p>
     <ol>
       <li
         v-for="({ step, outcome, commands: tracked }, index) in rows"
         :key="index"
       >
         <strong>{{ step.description }}</strong>
+        <div
+          v-if="step.eta_s !== undefined"
+          class="eta"
+          data-testid="chat-proposal-eta"
+        >
+          <template v-if="step.stop_eta_s?.length">
+            <span
+              v-for="(stop, stopIndex) in step.stop_eta_s"
+              :key="stopIndex"
+            >Stop {{ stopIndex + 1 }}: {{ formatPlanned(stop).toLowerCase() }}. </span>
+            <span>Total: {{ formatPlanned(step.eta_s).toLowerCase() }}</span>
+          </template>
+          <template v-else>
+            {{ formatPlanned(step.eta_s) }}
+          </template>
+        </div>
         <div v-if="outcome?.status === 'accepted'">
           Accepted by Fleet
         </div>
@@ -98,4 +123,6 @@ ol > li { padding: 3px 0; }
 ul { color: var(--muted); padding-inline-start: 16px; }
 .command { font-family: var(--font-mono); font-size: 12px; }
 .failure { color: var(--warn); }
+.eta { color: var(--muted); font-size: 12px; }
+.warning { margin-top: 8px; color: var(--warn); font-weight: 500; }
 </style>

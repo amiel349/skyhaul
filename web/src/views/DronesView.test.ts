@@ -295,4 +295,16 @@ describe("DronesView", () => {
     await expect.element(page.getByRole("checkbox")).not.toBeInTheDocument();
     await expect.element(page.getByRole("link", { name: "Open on map: Courier 1" })).toBeInTheDocument();
   });
+
+  it("shows the time to the target of a drone flying to one", async () => {
+    fakeDb.drones.add(
+      drone(1, { state: liveStateFaketory.build({ target: { lat: 32.009, lon: 34.8 } }) }),
+      drone(2, { state: liveStateFaketory.build({ target: null, flight_state: "HOVERING" }) }),
+    );
+
+    await render();
+
+    await expect.element(page.getByRole("columnheader", { name: "Time to target" })).toBeInTheDocument();
+    await expect.element(cell("about 2 min")).toBeInTheDocument();
+  });
 });

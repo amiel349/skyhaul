@@ -35,6 +35,9 @@ class Fleet:
     alerts_unavailable: bool = False
     drone_name: str = "Courier 1"
     alert_message: str = "Telemetry lost"
+    home: dict[str, float] = field(default_factory=lambda: {"lat": 32.08})
+    # More live-state fields, such as the position the time to destination needs.
+    live: dict[str, object] = field(default_factory=dict)
 
     def respond(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -43,11 +46,12 @@ class Fleet:
         drone = {
             "id": OWN,
             "name": self.drone_name,
-            "home": {"lat": 32.08},
+            "home": self.home,
             "state": {
                 "flight_state": self.flight_state,
                 "mission_id": str(uuid4()),
                 "battery_pct": 80,
+                **self.live,
             },
         }
         path = request.url.path
@@ -242,6 +246,41 @@ def test_model_gets_only_allowlisted_sandbox_fields(chat: Chat) -> None:
         {"drone_id": OWN, "code": "LINK_LOST", "severity": "WARNING"},
     )
     assert {k for place in context["places"] for k in place} == {"id", "name", "aliases"}
+
+
+def fly_south_of_azrieli(fleet: Fleet, lat: float = 32.065) -> None:
+    """Live state for an ETA: 0.009 degrees south of Azrieli Towers is 200 s at 5 m/s."""
+    fleet.home = {"lat": 32.065, "lon": 34.7912}
+    fleet.live = {
+        "link": "UP",
+        "position": {"lat": lat, "lon": 34.7912, "altitude_m": 0.0},
+        "cruise_mps": 5.0,
+        "est_remaining_s": 1500,
+    }
+
+
+def test_model_never_gets_the_eta_inputs(chat: Chat) -> None:
+    fly_south_of_azrieli(chat.fleet)
+
+    chat.post("Is it landed?", consent=True)
+
+    _, context = chat.model.parse.call_args.args
+    assert context["drones"][0]["state"] == {
+        "flight_state": "LANDED",
+        "link": "UP",
+        "battery_pct": 80,
+    }
+    assert "home" not in json.dumps(context)
+
+
+def test_the_proposal_card_carries_the_time_to_destination(chat: Chat) -> None:
+    fly_south_of_azrieli(chat.fleet)
+
+    response = chat.post("Send drone 1 to Azrieli")
+
+    # Landed: a 40 m climb at 3 m/s, then 200 s.
+    (step,) = response.json["steps"]
+    assert (step["eta_s"], step["stop_eta_s"]) == (213, [213])
 
 
 def test_snapshot_reads_use_the_callers_token(chat: Chat) -> None:
@@ -480,6 +519,17 @@ def test_confirm_dispatches_one_stop_mission(chat: Chat, landed_proposal: str) -
             }
         ],
     }
+
+
+def test_confirm_accepts_a_proposal_whose_estimate_changed(chat: Chat) -> None:
+    fly_south_of_azrieli(chat.fleet)
+    proposal_id = chat.post("Send drone 1 to Azrieli").json["proposal_id"]
+    # The drone drifted 100 m: a new estimate, but the same operation.
+    fly_south_of_azrieli(chat.fleet, lat=32.0659)
+
+    result = chat.confirm(proposal_id)
+
+    assert result.status_code == 200
 
 
 def test_confirm_uses_a_step_idempotency_key(chat: Chat, landed_proposal: str) -> None:

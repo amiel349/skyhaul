@@ -576,4 +576,14 @@ describe("MissionsView", () => {
     await expect.element(cell("Plan A")).toBeInTheDocument();
     await expect.element(page.getByText(/More missions exist/)).not.toBeInTheDocument();
   });
+
+  it("shows the time to the next stop and to the end of an active mission, and a dash otherwise", async () => {
+    fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Courier 1", state: liveStateFaketory.build() }));
+    fakeDb.missions.add(live(M1, "Roof delivery", { waypoint_index: 0 }), planned(M2, "Plan A"));
+
+    await render();
+
+    await expect.element(cell("next about 2 min, end about 4 min")).toBeInTheDocument();
+    await expect.element(page.getByRole("columnheader", { name: "Time left" })).toBeInTheDocument();
+  });
 });

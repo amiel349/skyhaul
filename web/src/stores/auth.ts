@@ -7,6 +7,7 @@ import { closeFleetSocket, reconnectFleetSocket } from "../realtime/socket";
 import { useAlertsStore } from "./alerts";
 import { useCommandsStore } from "./commands";
 import { useConnectionStore } from "./connection";
+import { useEtaStore } from "./eta";
 import { useFleetStore } from "./fleet";
 import { useFleetFilterStore } from "./fleetFilter";
 import { useLogsStore } from "./logs";
@@ -203,6 +204,7 @@ export const useAuthStore = defineStore("auth", () => {
   function clearData(): void {
     useSandboxStore().reset();
     useFleetStore().clear();
+    useEtaStore().clear();
     useSelectionStore().reset();
     useMapPickStore().reset();
     useFleetFilterStore().reset();
