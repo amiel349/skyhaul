@@ -6,6 +6,7 @@ import type { MissionAbortAction } from "../api/types";
 import { missionBlockedReason } from "../commands/availability";
 import { useAuthStore } from "../stores/auth";
 import { useConnectionStore } from "../stores/connection";
+import { useEtaStore } from "../stores/eta";
 import { useFleetStore } from "../stores/fleet";
 import { useMapPickStore } from "../stores/mapPick";
 import { isFinal, useMissionsStore } from "../stores/missions";
@@ -26,10 +27,12 @@ const ABORT_CHOICES: Record<MissionAbortAction, { label: string; effect: string 
 const auth = useAuthStore();
 const connection = useConnectionStore();
 const fleet = useFleetStore();
+const etaStore = useEtaStore();
 const mapPick = useMapPickStore();
 const missions = useMissionsStore();
 
 const mission = computed(() => (missions.openId ? missions.byId.get(missions.openId) : undefined));
+const eta = computed(() => (mission.value ? etaStore.forMission(mission.value) : null));
 const drone = computed(() => (mission.value ? fleet.drones.get(mission.value.drone_id) : undefined));
 const name = computed(() => drone.value?.name ?? mission.value?.drone_id ?? "");
 const link = computed(() => (drone.value ? linkChip(drone.value) : { text: "NO DATA", tone: "neutral" as const }));
@@ -287,6 +290,26 @@ function abort(): void {
             {{ waypointText(mission) }}
           </dd>
         </div>
+        <template v-if="eta">
+          <div>
+            <dt>Next stop in</dt>
+            <dd
+              class="muted"
+              data-testid="mission-eta-next"
+            >
+              {{ eta.nextStop }}
+            </dd>
+          </div>
+          <div>
+            <dt>Mission ends in</dt>
+            <dd
+              class="muted"
+              data-testid="mission-eta-end"
+            >
+              {{ eta.end }}
+            </dd>
+          </div>
+        </template>
       </dl>
       <progress
         v-if="mission.progress_pct !== null"

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useEtaStore } from "../stores/eta";
 import { useFleetStore } from "../stores/fleet";
 import { useFleetFilterStore, type LinkFilter } from "../stores/fleetFilter";
 import { useSelectionStore } from "../stores/selection";
@@ -9,6 +10,7 @@ import StatusChip from "./StatusChip.vue";
 import { linkChip } from "./status";
 
 const fleet = useFleetStore();
+const eta = useEtaStore();
 const filter = useFleetFilterStore();
 const selection = useSelectionStore();
 const LINKS: LinkFilter[] = ["ALL", "UP", "LOST"];
@@ -83,6 +85,11 @@ const linkOptions = LINKS.map((value) => ({ value, label: value === "ALL" ? "All
               class="state"
               :data-testid="`fleet-row-state-${drone.id}`"
             >{{ drone.state?.flight_state ?? NO_DATA }}</span>
+            <span
+              v-if="eta.forDrone(drone.id)"
+              class="eta"
+              :data-testid="`fleet-row-eta-${drone.id}`"
+            >ETA {{ eta.forDrone(drone.id) }}</span>
           </span>
           <span class="sub">
             <BatteryBar

@@ -20,6 +20,7 @@ import { missionTitle } from "../missions/title";
 import { useAuthStore } from "../stores/auth";
 import { useConnectionStore } from "../stores/connection";
 import { useFleetStore } from "../stores/fleet";
+import { useEtaStore } from "../stores/eta";
 import { isLive, isRemovable, useMissionsStore } from "../stores/missions";
 import { useSandboxStore } from "../stores/sandbox";
 
@@ -27,6 +28,7 @@ const auth = useAuthStore();
 const connection = useConnectionStore();
 const fleet = useFleetStore();
 const missions = useMissionsStore();
+const etaStore = useEtaStore();
 const sandbox = useSandboxStore();
 
 const canLaunch = computed(() => auth.can("mission:write"));
@@ -63,6 +65,12 @@ const DASH = "—";
 const timeOf = (iso: string | null): string => (iso ? formatTimestamp(iso) : DASH);
 const progressOf = (mission: Mission): string => (mission.progress_pct === null ? DASH : progressText(mission.progress_pct));
 
+/** Next stop and end of an ACTIVE mission, from the live telemetry of its drone. */
+const etaOf = (mission: Mission): string => {
+  const eta = etaStore.forMission(mission);
+  return eta ? `next ${eta.nextStop}, end ${eta.end}` : DASH;
+};
+
 const columns = computed<Column<Mission>[]>(() => [
   { key: "title", header: "Mission", sortable: true, cell: missionTitle },
   { key: "drone", header: "Drone", sortable: true, cell: (m) => droneName(m.drone_id) },
@@ -74,6 +82,7 @@ const columns = computed<Column<Mission>[]>(() => [
     cell: progressOf,
     sortValue: (m) => m.progress_pct ?? -1,
   },
+  { key: "eta", header: "Time left", cell: etaOf },
   { key: "created", header: "Created", sortable: true, cell: (m) => timeOf(m.created_at), sortValue: (m) => m.created_at },
   { key: "started", header: "Started", sortable: true, cell: (m) => timeOf(m.started_at), sortValue: (m) => m.started_at ?? "" },
   { key: "ended", header: "Ended", sortable: true, cell: (m) => timeOf(m.ended_at), sortValue: (m) => m.ended_at ?? "" },

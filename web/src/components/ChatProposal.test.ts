@@ -65,4 +65,38 @@ describe("ChatProposal", () => {
     await expect.element(page.getByText("ARM · NACKED")).toBeInTheDocument();
     await expect.element(page.getByText(/INVALID_STATE <b>already armed<\/b>/)).toBeInTheDocument();
   });
+
+  it("shows the time of a step, and each stop and the total of a mission", async () => {
+    const flight = chatFaketory.step({ eta_s: 240 });
+    const mission = chatFaketory.step({
+      operation: "create_and_start_mission",
+      description: "Fly the route.",
+      eta_s: 600,
+      stop_eta_s: [120, 600],
+    });
+
+    await renderComponent(ChatProposal, {
+      props: { proposal: chatFaketory.proposal({ steps: [flight, mission] }), consumed: false, busy: false },
+    });
+
+    await expect.element(page.getByText("About 4 min", { exact: true })).toBeInTheDocument();
+    await expect.element(page.getByText(/Stop 1: about 2 min\. Stop 2: about 10 min\. Total: about 10 min/)).toBeInTheDocument();
+  });
+
+  it("shows no time for a step without an estimate", async () => {
+    await renderComponent(ChatProposal, {
+      props: { proposal: chatFaketory.proposal(), consumed: false, busy: false },
+    });
+
+    await expect.element(page.getByText(/About|Under 1 min/)).not.toBeInTheDocument();
+  });
+
+  it("warns about the battery and keeps Confirm enabled", async () => {
+    const proposal = chatFaketory.proposal({ warning: "Battery may not last the trip" });
+
+    await renderComponent(ChatProposal, { props: { proposal, consumed: false, busy: false } });
+
+    await expect.element(page.getByText("Warning: Battery may not last the trip")).toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "Confirm" })).toBeEnabled();
+  });
 });
