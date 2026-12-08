@@ -2,6 +2,8 @@
 
 Status: accepted · 2026-12-02
 
+Amended by [ADR 0025](0025-skyhaul-ai-v2.md): conversation memory replaces "each message stands alone", up to ten actions (actions v2), one Gemini retry, and a validated map click may supply coordinates besides the catalog.
+
 ## Context
 
 A sandbox owner can ask about the simulated fleet or request a flight in plain language.

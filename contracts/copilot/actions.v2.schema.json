@@ -1,0 +1,244 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Copilot actions v2",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 2
+    },
+    "actions": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "const": "fly_to",
+                "type": "string"
+              },
+              "drone_id": {
+                "type": "string",
+                "pattern": "^sb[a-z2-7]{10}-d[0-9]{3}$"
+              },
+              "place_id": {
+                "type": "string",
+                "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+                "description": "A place id from the catalog, or map-pin for the point the user picked on the map."
+              }
+            },
+            "required": [
+              "type",
+              "drone_id",
+              "place_id"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "const": "return_home",
+                "type": "string"
+              },
+              "drone_id": {
+                "type": "string",
+                "pattern": "^sb[a-z2-7]{10}-d[0-9]{3}$"
+              }
+            },
+            "required": [
+              "type",
+              "drone_id"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "const": "land",
+                "type": "string"
+              },
+              "drone_id": {
+                "type": "string",
+                "pattern": "^sb[a-z2-7]{10}-d[0-9]{3}$"
+              }
+            },
+            "required": [
+              "type",
+              "drone_id"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "const": "plan_mission",
+                "type": "string"
+              },
+              "drone_id": {
+                "type": "string",
+                "pattern": "^sb[a-z2-7]{10}-d[0-9]{3}$"
+              },
+              "place_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+                  "description": "A place id from the catalog, or map-pin for the point the user picked on the map."
+                },
+                "minItems": 1,
+                "maxItems": 50
+              }
+            },
+            "required": [
+              "type",
+              "drone_id",
+              "place_ids"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "const": "takeoff",
+                "type": "string"
+              },
+              "drone_id": {
+                "type": "string",
+                "pattern": "^sb[a-z2-7]{10}-d[0-9]{3}$"
+              }
+            },
+            "required": [
+              "type",
+              "drone_id"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "const": "set_speed",
+                "type": "string"
+              },
+              "drone_id": {
+                "type": "string",
+                "pattern": "^sb[a-z2-7]{10}-d[0-9]{3}$"
+              },
+              "speed_mps": {
+                "type": "number",
+                "minimum": 0.5,
+                "maximum": 20,
+                "description": "Cruise speed in meters per second."
+              }
+            },
+            "required": [
+              "type",
+              "drone_id",
+              "speed_mps"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "const": "start_mission",
+                "type": "string"
+              },
+              "mission_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                "description": "The id of a mission listed in the sandbox data."
+              }
+            },
+            "required": [
+              "type",
+              "mission_id"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "const": "abort_mission",
+                "type": "string"
+              },
+              "mission_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                "description": "The id of a mission listed in the sandbox data."
+              }
+            },
+            "required": [
+              "type",
+              "mission_id"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "const": "answer",
+                "type": "string"
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1000
+              }
+            },
+            "required": [
+              "type",
+              "text"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "const": "clarify",
+                "type": "string"
+              },
+              "question": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300
+              },
+              "choices": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+                },
+                "minItems": 2,
+                "maxItems": 4
+              }
+            },
+            "required": [
+              "type",
+              "question",
+              "choices"
+            ]
+          }
+        ]
+      },
+      "minItems": 1,
+      "maxItems": 10
+    }
+  },
+  "required": [
+    "schema_version",
+    "actions"
+  ]
+}

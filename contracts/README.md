@@ -14,7 +14,10 @@ The one definition of every drone message, and the one Codec that checks it. Bac
 | `scripts/generate.py`, `scripts/gen_ts.mjs` | The generators (`make contracts`, `make contracts-check`) | Yes |
 | `openapi/fleet-api.v1.json` | OpenAPI 3.1 contract of the fleet API and its Socket.IO events ([M2 design](../docs/architecture/m2-design.md)) | Yes, contract changes land here first |
 | `openapi/meta/` | The official OpenAPI 3.1 meta-schema, vendored for the validity test | No |
+| `openapi/copilot-api.v1.json` | OpenAPI 3.1 contract of the Copilot chat API ([ADR 0022](../docs/adr/0022-skyhaul-ai-chat.md), [ADR 0025](../docs/adr/0025-skyhaul-ai-v2.md)). Changes so far are additive, so it stays v1 | Yes |
+| `copilot/actions.v{1,2}.schema.json` | What the model (v2) and the rules parser (v1) may return. Versioned on their own; a breaking change is a new file. Never a coordinate field: places are catalog IDs or `map-pin` | Yes |
 | `geo/demo-area.v1.json` | The Tel Aviv box where simulated drones start and where the map opens (one file, read by the seed script and the web map) | Yes |
+| `eta/` | Time-to-destination formula (`README.md`) and shared test vectors (`cases.json`, `cases.schema.json`) that the Python and TypeScript implementations both run | Yes, vectors first |
 | `tests/` | Contract, unit, concurrency and integration tests | Yes |
 
 ## Use
