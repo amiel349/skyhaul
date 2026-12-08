@@ -10,6 +10,8 @@ import json
 from collections.abc import Mapping
 from typing import Any, Final
 
+from skyhaul_contracts.eta import DEFAULT_CRUISE_MPS
+
 STATE_TTL_S: Final = 24 * 3600
 
 # A group is overwritten only by a message with a newer ts than its ``<group>_ts`` field.
@@ -18,6 +20,8 @@ GROUPS: Final[Mapping[str, tuple[str, ...]]] = {
     "pos": ("lat", "lon", "altitude_m", "heading_deg", "ground_speed_mps", "target"),
     "bat": ("battery_pct", "est_remaining_s"),
     "mis": ("mission_id",),
+    # From the ACK of a SET_SPEED (the command's speed_mps), not from telemetry.
+    "spd": ("cruise_mps",),
 }
 
 _POSITION: Final = ("lat", "lon", "altitude_m", "heading_deg", "ground_speed_mps")
@@ -40,6 +44,7 @@ def read_live_state(raw: Mapping[Any, Any]) -> dict[str, Any] | None:
         "target": _field(text, "target"),
         "mission_id": _field(text, "mission_id"),
         "link": _field(text, "link") or "UP",
+        "cruise_mps": _field(text, "cruise_mps") or DEFAULT_CRUISE_MPS,
         "last_heartbeat_at": _field(text, "last_heartbeat_at"),
         "last_seen_at": _field(text, "last_seen_at"),
         "ts": _field(text, "ts"),

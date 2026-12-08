@@ -1,8 +1,10 @@
 """Only selected fields about the caller's running sandbox leave Copilot."""
 
+import math
 from dataclasses import dataclass
 
 import httpx
+from skyhaul_contracts.eta import DEFAULT_CRUISE_MPS, Point
 
 from skyhaul_copilot.access import Owner, fleet_get, unavailable
 from skyhaul_copilot.places import PLACES
@@ -13,10 +15,22 @@ ALERT_SEVERITIES = ("INFO", "WARNING", "CRITICAL")
 
 
 @dataclass(frozen=True)
+class Flight:
+    """What the time to destination needs. Server-side only: model_data() never sends it."""
+
+    position: Point
+    altitude_m: float
+    home: Point
+    cruise_mps: float
+    est_remaining_s: int | None
+
+
+@dataclass(frozen=True)
 class Drone:
     id: str
     name: str
     state: dict[str, object]
+    flight: Flight | None = None
 
 
 @dataclass(frozen=True)
@@ -69,7 +83,36 @@ def _drone(row: dict[str, object], expected_id: str) -> Drone:
             and 0 <= battery <= 100
         ):
             clean["battery_pct"] = battery
-    return Drone(expected_id, name, clean)
+    return Drone(expected_id, name, clean, _flight(row))
+
+
+def _number(value: object, low: float, high: float) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) and low <= value <= high else None
+
+
+def _point(value: object) -> Point | None:
+    if not isinstance(value, dict):
+        return None
+    lat, lon = _number(value.get("lat"), -90, 90), _number(value.get("lon"), -180, 180)
+    return None if lat is None or lon is None or lon == 180 else Point(lat, lon)
+
+
+def _flight(row: dict[str, object]) -> Flight | None:
+    """The ETA inputs, or None when any of them is missing or out of range."""
+    state = row.get("state")
+    if not isinstance(state, dict) or not isinstance(position := state.get("position"), dict):
+        return None
+    where, home = _point(position), _point(row.get("home"))
+    altitude = _number(position.get("altitude_m"), 0, 150)
+    cruise = _number(state.get("cruise_mps", DEFAULT_CRUISE_MPS), 0.5, 20)
+    remaining = state.get("est_remaining_s")
+    if remaining is not None and (type(remaining) is not int or remaining < 0):
+        return None
+    if where is None or home is None or altitude is None or cruise is None:
+        return None
+    return Flight(where, altitude, home, cruise, remaining)
 
 
 def load_snapshot(client: httpx.Client, owner: Owner) -> Snapshot:

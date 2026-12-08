@@ -11,11 +11,12 @@ from typing import Any, Final
 
 from pydantic import BaseModel
 from skyhaul_contracts.message import Message, parse_ts
-from skyhaul_contracts.types import MessageType
+from skyhaul_contracts.types import CommandType, MessageType
 from skyhaul_fleet_core.models import (
     AlertCode,
     AlertSeverity,
     AlertSource,
+    Command,
     CommandStatus,
     MissionState,
 )
@@ -49,6 +50,8 @@ class Reply:
     nack_detail: str | None = None
     # The reply's own, for the log of a reply that changes nothing. Not part of its meaning.
     correlation_id: str | None = field(default=None, compare=False)
+    # The reply's wire ts: orders the cruise speed an accepted SET_SPEED writes to the state.
+    ts: str | None = None
 
 
 @dataclass(frozen=True)
@@ -139,6 +142,7 @@ def _reply(msg: Message[BaseModel], payload: dict[str, Any], received_at: dateti
             CommandStatus.ACKED,
             received_at,
             correlation_id=msg.correlation_id,
+            ts=msg.ts,
         )
     return Reply(
         command_id,
@@ -149,6 +153,7 @@ def _reply(msg: Message[BaseModel], payload: dict[str, Any], received_at: dateti
         nack_reason=payload["reason"],
         nack_detail=payload["detail"],
         correlation_id=msg.correlation_id,
+        ts=msg.ts,
     )
 
 
@@ -162,6 +167,18 @@ def _row(msg: Message[BaseModel], payload: dict[str, Any], received_at: datetime
         "correlation_id": uuid.UUID(msg.correlation_id) if msg.correlation_id else None,
         "payload": payload,
     }
+
+
+def cruise_update(command: Command, reply: Reply) -> StateUpdate | None:
+    """The cruise speed an applied SET_SPEED ACK sets: the command's own ``speed_mps``, under
+    the ACK's ts (newer wins, like telemetry). None for any other reply."""
+    if (
+        command.type != CommandType.SET_SPEED
+        or command.status is not CommandStatus.ACKED
+        or reply.ts is None
+    ):
+        return None
+    return StateUpdate("spd", reply.ts, {"cruise_mps": command.payload["speed_mps"]})
 
 
 def _state(type: MessageType, ts: str, p: dict[str, Any]) -> StateUpdate | None:

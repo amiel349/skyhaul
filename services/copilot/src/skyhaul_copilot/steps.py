@@ -5,6 +5,7 @@ from typing import Any, Literal
 from uuid import UUID
 
 import httpx
+from skyhaul_contracts.eta import NO_ESTIMATE, Estimate, Point, Trip, estimate
 
 from skyhaul_copilot.access import fleet_get, unavailable
 from skyhaul_copilot.places import PLACES
@@ -15,6 +16,7 @@ Operation = Literal[
 ]
 ALTITUDE_M = 40.0  # Same height as the sandbox's patrols.
 AIRBORNE = ("TAKING_OFF", "HOVERING", "FLYING", "RETURNING", "LANDING")
+MISSIONS = ("create_mission", "create_and_start_mission")
 
 
 class PlanUnavailable(Exception):
@@ -33,6 +35,8 @@ class Step:
     place_ids: tuple[str, ...] = ()
     mission_id: UUID | None = None
     arms_drone: bool = False
+    # An estimate of the moment, so not part of identity(): the drone moves before confirm.
+    eta: Estimate = NO_ESTIMATE
 
     def card(self) -> dict[str, str]:
         return {
@@ -40,6 +44,13 @@ class Step:
             "drone_id": self.drone_id,
             "description": self.description,
         }
+
+    def display(self) -> dict[str, object]:
+        """The proposal card: card() plus the time to destination when there is one."""
+        if self.eta.eta_s is None:
+            return {**self.card()}
+        stops = {"stop_eta_s": list(self.eta.stops_s)} if self.operation in MISSIONS else {}
+        return {**self.card(), "eta_s": self.eta.eta_s, **stops}
 
     def identity(self) -> dict[str, object]:
         """Durable comparison data. The card alone cannot detect a different patrol or place."""
@@ -49,6 +60,37 @@ class Step:
             "mission_id": str(self.mission_id) if self.mission_id else None,
             "arms_drone": self.arms_drone,
         }
+
+
+def _estimate(drone: Drone, targets: tuple[Point, ...], *, lands_at_end: bool) -> Estimate:
+    flight, state, link = drone.flight, drone.state.get("flight_state"), drone.state.get("link")
+    if flight is None or not isinstance(state, str) or not isinstance(link, str):
+        return NO_ESTIMATE
+    trip = Trip(
+        position=flight.position,
+        altitude_m=flight.altitude_m,
+        flight_state=state,
+        link=link,
+        cruise_mps=flight.cruise_mps,
+        # Copilot's launches and missions climb to the waypoint height.
+        takeoff_altitude_m=None if state in AIRBORNE else ALTITUDE_M,
+        targets=targets,
+        lands_at_end=lands_at_end,
+        home=flight.home,
+        est_remaining_s=flight.est_remaining_s,
+    )
+    return estimate(trip)
+
+
+def _to_places(drone: Drone, place_ids: tuple[str, ...]) -> Estimate:
+    points = tuple(Point(PLACES[place].lat, PLACES[place].lon) for place in place_ids)
+    return _estimate(drone, points, lands_at_end=False)
+
+
+def _home(drone: Drone) -> Estimate:
+    if drone.flight is None:
+        return NO_ESTIMATE
+    return _estimate(drone, (drone.flight.home,), lands_at_end=True)
 
 
 def waypoint(place_id: str) -> dict[str, float]:
@@ -95,7 +137,11 @@ def _fly(drone: Drone, place_id: str, mission: UUID | None) -> tuple[Step, ...]:
                 mission_id=mission,
             ),
             Step(
-                "goto", drone.id, f"Fly {label} to {destination} at {ALTITUDE_M:g} m.", (place_id,)
+                "goto",
+                drone.id,
+                f"Fly {label} to {destination} at {ALTITUDE_M:g} m.",
+                (place_id,),
+                eta=_to_places(drone, (place_id,)),
             ),
         )
     if state in ("LANDED", "ARMED"):
@@ -108,12 +154,17 @@ def _fly(drone: Drone, place_id: str, mission: UUID | None) -> tuple[Step, ...]:
                 f"{verb} {label} on a one-stop mission to {destination} at {ALTITUDE_M:g} m.",
                 (place_id,),
                 arms_drone=arm,
+                eta=_to_places(drone, (place_id,)),
             ),
         )
     if state in AIRBORNE:
         return (
             Step(
-                "goto", drone.id, f"Fly {label} to {destination} at {ALTITUDE_M:g} m.", (place_id,)
+                "goto",
+                drone.id,
+                f"Fly {label} to {destination} at {ALTITUDE_M:g} m.",
+                (place_id,),
+                eta=_to_places(drone, (place_id,)),
             ),
         )
     raise PlanUnavailable
@@ -141,6 +192,7 @@ def plan(
                     drone.id,
                     f"Plan a mission for {drone.name} at {ALTITUDE_M:g} m: {destinations}.",
                     places,
+                    eta=_to_places(drone, places),
                 )
             )
             continue
@@ -155,7 +207,8 @@ def plan(
             )
             if mission:
                 text += " This ends its patrol."
-            steps.append(Step(kind, drone.id, text, mission_id=mission))
+            eta = _home(drone) if kind == "return_home" else NO_ESTIMATE
+            steps.append(Step(kind, drone.id, text, mission_id=mission, eta=eta))
         else:
             raise PlanUnavailable
     return tuple(steps)

@@ -5,9 +5,9 @@ import math
 import pytest
 from sim_support.drones import HOME, make_drone
 from sim_support.flight import offset_point
-from skyhaul_contracts import FlightState
+from skyhaul_contracts import FlightState, eta
 from skyhaul_drone_sim import physics
-from skyhaul_drone_sim.model import GeoPoint, Target
+from skyhaul_drone_sim.model import DEFAULT_CRUISE_MPS, GeoPoint, Target
 
 
 def test_offset_distance_and_bearing_on_the_flat_earth() -> None:
@@ -118,3 +118,12 @@ def test_last_step_is_shortened_so_a_target_between_steps_is_never_passed(
         assert physics.distance_m(start, d.pos) <= distance_m + 1e-6
 
     assert d.pos == d.target.point
+
+
+def test_the_eta_formula_uses_the_simulator_speeds() -> None:
+    # contracts/eta/README.md copies these; a change here must start with the ETA vectors.
+    assert (eta.CLIMB_MPS, eta.DESCEND_MPS, eta.DEFAULT_CRUISE_MPS) == (
+        physics.CLIMB_MPS,
+        physics.DESCEND_MPS,
+        DEFAULT_CRUISE_MPS,
+    )

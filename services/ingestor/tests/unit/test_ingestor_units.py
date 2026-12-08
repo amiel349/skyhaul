@@ -255,7 +255,7 @@ def test_ack_and_nack_are_not_stored_and_become_replies() -> None:
     command_id = uuid.uuid4()
     payload = AckPayload(command_msg_id=str(command_id), command_type="ARM")
     ack = codec.new(MessageType.ACK, "u-d001", payload, str(uuid.uuid4()))
-    reply = Reply(command_id, "u-d001", CommandStatus.ACKED, NOW)
+    reply = Reply(command_id, "u-d001", CommandStatus.ACKED, NOW, ts=ack.ts)
     assert handle(ack, NOW) == Handled(None, None, reply)
 
 

@@ -4,6 +4,8 @@ ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 # Build the venv at the same path it runs from: venv scripts hard-code their interpreter path.
 WORKDIR /app
 COPY pyproject.toml uv.lock .python-version ./
+COPY contracts/pyproject.toml ./contracts/pyproject.toml
+COPY contracts/src ./contracts/src
 COPY services/copilot ./services/copilot
 RUN uv sync --frozen --no-dev --package skyhaul-copilot --no-editable
 

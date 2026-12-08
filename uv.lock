@@ -2594,6 +2594,7 @@ dependencies = [
     { name = "httpx" },
     { name = "jsonschema" },
     { name = "redis" },
+    { name = "skyhaul-contracts" },
     { name = "tzdata" },
 ]
 
@@ -2604,6 +2605,7 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.28" },
     { name = "jsonschema", specifier = ">=4.26" },
     { name = "redis", specifier = ">=8.1.0" },
+    { name = "skyhaul-contracts", editable = "contracts" },
     { name = "tzdata", specifier = ">=2026.6" },
 ]
 

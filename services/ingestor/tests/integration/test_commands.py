@@ -6,15 +6,24 @@ from __future__ import annotations
 
 import secrets
 import uuid
+from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
+import redis
+from skyhaul_contracts.codec import Codec
+from skyhaul_contracts.types import MessageType
+from skyhaul_contracts.v1 import AckPayload
 from skyhaul_fleet_core.db import make_engine, make_session_factory
+from skyhaul_fleet_core.live_state import read_live_state
 from skyhaul_fleet_core.models import Command, CommandStatus, Role, User
 from skyhaul_ingestor import store
-from skyhaul_ingestor.handlers import Reply
+from skyhaul_ingestor.batch import Batch, Flusher, Pending
+from skyhaul_ingestor.handlers import Reply, handle
+from skyhaul_ingestor.registry import RegistryCache
+from skyhaul_ingestor.state import StateWriter
 from skyhaul_ingestor.watchdog import CommandSweeper
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
@@ -34,7 +43,14 @@ class Events:
         self.published.extend(events)
 
 
-def add_command(engine: Engine, drone_id: str, status: CommandStatus, age_s: float) -> uuid.UUID:
+def add_command(
+    engine: Engine,
+    drone_id: str,
+    status: CommandStatus,
+    age_s: float,
+    type: str = "ARM",
+    payload: dict[str, Any] | None = None,
+) -> uuid.UUID:
     with Session(engine) as session, session.begin():
         email = f"u-{uuid.uuid4().hex[:8]}@example.com"
         # Never logs in: the hash is a random placeholder, not a credential.
@@ -44,8 +60,8 @@ def add_command(engine: Engine, drone_id: str, status: CommandStatus, age_s: flo
         command = Command(
             id=uuid.uuid4(),
             drone_id=drone_id,
-            type="ARM",
-            payload={},
+            type=type,
+            payload=payload or {},
             correlation_id=uuid.uuid4(),
             status=status,
             requested_by=user.id,
@@ -102,3 +118,28 @@ def test_sweep_times_out_sent_fails_pending_and_a_late_reply_wins_once(
     assert reply(old_pending, CommandStatus.NACKED)
     assert status_of(engine, old_pending) == (CommandStatus.NACKED, True)
     assert not reply(old_pending, CommandStatus.ACKED)
+
+
+def test_an_acked_set_speed_reaches_the_drone_s_live_state(
+    stack: Stack,
+    engine: Engine,
+    drone_id: str,
+    register: Callable[[str], None],
+    redis_client: redis.Redis,
+) -> None:
+    register(drone_id)
+    speed = {"speed_mps": 6.5}
+    command_id = add_command(engine, drone_id, CommandStatus.SENT, 1, "SET_SPEED", speed)
+    sessions = make_session_factory(make_engine(stack.ingestor_url, pool_size=1))
+    writer = StateWriter(redis.Redis.from_url(stack.redis_url))
+    flusher = Flusher(sessions, RegistryCache(), writer, Counter())
+    payload = AckPayload(command_msg_id=str(command_id), command_type="SET_SPEED")
+    ack = Codec().new(MessageType.ACK, drone_id, payload, None)
+    batch = Batch()
+    batch.add(Pending(1, drone_id, handle(ack, NOW)), 0)
+
+    flusher.flush(batch, lambda _tag: None)
+
+    state = read_live_state(redis_client.hgetall(f"drone:{drone_id}"))
+    assert state is not None
+    assert state["cruise_mps"] == 6.5
