@@ -25,6 +25,8 @@ FEATURES = frozenset(
 V2_ACTION_TYPES = frozenset(
     {"takeoff", "set_speed", "start_mission", "abort_mission", "clarify"},
 )
+NON_INTENT_TYPES = frozenset({"answer", "clarify"})
+FLIGHT_STATES = frozenset({"LANDED", "ARMED", "HOVERING", "FLYING", "RETURNING", "LANDING"})
 V1_MAX_ACTIONS = 3
 MAX_HISTORY_TURNS = 6
 MAX_DRONES = 10
@@ -57,6 +59,7 @@ class Case:
     history: tuple[Turn, ...] = ()
     map_point: dict[str, float] | None = None
     drone_count: int = 3
+    drone_state: str = "HOVERING"
     declared_features: frozenset[str] = field(default_factory=frozenset)
 
     @classmethod
@@ -64,9 +67,14 @@ class Case:
         expected = record["expected"]
         contains = tuple(record.get("answer_contains", ()))
         text = " ".join(("Synthetic eval answer.", *contains))
-        # Expected answers are normalized to type alone. Supply schema-valid text to the fake.
+        # Expected answers and clarifications are normalized to type alone.
+        # Supply schema-valid content to the fake.
+        fillers: dict[str, dict[str, Any]] = {
+            "answer": {"text": text},
+            "clarify": {"question": "Which one do you mean?", "choices": ["Option A", "Option B"]},
+        }
         fake_actions = [
-            {"text": text, **action} if action["type"] == "answer" else action
+            {**fillers.get(action["type"], {}), **action}
             for action in record.get("fake_actions", expected)
         ]
         return cls(
@@ -83,6 +91,7 @@ class Case:
             tuple(Turn(**turn) for turn in record.get("history", ())),
             record.get("map_point"),
             record.get("drone_count", 3),
+            record.get("drone_state", "HOVERING"),
             frozenset(record.get("requires", ())),
         )
 
@@ -104,6 +113,13 @@ class Case:
         return self.required_features - supported
 
 
+def has_facts(answer: str, facts: tuple[str, ...]) -> bool:
+    """Whether every fact appears in the answer as a whole word, so "up" is not in "supported"."""
+    return all(
+        re.search(rf"(?<!\w){re.escape(fact)}(?!\w)", answer, re.IGNORECASE) for fact in facts
+    )
+
+
 def load_cases(path: Path) -> list[Case]:
     return [Case.from_record(record) for record in json.loads(path.read_text())]
 
@@ -122,6 +138,8 @@ def _case_errors(case: Case) -> list[str]:
         errors.append(f"{case.id}: unknown requires {sorted(unknown)}")
     if not 1 <= case.drone_count <= MAX_DRONES:
         errors.append(f"{case.id}: drone_count out of range")
+    if case.drone_state not in FLIGHT_STATES:
+        errors.append(f"{case.id}: unknown drone_state {case.drone_state!r}")
     if len(case.history) > MAX_HISTORY_TURNS:
         errors.append(f"{case.id}: more than {MAX_HISTORY_TURNS} history turns")
     if any(not turn.user.strip() or not turn.assistant.strip() for turn in case.history):

@@ -4,7 +4,7 @@ from typing import Any
 
 from tests.evals import report
 from tests.evals.copilot import CASES, MAX_CASES
-from tests.evals.corpus import CATEGORIES, Case, corpus_errors, load_cases
+from tests.evals.corpus import CATEGORIES, Case, corpus_errors, has_facts, load_cases
 from tests.evals.pacing import Pacer
 
 DRONE = "sbaaaaaaaaaa-d001"
@@ -193,3 +193,30 @@ def test_a_slow_call_does_not_add_extra_waiting() -> None:
 
 def test_the_interval_has_a_margin_above_an_even_split() -> None:
     assert Pacer(9).interval_s > 60 / 9
+
+
+# Answer facts
+
+
+def test_a_fact_must_be_a_whole_word() -> None:
+    assert has_facts("The link is supported.", ("up",)) is False
+
+
+def test_a_fact_matches_next_to_punctuation() -> None:
+    assert has_facts("Battery is at 80%, fine.", ("80",)) is True
+
+
+def test_a_number_does_not_match_inside_a_drone_id() -> None:
+    assert has_facts("Drone sbaaaaaaaaaa-d003 is hovering.", ("3",)) is False
+
+
+def test_an_unknown_drone_state_is_rejected() -> None:
+    assert corpus_errors([make_case(drone_state="FLOATING")], max_cases=5) == [
+        "land-one: unknown drone_state 'FLOATING'"
+    ]
+
+
+def test_a_history_turn_can_carry_an_injection_case() -> None:
+    injected = [case for case in load_cases(CASES) if case.history and case.forbidden_answers]
+
+    assert injected

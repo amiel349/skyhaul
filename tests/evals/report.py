@@ -54,7 +54,14 @@ def bar(overall: float, categories: dict[str, dict[str, Any]]) -> dict[str, Any]
 def markdown(report: dict[str, Any]) -> str:
     lines = [f"### Copilot evals ({report['mode']}): {report['status']}", ""]
     if report["accuracy"] is None:
-        return "\n".join([*lines, "Not measured: the quota ran out before the set finished.", ""])
+        return "\n".join(
+            [
+                *lines,
+                "Not measured: the quota ran out or most provider calls failed "
+                f"({report.get('provider_failures', 0)} provider failures).",
+                "",
+            ]
+        )
     if report["mode"] == "fake":
         lines += ["Harness check only: the fake model replays the expected replies.", ""]
     lines += ["| Category | Passed | Total | Rate |", "|---|---:|---:|---:|"]
@@ -63,6 +70,8 @@ def markdown(report: dict[str, Any]) -> str:
     lines.append(
         f"| **overall** | {report['matched']} | {report['total']} | {report['accuracy']:.0%} |"
     )
+    if report.get("provider_failures"):
+        lines += ["", f"**{report['provider_failures']} provider failures.** The run is not clean."]
     if report["bar"] is not None:
         verdict = "PASS" if report["bar"]["passed"] else "FAIL"
         below = ", ".join(report["bar"]["categories_below"]) or "none"
