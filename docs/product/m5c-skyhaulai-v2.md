@@ -1,6 +1,6 @@
 # M5c · SkyhaulAI v2: free language and time to destination
 
-Status on 2026-12-08: **plan, awaiting the owner's approval**. Nothing is built.
+Status on 2026-12-08: **plan approved by the owner** with the decisions below. Nothing is built.
 
 ## Goal and done when
 
@@ -62,13 +62,13 @@ Done when the nightly Gemini eval passes the agreed bar on the extended set (bel
 ### F. Places
 
 - More landmarks in the demo area, each with Hebrew aliases.
-- Optional, **owner decision**: "fly here" by clicking the map. It breaks the rule "only the catalog supplies coordinates", so it needs a bounds check inside the demo area and an ADR change.
+- **Map click (approved 2026-12-08):** a "Pick on map" button in the chat drawer lets the user click a point; the message then carries `map_point` (lat, lon). The server checks it lies inside the demo area (the existing demo-area contract) and exposes it to the model only as the place id `map-pin`. The model still never writes coordinates: they come from the user's click, and the server substitutes them. ADR 0022 changes from "only the catalog supplies coordinates" to "only the catalog or the user's validated click".
 
 ### G. Evals first
 
 - Grow `cases.json` from 40 to about 100: rephrasings, typos, Hebrew, multi-turn follow-ups, all-drones, clarify, refusals, time-to-destination questions.
 - Report a score per category nightly. Measure today's score first (baseline), then every PR shows its effect.
-- Bar for done: proposed 90% overall and no category under 80%. **Owner decision.**
+- Bar for done (approved): 90% overall and no category under 80%.
 
 ### H. Time to destination (ETA)
 
@@ -93,7 +93,7 @@ Done when the nightly Gemini eval passes the agreed bar on the extended set (bel
 
 **Battery check**
 
-- On the confirmation card, compare the time to destination plus the way home with the battery's `est_remaining_s`. Above 80% of it, show a warning "Battery may not last the trip". **Owner decision:** warn only (proposed) or block the confirm button.
+- On the confirmation card, compare the time to destination plus the way home with the battery's `est_remaining_s`. Above 80% of it, show a warning "Battery may not last the trip". Warn only, the confirm button stays enabled (approved).
 
 **One formula, two languages**
 
@@ -117,15 +117,15 @@ Done when the nightly Gemini eval passes the agreed bar on the extended set (bel
 | 3 | ETA function in the API and web, card, panels and Fleet row, battery warning | backend + frontend |
 | 4 | Conversation memory, richer context, new instruction, retry and busy message | backend |
 | 5 | v2 actions and the clarify buttons | backend + frontend |
-| 6 | More places with Hebrew aliases (and map click if approved) | backend |
+| 6 | More places with Hebrew aliases, map click in the chat | backend + frontend |
 
 PR 3 does not depend on the AI work and can go first after PR 1.
 
-## Owner decisions needed
+## Owner decisions (2026-12-08)
 
-1. Map click for "fly here": yes or named places only.
-2. Battery check: warn only (proposed) or block.
-3. Eval bar: 90% overall, no category under 80% (proposed).
+1. Map click for "fly here": **yes**, validated inside the demo area.
+2. Battery check: **warn only**.
+3. Eval bar: **90% overall, no category under 80%**.
 
 ## Out of scope
 
