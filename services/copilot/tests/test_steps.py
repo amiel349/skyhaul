@@ -127,4 +127,5 @@ def test_the_proposal_warns_when_the_trip_and_way_home_near_the_battery(
 
     proposal = Proposals(redis.Redis()).create(Owner(uuid4(), "sbaaaaaaaaaa", (DRONE,)), [], steps)
 
-    assert proposal.get("warning") == ("Battery may not last the trip" if warned else None)
+    expected = f"Battery may not last the trip: drone {int(DRONE[-3:])}" if warned else None
+    assert proposal.get("warning") == expected

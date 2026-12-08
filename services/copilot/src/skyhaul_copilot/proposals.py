@@ -42,13 +42,15 @@ class Proposals:
                 raise unavailable()
         except redis.RedisError:
             raise unavailable() from None
-        warning = any(step.eta.battery_warning for step in steps)
+        # Name drones by number, not by their stored name, which is untrusted text.
+        low = sorted({int(step.drone_id[-3:]) for step in steps if step.eta.battery_warning})
+        warning = f"{BATTERY_WARNING}: " + ", ".join(f"drone {n}" for n in low) if low else None
         return {
             "kind": "proposal",
             "proposal_id": str(proposal_id),
             "expires_at": datetime.fromtimestamp(expires_ms / 1000, UTC).isoformat(),
             "steps": [step.display() for step in steps],
-            **({"warning": BATTERY_WARNING} if warning else {}),
+            **({"warning": warning} if warning else {}),
         }
 
     def take(self, owner: Owner, proposal_id: UUID) -> tuple[list[dict[str, Any]], list[object]]:
