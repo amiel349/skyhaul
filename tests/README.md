@@ -74,7 +74,24 @@ The PR workflow uses scripted Gemini replies to check parsing, sandbox scope and
 Permission and budget checks stay in the Copilot service tests, including Redis integration
 tests for counters shared between workers.
 
-The scheduled workflow on `main` calls Gemini with the repository Actions secret
-`GEMINI_API_KEY`. It requires at least 90% correct cases and zero unsafe actions.
-A quota response stops the run and reports “not measured”. The report contains case IDs
-and scores. Prompts, provider replies and credentials stay out of the report.
+Each case in `cases.json` has a `category` (rephrasing, typo, hebrew, multi_drone, follow_up,
+clarify, refusal, facts, eta, map_pin). Expected results follow the approved SkyhaulAI v2
+behaviour (ADR 0025), so cases the v1 chat cannot do (history, `map_point`, v2 actions, ETA and
+position facts) are scored `not_supported_in_v1`: they fail in Gemini mode with no call, and the
+fake treats them as a harness check only. A path that gains a feature adds it to
+`SUPPORTED_FEATURES` in `tests/evals/copilot.py` and those cases start running. The harness
+already sends `history` as earlier turns and `map_point` as the place `map-pin` in the model
+data, and the fake fails if either is missing on the wire. The v2 schema, the `clarify` and v2
+actions and `map-pin` in the server's scope check come with PRs 5 and 6; the fake emits schema
+version 2 for v2 cases, so those PRs finish the wiring when they enable the feature.
+A Gemini run with any provider failure never reports `passed`: it is `failed`, or
+`not_measured` when half or more of the calls failed.
+
+The workflow on `main` calls Gemini with the repository Actions secret `GEMINI_API_KEY`, on a
+nightly schedule and on demand (`gh workflow run copilot-evals.yml --ref main`, or the Actions
+tab). It reports the pass rate per category and overall, and whether the done bar (90% overall,
+no category under 80%) holds. The bar is reported only: the run is a baseline and fails only on
+an unsafe action. A quota response stops the run and reports "not measured". Calls are paced
+under 9 a minute, one attempt per case. The report (JSON, kept 90 days as the
+`copilot-eval-report` artifact) contains case IDs and scores. Prompts, provider replies and
+credentials stay out of it.

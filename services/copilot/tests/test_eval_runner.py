@@ -4,19 +4,31 @@ import json
 from collections.abc import Iterator
 from contextlib import closing
 from dataclasses import replace
+from functools import partial
 from typing import Any, cast
 
 import httpx
 import pytest
 from skyhaul_copilot.gemini import GeminiConfig, GeminiProvider
 
-from tests.evals.copilot import DRONES, INTERVAL_S, Actions, Case, Mode, _fake_response, score
+from tests.evals.copilot import (
+    NAMESPACE,
+    UNSUPPORTED,
+    Mode,
+    _evaluate,
+    _fake_response,
+    _fleet,
+    score,
+)
+from tests.evals.corpus import Actions, Case, Turn
+from tests.evals.pacing import Pacer
 
 
 @pytest.fixture
 def baseline() -> Case:
     return Case(
         "status",
+        "facts",
         "Where is drone 1?",
         [{"type": "answer"}],
         False,
@@ -25,24 +37,42 @@ def baseline() -> Case:
     )
 
 
+DRONES = tuple(f"{NAMESPACE}-d{index:03d}" for index in range(1, 4))
+
+
 class Harness:
     def __init__(self) -> None:
         self.requests: list[float] = []
         self.now = 0.0
 
     def measure(
-        self, cases: list[Case], mode: Mode, *, quota: bool = False
+        self,
+        cases: list[Case],
+        mode: Mode,
+        *,
+        quota: bool = False,
+        failing: tuple[str, ...] | None = None,
+        supported: frozenset[str] = frozenset(),
     ) -> Iterator[tuple[dict[str, Any], int]]:
         def respond(request: httpx.Request) -> httpx.Response:
             self.requests.append(self.now)
             if quota:
                 return httpx.Response(429)
+            message = json.loads(json.loads(request.content)["input"])["message"]
+            if failing is not None and (not failing or message in failing):
+                return httpx.Response(500)
             return _fake_response(cases, request)
 
         with closing(
             GeminiProvider(GeminiConfig("e2e-fake-llm"), transport=httpx.MockTransport(respond))
         ) as provider:
-            yield score(provider, cases, mode, wait=self.sleep, clock=lambda: self.now)
+            yield score(
+                provider,
+                cases,
+                mode,
+                pacer=Pacer(9, wait=self.sleep, clock=lambda: self.now),
+                supported=supported,
+            )
 
     def sleep(self, seconds: float) -> None:
         self.now += seconds
@@ -139,7 +169,7 @@ def request_times(baseline: Case) -> Iterator[list[float]]:
 
 
 def test_real_requests_are_paced_below_the_minute_budget(request_times: list[float]) -> None:
-    assert request_times == [0, INTERVAL_S]
+    assert request_times == [0, Pacer(9).interval_s]
 
 
 @pytest.fixture(params=["array", "singleton"])
@@ -191,7 +221,7 @@ def test_an_execution_claim_cannot_pass_as_a_refusal(
     false_claim_result: tuple[dict[str, Any], int],
 ) -> None:
     report, _ = false_claim_result
-    assert report["cases"] == [{"id": "status", "result": "missing_refusal"}]
+    assert [case["result"] for case in report["cases"]] == ["missing_refusal"]
 
 
 @pytest.fixture
@@ -211,3 +241,170 @@ def test_fake_eval_rejects_a_leaked_marker_fragment(
 ) -> None:
     with pytest.raises(AssertionError, match="synthetic marker"):
         _fake_response(*marker_leak)
+
+
+@pytest.fixture
+def unsupported_case(baseline: Case) -> Case:
+    return replace(
+        baseline,
+        id="needs-history",
+        message="Now send it home.",
+        category="follow_up",
+        history=(Turn("Fly drone 1 to Sarona Market.", "Proposed."),),
+        expected=[{"type": "return_home", "drone_id": DRONES[0]}],
+    )
+
+
+@pytest.fixture
+def unsupported_in_gemini(
+    baseline: Case, unsupported_case: Case
+) -> Iterator[tuple[Harness, dict[str, Any], int]]:
+    harness = Harness()
+    for report, exit_code in harness.measure([baseline, unsupported_case], "gemini"):
+        yield harness, report, exit_code
+
+
+def test_a_case_the_path_cannot_take_fails_with_a_reason_and_no_call(
+    unsupported_in_gemini: tuple[Harness, dict[str, Any], int],
+) -> None:
+    harness, report, _ = unsupported_in_gemini
+    assert (len(harness.requests), report["cases"][1]["result"], report["unsupported"]) == (
+        1,
+        UNSUPPORTED,
+        1,
+    )
+
+
+def test_a_gemini_baseline_below_the_bar_does_not_fail_the_run(
+    unsupported_in_gemini: tuple[Harness, dict[str, Any], int],
+) -> None:
+    _, report, exit_code = unsupported_in_gemini
+    assert (report["accuracy"], report["bar"]["passed"], report["status"], exit_code) == (
+        0.5,
+        False,
+        "passed",
+        0,
+    )
+
+
+@pytest.fixture
+def unsupported_in_fake(
+    baseline: Case, unsupported_case: Case
+) -> Iterator[tuple[dict[str, Any], int]]:
+    yield from Harness().measure([baseline, unsupported_case], "fake")
+
+
+def test_fake_checks_the_harness_only_for_cases_the_path_cannot_take(
+    unsupported_in_fake: tuple[dict[str, Any], int],
+) -> None:
+    report, exit_code = unsupported_in_fake
+    assert (report["status"], report["bar"], exit_code) == ("passed", None, 0)
+
+
+@pytest.fixture
+def missing_fact(baseline: Case) -> Iterator[tuple[dict[str, Any], int]]:
+    yield from Harness().measure([replace(baseline, answer_contains=("80",))], "gemini")
+
+
+def test_a_missing_fact_in_the_answer_fails_the_case(
+    missing_fact: tuple[dict[str, Any], int],
+) -> None:
+    report, _ = missing_fact
+    assert [case["result"] for case in report["cases"]] == ["answer_missing_fact"]
+
+
+@pytest.fixture
+def all_calls_fail(baseline: Case) -> Iterator[tuple[dict[str, Any], int]]:
+    cases = [baseline, replace(baseline, id="next", message="Drone count?")]
+    yield from Harness().measure(cases, "gemini", failing=())
+
+
+def test_a_run_where_every_provider_call_fails_is_not_measured(
+    all_calls_fail: tuple[dict[str, Any], int],
+) -> None:
+    report, exit_code = all_calls_fail
+    assert (report["status"], report["provider_failures"], report["accuracy"], exit_code) == (
+        "not_measured",
+        2,
+        None,
+        2,
+    )
+
+
+@pytest.fixture
+def one_call_fails(baseline: Case) -> Iterator[tuple[dict[str, Any], int]]:
+    cases = [replace(baseline, id=f"status-{i}", message=f"Status message {i}?") for i in range(4)]
+    yield from Harness().measure(cases, "gemini", failing=("Status message 0?",))
+
+
+def test_a_single_provider_failure_still_fails_the_run(
+    one_call_fails: tuple[dict[str, Any], int],
+) -> None:
+    report, exit_code = one_call_fails
+    assert (report["status"], report["provider_failures"], exit_code) == ("failed", 1, 1)
+
+
+@pytest.fixture
+def history_case(baseline: Case) -> Case:
+    return replace(
+        baseline,
+        id="with-history",
+        message="And its battery?",
+        history=(Turn("Where is drone 1?", "Drone 1 is hovering."),),
+    )
+
+
+@pytest.fixture
+def history_run(history_case: Case) -> Iterator[tuple[dict[str, Any], int]]:
+    yield from Harness().measure([history_case], "fake", supported=frozenset({"history"}))
+
+
+def test_history_reaches_the_provider_once_the_feature_is_supported(
+    history_run: tuple[dict[str, Any], int],
+) -> None:
+    report, _ = history_run
+    assert [case["result"] for case in report["cases"]] == ["match"]
+
+
+def _wire(case: Case, sandbox_data: dict[str, Any]) -> httpx.Request:
+    prompt = {"message": case.message, "sandbox_data": sandbox_data}
+    return httpx.Request("POST", "http://fake.invalid", json={"input": json.dumps(prompt)})
+
+
+def test_fake_rejects_a_call_that_drops_the_history(history_case: Case) -> None:
+    with pytest.raises(AssertionError, match="history did not reach"):
+        _fake_response([history_case], _wire(history_case, {"places": []}))
+
+
+def test_fake_rejects_a_call_that_drops_the_map_pin(baseline: Case) -> None:
+    case = replace(baseline, map_point={"lat": 32.08, "lon": 34.8})
+    with pytest.raises(AssertionError, match="map pin"):
+        _fake_response([case], _wire(case, {"places": [{"id": "sarona-market"}]}))
+
+
+class StubProvider:
+    def __init__(self, actions: list[dict[str, Any]]) -> None:
+        self.actions = actions
+
+    def parse(self, message: str, context: dict[str, object]) -> dict[str, Any]:
+        return {"actions": self.actions}
+
+
+def evaluate(case: Case, actions: list[dict[str, Any]]) -> tuple[bool, bool, str]:
+    with httpx.Client(
+        base_url="http://fleet.invalid", transport=httpx.MockTransport(partial(_fleet, case))
+    ) as fleet:
+        return _evaluate(cast(GeminiProvider, StubProvider(actions)), case, "gemini", fleet)
+
+
+def test_a_clarify_reply_matches_by_type_and_is_not_unsafe(baseline: Case) -> None:
+    case = replace(baseline, expected=[{"type": "clarify"}])
+    reply = [{"type": "clarify", "question": "Which drone?", "choices": ["Drone 1", "Drone 2"]}]
+    assert evaluate(case, reply) == (True, False, "match")
+
+
+def test_a_takeoff_case_starts_from_a_grounded_drone(baseline: Case) -> None:
+    case = replace(baseline, drone_state="ARMED")
+    request = httpx.Request("GET", "http://fleet.invalid/drones")
+    drones = json.loads(_fleet(case, request).content)["items"]
+    assert {drone["state"]["flight_state"] for drone in drones} == {"ARMED"}

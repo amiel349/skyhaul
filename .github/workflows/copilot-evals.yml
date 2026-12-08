@@ -4,6 +4,8 @@ on:
   pull_request:
   schedule:
     - cron: "17 10 * * *"
+  # The owner runs the Gemini baseline on demand: gh workflow run copilot-evals.yml --ref main
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -30,9 +32,10 @@ jobs:
 
   gemini:
     name: Copilot evals · Gemini
-    if: github.event_name == 'schedule' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # About 100 paced calls at under 9 a minute take about 12 minutes.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,4 +46,12 @@ jobs:
         shell: bash
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: uv run --locked --no-sync python -m tests.evals.copilot --mode gemini | tee -a "$GITHUB_STEP_SUMMARY"
+        run: uv run --locked --no-sync python -m tests.evals.copilot --mode gemini --output copilot-eval-report.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: copilot-eval-report
+          path: copilot-eval-report.json
+          if-no-files-found: ignore
+          retention-days: 90
