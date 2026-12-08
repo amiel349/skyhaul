@@ -38,19 +38,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/conversation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description New chat: forget the remembered turns of this caller in this sandbox. Idempotent. Pending proposals are not touched; they expire on their own (ADR 0025). */
+        delete: operations["clearCopilotConversation"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description WGS84 degrees, the same shape as the fleet API GeoPoint. */
+        GeoPoint: {
+            lat: number;
+            lon: number;
+        };
         Message: {
             text: string;
             /** @description The visitor acknowledged the Google data notice and confirmed age 18 or older. Omission means false. */
             adult_notice_accepted?: boolean;
+            /** @description The point the user picked with Pick on map. The server accepts it only inside the demo area (contracts/geo/demo-area.v1.json, bounds inclusive) and answers 422 otherwise. The model sees it only as the place id map-pin; the server substitutes these coordinates (ADR 0025). */
+            map_point?: components["schemas"]["GeoPoint"];
+        };
+        /** @description One question with choices shown as buttons. A click sends the choice text as the next message. */
+        Clarify: {
+            question: string;
+            choices: string[];
         };
         TextReply: {
             /** @constant */
             kind: "text";
             text: string;
+            /** @description Present when SkyhaulAI asks instead of guessing. text carries the same question, so a client without buttons still shows it. */
+            clarify?: components["schemas"]["Clarify"];
         };
         Step: {
             /** @enum {string} */
@@ -58,6 +89,10 @@ export interface components {
             drone_id: string;
             /** @description Plain text describing the exact operation and any destinations or patrol interruption. */
             description: string;
+            /** @description Estimated seconds until this step's drone reaches the end of the step, from contracts/eta/README.md. Absent when there is no estimate (link lost, a landing, no target). */
+            eta_s?: number;
+            /** @description Estimated seconds to each stop of the step, in order. Present only with eta_s. */
+            stop_eta_s?: number[];
         };
         Proposal: {
             /** @constant */
@@ -68,6 +103,8 @@ export interface components {
             /** Format: date-time */
             expires_at: string;
             steps: components["schemas"]["Step"][];
+            /** @description Plain text such as Battery may not last the trip, when a step's time plus the way home exceeds 80% of the battery estimate. A warning only: confirming stays allowed. */
+            warning?: string;
         };
         MessageReply: components["schemas"]["TextReply"] | components["schemas"]["Proposal"];
         AcceptedStep: {
@@ -151,7 +188,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Invalid message body. */
+            /** @description Invalid message body, including a map_point outside the demo area. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -239,6 +276,51 @@ export interface operations {
                 };
             };
             /** @description Redis or the fleet API was unavailable before execution began. No steps were attempted. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    clearCopilotConversation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No remembered turns remain. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid access token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Caller cannot use chat or has no running sandbox. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Chat unavailable. Redis or the fleet API could not be reached. */
             503: {
                 headers: {
                     [name: string]: unknown;

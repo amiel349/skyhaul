@@ -62,7 +62,7 @@
             }
           },
           "422": {
-            "description": "Invalid message body.",
+            "description": "Invalid message body, including a map_point outside the demo area.",
             "content": {
               "application/json": {
                 "schema": {
@@ -183,6 +183,48 @@
           }
         ]
       }
+    },
+    "/conversation": {
+      "delete": {
+        "operationId": "clearCopilotConversation",
+        "description": "New chat: forget the remembered turns of this caller in this sandbox. Idempotent. Pending proposals are not touched; they expire on their own (ADR 0025).",
+        "x-permission": "sandbox:use",
+        "responses": {
+          "204": {
+            "description": "No remembered turns remain."
+          },
+          "401": {
+            "description": "Missing or invalid access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller cannot use chat or has no running sandbox.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Chat unavailable. Redis or the fleet API could not be reached.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -194,6 +236,27 @@
       }
     },
     "schemas": {
+      "GeoPoint": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "WGS84 degrees, the same shape as the fleet API GeoPoint.",
+        "properties": {
+          "lat": {
+            "type": "number",
+            "minimum": -90,
+            "maximum": 90
+          },
+          "lon": {
+            "type": "number",
+            "minimum": -180,
+            "exclusiveMaximum": 180
+          }
+        },
+        "required": [
+          "lat",
+          "lon"
+        ]
+      },
       "Message": {
         "type": "object",
         "additionalProperties": false,
@@ -206,10 +269,40 @@
           "adult_notice_accepted": {
             "type": "boolean",
             "description": "The visitor acknowledged the Google data notice and confirmed age 18 or older. Omission means false."
+          },
+          "map_point": {
+            "$ref": "#/components/schemas/GeoPoint",
+            "description": "The point the user picked with Pick on map. The server accepts it only inside the demo area (contracts/geo/demo-area.v1.json, bounds inclusive) and answers 422 otherwise. The model sees it only as the place id map-pin; the server substitutes these coordinates (ADR 0025)."
           }
         },
         "required": [
           "text"
+        ]
+      },
+      "Clarify": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "One question with choices shown as buttons. A click sends the choice text as the next message.",
+        "properties": {
+          "question": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "choices": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 4,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            }
+          }
+        },
+        "required": [
+          "question",
+          "choices"
         ]
       },
       "TextReply": {
@@ -223,6 +316,10 @@
           "text": {
             "type": "string",
             "minLength": 1
+          },
+          "clarify": {
+            "$ref": "#/components/schemas/Clarify",
+            "description": "Present when SkyhaulAI asks instead of guessing. text carries the same question, so a client without buttons still shows it."
           }
         },
         "required": [
@@ -253,13 +350,35 @@
             "type": "string",
             "minLength": 1,
             "description": "Plain text describing the exact operation and any destinations or patrol interruption."
+          },
+          "eta_s": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 86400,
+            "description": "Estimated seconds until this step's drone reaches the end of the step, from contracts/eta/README.md. Absent when there is no estimate (link lost, a landing, no target)."
+          },
+          "stop_eta_s": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 86400
+            },
+            "description": "Estimated seconds to each stop of the step, in order. Present only with eta_s."
           }
         },
         "required": [
           "operation",
           "drone_id",
           "description"
-        ]
+        ],
+        "dependentRequired": {
+          "stop_eta_s": [
+            "eta_s"
+          ]
+        }
       },
       "Proposal": {
         "type": "object",
@@ -287,6 +406,12 @@
               "$ref": "#/components/schemas/Step"
             },
             "minItems": 1
+          },
+          "warning": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Plain text such as Battery may not last the trip, when a step's time plus the way home exceeds 80% of the battery estimate. A warning only: confirming stays allowed."
           }
         },
         "required": [
