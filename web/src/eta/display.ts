@@ -7,6 +7,9 @@ export const ARRIVING_S = 15;
 /** The trip is late when the time since the first estimate is this many times that estimate. */
 export const DELAYED_RATIO = 1.5;
 
+/** A track nobody read for this long is over (the trip ended, or the page was not open): the next one starts afresh. */
+export const STALE_MS = 3 * REFRESH_MS;
+
 export const UNKNOWN = "unknown";
 export const DELAYED = "delayed";
 
@@ -27,6 +30,8 @@ export interface Track {
   shownS: number;
   shownAt: number;
   delayed: boolean;
+  /** When the track was last read. */
+  seenAt: number;
 }
 
 /**
@@ -34,12 +39,12 @@ export interface Track {
  * and takes the new number only when REFRESH_MS has passed since the last one.
  */
 export function advance(previous: Track | undefined, key: string, etaS: number, nowMs: number): Track {
-  if (!previous || previous.key !== key) {
-    return { key, firstS: etaS, firstAt: nowMs, shownS: etaS, shownAt: nowMs, delayed: false };
+  if (!previous || previous.key !== key || nowMs - previous.seenAt > STALE_MS) {
+    return { key, firstS: etaS, firstAt: nowMs, shownS: etaS, shownAt: nowMs, delayed: false, seenAt: nowMs };
   }
-  if (nowMs - previous.shownAt < REFRESH_MS) return previous;
+  if (nowMs - previous.shownAt < REFRESH_MS) return { ...previous, seenAt: nowMs };
   const elapsedS = (nowMs - previous.firstAt) / 1000;
-  return { ...previous, shownS: etaS, shownAt: nowMs, delayed: elapsedS > DELAYED_RATIO * previous.firstS };
+  return { ...previous, shownS: etaS, shownAt: nowMs, seenAt: nowMs, delayed: elapsedS > DELAYED_RATIO * previous.firstS };
 }
 
 export const trackText = (track: Track): string => (track.delayed ? DELAYED : formatEta(track.shownS));

@@ -2,7 +2,7 @@
 // keeps, per drone target, the first estimate and the number on screen so the text changes at most every 15 s.
 import { defineStore } from "pinia";
 import type { Mission } from "../api/types";
-import { advance, formatEta, trackText, UNKNOWN, type Track } from "../eta/display";
+import { advance, DELAYED, formatEta, trackText, UNKNOWN, type Track } from "../eta/display";
 import { estimate, type Trip } from "../eta/eta";
 import { missionTrip, targetTrip } from "../eta/live";
 import { useFleetStore } from "./fleet";
@@ -52,12 +52,19 @@ export const useEtaStore = defineStore("eta", () => {
     const next = result.stops_s[0];
     if (result.eta_s === null || next === undefined) return null;
     const known = missionTracks.get(mission.id);
+    // One track per mission and stop: it starts again at each stop.
     const track = advance(known?.track, key(mission.id, trip.targets.slice(0, 1)), next, nowMs);
     // The end moves with the next stop: both are taken in the same refresh.
-    const endS = track === known?.track ? known.endS : result.eta_s;
+    const endS = track.shownAt === known?.track.shownAt && track.key === known?.track.key ? known.endS : result.eta_s;
     missionTracks.set(mission.id, { track, endS });
-    return { nextStop: formatEta(track.shownS), end: formatEta(endS) };
+    return { nextStop: trackText(track), end: track.delayed ? DELAYED : formatEta(endS) };
   }
 
-  return { forDrone, forMission };
+  /** Forget everything (sign out). */
+  function clear(): void {
+    tracks.clear();
+    missionTracks.clear();
+  }
+
+  return { forDrone, forMission, clear };
 });

@@ -48,6 +48,7 @@ describe("eta store", () => {
     await fleetWith(liveStateFaketory.build({ target: FAR }));
     const eta = useEtaStore();
     eta.forDrone("d1", 0); // first estimate: 100 s
+    for (let at = 10_000; at < 150_000; at += 10_000) eta.forDrone("d1", at);
 
     const onTime = eta.forDrone("d1", 150_000);
     const late = eta.forDrone("d1", 166_000);
@@ -82,5 +83,40 @@ describe("eta store", () => {
     expect(eta.forMission(mission, 0)).toEqual({ nextStop: "about 2 min", end: "about 4 min" });
     expect(eta.forMission({ ...mission, waypoint_index: 2 }, 0)).toBeNull();
     expect(eta.forMission({ ...mission, state: "PLANNED" }, 0)).toBeNull();
+  });
+
+  it("does not call a later flight to the same target delayed because nobody watched in between", async () => {
+    await fleetWith(liveStateFaketory.build({ target: FAR }));
+    const eta = useEtaStore();
+    eta.forDrone("d1", 0);
+
+    const later = eta.forDrone("d1", 600_000);
+
+    expect(later).toBe("about 2 min");
+  });
+
+  it("forgets the first estimate on clear", async () => {
+    await fleetWith(liveStateFaketory.build({ target: FAR }));
+    const eta = useEtaStore();
+    eta.forDrone("d1", 0);
+    for (let at = 10_000; at <= 140_000; at += 10_000) eta.forDrone("d1", at);
+
+    eta.clear();
+
+    expect(eta.forDrone("d1", 150_000)).toBe("about 2 min");
+  });
+
+  it("says delayed for a mission stop that takes 50% longer than first estimated, and starts again at the next stop", async () => {
+    await fleetWith(liveStateFaketory.build());
+    const eta = useEtaStore();
+    const mission = missionFaketory.build({ state: "ACTIVE", waypoint_index: 0 });
+    eta.forMission(mission, 0); // first estimate: 111 s
+    for (let at = 10_000; at < 180_000; at += 10_000) eta.forMission(mission, at);
+
+    const late = eta.forMission(mission, 180_000);
+    const nextStop = eta.forMission({ ...mission, waypoint_index: 1 }, 185_000);
+
+    expect(late).toEqual({ nextStop: "delayed", end: "delayed" });
+    expect(nextStop?.nextStop).not.toBe("delayed");
   });
 });
