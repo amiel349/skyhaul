@@ -14,6 +14,8 @@ declare module "vue-router" {
   interface RouteMeta {
     /** The permission a page needs (role-only gating: the server still checks every call). */
     permission?: Permission;
+    /** The page fills the window and scrolls inside its own columns (the map page). */
+    fill?: boolean;
   }
 }
 
@@ -21,9 +23,9 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
   const router = createRouter({
     history,
     routes: [
-      { path: "/", name: "fleet", component: FleetView },
+      { path: "/", name: "fleet", component: FleetView, meta: { fill: true } },
       // Same component as "/": the page (and its socket) stays mounted while the selection moves.
-      { path: "/drones/:id", name: "drone", component: FleetView },
+      { path: "/drones/:id", name: "drone", component: FleetView, meta: { fill: true } },
       // The drones table. The route named "fleet" is the map page, so this one is "drones".
       { path: "/drones", name: "drones", component: DronesView },
       { path: "/missions", name: "missions", component: MissionsView },

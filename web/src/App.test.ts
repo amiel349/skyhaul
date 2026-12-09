@@ -5,18 +5,38 @@ import { useAuthStore } from "./stores/auth";
 import { fake } from "../tests/fake-socket";
 import { renderComponent } from "../tests/render";
 import { fakeDb } from "../tests/fake-db";
-import { userFaketory } from "../tests/faketories";
+import { sandboxFaketory, userFaketory } from "../tests/faketories";
+import type { User } from "./api/types";
+import { useSandboxStore } from "./stores/sandbox";
 
 // The live socket is the one thing the real fleet page reaches outside the page.
 vi.mock("./realtime/socket", async () => await import("../tests/fake-socket"));
 
 // Renders App on the app's router, so the pages are the real login and fleet pages.
-async function renderApp(route: string, signedIn = false) {
+async function renderApp(route: string, signedIn: boolean | User["role"] = false) {
+  const role = signedIn === true ? "dispatcher" : signedIn;
   const { pinia, router } = await renderComponent(App, {
     route,
-    user: signedIn ? { role: "dispatcher" } : undefined,
+    user: role ? { role } : undefined,
   });
   return { pinia, router };
+}
+
+const launcher = () => page.getByRole("button", { name: "Ask SkyhaulAI" });
+const drawer = () => page.getByRole("dialog", { name: "Ask SkyhaulAI" });
+const chatLog = () => page.getByRole("log", { name: "Chat messages" });
+const NEXT_NS = sandboxFaketory.namespace(1);
+
+/** A visitor with a running simulation on `route`, with a message already sent in the chat. */
+async function renderWithConversation(route: string) {
+  fakeDb.sandbox.enable(sandboxFaketory.build());
+  const view = await renderApp(route, "visitor");
+  await expect.element(page.getByRole("button", { name: /^Simulation · Running/ })).toBeInTheDocument();
+  await userEvent.click(launcher());
+  await userEvent.fill(page.getByRole("textbox", { name: "Message" }), "Where is drone 1?");
+  await userEvent.click(page.getByRole("button", { name: "Send", exact: true }));
+  await expect.element(chatLog()).toMatchTextContent("Where is drone 1?");
+  return view;
 }
 
 beforeEach(() => fake.reset());
@@ -28,6 +48,7 @@ describe("App", () => {
     // The shell is a plain wrapper with no role or text, so it is found by its test id.
     await expect.element(page.getByTestId("app-shell")).toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Sign in" })).toBeInTheDocument();
+    await expect.element(page.getByRole("banner")).not.toBeInTheDocument(); // no header before sign-in
   });
 
   it("leaves a protected page for the login page when the token is gone", async () => {
@@ -69,5 +90,111 @@ describe("App", () => {
     expect(fake.opened).toBe(3);
     expect(fake.closed).toBe(2);
     expect(fake.open).toBe(true);
+  });
+
+  it("shows the header on every signed-in page", async () => {
+    await renderApp("/missions", true);
+    await expect.element(page.getByRole("banner")).toBeInTheDocument();
+
+    for (const name of ["Alerts", "Fleet", "Map"]) {
+      await userEvent.click(page.getByRole("link", { name }));
+      await expect.element(page.getByRole("link", { name }).first()).toHaveAttribute("aria-current", "page");
+      await expect.element(page.getByRole("banner")).toBeInTheDocument();
+    }
+  });
+
+  it.each(["/", "/drones", "/missions", "/alerts"])("shows a visitor the simulation menu and Ask SkyhaulAI on %s", async (route) => {
+    fakeDb.sandbox.enable(sandboxFaketory.build({ drone_count: 5 }));
+
+    await renderApp(route, "visitor");
+
+    await expect.element(page.getByRole("button", { name: "Simulation · Running · 5" })).toBeInTheDocument();
+    await expect.element(launcher()).toBeInTheDocument();
+  });
+
+  it("shows the idle warning as a bar under the header, on any page", async () => {
+    fakeDb.sandbox.enable(sandboxFaketory.build({ idle_expires_at: new Date(Date.now() + 90_000).toISOString() }));
+
+    await renderApp("/alerts", "visitor");
+
+    await expect.element(page.getByRole("region", { name: "Idle warning" })).toMatchTextContent("for inactivity");
+    await expect.element(page.getByRole("button", { name: "Keep going" })).toBeInTheDocument();
+  });
+
+  it("keeps the conversation when the dispatcher leaves the Map page and comes back", async () => {
+    await renderWithConversation("/");
+    await userEvent.click(page.getByRole("button", { name: "Close chat" }));
+
+    await userEvent.click(page.getByRole("link", { name: "Alerts" }));
+    await expect.element(page.getByRole("heading", { name: "Alerts", level: 1 })).toBeInTheDocument();
+    await userEvent.click(launcher());
+
+    await expect.element(chatLog()).toMatchTextContent("Where is drone 1?");
+  });
+
+  it("clears the conversation when the simulation changes on a page that is not the Map", async () => {
+    const { pinia } = await renderWithConversation("/alerts");
+    await userEvent.click(page.getByRole("button", { name: "Close chat" }));
+
+    useSandboxStore(pinia).applyEvent(sandboxFaketory.build({ namespace: NEXT_NS, state: "STARTING" }));
+    useSandboxStore(pinia).applyEvent(sandboxFaketory.build({ namespace: NEXT_NS }));
+    await userEvent.click(launcher());
+
+    await expect.element(drawer()).toBeInTheDocument();
+    await expect.element(chatLog()).not.toMatchTextContent("Where is drone 1?");
+  });
+
+  it("clears the conversation when another account takes over, on any page", async () => {
+    const { pinia } = await renderWithConversation("/missions");
+    await userEvent.click(page.getByRole("button", { name: "Close chat" }));
+
+    useAuthStore(pinia).user = userFaketory.build({ id: "00000000-0000-4000-8000-000000000009", role: "visitor" });
+    await userEvent.click(launcher());
+
+    await expect.element(drawer()).toBeInTheDocument();
+    await expect.element(chatLog()).not.toMatchTextContent("Where is drone 1?");
+  });
+
+  it("closes the chat when its simulation stops, on any page", async () => {
+    await renderWithConversation("/drones");
+    await expect.element(drawer()).toBeInTheDocument();
+
+    fake.handlers?.onSandboxUpdated(fakeDb.sandbox.move({ state: "STOPPING" }));
+
+    await expect.element(drawer()).not.toBeInTheDocument();
+    await expect.element(launcher()).toBeInTheDocument();
+  });
+
+  it("returns keyboard focus to the launcher after Escape", async () => {
+    fakeDb.sandbox.enable(sandboxFaketory.build());
+    await renderApp("/missions", "visitor");
+    await userEvent.click(launcher());
+
+    await userEvent.keyboard("{Escape}");
+
+    await expect.element(launcher()).toHaveFocus();
+  });
+
+  it("offers the chat to an admin without a simulation and says what it needs", async () => {
+    await renderApp("/alerts", "admin");
+
+    await userEvent.click(launcher());
+
+    await expect.element(drawer()).toMatchTextContent("Start one with New simulation");
+  });
+
+  it("lets Pick on map work on the Map page only, and says why elsewhere", async () => {
+    fakeDb.sandbox.enable(sandboxFaketory.build());
+    const { router } = await renderApp("/", "visitor");
+    await userEvent.click(launcher());
+    await expect.element(page.getByRole("button", { name: "Pick on map" })).not.toHaveAttribute("aria-disabled");
+    await userEvent.click(page.getByRole("button", { name: "Close chat" }));
+
+    await router.push("/alerts");
+    await userEvent.click(launcher());
+
+    const pick = page.getByRole("button", { name: "Pick on map" });
+    await expect.element(pick).toHaveAttribute("aria-disabled", "true");
+    await expect.element(pick).toHaveAccessibleDescription("Pick on map works on the Map page");
   });
 });

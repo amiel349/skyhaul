@@ -5,7 +5,6 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import type { Mission, MissionState } from "../api/types";
 import AppButton from "../components/AppButton.vue";
-import AppHeader from "../components/AppHeader.vue";
 import AppSelect from "../components/AppSelect.vue";
 import { runBulk } from "../components/bulkRun";
 import ConfirmDialog from "../components/ConfirmDialog.vue";
@@ -220,7 +219,6 @@ async function loadMore(): Promise<void> {
 
 <template>
   <div class="page">
-    <AppHeader />
     <main
       class="main"
       aria-labelledby="missions-page-heading"
@@ -451,7 +449,7 @@ async function loadMore(): Promise<void> {
   flex-direction: column;
   gap: 12px;
   padding: 12px;
-  min-height: 100vh;
+  flex: 1;
 }
 .main {
   display: flex;

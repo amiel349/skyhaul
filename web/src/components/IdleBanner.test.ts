@@ -7,6 +7,7 @@ import { sandboxEndpoints } from "../../tests/fake-endpoints";
 import { sandboxFaketory } from "../../tests/faketories";
 import { renderComponent } from "../../tests/render";
 import { worker } from "../../tests/worker";
+import { axeViolations, THEMES, useTheme } from "../../tests/axe";
 import IdleBanner from "./IdleBanner.vue";
 
 const NOW = Date.parse("2026-01-01T12:00:00Z");
@@ -32,11 +33,12 @@ describe("IdleBanner", () => {
 
     await vi.advanceTimersByTimeAsync(1000);
     await expect.element(countdown()).toHaveTextContent("2:00");
+    await expect.element(banner()).toMatchTextContent("Stops in 2:00 for inactivity");
     await vi.advanceTimersByTimeAsync(55_000);
 
     await expect.element(countdown()).toHaveTextContent("1:05");
     await vi.advanceTimersByTimeAsync(70_000);
-    await expect.element(page.getByText("It can stop at any moment.")).toBeInTheDocument();
+    await expect.element(banner()).toMatchTextContent("Stops for inactivity at any moment");
     expect(fakeDb.sandbox.reads).toBe(1); // only the read that set the test up
   });
 
@@ -79,5 +81,16 @@ describe("IdleBanner", () => {
     await vi.advanceTimersByTimeAsync(1000);
 
     await expect.element(countdown()).toHaveTextContent("1:29");
+  });
+
+  it("is one short line with Keep going, and has no accessibility violations in both themes", async () => {
+    await renderBanner(90);
+    await expect.element(banner()).toBeInTheDocument();
+
+    expect(banner().element().getBoundingClientRect().height).toBeLessThan(60);
+    for (const theme of THEMES) {
+      useTheme(theme);
+      expect(await axeViolations()).toEqual([]);
+    }
   });
 });

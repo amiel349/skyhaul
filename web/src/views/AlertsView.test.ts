@@ -56,13 +56,6 @@ describe("AlertsView", () => {
     await expect.element(page.getByRole("cell", { name: "<b>bold</b>" })).toBeInTheDocument();
   });
 
-  it("shows the navigation with Alerts as the current page", async () => {
-    await render();
-
-    await expect.element(page.getByRole("link", { name: "Alerts" })).toHaveAttribute("aria-current", "page");
-    await expect.element(page.getByRole("link", { name: "Map" })).toBeInTheDocument();
-  });
-
   it("says so when there are no alerts", async () => {
     await render();
 

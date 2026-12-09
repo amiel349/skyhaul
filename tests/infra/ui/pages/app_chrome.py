@@ -10,5 +10,11 @@ class AppChromeLocators:
         self._page = page
 
     @property
+    def top_bar(self) -> Locator:
+        """The one 52 px header row every signed-in page shares."""
+        # By test id: the chat drawer has a <header> of its own, which is also a "banner".
+        return self._page.get_by_test_id("app-header")
+
+    @property
     def navigation(self) -> Locator:
         return self._page.get_by_role("navigation", name="Main", exact=True)

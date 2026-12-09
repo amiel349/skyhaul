@@ -1,17 +1,21 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { useAuthStore } from "../stores/auth";
 import { useThemeStore } from "../theme/theme";
 import { avatarColor, initialsOf } from "./avatar";
+import StatusChip from "./StatusChip.vue";
+import { usePopover } from "./usePopover";
 
 const auth = useAuthStore();
 const theme = useThemeStore();
 const router = useRouter();
-const open = ref(false);
 const root = ref<HTMLElement | null>(null);
 const button = ref<HTMLButtonElement | null>(null);
 const menu = ref<HTMLElement | null>(null);
+// Escape, a press outside and tabbing out are the header popovers' shared behaviour.
+const popover = usePopover(root, () => button.value?.focus());
+const open = popover.open;
 
 // A visitor's address is made up by the server: it says nothing to the person.
 const email = computed(() => (auth.isVisitor ? "Demo visitor" : (auth.user?.email ?? "")));
@@ -22,43 +26,25 @@ function items(): HTMLElement[] {
 }
 
 function close(refocus: boolean): void {
-  open.value = false;
-  if (refocus) void nextTick(() => button.value?.focus());
-}
-
-function onOutside(event: Event): void {
-  if (root.value && !root.value.contains(event.target as Node)) close(false);
+  popover.close(refocus);
 }
 
 watch(open, async (isOpen) => {
-  if (isOpen) {
-    document.addEventListener("pointerdown", onOutside);
-    await nextTick();
-    items()[0]?.focus();
-  } else {
-    document.removeEventListener("pointerdown", onOutside);
-  }
+  if (!isOpen) return;
+  await nextTick();
+  items()[0]?.focus();
 });
-onBeforeUnmount(() => document.removeEventListener("pointerdown", onOutside));
 
 function onKeydown(event: KeyboardEvent): void {
+  popover.handlers.keydown(event);
   if (!open.value) return;
-  if (event.key === "Escape") {
-    event.preventDefault();
-    close(true);
-  } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     event.preventDefault();
     const list = items();
     const at = list.indexOf(document.activeElement as HTMLElement);
     const step = event.key === "ArrowDown" ? 1 : -1;
     list[(at + step + list.length) % list.length]?.focus();
   }
-}
-
-function onFocusOut(event: FocusEvent): void {
-  // Tab past the last item leaves the menu: close it without stealing focus back.
-  const next = event.relatedTarget as Node | null;
-  if (open.value && next && root.value && !root.value.contains(next)) close(false);
 }
 
 const isDark = computed(() => theme.resolved === "dark");
@@ -83,16 +69,17 @@ function logout(): void {
     ref="root"
     class="user-menu"
     @keydown="onKeydown"
-    @focusout="onFocusOut"
+    @focusout="popover.handlers.focusout"
   >
-    <!-- Who is signed in, as what (issue 44). The menu repeats it, so a narrow screen can drop it. -->
-    <span
-      class="identity"
-      data-testid="user-identity"
-    >
-      <span class="identity-name">{{ email }}</span>
-      <span class="role">{{ auth.user?.role }}</span>
-    </span>
+    <!-- A visitor's bar says "Demo" and nothing more: who they are is in the menu. -->
+    <StatusChip
+      v-if="auth.isVisitor"
+      class="demo"
+      state="DEMO"
+      text="Demo"
+      tone="accent"
+      testid="user-demo-chip"
+    />
     <button
       ref="button"
       type="button"
@@ -101,11 +88,10 @@ function logout(): void {
       aria-haspopup="menu"
       :aria-expanded="open"
       :aria-label="`Account menu for ${email}`"
+      :data-initials="initials"
       :style="{ background: color }"
-      @click="open = !open"
-    >
-      {{ initials }}
-    </button>
+      @click="popover.toggle()"
+    />
     <div
       v-if="open"
       ref="menu"
@@ -119,10 +105,13 @@ function logout(): void {
           class="email"
           data-testid="user-menu-email"
         >{{ email }}</span>
-        <span
+        <StatusChip
+          v-if="auth.user"
           class="role"
-          data-testid="user-menu-role"
-        >{{ auth.user?.role }}</span>
+          :state="auth.user.role"
+          tone="neutral"
+          testid="user-menu-role"
+        />
       </div>
       <div class="group">
         <button
@@ -161,7 +150,7 @@ function logout(): void {
         tabindex="-1"
         @click="logout"
       >
-        Log out
+        Sign out
       </button>
     </div>
   </div>
@@ -172,39 +161,36 @@ function logout(): void {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-2);
 }
-.identity {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  max-width: 240px;
-  font-size: var(--text-xs);
-  line-height: 1.3;
+.demo {
+  flex: none;
 }
-.identity-name {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-@media (max-width: 700px) {
-  .identity {
+@media (max-width: 699px) {
+  .demo {
     display: none;
   }
 }
 .avatar {
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   border-radius: 50%;
-  border: 2px solid var(--line);
+  border: 2px solid var(--control-line);
   color: var(--on-solid);
   font-weight: 600;
   font-size: var(--text-sm);
   cursor: pointer;
 }
+/* The initials are drawn, not text: the name of the button is the account, which they do not spell. */
+.avatar::before {
+  content: attr(data-initials);
+}
 .avatar:hover {
   border-color: var(--accent);
+}
+.avatar:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 .menu {
   position: absolute;
@@ -231,9 +217,7 @@ function logout(): void {
   overflow-wrap: anywhere;
 }
 .role {
-  color: var(--muted);
-  font-size: var(--text-xs);
-  text-transform: capitalize;
+  align-self: flex-start;
 }
 .group {
   display: flex;

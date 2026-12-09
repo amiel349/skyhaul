@@ -88,12 +88,6 @@ describe("MissionsView", () => {
     await expect.element(cell("Done C")).toBeInTheDocument();
   });
 
-  it("shows the navigation with Missions as the current page", async () => {
-    await render();
-
-    await expect.element(page.getByRole("link", { name: "Missions" })).toHaveAttribute("aria-current", "page");
-  });
-
   it("says so when there are no missions", async () => {
     await render();
 

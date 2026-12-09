@@ -1,21 +1,15 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import AlertList from "../components/AlertList.vue";
-import AppHeader from "../components/AppHeader.vue";
 import AppButton from "../components/AppButton.vue";
-import ChatPanel from "../components/ChatPanel.vue";
 import DronePanel from "../components/DronePanel.vue";
 import FleetList from "../components/FleetList.vue";
 import FleetMap from "../components/FleetMap.vue";
-import IdleBanner from "../components/IdleBanner.vue";
 import MissionPanel from "../components/MissionPanel.vue";
 import PanelSplitter from "../components/PanelSplitter.vue";
-import SandboxChip from "../components/SandboxChip.vue";
 import SandboxScreen from "../components/SandboxScreen.vue";
-import TryThis from "../components/TryThis.vue";
 import { useResizable } from "../layout/useResizable";
-import { useChatStore } from "../stores/chat";
 import { useAuthStore } from "../stores/auth";
 import { useFleetStore } from "../stores/fleet";
 import { useMapPickStore } from "../stores/mapPick";
@@ -30,29 +24,6 @@ const router = useRouter();
 const { sizes, limits, set, reset } = useResizable();
 const sandbox = useSandboxStore();
 const mapPick = useMapPickStore();
-
-const chat = useChatStore();
-const chatOpen = ref(false);
-const chatLauncher = ref<InstanceType<typeof AppButton> | null>(null);
-const chatNamespace = computed(() =>
-  auth.can("sandbox:use") && sandbox.sandbox?.state === "RUNNING" ? sandbox.sandbox.namespace : null,
-);
-
-// Conversations and pending requests belong to one account and one running simulation.
-watch(
-  [() => auth.user?.id, chatNamespace],
-  () => {
-    chatOpen.value = false;
-    chat.reset();
-  },
-  { flush: "sync" },
-);
-
-async function closeChat(): Promise<void> {
-  chatOpen.value = false;
-  await nextTick();
-  chatLauncher.value?.$el.focus();
-}
 
 /** What the right column shows. The page, its socket and the map stay as they are. */
 const side = ref<"drone" | "missions">("drone");
@@ -109,7 +80,6 @@ watch(
 
 // Leaving the page (logout already did it too) must not keep a socket open, a poll running or pick mode on.
 onBeforeUnmount(() => {
-  chat.reset();
   if (!auth.token) return;
   sandbox.leave();
   mapPick.clearPositions();
@@ -119,27 +89,6 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="page">
-    <AppHeader>
-      <AppButton
-        v-if="auth.can('sandbox:use')"
-        ref="chatLauncher"
-        data-testid="chat-open"
-        :aria-expanded="chatOpen"
-        :aria-controls="chatOpen ? 'skyhaul-chat-panel' : undefined"
-        @click="chatOpen = !chatOpen"
-      >
-        Ask SkyhaulAI
-      </AppButton>
-      <SandboxChip />
-    </AppHeader>
-    <ChatPanel
-      v-if="auth.can('sandbox:use') && chatOpen"
-      :available="chatNamespace !== null"
-      @close="closeChat"
-    />
-    <!-- Both show only for the owner of a running simulation. -->
-    <IdleBanner />
-    <TryThis />
     <SandboxScreen v-if="showScreen" />
     <p
       v-else-if="fleet.loaded.failed"
@@ -234,7 +183,8 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: 12px;
   padding: 12px;
-  min-height: 100vh;
+  flex: 1;
+  min-height: 0;
 }
 .msg {
   margin: 0;
@@ -271,9 +221,6 @@ onBeforeUnmount(() => {
 }
 /* Phone: one column, the list above the map (document order). Desktop: three columns. */
 @media (min-width: 1001px) {
-  .page {
-    height: 100vh;
-  }
   .grid {
     flex: 1;
     min-height: 0;

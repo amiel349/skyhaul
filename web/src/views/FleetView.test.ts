@@ -49,22 +49,17 @@ const CONTROLS = [
   { name: "Drop link", find: () => button("Drop link for 30 s"), roles: SANDBOX_OWNERS },
   { name: "Reject next command", find: () => button("Reject next command"), roles: SANDBOX_OWNERS },
   { name: "Drain battery", find: () => button("Drain battery"), roles: SANDBOX_OWNERS },
-  { name: "New simulation", find: () => button("New simulation"), roles: SANDBOX_OWNERS },
-  { name: "Ask SkyhaulAI", find: () => button("Ask SkyhaulAI"), roles: SANDBOX_OWNERS },
-  { name: "Stop the simulation", find: () => button("Stop"), roles: SANDBOX_OWNERS },
   // There are no admin screens yet, for anyone.
   { name: "Admin menu", find: () => page.getByRole("link", { name: /admin|users|audit/i }), roles: [] },
 ];
 
 /** The buttons that only change what this user sees (and what GOTO needs: Pick on map is above). */
 const VIEW_ONLY_BUTTONS = [
-  /^Account menu for /,
   /^Drone view$/,
   /^Missions$/,
   /^Open drone /,
   /^(?!Go home).*Drone one/,
   /^Zoom (in|out)$/,
-  /^Dismiss the checklist$/,
 ];
 
 const nameOf = (element: Element) => (element.getAttribute("aria-label") ?? element.textContent ?? "").trim();
@@ -109,13 +104,6 @@ describe("FleetView", () => {
     expect(router.currentRoute.value.fullPath).toBe("/drones/nope");
   });
 
-  it("shows the top-bar navigation with the map as the current page", async () => {
-    await renderView();
-
-    await expect.element(page.getByRole("link", { name: "Map" })).toHaveAttribute("aria-current", "page");
-    await expect.element(page.getByRole("link", { name: "Alerts" })).toHaveAttribute("href", "/alerts");
-  });
-
   it("says so when there are no drones, and shows the empty alerts placeholder", async () => {
     await renderView();
 
@@ -123,14 +111,13 @@ describe("FleetView", () => {
     await expect.element(page.getByText("No alerts", { exact: true })).toBeInTheDocument();
   });
 
-  it("shows the alert count in the Alerts section, not in the top bar", async () => {
+  it("shows the alert count in the Alerts section", async () => {
     fakeDb.alerts.add(alertFaketory.build({ id: "00000000-0000-4000-8000-0000000000a1" }));
     await renderView();
 
     await expect
       .element(page.getByRole("region", { name: "Alerts" }).getByRole("status", { name: "1 alert, 1 unread" }))
       .toBeInTheDocument();
-    await expect.element(page.getByRole("banner").getByRole("status", { name: /alerts?(, \d+ unread)?$/ })).not.toBeInTheDocument();
   });
 
   it("says so when the drones cannot be loaded", async () => {
@@ -206,38 +193,6 @@ describe("FleetView", () => {
     expect(unlisted.map(nameOf)).toEqual([]);
   });
 
-  it("returns keyboard focus to the chat launcher after Escape", async () => {
-    fakeDb.sandbox.enable(sandboxFaketory.build());
-    await renderViewAs("visitor");
-    const launcher = button("Ask SkyhaulAI");
-    await userEvent.click(launcher);
-
-    await userEvent.keyboard("{Escape}");
-
-    await expect.element(launcher).toHaveFocus();
-  });
-
-  it("closes the chat when its simulation stops", async () => {
-    fakeDb.sandbox.enable(sandboxFaketory.build());
-    await renderViewAs("visitor");
-    await userEvent.click(button("Ask SkyhaulAI"));
-    const drawer = page.getByRole("dialog", { name: "Ask SkyhaulAI" });
-    await expect.element(drawer).toBeInTheDocument();
-
-    fake.handlers?.onSandboxUpdated(fakeDb.sandbox.move({ state: "STOPPING" }));
-
-    await expect.element(drawer).not.toBeInTheDocument();
-    await expect.element(button("Ask SkyhaulAI")).toBeInTheDocument();
-  });
-
-  it("offers the chat to an admin without a simulation and says what it needs", async () => {
-    await renderViewAs("admin");
-
-    await userEvent.click(button("Ask SkyhaulAI"));
-
-    await expect.element(page.getByRole("dialog", { name: "Ask SkyhaulAI" })).toMatchTextContent("Start one with New simulation");
-  });
-
   it("gives a visitor the starting screen until their drones fly, then the fleet", async () => {
     fakeDb.sandbox.enable();
     await renderViewAs("visitor");
@@ -261,14 +216,14 @@ describe("FleetView", () => {
     fake.handlers?.onSandboxUpdated(fakeDb.sandbox.move({ state: "STOPPED" }));
     await expect.element(page.getByRole("heading", { name: "Simulation stopped" })).toBeInTheDocument();
     await expect.element(page.getByRole("heading", { name: "Live map" })).not.toBeInTheDocument();
-    await userEvent.click(button("New simulation"));
-    await userEvent.click(page.getByRole("radio", { name: "Pick on the map" }));
-    await userEvent.click(button("Place on the map"));
-
+    useMapPickStore(pinia).startPlacing(5); // what the New simulation dialog does, in the header
     await expect.element(page.getByText(/Click the map to place drone 1 of 5/)).toBeInTheDocument();
-    await expect.element(button("Place at map centre")).toHaveFocus();
+    await expect.element(page.getByRole("heading", { name: "Live map" })).toBeInTheDocument();
+    await expect.element(page.getByRole("heading", { name: "Simulation stopped" })).not.toBeInTheDocument();
+    // Leaflet redraws its canvas on the next frame: let it, before the map goes away again.
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     useMapPickStore(pinia).cancel();
-    await expect.element(page.getByRole("dialog", { name: "New simulation" })).toBeInTheDocument();
+
     await expect.element(page.getByRole("heading", { name: "Simulation stopped" })).toBeInTheDocument();
   });
 
@@ -278,7 +233,6 @@ describe("FleetView", () => {
 
     await renderViewAs("admin");
 
-    await expect.element(page.getByRole("group", { name: "Your simulation" })).toBeInTheDocument();
     await expect.element(page.getByRole("heading", { name: "Live map" })).toBeInTheDocument();
     await expect.element(button(/Courier/).first()).toBeInTheDocument();
     expect(fakeDb.sandbox.starts).toEqual([]);

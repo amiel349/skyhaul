@@ -1,15 +1,24 @@
 <script setup lang="ts">
-// The top bar every page shares: brand, navigation and connection status on the left, the user menu on
-// the right. A page puts its own controls (the chat button, the sandbox chip) in the default slot, which
-// sits between the two.
+// The one 52 px row every signed-in page shares: brand, navigation, a spacer, then the connection, the
+// Try this pill, the Ask SkyhaulAI launcher, the Simulation menu and the user menu. The chat drawer's open
+// state lives in App.vue (so the conversation survives page changes); the launcher only asks to toggle it.
+import { ref } from "vue";
+import { useAuthStore } from "../stores/auth";
+import AppButton from "./AppButton.vue";
+import AppIcon from "./AppIcon.vue";
 import AppNav from "./AppNav.vue";
+import AppTooltip from "./AppTooltip.vue";
 import ConnectionBadge from "./ConnectionBadge.vue";
+import SimulationMenu from "./SimulationMenu.vue";
+import TryThis from "./TryThis.vue";
 import UserMenu from "./UserMenu.vue";
 
-defineSlots<{
-  /** Page specific controls, right-aligned, before the user menu. */
-  default?(): unknown;
-}>();
+defineProps<{ chatOpen: boolean }>();
+defineEmits<{ toggleChat: [] }>();
+
+const auth = useAuthStore();
+const launcher = ref<InstanceType<typeof AppButton> | null>(null);
+defineExpose({ focusLauncher: (): void => launcher.value?.$el.focus() });
 </script>
 
 <template>
@@ -21,23 +30,53 @@ defineSlots<{
       Sky<span>haul</span>
     </div>
     <AppNav />
-    <ConnectionBadge />
     <div class="spacer" />
-    <slot />
+    <ConnectionBadge />
+    <TryThis />
+    <AppTooltip
+      v-if="auth.can('sandbox:use')"
+      class="launcher-tip"
+      text="Ask SkyhaulAI"
+      testid="chat-open-tooltip"
+    >
+      <template #default>
+        <AppButton
+          ref="launcher"
+          class="launcher"
+          aria-label="Ask SkyhaulAI"
+          :aria-expanded="chatOpen"
+          :aria-controls="chatOpen ? 'skyhaul-chat-panel' : undefined"
+          data-testid="chat-open"
+          @click="$emit('toggleChat')"
+        >
+          <template #icon>
+            <AppIcon
+              name="spark"
+              :size="20"
+            />
+          </template>
+          <span class="launcher-label">Ask SkyhaulAI</span>
+        </AppButton>
+      </template>
+    </AppTooltip>
+    <SimulationMenu />
     <UserMenu />
   </header>
 </template>
 
 <style scoped>
 .topbar {
+  position: sticky;
+  top: 0;
+  z-index: 1100;
   display: flex;
+  flex: none;
   align-items: center;
-  gap: 16px;
-  flex-wrap: wrap;
-  padding: 10px 14px;
+  gap: var(--space-3);
+  height: 52px;
+  padding: 0 var(--space-4);
   background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
+  border-bottom: 1px solid var(--line);
 }
 .brand {
   font-weight: 600;
@@ -48,5 +87,51 @@ defineSlots<{
 }
 .spacer {
   flex: 1;
+}
+.launcher.btn {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: transparent;
+}
+.launcher.btn:hover:not(:disabled) {
+  background: var(--tint-accent);
+}
+/* Under 1100 px the launcher drops its text; the same element keeps its name, a tooltip and a 44 px target.
+   Pure CSS, so a focused launcher keeps the focus when the window crosses 1100 px. */
+@media (max-width: 1099px) {
+  .launcher.btn {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+  }
+  .launcher-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+/* Wide, the label says it already: no tooltip. */
+@media (min-width: 1100px) {
+  .launcher-tip :deep(.tip) {
+    display: none !important;
+  }
+}
+@media (max-width: 699px) {
+  .topbar {
+    gap: var(--space-2);
+    padding: 0 var(--space-2);
+  }
+}
+/* A phone has no room for the name: the links are in the menu, and the page says where you are. */
+@media (max-width: 479px) {
+  .brand {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
 }
 </style>

@@ -27,6 +27,7 @@ class TestStaffSession:
 
         ui.login.open().sign_in(clerk.credentials)
 
+        ui.fleet.user_menu.open()
         expect(ui.fleet.user_menu.locators.identity).to_contain_text(clerk.user.email)
         expect(ui.fleet.locators.live_connection).to_be_visible()
 
@@ -37,6 +38,7 @@ class TestStaffSession:
 
         fleet_page.reload()
 
+        fleet_page.user_menu.open()
         expect(fleet_page.user_menu.locators.identity).to_contain_text(clerk.user.email)
 
     def test_sign_out_ends_that_session_on_the_server_and_no_other_of_the_user(

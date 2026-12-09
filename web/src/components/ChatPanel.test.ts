@@ -43,6 +43,17 @@ describe("ChatPanel", () => {
     await expect.poll(() => fakeDb.chat.messages[0]?.adult_notice_accepted).toBe(true);
   });
 
+  it("disables Pick on map with a reason when the page is not the map", async () => {
+    await renderComponent(ChatPanel, { user: { role: "visitor" }, props: { canPick: false } });
+
+    const pick = page.getByRole("button", { name: "Pick on map" });
+    (pick.element() as HTMLElement).click(); // a user's click: Playwright's own click would wait for an enabled button
+
+    await expect.element(pick).toHaveAttribute("aria-disabled", "true");
+    await expect.element(pick).toHaveAccessibleDescription("Pick on map works on the Map page");
+    expect(useMapPickStore().pinning).toBe(false);
+  });
+
   it("fills a suggested message for the visitor to edit before sending", async () => {
     await renderPanel();
 

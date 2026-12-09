@@ -1,12 +1,21 @@
 <script setup lang="ts">
-import { watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import AppHeader from "./components/AppHeader.vue";
+import ChatPanel from "./components/ChatPanel.vue";
+import IdleBanner from "./components/IdleBanner.vue";
 import { useAuthStore } from "./stores/auth";
+import { useChatStore } from "./stores/chat";
+import { useMapPickStore } from "./stores/mapPick";
+import { useSandboxStore } from "./stores/sandbox";
 import { useThemeStore } from "./theme/theme";
 
 const auth = useAuthStore();
 const route = useRoute();
 const router = useRouter();
+const sandbox = useSandboxStore();
+const chat = useChatStore();
+const mapPick = useMapPickStore();
 useThemeStore().init();
 
 // Token gone (logout, 401, socket auth error): leave any protected page for the login page. That page
@@ -17,10 +26,73 @@ watch(
     if (!token && !route.meta.public) void router.replace({ name: "login" });
   },
 );
+
+// The chat drawer belongs to the shell, not to a page: the conversation survives page changes.
+const chatOpen = ref(false);
+const header = ref<InstanceType<typeof AppHeader> | null>(null);
+const chatNamespace = computed(() =>
+  auth.can("sandbox:use") && sandbox.sandbox?.state === "RUNNING" ? sandbox.sandbox.namespace : null,
+);
+
+// Conversations and pending requests belong to one account and one running simulation, on any page.
+watch(
+  [() => auth.user?.id, chatNamespace],
+  () => {
+    chatOpen.value = false;
+    chat.reset();
+  },
+  { flush: "sync" },
+);
+
+async function closeChat(): Promise<void> {
+  chatOpen.value = false;
+  await nextTick();
+  header.value?.focusLauncher();
+}
+
+// Picking a point needs the map. Leaving the map page ends a pick that is under way.
+const onMap = computed(() => route.name === "fleet" || route.name === "drone");
+watch(onMap, (isOnMap) => {
+  if (!isOnMap) mapPick.clearPin();
+});
+
+const showHeader = computed(() => !route.meta.public);
 </script>
 
 <template>
-  <div data-testid="app-shell">
+  <div
+    data-testid="app-shell"
+    class="shell"
+    :class="{ fill: route.meta.fill }"
+  >
+    <AppHeader
+      v-if="showHeader"
+      ref="header"
+      :chat-open="chatOpen"
+      @toggle-chat="chatOpen = !chatOpen"
+    />
+    <!-- Shows only for the owner of a running simulation, shortly before it is stopped. -->
+    <IdleBanner v-if="showHeader" />
+    <ChatPanel
+      v-if="showHeader && auth.can('sandbox:use') && chatOpen"
+      :available="chatNamespace !== null"
+      :can-pick="onMap"
+      @close="closeChat"
+    />
     <RouterView />
   </div>
 </template>
+
+<style scoped>
+.shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+/* The map page fills the window and scrolls inside its columns; it only does so where it has columns. */
+@media (min-width: 1001px) {
+  .shell.fill {
+    height: 100vh;
+  }
+}
+</style>

@@ -12,6 +12,7 @@ const dot = (x: number, y: number): Shape => ({ d: `M${x - 1.5} ${y}a1.5 1.5 0 1
 const ICONS = {
   // A four-point spark with a small companion: the Ask SkyhaulAI mark.
   spark: [{ d: "M11 4c.6 4.6 2.6 7.4 8 8-5.4.6-7.4 3.4-8 8-.6-4.6-2.6-7.4-8-8 5.4-.6 7.4-3.4 8-8z" }, { d: "M19 3v4M17 5h4" }],
+  menu: [{ d: "M4 7h16M4 12h16M4 17h16" }],
   close: [{ d: "M6 6l12 12M18 6L6 18" }],
   more: [dot(5, 12), dot(12, 12), dot(19, 12)],
   info: [{ d: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z" }, { d: "M12 11v5" }, { d: "M12 7.5h.01" }],
