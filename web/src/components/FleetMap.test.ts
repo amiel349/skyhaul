@@ -768,4 +768,26 @@ describe("FleetMap", () => {
     expect(mapPick.active).toBe(false);
     await settleCanvas();
   });
+
+  it("picks a point for SkyhaulAI inside the demo area and draws it as a map pin", async () => {
+    const { pinia } = await renderMap();
+    await mapIsReady();
+    const pick = useMapPickStore(pinia);
+    const banner = page.getByRole("status").filter({ hasText: "Click the map to pick a point for SkyhaulAI. Esc cancels." });
+
+    pick.startPin();
+    await expect.element(banner).toBeInTheDocument();
+    pick.pick(area.bounds.lat_max + 1, area.center.lon);
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Pick a point inside the demo area");
+    await userEvent.click(fleetMap()); // the middle of the map, inside the area
+
+    await expect.element(banner).not.toBeInTheDocument();
+    const label = page.getByText("Map pin", { exact: true });
+    await expect.element(label).toBeInTheDocument();
+    expect(Number(label.element().getAttribute("data-lat"))).toBeCloseTo(pick.pin?.lat ?? 0, 6);
+    expect(pick.picked).toBeNull();
+    pick.clearPin();
+    await expect.element(label).not.toBeInTheDocument();
+    await settleCanvas();
+  });
 });

@@ -9,7 +9,7 @@ import httpx
 from skyhaul_contracts.eta import NO_ESTIMATE, Estimate, Point, Trip, estimate
 
 from skyhaul_copilot.access import fleet_find, fleet_get, unavailable
-from skyhaul_copilot.places import PLACES
+from skyhaul_copilot.places import MAP_PIN, MAP_PIN_NAME, PLACES
 from skyhaul_copilot.snapshot import Drone, Snapshot, mission_name, mission_stops
 
 Operation = Literal[
@@ -56,6 +56,8 @@ class Step:
     mission_id: UUID | None = None
     arms_drone: bool = False
     speed_mps: float | None = None
+    # The clicked point, for a step that flies to map-pin. Part of identity() via waypoints.
+    map_pin: Point | None = None
     # An estimate of the moment, so not part of identity(): the drone moves before confirm.
     eta: Estimate = NO_ESTIMATE
 
@@ -77,7 +79,7 @@ class Step:
         """Durable comparison data. The card alone cannot detect a different patrol or place."""
         return {
             **self.card(),
-            "waypoints": [waypoint(place_id) for place_id in self.place_ids],
+            "waypoints": [waypoint(place_id, self.map_pin) for place_id in self.place_ids],
             "mission_id": str(self.mission_id) if self.mission_id else None,
             "arms_drone": self.arms_drone,
             "speed_mps": self.speed_mps,
@@ -115,8 +117,28 @@ def drone_estimate(drone: Drone, targets: tuple[Point, ...], *, lands_at_end: bo
     return estimate(trip)
 
 
-def place_estimate(drone: Drone, place_ids: tuple[str, ...]) -> Estimate:
-    points = tuple(Point(PLACES[place].lat, PLACES[place].lon) for place in place_ids)
+def place_point(place_id: str, map_pin: Point | None) -> Point:
+    """A catalog place, or the clicked point for map-pin. The model never supplies a point."""
+    if place_id == MAP_PIN:
+        if map_pin is None:
+            raise PlanUnavailable
+        return map_pin
+    place = PLACES[place_id]
+    return Point(place.lat, place.lon)
+
+
+def place_name(place_id: str, map_pin: Point | None) -> str:
+    """How the card names a destination. The pin shows its coordinates, rounded to ~10 m."""
+    if place_id == MAP_PIN:
+        point = place_point(place_id, map_pin)
+        return f"{MAP_PIN_NAME} ({point.lat:.4f}, {point.lon:.4f})"
+    return PLACES[place_id].name
+
+
+def place_estimate(
+    drone: Drone, place_ids: tuple[str, ...], map_pin: Point | None = None
+) -> Estimate:
+    points = tuple(place_point(place, map_pin) for place in place_ids)
     return drone_estimate(drone, points, lands_at_end=False)
 
 
@@ -126,9 +148,9 @@ def _home(drone: Drone) -> Estimate:
     return drone_estimate(drone, (drone.flight.home,), lands_at_end=True)
 
 
-def waypoint(place_id: str) -> dict[str, float]:
-    place = PLACES[place_id]
-    return {"lat": place.lat, "lon": place.lon, "altitude_m": ALTITUDE_M}
+def waypoint(place_id: str, map_pin: Point | None = None) -> dict[str, float]:
+    point = place_point(place_id, map_pin)
+    return {"lat": point.lat, "lon": point.lon, "altitude_m": ALTITUDE_M}
 
 
 def _mission(fleet: httpx.Client, drone_id: str) -> UUID | None:
@@ -176,8 +198,12 @@ def _named_mission(fleet: httpx.Client, drones: dict[str, Drone], mission_id: st
     return MissionRow(wanted, drone_id, state, mission_name(row.get("name")), stops)
 
 
-def _fly(drone: Drone, place_id: str, mission: UUID | None) -> tuple[Step, ...]:
-    destination = PLACES[place_id].name
+def _fly(
+    drone: Drone, place_id: str, mission: UUID | None, map_pin: Point | None
+) -> tuple[Step, ...]:
+    destination = place_name(place_id, map_pin)
+    pin = map_pin if place_id == MAP_PIN else None
+    eta = place_estimate(drone, (place_id,), map_pin)
     state = drone.state.get("flight_state")
     label = drone.name
     if mission:
@@ -195,7 +221,8 @@ def _fly(drone: Drone, place_id: str, mission: UUID | None) -> tuple[Step, ...]:
                 drone.id,
                 f"Fly {label} to {destination} at {ALTITUDE_M:g} m.",
                 (place_id,),
-                eta=place_estimate(drone, (place_id,)),
+                map_pin=pin,
+                eta=eta,
             ),
         )
     if state in ON_GROUND:
@@ -208,7 +235,8 @@ def _fly(drone: Drone, place_id: str, mission: UUID | None) -> tuple[Step, ...]:
                 f"{verb} {label} on a one-stop mission to {destination} at {ALTITUDE_M:g} m.",
                 (place_id,),
                 arms_drone=arm,
-                eta=place_estimate(drone, (place_id,)),
+                map_pin=pin,
+                eta=eta,
             ),
         )
     if state in AIRBORNE:
@@ -218,7 +246,8 @@ def _fly(drone: Drone, place_id: str, mission: UUID | None) -> tuple[Step, ...]:
                 drone.id,
                 f"Fly {label} to {destination} at {ALTITUDE_M:g} m.",
                 (place_id,),
-                eta=place_estimate(drone, (place_id,)),
+                map_pin=pin,
+                eta=eta,
             ),
         )
     raise PlanUnavailable
@@ -337,30 +366,35 @@ def plan(
             steps.append(_set_speed(found, speeds[drone_id]))
         elif kind == "plan_mission":
             places = tuple(action["place_ids"])
-            destinations = ", ".join(PLACES[place].name for place in places)
+            destinations = ", ".join(place_name(place, snapshot.map_pin) for place in places)
             steps.append(
                 Step(
                     "create_mission",
                     drone.id,
                     f"Plan a mission for {drone.name} at {ALTITUDE_M:g} m: {destinations}.",
                     places,
-                    eta=place_estimate(drone, places),
+                    map_pin=snapshot.map_pin if MAP_PIN in places else None,
+                    eta=place_estimate(drone, places, snapshot.map_pin),
                 )
             )
         elif kind == "abort_mission":
             steps.append(_abort(drone, named[action["mission_id"]]))
         else:
-            steps.extend(_movement(fleet, drone, action, named))
+            steps.extend(_movement(fleet, drone, action, named, snapshot.map_pin))
     return tuple(steps)
 
 
 def _movement(
-    fleet: httpx.Client, drone: Drone, action: dict[str, Any], named: dict[str, MissionRow]
+    fleet: httpx.Client,
+    drone: Drone,
+    action: dict[str, Any],
+    named: dict[str, MissionRow],
+    map_pin: Point | None,
 ) -> tuple[Step, ...]:
     kind = action["type"]
     mission = _mission(fleet, drone.id)
     if kind == "fly_to":
-        return _fly(drone, action["place_id"], mission)
+        return _fly(drone, action["place_id"], mission, map_pin)
     if kind == "takeoff":
         return (_takeoff(drone, mission),)
     if kind == "start_mission":

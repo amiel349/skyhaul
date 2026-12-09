@@ -2,15 +2,17 @@
 
 import json
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, NamedTuple
 from uuid import UUID, uuid4
 
 import httpx
 import redis
+from skyhaul_contracts.eta import Point
 
 from skyhaul_copilot.access import ChatError, Owner, unavailable
+from skyhaul_copilot.places import in_demo_area
 from skyhaul_copilot.snapshot import load_snapshot
 from skyhaul_copilot.steps import ALTITUDE_M, PlanUnavailable, Step, plan, waypoint
 
@@ -29,12 +31,19 @@ class Proposals:
         self._cache = cache
 
     def create(
-        self, owner: Owner, actions: list[dict[str, Any]], steps: tuple[Step, ...]
+        self,
+        owner: Owner,
+        actions: list[dict[str, Any]],
+        steps: tuple[Step, ...],
+        map_pin: Point | None = None,
     ) -> dict[str, Any]:
         proposal_id = uuid4()
         # The stored steps are the card's steps, one for one. The ETA is left out: confirm
         # re-plans from the drone's new position, so its estimate always differs a little.
-        record = {"actions": actions, "steps": [step.identity() for step in steps]}
+        # The clicked point stays with its proposal, so confirm flies to the same point.
+        record: dict[str, Any] = {"actions": actions, "steps": [step.identity() for step in steps]}
+        if map_pin is not None:
+            record["map_pin"] = {"lat": map_pin.lat, "lon": map_pin.lon}
         try:
             seconds, micros = self._cache.time()
             expires_ms = (seconds + LIFETIME_S) * 1000 + micros // 1000
@@ -55,7 +64,7 @@ class Proposals:
             **({"warning": warning} if warning else {}),
         }
 
-    def take(self, owner: Owner, proposal_id: UUID) -> tuple[list[dict[str, Any]], list[object]]:
+    def take(self, owner: Owner, proposal_id: UUID) -> "Stored":
         try:
             raw = self._cache.getdel(_key(owner, proposal_id))
         except redis.RedisError:
@@ -65,19 +74,22 @@ class Proposals:
         try:
             record = json.loads(raw)
             actions, steps = record["actions"], record["steps"]
+            pin = record.get("map_pin")
+            map_pin = None if pin is None else Point(float(pin["lat"]), float(pin["lon"]))
         except (TypeError, ValueError, KeyError, RecursionError):
             raise unavailable() from None
         if (
             not isinstance(actions, list)
             or not 1 <= len(actions) <= MAX_ACTIONS
             or not isinstance(steps, list)
+            or (map_pin is not None and not in_demo_area(map_pin))
         ):
             raise unavailable()
-        return actions, steps
+        return Stored(actions, steps, map_pin)
 
     def confirm(self, fleet: httpx.Client, owner: Owner, proposal_id: UUID) -> dict[str, Any]:
-        actions, previous = self.take(owner, proposal_id)
-        snapshot = load_snapshot(fleet, owner)
+        actions, previous, map_pin = self.take(owner, proposal_id)
+        snapshot = replace(load_snapshot(fleet, owner), map_pin=map_pin)
         try:
             steps = plan(fleet, snapshot, actions)
         except (KeyError, TypeError, ValueError):
@@ -87,6 +99,14 @@ class Proposals:
         if not steps or [step.identity() for step in steps] != previous:
             raise ChatError(409, "proposal_changed", ASK_AGAIN)
         return execute(fleet, proposal_id, steps)
+
+
+class Stored(NamedTuple):
+    """A taken proposal: its actions, the card's step identities and the clicked point."""
+
+    actions: list[dict[str, Any]]
+    steps: list[object]
+    map_pin: Point | None
 
 
 @dataclass(frozen=True)
@@ -148,7 +168,7 @@ def _dispatches(step: Step) -> tuple[Dispatch, ...]:
                 "missions",
                 {
                     "drone_id": step.drone_id,
-                    "waypoints": [waypoint(place_id) for place_id in step.place_ids],
+                    "waypoints": [waypoint(place_id, step.map_pin) for place_id in step.place_ids],
                     "start": start,
                     **(
                         {"expected_flight_state": "LANDED" if step.arms_drone else "ARMED"}
@@ -167,7 +187,7 @@ def _dispatches(step: Step) -> tuple[Dispatch, ...]:
         return (_command(step, "ARM", {}, "-arm"), takeoff) if step.arms_drone else (takeoff,)
     if step.operation == "set_speed":
         return (_command(step, "SET_SPEED", {"speed_mps": step.speed_mps}),)
-    payload = waypoint(step.place_ids[0]) if step.operation == "goto" else {}
+    payload = waypoint(step.place_ids[0], step.map_pin) if step.operation == "goto" else {}
     return (_command(step, step.operation.upper(), payload),)
 
 

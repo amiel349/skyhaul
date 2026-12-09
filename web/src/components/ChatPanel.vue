@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useChatStore } from "../stores/chat";
+import { useMapPickStore, type Point } from "../stores/mapPick";
 import AppButton from "./AppButton.vue";
 import ChatClarify from "./ChatClarify.vue";
 import ChatProposal from "./ChatProposal.vue";
@@ -8,6 +9,7 @@ import ChatProposal from "./ChatProposal.vue";
 withDefaults(defineProps<{ available?: boolean }>(), { available: true });
 defineEmits<{ close: [] }>();
 const chat = useChatStore();
+const mapPick = useMapPickStore();
 const draft = ref("");
 const dialog = ref<HTMLDialogElement | null>(null);
 const input = ref<HTMLInputElement | null>(null);
@@ -43,10 +45,27 @@ function choose(text: string) {
   input.value?.focus();
 }
 
+function coordinates({ lat, lon }: Point): string {
+  return `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
+}
+
 onMounted(() => {
   dialog.value?.showModal();
   input.value?.focus();
 });
+// The modal drawer covers the map: it steps aside while the point is picked, and comes back after.
+watch(
+  () => mapPick.pinning,
+  (pinning) => {
+    if (pinning) dialog.value?.close();
+    else if (dialog.value && !dialog.value.open) {
+      dialog.value.showModal();
+      input.value?.focus();
+    }
+  },
+);
+// Closing chat drops a point that no message carried.
+onBeforeUnmount(() => mapPick.clearPin());
 watch(
   () => [chat.turns.length, chat.busy],
   () => {
@@ -146,7 +165,10 @@ watch(
           class="turn"
         >
           <p class="message visitor">
-            <b>You</b>{{ turn.text }}
+            <b>You</b>{{ turn.text }}<small
+              v-if="turn.mapPoint"
+              class="pinned"
+            >Map pin {{ coordinates(turn.mapPoint) }}</small>
           </p>
           <p
             v-if="turn.reply?.kind === 'text'"
@@ -202,6 +224,27 @@ watch(
           Send
         </AppButton>
       </div>
+      <div class="pin">
+        <template v-if="mapPick.pin">
+          <span role="status">Map pin {{ coordinates(mapPick.pin) }} goes with your next message.</span>
+          <AppButton
+            variant="quiet"
+            size="sm"
+            @click="mapPick.clearPin()"
+          >
+            Remove pin
+          </AppButton>
+        </template>
+        <AppButton
+          v-else
+          variant="quiet"
+          size="sm"
+          :disabled="chat.busy"
+          @click="mapPick.startPin()"
+        >
+          Pick on map
+        </AppButton>
+      </div>
     </form>
   </dialog>
 </template>
@@ -247,6 +290,8 @@ p { margin: 0; }
 .failure { color: var(--warn); }
 form { border-top: 1px solid var(--line); }
 form label { display: block; font-weight: 600; font-size: 12px; margin-bottom: 5px; }
+.pin { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12px; color: var(--muted); }
+.pinned { display: block; font-size: 12px; color: var(--muted); }
 .composer { display: flex; align-items: center; gap: 8px; }
 .composer input {
   min-width: 0; flex: 1; height: 32px; padding: 0 8px; border: 1px solid var(--line);

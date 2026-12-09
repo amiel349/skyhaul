@@ -283,3 +283,22 @@ def test_every_planned_operation_is_in_the_copilot_contract() -> None:
     listed = api["components"]["schemas"]["Step"]["properties"]["operation"]["enum"]
 
     assert set(get_args(Operation)) == set(listed)
+
+
+def test_a_flight_to_the_map_pin_names_the_point_and_flies_there(fleet: httpx.Client) -> None:
+    pin = Point(32.0812345, 34.8034)
+    action = {"type": "fly_to", "drone_id": DRONE, "place_id": "map-pin"}
+
+    (step,) = plan(fleet, Snapshot((drone(),), map_pin=pin), [action])
+
+    assert step.description == (
+        "Fly Courier 1 to the point you picked on the map (32.0812, 34.8034) at 40 m."
+    )
+    assert step.identity()["waypoints"] == [{"lat": pin.lat, "lon": pin.lon, "altitude_m": 40.0}]
+
+
+def test_the_map_pin_cannot_be_planned_without_a_point(fleet: httpx.Client) -> None:
+    action = {"type": "plan_mission", "drone_id": DRONE, "place_ids": ["map-pin"]}
+
+    with pytest.raises(PlanUnavailable):
+        plan(fleet, Snapshot((drone(),)), [action])

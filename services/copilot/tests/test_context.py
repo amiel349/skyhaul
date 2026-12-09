@@ -112,7 +112,43 @@ def test_ten_full_drones_stay_within_the_context_budget() -> None:
     mission = MissionFacts("m" * 40, (SARONA, AZRIELI), id=MISSION)
     planned = DroneMissions(mission, (mission,) * 3, more_planned=True)
     drones = tuple(replace(drone(number), name="n" * 80) for number in range(1, 11))
-    snapshot = Snapshot(drones, missions={item.id: planned for item in drones})
+    snapshot = Snapshot(drones, missions={item.id: planned for item in drones}, map_pin=SARONA)
 
-    # About 4 characters per token: under 5,000 tokens for a full sandbox, mission IDs included.
-    assert len(json.dumps(model_context(snapshot))) < 20_000
+    # As gemini.py sends it (unescaped UTF-8). Most of it is the time from each of ten drones
+    # to each of 31 places (to_places): about 10,000 tokens, mission IDs and a map pin included.
+    assert len(json.dumps(model_context(snapshot), ensure_ascii=False)) < 40_000
+
+
+def places(snapshot: Snapshot) -> dict[str, dict[str, object]]:
+    entries = model_context(snapshot)["places"]
+    assert isinstance(entries, list)
+    return {entry["id"]: entry for entry in entries}
+
+
+def test_places_carry_their_hebrew_name_and_aliases() -> None:
+    azrieli = places(Snapshot(()))["azrieli-towers"]
+
+    assert azrieli == {
+        "id": "azrieli-towers",
+        "name": "Azrieli Towers",
+        "name_he": "מגדלי עזריאלי",
+        "aliases": ("azrieli", "azrieli center", "עזריאלי", "מרכז עזריאלי"),
+    }
+
+
+def test_a_map_pin_is_a_place_with_a_closest_drone_and_times_but_no_coordinates() -> None:
+    pin = Point(SARONA.lat - 0.001, SARONA.lon)
+    snapshot = Snapshot((drone(),), map_pin=pin)
+
+    entry = places(snapshot)["map-pin"]
+
+    assert (entry["closest_drone"], set(entry)) == (
+        "sbaaaaaaaaaa-d001",
+        {"id", "name", "aliases", "closest_drone"},
+    )
+    assert facts(snapshot)["to_places"]["map-pin"]["eta"]  # type: ignore[index]
+    assert str(pin.lat) not in json.dumps(model_context(snapshot))
+
+
+def test_without_a_map_pin_no_place_or_time_names_it() -> None:
+    assert "map-pin" not in json.dumps(model_context(Snapshot((drone(),))))

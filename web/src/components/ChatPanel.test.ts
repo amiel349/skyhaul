@@ -5,6 +5,7 @@ import { chatEndpoints } from "../../tests/fake-endpoints/chat";
 import { chatFaketory } from "../../tests/faketories";
 import { renderComponent } from "../../tests/render";
 import { worker } from "../../tests/worker";
+import { useMapPickStore } from "../stores/mapPick";
 import ChatPanel from "./ChatPanel.vue";
 
 const message = () => page.getByRole("textbox", { name: "Message" });
@@ -120,5 +121,33 @@ describe("ChatPanel", () => {
       "Send drone 1 to the museum",
       "Palmach Museum",
     ]);
+  });
+
+  it("steps aside for Pick on map, shows the pending pin and sends it with the next message", async () => {
+    const { pinia } = await renderPanel();
+    const drawer = page.getByRole("dialog", { name: "Ask SkyhaulAI" });
+
+    await userEvent.click(page.getByRole("button", { name: "Pick on map" }));
+    await expect.element(drawer).not.toBeInTheDocument();
+    useMapPickStore(pinia).pick(32.08, 34.8); // the map reports the click (FleetMap's own test)
+
+    await expect.element(drawer).toBeVisible();
+    await expect.element(page.getByRole("status")).toMatchTextContent("Map pin 32.0800, 34.8000");
+    await send("Fly drone 1 here");
+    await expect.element(page.getByRole("log", { name: "Chat messages" })).toMatchTextContent("Map pin 32.0800, 34.8000");
+    await expect.poll(() => fakeDb.chat.messages[0]?.map_point).toEqual({ lat: 32.08, lon: 34.8 });
+    await expect.element(page.getByRole("button", { name: "Pick on map" })).toBeInTheDocument();
+  });
+
+  it("removes a pending pin so the next message goes without it", async () => {
+    const { pinia } = await renderPanel();
+    await userEvent.click(page.getByRole("button", { name: "Pick on map" }));
+    useMapPickStore(pinia).pick(32.08, 34.8);
+
+    await userEvent.click(page.getByRole("button", { name: "Remove pin" }));
+    await send();
+
+    await expect.poll(() => fakeDb.chat.messages).toHaveLength(1);
+    expect(fakeDb.chat.messages[0]).not.toHaveProperty("map_point");
   });
 });

@@ -4,11 +4,14 @@ import { reactive, ref } from "vue";
 import { api, copilotApi } from "../api/client";
 import { serverNow } from "../api/serverClock";
 import { useCommandsStore } from "./commands";
+import { useMapPickStore, type Point } from "./mapPick";
 
 type Schemas = components["schemas"];
 export interface ChatTurn {
   id: number;
   text: string;
+  /** The point picked with Pick on map that this message carried. */
+  mapPoint?: Point;
   reply?: Schemas["MessageReply"];
   result?: Schemas["ConfirmReply"];
   error?: string;
@@ -42,13 +45,17 @@ export const useChatStore = defineStore("chat", () => {
   async function send(input: string): Promise<void> {
     const text = input.trim();
     if (busy.value || !text || text.length > 500) return;
-    const turn: ChatTurn = reactive({ id: ++nextId, text, consumed: false });
+    // A picked point goes with this one message only: a follow-up needs a new click (ADR 0025).
+    const mapPick = useMapPickStore();
+    const pin = mapPick.pin ? { lat: mapPick.pin.lat, lon: mapPick.pin.lon } : undefined;
+    mapPick.clearPin();
+    const turn: ChatTurn = reactive({ id: ++nextId, text, consumed: false, ...(pin ? { mapPoint: pin } : {}) });
     turns.value.push(turn);
     busy.value = true;
     const { signal } = scope;
     try {
       const { data, error, response } = await copilotApi.POST("/messages", {
-        body: { text, adult_notice_accepted: adultNoticeAccepted.value },
+        body: { text, adult_notice_accepted: adultNoticeAccepted.value, ...(pin ? { map_point: pin } : {}) },
         signal,
       });
       if (signal.aborted) return;
@@ -153,6 +160,7 @@ export const useChatStore = defineStore("chat", () => {
     busy.value = false;
     newChatError.value = "";
     adultNoticeAccepted.value = false;
+    useMapPickStore().clearPin();
   }
   return { turns, adultNoticeAccepted, busy, newChatError, send, confirm, newChat, reloadPendingCommands, reset };
 });
