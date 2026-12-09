@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { computed, reactive, shallowReactive } from "vue";
+import { computed, reactive, ref, shallowReactive } from "vue";
 import { api } from "../api/client";
 import type {
   Alert,
@@ -97,6 +97,8 @@ export const useAlertsStore = defineStore("alerts", () => {
   /** The dispatcher's view. The API filters the same way; rows we already hold are filtered here too. */
   const filter = reactive({ severity: "ALL" as SeverityFilter, droneId: "", openOnly: true });
   const loadError = reactive({ failed: false });
+  /** The open alerts were read at least once (REST), so a count of them means something. */
+  const openLoaded = ref(false);
   const ackError = shallowReactive(new Map<string, string>());
   const acking = shallowReactive(new Set<string>());
   const removeError = shallowReactive(new Map<string, string>());
@@ -204,6 +206,7 @@ export const useAlertsStore = defineStore("alerts", () => {
       if (floor === undefined || alert.raised_at > floor) byId.delete(id);
     }
     for (const item of page.items) applyUpdate(item);
+    if (query.open === true) openLoaded.value = true;
     // The first page of the filter on screen says whether there is more.
     if (filterKey(query) === filterKey(activeFilter.value)) {
       const key = filterKey(query);
@@ -380,6 +383,7 @@ export const useAlertsStore = defineStore("alerts", () => {
     ackError.clear();
     acking.clear();
     loadError.failed = false;
+    openLoaded.value = false;
     filter.severity = "ALL";
     filter.droneId = "";
     filter.openOnly = true;
@@ -395,6 +399,7 @@ export const useAlertsStore = defineStore("alerts", () => {
     filter,
     activeFilter,
     loadError,
+    openLoaded,
     ackError,
     acking,
     removeError,

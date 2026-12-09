@@ -14,9 +14,9 @@ const DRONE = `${NS}-d001`;
 const ME = userFaketory.build().id;
 
 // The checklist of a running simulation; the test plays what the socket would feed the stores.
-async function renderList() {
+async function renderList(route = "/") {
   fakeDb.sandbox.enable(sandboxFaketory.build({ namespace: NS }));
-  const view = await renderComponent(TryThis, { user: { role: "visitor" } });
+  const view = await renderComponent(TryThis, { route, user: { role: "visitor" } });
   const sandbox = useSandboxStore(view.pinia);
   await sandbox.refresh();
   return { view, sandbox, commands: useCommandsStore(view.pinia), alerts: useAlertsStore(view.pinia) };
@@ -43,6 +43,12 @@ describe("TryThis", () => {
 
     await expect.element(pill()).toHaveAttribute("aria-expanded", "true");
     await expect.element(panel().getByRole("listitem")).toHaveLength(4);
+  });
+
+  it("shows the pill on the Map page only, where its steps can be done", async () => {
+    await renderList("/alerts");
+
+    await expect.element(pill()).not.toBeInTheDocument();
   });
 
   it("closes the popover with Escape and puts the focus back on the pill", async () => {

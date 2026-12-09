@@ -19,7 +19,7 @@ const word = computed(() => (connection.status === "connecting" ? "Connecting…
     role="status"
     data-testid="connection-badge"
     data-status="reconnecting"
-  ><i aria-hidden="true" />Reconnecting…</span>
+  ><i aria-hidden="true" /><span class="word">Reconnecting…</span></span>
   <span
     v-else-if="connection.status === 'offline'"
     class="chip crit"
@@ -86,7 +86,8 @@ i {
   color: var(--muted);
 }
 @media (max-width: 479px) {
-  .age {
+  .age,
+  .chip.warn .word {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -95,7 +96,7 @@ i {
   }
 }
 @media (max-width: 999px) {
-  .word,
+  .quiet .word,
   .more {
     position: absolute;
     width: 1px;

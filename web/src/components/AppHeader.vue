@@ -3,7 +3,6 @@
 // Try this pill, the Ask SkyhaulAI launcher, the Simulation menu and the user menu. The chat drawer's open
 // state lives in App.vue (so the conversation survives page changes); the launcher only asks to toggle it.
 import { ref } from "vue";
-import { useMediaQuery } from "../layout/useMediaQuery";
 import { useAuthStore } from "../stores/auth";
 import AppButton from "./AppButton.vue";
 import AppIcon from "./AppIcon.vue";
@@ -18,8 +17,6 @@ defineProps<{ chatOpen: boolean }>();
 defineEmits<{ toggleChat: [] }>();
 
 const auth = useAuthStore();
-/** Under 1100 px the launcher drops its text; the name, a tooltip and a 44 px target stay. */
-const compact = useMediaQuery("(max-width: 1099px)");
 const launcher = ref<InstanceType<typeof AppButton> | null>(null);
 defineExpose({ focusLauncher: (): void => launcher.value?.$el.focus() });
 </script>
@@ -38,16 +35,15 @@ defineExpose({ focusLauncher: (): void => launcher.value?.$el.focus() });
     <TryThis />
     <AppTooltip
       v-if="auth.can('sandbox:use')"
-      :text="compact ? 'Ask SkyhaulAI' : ''"
+      class="launcher-tip"
+      text="Ask SkyhaulAI"
       testid="chat-open-tooltip"
     >
-      <template #default="{ id }">
+      <template #default>
         <AppButton
           ref="launcher"
           class="launcher"
-          :class="{ compact }"
           aria-label="Ask SkyhaulAI"
-          :aria-describedby="id"
           :aria-expanded="chatOpen"
           :aria-controls="chatOpen ? 'skyhaul-chat-panel' : undefined"
           data-testid="chat-open"
@@ -59,9 +55,7 @@ defineExpose({ focusLauncher: (): void => launcher.value?.$el.focus() });
               :size="20"
             />
           </template>
-          <template v-if="!compact">
-            Ask SkyhaulAI
-          </template>
+          <span class="launcher-label">Ask SkyhaulAI</span>
         </AppButton>
       </template>
     </AppTooltip>
@@ -102,10 +96,27 @@ defineExpose({ focusLauncher: (): void => launcher.value?.$el.focus() });
 .launcher.btn:hover:not(:disabled) {
   background: var(--tint-accent);
 }
-.launcher.compact.btn {
-  width: 44px;
-  height: 44px;
-  padding: 0;
+/* Under 1100 px the launcher drops its text; the same element keeps its name, a tooltip and a 44 px target.
+   Pure CSS, so a focused launcher keeps the focus when the window crosses 1100 px. */
+@media (max-width: 1099px) {
+  .launcher.btn {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+  }
+  .launcher-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+/* Wide, the label says it already: no tooltip. */
+@media (min-width: 1100px) {
+  .launcher-tip :deep(.tip) {
+    display: none !important;
+  }
 }
 @media (max-width: 699px) {
   .topbar {

@@ -91,7 +91,6 @@ describe("AppHeader", () => {
     await expect.element(page.getByRole("button", { name: "Menu" })).toBeVisible();
     await expect.element(page.getByRole("link", { name: "Map" })).not.toBeInTheDocument();
     await expect.element(launcher()).toBeVisible();
-    await expect.element(launcher()).toHaveTextContent("");
     const box = launcher().element().getBoundingClientRect();
     expect([box.width, box.height]).toEqual([44, 44]);
     expect(page.getByRole("banner").element().getBoundingClientRect().height).toBe(52);
@@ -101,7 +100,7 @@ describe("AppHeader", () => {
   it("drops the launcher's text under 1100 px and shows its name in a tooltip on focus", async () => {
     await page.viewport(1000, 800);
     await renderWithSimulation("visitor");
-    await expect.element(launcher()).toHaveTextContent("");
+    expect(launcher().element().getBoundingClientRect().width).toBe(44);
 
     launcher().element().focus();
 
@@ -112,7 +111,33 @@ describe("AppHeader", () => {
     await page.viewport(1100, 800);
     await renderWithSimulation("visitor");
 
-    await expect.element(launcher()).toHaveTextContent("Ask SkyhaulAI");
+    expect(launcher().element().getBoundingClientRect().width).toBeGreaterThan(100);
+    launcher().element().focus();
+    await expect.element(page.getByRole("tooltip")).not.toBeInTheDocument(); // hidden by CSS: the label says it
+  });
+
+  it("keeps the focus on the launcher when the window crosses 1100 px", async () => {
+    await page.viewport(1200, 800);
+    await renderWithSimulation("visitor");
+    launcher().element().focus();
+
+    await page.viewport(1000, 800);
+
+    await expect.element(launcher()).toHaveFocus();
+    expect(launcher().element().getBoundingClientRect().width).toBe(44);
+  });
+
+  it.each(["reconnecting", "offline"] as const)("keeps the %s row inside 390 px for a visitor", async (status) => {
+    await page.viewport(390, 800);
+    const view = await renderWithSimulation("visitor");
+    const connection = useConnectionStore(view.pinia);
+    connection.touch();
+    connection.set(status);
+    await expect.element(page.getByTestId("connection-badge")).toHaveAttribute("data-status", status);
+
+    const avatar = page.getByRole("button", { name: /^Account menu for/ }).element().getBoundingClientRect();
+    expect(avatar.right).toBeLessThanOrEqual(390);
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
   });
 
   it("has no accessibility violations, wide and narrow, in both themes", async () => {

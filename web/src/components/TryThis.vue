@@ -4,6 +4,7 @@
 // observe (a command the drone accepted, an alert and its acknowledgement), never by a click here.
 // Ticks and dismissal are kept in sessionStorage for one run (no credential); a new run starts over.
 import { computed, ref, useId, watch } from "vue";
+import { useRoute } from "vue-router";
 import { useAlertsStore } from "../stores/alerts";
 import { useAuthStore } from "../stores/auth";
 import { useCommandsStore } from "../stores/commands";
@@ -69,6 +70,10 @@ function save(progress: Progress): void {
     // No storage: the ticks last as long as the page.
   }
 }
+
+const route = useRoute();
+/** The steps (select a drone, pick a point, Break something) can only be done on the Map page, so the pill is only there. */
+const onMap = computed(() => route.name === "fleet" || route.name === "drone");
 
 const alerts = useAlertsStore();
 const auth = useAuthStore();
@@ -137,7 +142,7 @@ function dismiss(): void {
 
 <template>
   <div
-    v-if="progress && !progress.dismissed"
+    v-if="onMap && progress && !progress.dismissed"
     ref="root"
     class="try"
     data-testid="try-this"

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { renderComponent } from "../../tests/render";
 import type { User } from "../api/types";
 import { useAlertsStore } from "../stores/alerts";
+import { fakeDb } from "../../tests/fake-db";
 import { alertFaketory } from "../../tests/faketories";
 import { axeViolations, THEMES, useTheme } from "../../tests/axe";
 import AppNav from "./AppNav.vue";
@@ -102,13 +103,21 @@ describe("AppNav", () => {
   it("shows the number of open alerts on the Alerts link, without changing the link's name", async () => {
     const { pinia } = await render("/");
     const alerts = useAlertsStore(pinia);
+    fakeDb.alerts.add(alertFaketory.build({ id: "a1" }), alertFaketory.build({ id: "a2" }));
 
-    alerts.applyUpdate(alertFaketory.build({ id: "a1" }));
-    alerts.applyUpdate(alertFaketory.build({ id: "a2" }));
+    await alerts.refetch();
     alerts.applyUpdate(alertFaketory.build({ id: "a3", cleared_at: "2026-01-01T00:00:00Z" }));
 
     await expect.element(page.getByTestId("nav-alerts-count")).toHaveTextContent("2");
     await expect.element(link("Alerts")).toHaveAccessibleDescription("2 open alerts");
+  });
+
+  it("shows no count, not a zero, until the open alerts have been read", async () => {
+    const { pinia } = await render("/missions");
+
+    useAlertsStore(pinia).applyUpdate(alertFaketory.build({ id: "a1" })); // a socket event on a page that never loaded them
+
+    await expect.element(page.getByTestId("nav-alerts-count")).not.toBeInTheDocument();
   });
 
   it("shows no count when no alert is open", async () => {
@@ -163,7 +172,8 @@ describe("AppNav", () => {
 
   it("has no accessibility violations, wide and folded, in both themes", async () => {
     const { pinia } = await render("/");
-    useAlertsStore(pinia).applyUpdate(alertFaketory.build({ id: "a1" }));
+    fakeDb.alerts.add(alertFaketory.build({ id: "a1" }));
+    await useAlertsStore(pinia).refetch();
 
     for (const theme of THEMES) {
       useTheme(theme);

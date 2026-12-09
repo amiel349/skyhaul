@@ -28,8 +28,10 @@ const links = computed(() => LINKS.filter((link) => !("permission" in link) || a
 // The map page is two routes (/ and /drones/:id), so "current" is decided here, not by the link.
 const current = computed(() => LINKS.find((link) => (link.pages as readonly string[]).includes(String(route.name)))?.name);
 
-/** Alerts that nobody has cleared yet, as far as the page has loaded them. */
-const openAlerts = computed(() => [...alerts.byId.values()].filter((alert) => !alert.cleared_at).length);
+/** Alerts that nobody has cleared yet. Zero until they were read once: a page that never loads them shows no count, not a wrong 0. */
+const openAlerts = computed(() =>
+  alerts.openLoaded ? [...alerts.byId.values()].filter((alert) => !alert.cleared_at).length : 0,
+);
 const countText = computed(() => (openAlerts.value > 99 ? "99+" : String(openAlerts.value)));
 
 const wide = useMediaQuery("(min-width: 1000px)");

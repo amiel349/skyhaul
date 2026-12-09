@@ -1,18 +1,21 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { useAuthStore } from "../stores/auth";
 import { useThemeStore } from "../theme/theme";
 import { avatarColor, initialsOf } from "./avatar";
 import StatusChip from "./StatusChip.vue";
+import { usePopover } from "./usePopover";
 
 const auth = useAuthStore();
 const theme = useThemeStore();
 const router = useRouter();
-const open = ref(false);
 const root = ref<HTMLElement | null>(null);
 const button = ref<HTMLButtonElement | null>(null);
 const menu = ref<HTMLElement | null>(null);
+// Escape, a press outside and tabbing out are the header popovers' shared behaviour.
+const popover = usePopover(root, () => button.value?.focus());
+const open = popover.open;
 
 // A visitor's address is made up by the server: it says nothing to the person.
 const email = computed(() => (auth.isVisitor ? "Demo visitor" : (auth.user?.email ?? "")));
@@ -23,43 +26,25 @@ function items(): HTMLElement[] {
 }
 
 function close(refocus: boolean): void {
-  open.value = false;
-  if (refocus) void nextTick(() => button.value?.focus());
-}
-
-function onOutside(event: Event): void {
-  if (root.value && !root.value.contains(event.target as Node)) close(false);
+  popover.close(refocus);
 }
 
 watch(open, async (isOpen) => {
-  if (isOpen) {
-    document.addEventListener("pointerdown", onOutside);
-    await nextTick();
-    items()[0]?.focus();
-  } else {
-    document.removeEventListener("pointerdown", onOutside);
-  }
+  if (!isOpen) return;
+  await nextTick();
+  items()[0]?.focus();
 });
-onBeforeUnmount(() => document.removeEventListener("pointerdown", onOutside));
 
 function onKeydown(event: KeyboardEvent): void {
+  popover.handlers.keydown(event);
   if (!open.value) return;
-  if (event.key === "Escape") {
-    event.preventDefault();
-    close(true);
-  } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     event.preventDefault();
     const list = items();
     const at = list.indexOf(document.activeElement as HTMLElement);
     const step = event.key === "ArrowDown" ? 1 : -1;
     list[(at + step + list.length) % list.length]?.focus();
   }
-}
-
-function onFocusOut(event: FocusEvent): void {
-  // Tab past the last item leaves the menu: close it without stealing focus back.
-  const next = event.relatedTarget as Node | null;
-  if (open.value && next && root.value && !root.value.contains(next)) close(false);
 }
 
 const isDark = computed(() => theme.resolved === "dark");
@@ -84,7 +69,7 @@ function logout(): void {
     ref="root"
     class="user-menu"
     @keydown="onKeydown"
-    @focusout="onFocusOut"
+    @focusout="popover.handlers.focusout"
   >
     <!-- A visitor's bar says "Demo" and nothing more: who they are is in the menu. -->
     <StatusChip
@@ -105,7 +90,7 @@ function logout(): void {
       :aria-label="`Account menu for ${email}`"
       :data-initials="initials"
       :style="{ background: color }"
-      @click="open = !open"
+      @click="popover.toggle()"
     />
     <div
       v-if="open"
