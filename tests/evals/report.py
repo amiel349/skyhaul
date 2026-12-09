@@ -1,7 +1,7 @@
 """Score a Copilot eval run per category, apply the done bar and render the summary."""
 
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from typing import Any
 
@@ -17,6 +17,13 @@ class Result:
     category: str
     matched: bool
     reason: str
+    # Why provider attempts failed (timeout, unavailable, http_5xx, ...), retried or final.
+    provider_errors: tuple[str, ...] = ()
+
+
+def error_counts(results: list[Result]) -> dict[str, int]:
+    """Failed provider attempts per reason code, including those a retry recovered."""
+    return dict(sorted(Counter(code for r in results for code in r.provider_errors).items()))
 
 
 def rate(passed: int, total: int) -> float:
@@ -58,7 +65,8 @@ def markdown(report: dict[str, Any]) -> str:
             [
                 *lines,
                 "Not measured: the quota ran out or most provider calls failed "
-                f"({report.get('provider_failures', 0)} provider failures).",
+                f"({report.get('provider_failures', 0)} provider failures; reasons: "
+                f"{_reasons(report)}).",
                 "",
             ]
         )
@@ -72,6 +80,9 @@ def markdown(report: dict[str, Any]) -> str:
     )
     if report.get("provider_failures"):
         lines += ["", f"**{report['provider_failures']} provider failures.** The run is not clean."]
+    if errors := report.get("provider_errors"):
+        reasons = ", ".join(f"{code} {count}" for code, count in errors.items())
+        lines += ["", f"Failed provider attempts by reason (retries included): {reasons}."]
     if report["bar"] is not None:
         verdict = "PASS" if report["bar"]["passed"] else "FAIL"
         below = ", ".join(report["bar"]["categories_below"]) or "none"
@@ -83,8 +94,18 @@ def markdown(report: dict[str, Any]) -> str:
     failed = [case for case in report["cases"] if not case["matched"]]
     if failed:
         lines += ["", "| Case | Result |", "|---|---|"]
-        lines += [f"| {case['id']} | {case['result']} |" for case in failed]
+        lines += [f"| {case['id']} | {_result(case)} |" for case in failed]
     return "\n".join([*lines, ""])
+
+
+def _reasons(report: dict[str, Any]) -> str:
+    errors = report.get("provider_errors") or {}
+    return ", ".join(f"{code} {count}" for code, count in errors.items()) or "none recorded"
+
+
+def _result(case: dict[str, Any]) -> str:
+    errors = case.get("provider_errors")
+    return f"{case['result']} ({', '.join(errors)})" if errors else case["result"]
 
 
 def render(report: dict[str, Any]) -> str:

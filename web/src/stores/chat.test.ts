@@ -128,4 +128,14 @@ describe("chat store", () => {
 
     expect(chat.turns[0]?.error).toBe("Chat is unavailable. Please ask again.");
   });
+
+  it("keeps the thread and says so when the server cannot start a new chat", async ({ chat }) => {
+    server.use(chatEndpoints.unavailableClear());
+    await chat.send(text);
+
+    await chat.newChat();
+
+    expect(chat.turns).toHaveLength(1);
+    expect(chat.newChatError).toBe("Could not start a new chat. Please try again.");
+  });
 });

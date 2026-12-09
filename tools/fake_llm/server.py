@@ -1,6 +1,7 @@
 """Scripted Interactions replies for the isolated E2E stack."""
 
 import hmac
+import json
 import os
 from threading import Lock
 from typing import Any
@@ -8,6 +9,25 @@ from typing import Any
 from flask import Flask, Response, jsonify, request
 
 MAX_SCRIPTS = 1024
+
+
+def latest_prompt(steps: object) -> dict[str, Any] | None:
+    """The JSON of the last user_input step: Copilot sends earlier turns as steps before it."""
+    if not isinstance(steps, list) or not steps or not isinstance(last := steps[-1], dict):
+        return None
+    content = last.get("content")
+    if last.get("type") != "user_input" or not isinstance(content, list) or not content:
+        return None
+    part = content[0]
+    if not isinstance(part, dict) or not isinstance(text := part.get("text"), str):
+        return None
+    try:
+        prompt = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(prompt, dict) or not isinstance(prompt.get("message"), str):
+        return None
+    return prompt
 
 
 def create_app() -> Flask:
@@ -67,13 +87,8 @@ def create_app() -> Flask:
         if request.headers.get("x-goog-api-key") != "e2e-fake-llm":
             return jsonify(error="unauthorized"), 401
         body = request.get_json(silent=True)
-        if not isinstance(body, dict) or not isinstance(body.get("input"), str):
-            return jsonify(error="invalid_input"), 400
-        try:
-            prompt = app.json.loads(body["input"])
-        except ValueError:
-            return jsonify(error="invalid_input"), 400
-        if not isinstance(prompt, dict) or not isinstance(prompt.get("message"), str):
+        prompt = latest_prompt(body.get("input") if isinstance(body, dict) else None)
+        if prompt is None:
             return jsonify(error="invalid_input"), 400
         with lock:
             reply = scripts.pop(prompt["message"], None)

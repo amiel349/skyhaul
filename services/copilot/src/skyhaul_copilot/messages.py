@@ -1,31 +1,77 @@
-"""Handle one independent chat message without performing fleet writes."""
+"""Handle one chat message, with the remembered turns, without performing fleet writes."""
 
 import logging
 import os
-from dataclasses import dataclass
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
 import httpx
 
 from skyhaul_copilot.access import ChatError, Owner
 from skyhaul_copilot.budgets import GEMINI_LIMITS, ChatBudgets
-from skyhaul_copilot.gemini import ProviderError
+from skyhaul_copilot.context import model_context
+from skyhaul_copilot.gemini import RETRYABLE, ProviderError
+from skyhaul_copilot.memory import Conversations, Turn, summary
 from skyhaul_copilot.places import PLACE_CHOICES, PLACES
 from skyhaul_copilot.proposals import Proposals
 from skyhaul_copilot.rules import parse_rules
-from skyhaul_copilot.snapshot import Snapshot, load_snapshot, with_recent_alerts
+from skyhaul_copilot.snapshot import Snapshot, load_snapshot, with_missions, with_recent_alerts
 from skyhaul_copilot.steps import ConflictingIntents, PlanUnavailable, plan
 
 EXAMPLE = "Try: Send drone 1 to Azrieli Towers."
 MISUNDERSTOOD = "I didn't understand. " + EXAMPLE
 RULES_ONLY = "Chat understands simple commands only right now. " + EXAMPLE
+BUSY = "SkyhaulAI is busy, using simple mode."
 log = logging.getLogger(__name__)
 
 
 class Provider(Protocol):
     def parse(
-        self, message: str, context: dict[str, object], *, request_id: str | None = None
+        self,
+        message: str,
+        context: dict[str, object],
+        *,
+        history: Sequence[Turn] = (),
+        request_id: str | None = None,
     ) -> dict[str, Any]: ...
+
+
+@dataclass(frozen=True)
+class GeminiResult:
+    """The model's document, or None, and one failure code per failed attempt."""
+
+    output: dict[str, Any] | None
+    failures: tuple[str, ...] = ()
+
+
+def ask_gemini(
+    gemini: Provider,
+    message: str,
+    context: dict[str, object],
+    *,
+    history: Sequence[Turn],
+    reserve: Callable[[], bool],
+    request_id: str | None = None,
+) -> GeminiResult:
+    """At most two attempts, each with its own budget slot. Retry only when the first call
+    got no answer (timeout, no connection, 5xx); a 429, an incomplete answer or invalid
+    output would not change on a second call (ADR 0025)."""
+    failures: list[str] = []
+    for attempt in (1, 2):
+        if not reserve():
+            break
+        try:
+            output = gemini.parse(message, context, history=history, request_id=request_id)
+        except ProviderError as error:
+            code = str(error)
+            failures.append(code)
+            log.info("gemini request_id=%s attempt=%d code=%s", request_id, attempt, code)
+            if code not in RETRYABLE:
+                break
+        else:
+            return GeminiResult(output, tuple(failures))
+    return GeminiResult(None, tuple(failures))
 
 
 @dataclass(frozen=True)
@@ -76,6 +122,8 @@ class MessageReply:
     provider: str
     code: str
     proposal: dict[str, Any] | None = None
+    # The checked actions behind a proposal, remembered as types and IDs.
+    intents: list[dict[str, Any]] = field(default_factory=list)
 
     def body(self) -> dict[str, Any]:
         return {"kind": "text", **(self.proposal or {}), "text": self.text}
@@ -133,7 +181,67 @@ def _checked_reply(
         provider,
         "proposal",
         proposals.create(owner, intents, steps),
+        intents,
     )
+
+
+def _gemini_reply(
+    message: Message,
+    snapshot: Snapshot,
+    *,
+    fleet: httpx.Client,
+    owner: Owner,
+    budgets: ChatBudgets,
+    proposals: Proposals,
+    gemini: Provider,
+    history: Sequence[Turn],
+    request_id: str,
+) -> MessageReply | None:
+    """The model's reply, or None when chat must fall back to the rules."""
+    try:
+        context = model_context(with_missions(fleet, with_recent_alerts(fleet, snapshot)))
+    except ChatError as error:
+        if error.status != 503:
+            raise
+        log.info("gemini request_id=%s code=context_unavailable", request_id)
+        return None
+    result = ask_gemini(
+        gemini,
+        message.text,
+        context,
+        history=history,
+        reserve=budgets.gemini,
+        request_id=request_id,
+    )
+    if result.output is not None:
+        return _checked_reply(result.output["actions"], snapshot, "gemini", fleet, owner, proposals)
+    if result.failures[-1:] == ("invalid_output",):
+        return MessageReply(MISUNDERSTOOD, "gemini", "invalid_output")
+    if not result.failures:
+        log.info("gemini request_id=%s code=budget_spent", request_id)
+    return None
+
+
+def _rules_reply(
+    message: Message,
+    snapshot: Snapshot,
+    *,
+    fleet: httpx.Client,
+    owner: Owner,
+    proposals: Proposals,
+    busy: bool,
+) -> MessageReply:
+    actions = parse_rules(message.text, snapshot)
+    if actions:
+        reply = _checked_reply(actions, snapshot, "rules", fleet, owner, proposals)
+    else:
+        reply = MessageReply(RULES_ONLY, "rules", "no_match")
+    if not busy:
+        return reply
+    # An eligible message that could not reach Gemini says why the reply is simpler.
+    text = f"{BUSY} {EXAMPLE}" if reply.code == "no_match" else f"{BUSY}\n{reply.text}"
+    # Keep the intents: memory stores what a fallback proposal proposed (ADR 0025).
+    return replace(reply, text=text)
 
 
 def reply_to_message(
@@ -143,6 +251,7 @@ def reply_to_message(
     owner: Owner,
     budgets: ChatBudgets,
     proposals: Proposals,
+    conversations: Conversations,
     config: MessageConfig,
     gemini: Provider | None,
     request_id: str,
@@ -157,27 +266,22 @@ def reply_to_message(
         and all(config.gemini_limits)
     )
     snapshot = load_snapshot(fleet, owner)
-    if eligible and gemini is not None:
-        try:
-            context = with_recent_alerts(fleet, snapshot).model_data()
-        except ChatError as error:
-            if error.status != 503:
-                raise
-            log.info("gemini request_id=%s code=context_unavailable", request_id)
-        else:
-            if budgets.gemini():
-                try:
-                    parsed = gemini.parse(message.text, context, request_id=request_id)
-                except ProviderError as error:
-                    code = str(error)
-                    log.info("gemini request_id=%s code=%s", request_id, code)
-                    if code == "invalid_output":
-                        return MessageReply(MISUNDERSTOOD, "gemini", "invalid_output")
-                else:
-                    return _checked_reply(
-                        parsed["actions"], snapshot, "gemini", fleet, owner, proposals
-                    )
-    actions = parse_rules(message.text, snapshot)
-    if actions:
-        return _checked_reply(actions, snapshot, "rules", fleet, owner, proposals)
-    return MessageReply(RULES_ONLY, "rules", "no_match")
+    if not eligible or gemini is None:
+        # Only Gemini reads history, and only eligible messages are remembered (ADR 0025).
+        return _rules_reply(
+            message, snapshot, fleet=fleet, owner=owner, proposals=proposals, busy=False
+        )
+    reply = _gemini_reply(
+        message,
+        snapshot,
+        fleet=fleet,
+        owner=owner,
+        budgets=budgets,
+        proposals=proposals,
+        gemini=gemini,
+        history=conversations.history(owner),
+        request_id=request_id,
+    ) or _rules_reply(message, snapshot, fleet=fleet, owner=owner, proposals=proposals, busy=True)
+    proposed = summary(reply.intents) if reply.proposal else ()
+    conversations.remember(owner, Turn(message.text, reply.text, proposed))
+    return reply

@@ -17,6 +17,7 @@ export interface ChatTurn {
 
 const CHANGED = "Things changed. Please ask again.";
 const UNKNOWN = "The launch or command may have been sent. Check the fleet before asking again.";
+const NEW_CHAT_FAILED = "Could not start a new chat. Please try again.";
 
 function messageError(response: Response, error?: Schemas["Error"]): string {
   if (response.status === 429) {
@@ -34,6 +35,7 @@ export const useChatStore = defineStore("chat", () => {
   const turns = ref<ChatTurn[]>([]);
   const adultNoticeAccepted = ref(false);
   const busy = ref(false);
+  const newChatError = ref("");
   let nextId = 0;
   let scope = new AbortController();
 
@@ -126,12 +128,31 @@ export const useChatStore = defineStore("chat", () => {
     await Promise.all(turns.value.flatMap((turn) => turn.result ? [loadPending(turn.result)] : []));
   }
 
+  /** New chat: the server forgets the remembered turns, then the visible thread clears. */
+  async function newChat(): Promise<void> {
+    if (busy.value) return;
+    busy.value = true;
+    newChatError.value = "";
+    const { signal } = scope;
+    try {
+      const { response } = await copilotApi.DELETE("/conversation", { signal });
+      if (signal.aborted) return;
+      if (response.ok) turns.value = [];
+      else newChatError.value = NEW_CHAT_FAILED;
+    } catch {
+      if (!signal.aborted) newChatError.value = NEW_CHAT_FAILED;
+    } finally {
+      if (!signal.aborted) busy.value = false;
+    }
+  }
+
   function reset(): void {
     scope.abort();
     scope = new AbortController();
     turns.value = [];
     busy.value = false;
+    newChatError.value = "";
     adultNoticeAccepted.value = false;
   }
-  return { turns, adultNoticeAccepted, busy, send, confirm, reloadPendingCommands, reset };
+  return { turns, adultNoticeAccepted, busy, newChatError, send, confirm, newChat, reloadPendingCommands, reset };
 });

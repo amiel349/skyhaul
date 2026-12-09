@@ -15,10 +15,13 @@ import redis
 from flask.testing import FlaskClient
 from skyhaul_copilot import create_app
 from skyhaul_copilot.gemini import ProviderError
-from skyhaul_copilot.messages import MessageConfig
+from skyhaul_copilot.memory import Turn
+from skyhaul_copilot.messages import BUSY, MessageConfig
 from skyhaul_copilot.places import PLACES
 
 PATH = "/api/v1/copilot/messages"
+ANSWER = {"type": "answer", "text": "The drone is landed."}
+MEMORY = "copilot:conv"
 OWN = "sbaaaaaaaaaa-d001"
 OTHER = "sbbbbbbbbbbb-d001"
 
@@ -38,6 +41,7 @@ class Fleet:
     home: dict[str, float] = field(default_factory=lambda: {"lat": 32.08})
     # More live-state fields, such as the position the time to destination needs.
     live: dict[str, object] = field(default_factory=dict)
+    sandbox_state: str = "RUNNING"
 
     def respond(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -63,7 +67,7 @@ class Fleet:
                 "is_active": True,
             }
         elif path.endswith("/sandbox"):
-            data = {"state": "RUNNING", "namespace": "sbaaaaaaaaaa", "drone_ids": [OWN]}
+            data = {"state": self.sandbox_state, "namespace": "sbaaaaaaaaaa", "drone_ids": [OWN]}
         elif path.endswith("/missions"):
             data = {"items": []}
             if self.mission_id is not None and request.url.params.get("state") == "ACTIVE":
@@ -139,6 +143,51 @@ class Fleet:
         return [request for request in self.requests if request.method == "POST"]
 
 
+class Lists:
+    """The Redis list commands memory uses, in memory: enough to run the real Conversations."""
+
+    def __init__(self) -> None:
+        self.data: dict[str, list[bytes]] = {}
+        self.ttl: dict[str, int] = {}
+
+    def lrange(self, key: str, start: int, end: int) -> list[bytes]:
+        rows = self.data.get(key, [])
+        return rows[start:] if end == -1 else rows[start : end + 1]
+
+    def delete(self, key: str) -> int:
+        return int(self.data.pop(key, None) is not None)
+
+    def pipeline(self, *, transaction: bool) -> "ListTransaction":
+        assert transaction
+        return ListTransaction(self)
+
+
+@dataclass
+class ListTransaction:
+    lists: Lists
+    queued: list[Callable[[], None]] = field(default_factory=list)
+
+    def __enter__(self) -> "ListTransaction":
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.queued.clear()
+
+    def rpush(self, key: str, value: str) -> None:
+        self.queued.append(lambda: self.lists.data.setdefault(key, []).append(value.encode()))
+
+    def ltrim(self, key: str, start: int, end: int) -> None:
+        assert end == -1
+        self.queued.append(lambda: self.lists.data.__setitem__(key, self.lists.data[key][start:]))
+
+    def expire(self, key: str, seconds: int) -> None:
+        self.queued.append(lambda: self.lists.ttl.__setitem__(key, seconds))
+
+    def execute(self) -> None:
+        for command in self.queued:
+            command()
+
+
 @dataclass
 class Chat:
     client: FlaskClient
@@ -146,6 +195,7 @@ class Chat:
     redis: Mock
     model: Mock
     token: str
+    memory: Lists
 
     def post(self, text: str, *, consent: bool = False) -> Any:
         return self.client.post(
@@ -156,6 +206,17 @@ class Chat:
         return self.client.post(
             f"/api/v1/copilot/proposals/{proposal_id}/confirm", headers=self.headers
         )
+
+    def new_chat(self, headers: dict[str, str] | None = None) -> Any:
+        return self.client.delete(
+            "/api/v1/copilot/conversation",
+            headers=self.headers if headers is None else headers,
+        )
+
+    @property
+    def history(self) -> Any:
+        """The turns the model got with its last call."""
+        return self.model.parse.call_args.kwargs["history"]
 
     @property
     def headers(self) -> dict[str, str]:
@@ -186,13 +247,16 @@ def chat_factory(app_environment: None, monkeypatch: pytest.MonkeyPatch) -> Call
     monkeypatch.setattr(redis.Redis, "set", Mock(side_effect=store))
     monkeypatch.setattr(redis.Redis, "getdel", Mock(side_effect=lambda key: records.pop(key, None)))
     monkeypatch.setattr(redis.Redis, "time", Mock(return_value=(1796301000, 0)))
+    memory = Lists()
+    for command in ("lrange", "delete", "pipeline"):
+        monkeypatch.setattr(redis.Redis, command, Mock(side_effect=getattr(memory, command)))
     monkeypatch.setattr("skyhaul_copilot.GeminiProvider", Mock(return_value=model))
 
     def build(*, opt_in: bool = False) -> Chat:
         if opt_in:
             monkeypatch.setenv("COPILOT_ALLOW_UNKNOWN_COUNTRY", "true")
         client = create_app(transport=httpx.MockTransport(fleet.respond)).test_client()
-        return Chat(client, fleet, quota, model, secrets.token_urlsafe())
+        return Chat(client, fleet, quota, model, secrets.token_urlsafe(), memory)
 
     return build
 
@@ -259,18 +323,17 @@ def fly_south_of_azrieli(fleet: Fleet, lat: float = 32.065) -> None:
     }
 
 
-def test_model_never_gets_the_eta_inputs(chat: Chat) -> None:
+def test_model_gets_the_servers_times_but_never_the_home_point(chat: Chat) -> None:
     fly_south_of_azrieli(chat.fleet)
 
-    chat.post("Is it landed?", consent=True)
+    chat.post("How long to Azrieli?", consent=True)
 
     _, context = chat.model.parse.call_args.args
-    assert context["drones"][0]["state"] == {
-        "flight_state": "LANDED",
-        "link": "UP",
-        "battery_pct": 80,
-    }
-    assert "home" not in json.dumps(context)
+    (drone,) = context["drones"]
+    # Landed: a 40 m climb at 3 m/s, then 200 s, as on the card.
+    assert drone["to_places"]["azrieli-towers"] == {"distance_m": 1000, "eta": "about 4 min"}
+    # The drone stands at home: the model learns that, but not the home's coordinates.
+    assert (drone["position"]["at"], "home" in drone) == ("home", False)
 
 
 def test_the_proposal_card_carries_the_time_to_destination(chat: Chat) -> None:
@@ -286,10 +349,9 @@ def test_the_proposal_card_carries_the_time_to_destination(chat: Chat) -> None:
 def test_snapshot_reads_use_the_callers_token(chat: Chat) -> None:
     chat.post("Is it landed?", consent=True)
 
-    assert [
-        request.headers["Authorization"] == chat.headers["Authorization"]
-        for request in chat.fleet.requests
-    ] == [True] * 4
+    assert {request.headers["Authorization"] for request in chat.fleet.requests} == {
+        chat.headers["Authorization"]
+    }
 
 
 def test_admin_finds_its_drone_beyond_the_first_page(chat: Chat) -> None:
@@ -337,13 +399,60 @@ def test_model_must_choose_places_from_catalog(chat: Chat, action: dict[str, obj
     assert response.json["text"].startswith("I can only fly to these places:")
 
 
-@pytest.mark.parametrize("code", ["timeout", "rate_limited", "unavailable", "incomplete"])
-def test_provider_failures_use_rules(chat: Chat, code: str) -> None:
+@pytest.mark.parametrize(
+    "code", ["timeout", "unavailable", "http_5xx", "http_4xx", "rate_limited", "incomplete"]
+)
+def test_provider_failures_use_rules_and_say_chat_is_busy(chat: Chat, code: str) -> None:
     chat.model.parse.side_effect = ProviderError(code)
 
     response = chat.post("How many drones?", consent=True)
 
-    assert response.json["text"] == "Drones in your sandbox: 1."
+    assert response.json["text"] == f"{BUSY}\nDrones in your sandbox: 1."
+
+
+@pytest.mark.parametrize("code", ["timeout", "unavailable", "http_5xx"])
+def test_a_call_with_no_answer_is_retried_once(chat: Chat, code: str) -> None:
+    chat.model.parse.side_effect = [ProviderError(code), {"actions": [ANSWER]}]
+
+    response = chat.post("Is it landed?", consent=True)
+
+    assert response.json["text"] == ANSWER["text"]
+    # One visitor charge, and a global slot for each attempt.
+    assert chat.redis.call_count == 3
+
+
+@pytest.mark.parametrize("code", ["rate_limited", "incomplete", "invalid_output", "http_4xx"])
+def test_a_call_that_got_an_answer_is_not_retried(chat: Chat, code: str) -> None:
+    chat.model.parse.side_effect = ProviderError(code)
+
+    chat.post("How many drones?", consent=True)
+
+    chat.model.parse.assert_called_once()
+
+
+def test_the_retry_needs_a_global_slot(chat: Chat) -> None:
+    chat.redis.side_effect = [0, 0, 10]
+    chat.model.parse.side_effect = ProviderError("timeout")
+
+    response = chat.post("How many drones?", consent=True)
+
+    chat.model.parse.assert_called_once()
+    assert response.json["text"].startswith(BUSY)
+
+
+def test_each_failed_attempt_logs_its_reason(chat: Chat, caplog: pytest.LogCaptureFixture) -> None:
+    chat.model.parse.side_effect = [ProviderError("timeout"), ProviderError("http_5xx")]
+
+    chat.post("How many drones?", consent=True)
+
+    assert "attempt=1 code=timeout" in caplog.text
+    assert "attempt=2 code=http_5xx" in caplog.text
+
+
+def test_rules_without_consent_do_not_say_busy(chat: Chat) -> None:
+    response = chat.post("Send it back")
+
+    assert not response.json["text"].startswith(BUSY)
 
 
 @pytest.mark.parametrize(
@@ -367,7 +476,7 @@ def test_global_model_limit_uses_rules(chat: Chat) -> None:
 
     response = chat.post("How many drones?", consent=True)
 
-    assert response.json["text"] == "Drones in your sandbox: 1."
+    assert response.json["text"] == f"{BUSY}\nDrones in your sandbox: 1."
     chat.model.parse.assert_not_called()
 
 
@@ -428,7 +537,13 @@ def test_failing_model_call_was_charged_before_dispatch(chat: Chat) -> None:
 
     chat.post("How many drones?", consent=True)
 
-    assert [entry[0] for entry in sequence.mock_calls] == ["reserve", "reserve", "parse"]
+    assert [entry[0] for entry in sequence.mock_calls] == [
+        "reserve",
+        "reserve",
+        "parse",
+        "reserve",
+        "parse",
+    ]
 
 
 def test_rules_explain_unsupported_chat(chat: Chat) -> None:
@@ -470,7 +585,7 @@ def test_alert_outage_allows_rules_without_charging_the_model(chat: Chat) -> Non
 
     response = chat.post("How many drones?", consent=True)
 
-    assert response.json["text"] == "Drones in your sandbox: 1."
+    assert response.json["text"] == f"{BUSY}\nDrones in your sandbox: 1."
     chat.redis.assert_called_once()
     chat.model.parse.assert_not_called()
 
@@ -704,3 +819,102 @@ def test_proposal_returns_503_when_redis_cannot_save_it(
     response = chat.post("Send drone 1 to Azrieli")
 
     assert response.status_code == 503
+
+
+def test_the_next_message_gets_the_earlier_turn_as_history(chat: Chat) -> None:
+    chat.post("Is it landed?", consent=True)
+
+    chat.post("And now?", consent=True)
+
+    assert chat.history == (Turn("Is it landed?", "The drone is landed."),)
+
+
+def test_memory_keeps_only_the_types_and_ids_of_a_proposal(chat: Chat) -> None:
+    chat.model.parse.return_value = {
+        "actions": [{"type": "fly_to", "drone_id": OWN, "place_id": "azrieli-towers"}]
+    }
+    chat.post("Send it to Azrieli", consent=True)
+
+    chat.post("Now send it home", consent=True)
+
+    (turn,) = chat.history
+    assert turn.actions == ({"type": "fly_to", "drone_id": OWN, "place_id": "azrieli-towers"},)
+    stored = chat.memory.data[f"{MEMORY}:{chat.fleet.user_id}:sbaaaaaaaaaa"][0]
+    assert set(json.loads(stored)) == {"user", "reply", "actions"}
+
+
+def test_memory_keeps_six_turns_with_a_fifteen_minute_ttl(chat: Chat) -> None:
+    for index in range(8):
+        chat.post(f"Message {index}", consent=True)
+
+    key = f"{MEMORY}:{chat.fleet.user_id}:sbaaaaaaaaaa"
+    assert [json.loads(row)["user"] for row in chat.memory.data[key]] == [
+        f"Message {index}" for index in range(2, 8)
+    ]
+    assert chat.memory.ttl[key] == 900
+
+
+def test_a_message_that_may_not_go_to_gemini_is_not_remembered(chat: Chat) -> None:
+    chat.post("private rules-only text")
+
+    chat.post("Is it landed?", consent=True)
+
+    assert chat.history == ()
+
+
+def test_another_user_does_not_get_the_owners_history(chat: Chat) -> None:
+    chat.post("Is it landed?", consent=True)
+    chat.fleet.user_id = uuid4()
+
+    chat.post("And now?", consent=True)
+
+    assert chat.history == ()
+
+
+def test_new_chat_forgets_the_turns(chat: Chat) -> None:
+    chat.post("Is it landed?", consent=True)
+
+    response = chat.new_chat()
+    chat.post("And now?", consent=True)
+
+    assert (response.status_code, response.data) == (204, b"")
+    assert chat.history == ()
+
+
+def test_new_chat_is_idempotent(chat: Chat) -> None:
+    chat.new_chat()
+
+    assert chat.new_chat().status_code == 204
+
+
+def test_new_chat_requires_a_signed_in_owner(chat: Chat) -> None:
+    assert chat.new_chat(headers={}).status_code == 401
+
+
+def test_new_chat_requires_a_running_sandbox(chat: Chat) -> None:
+    chat.post("Is it landed?", consent=True)
+    chat.fleet.sandbox_state = "STOPPED"
+
+    response = chat.new_chat()
+
+    assert response.status_code == 403
+    assert chat.memory.data
+
+
+def test_new_chat_returns_503_when_redis_is_down(
+    chat: Chat, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(redis.Redis, "delete", Mock(side_effect=redis.ConnectionError()))
+
+    assert chat.new_chat().status_code == 503
+
+
+def test_a_busy_fallback_proposal_is_remembered_with_its_actions(chat: Chat) -> None:
+    chat.model.parse.side_effect = [ProviderError("rate_limited"), {"actions": [ANSWER]}]
+    chat.post("Send drone 1 to Azrieli", consent=True)
+
+    chat.post("Same for drone 2", consent=True)
+
+    (turn,) = chat.history
+    assert turn.reply.startswith(BUSY)
+    assert turn.actions == ({"type": "fly_to", "drone_id": OWN, "place_id": "azrieli-towers"},)

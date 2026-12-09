@@ -13,7 +13,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Parse one independent message for the caller’s own running sandbox. Movement requires confirmation. */
+        /** @description Parse one message for the caller’s own running sandbox. When the message may go to Gemini, the model also reads the caller’s last 6 remembered turns in this sandbox (15 minutes, cleared by DELETE /conversation); every action is still checked against the current sandbox. Movement requires confirmation (ADR 0025). */
         post: operations["sendCopilotMessage"];
         delete?: never;
         options?: never;

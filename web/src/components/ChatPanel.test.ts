@@ -19,7 +19,10 @@ describe("ChatPanel", () => {
   it("shows the Google data notice before sending and leaves sharing unchecked", async () => {
     await renderPanel();
 
-    await expect.element(page.getByRole("region", { name: "Google data notice" })).toMatchTextContent("People at Google may read them");
+    const notice = page.getByRole("region", { name: "Google data notice" });
+    await expect.element(notice).toMatchTextContent("People at Google may read them");
+    await expect.element(notice).toMatchTextContent("sandbox data, including drone positions and mission names");
+    await expect.element(notice).toMatchTextContent("remembers your last messages for 15 minutes");
     await expect.element(acknowledgement()).not.toBeChecked();
   });
 
@@ -91,5 +94,17 @@ describe("ChatPanel", () => {
 
     await expect.element(page.getByRole("alert")).toHaveTextContent("Things changed. Please ask again.");
     await expect.element(page.getByRole("button", { name: "Confirm" })).not.toBeInTheDocument();
+  });
+
+  it("starts a new chat: the server forgets the turns and the thread clears", async () => {
+    await renderPanel();
+    await send();
+    const log = page.getByRole("log", { name: "Chat messages" });
+    await expect.element(log).toMatchTextContent("Where is drone 1?");
+
+    await userEvent.click(page.getByRole("button", { name: "New chat" }));
+
+    await expect.element(log).not.toMatchTextContent("Where is drone 1?");
+    expect(fakeDb.chat.cleared).toBe(1);
   });
 });

@@ -12,7 +12,8 @@ from typing import Any
 import httpx
 import pytest
 from flask.testing import FlaskClient
-from skyhaul_copilot.gemini import GeminiConfig, GeminiProvider, ProviderError
+from skyhaul_copilot.gemini import GeminiConfig, GeminiProvider, ProviderError, input_steps
+from skyhaul_copilot.memory import Turn
 
 from tools.fake_llm.server import create_app as create_fake
 
@@ -97,7 +98,9 @@ def test_provider_rejects_coordinates_in_model_output(harness: Harness) -> None:
         harness.provider.parse(MESSAGE, {})
 
 
-@pytest.mark.parametrize(("status", "code"), [(429, "rate_limited"), (503, "unavailable")])
+@pytest.mark.parametrize(
+    ("status", "code"), [(429, "rate_limited"), (503, "http_5xx"), (400, "http_4xx")]
+)
 def test_provider_reports_upstream_errors(harness: Harness, status: int, code: str) -> None:
     harness.register({"error": "upstream error"}, status)
 
@@ -140,7 +143,7 @@ def test_fake_control_rejects_anonymous_registration(harness: Harness) -> None:
 
 
 def test_unscripted_messages_are_refused(harness: Harness) -> None:
-    with pytest.raises(ProviderError, match=r"^unavailable$"):
+    with pytest.raises(ProviderError, match=r"^http_4xx$"):
         harness.provider.parse(MESSAGE, {})
 
 
@@ -148,7 +151,7 @@ def test_fake_consumes_a_reply_once(harness: Harness) -> None:
     harness.register(output_body(OUTPUT))
     harness.provider.parse(MESSAGE, {})
 
-    with pytest.raises(ProviderError, match=r"^unavailable$"):
+    with pytest.raises(ProviderError, match=r"^http_4xx$"):
         harness.provider.parse(MESSAGE, {})
 
 
@@ -214,3 +217,30 @@ def test_unexpected_model_tool_call_is_invalid_output(harness: Harness) -> None:
 
     with pytest.raises(ProviderError, match=r"^invalid_output$"):
         harness.provider.parse(MESSAGE, {})
+
+
+def test_history_goes_as_earlier_turns_before_the_current_message(harness: Harness) -> None:
+    harness.register(output_body(OUTPUT))
+    earlier = Turn("Fly drone 2 to Sarona.", "Review and confirm.", ({"type": "fly_to"},))
+
+    harness.provider.parse(MESSAGE, {"drones": []}, history=(earlier,))
+
+    (request,) = harness.requests
+    body = json.loads(request.content)
+    steps = [(step["type"], json.loads(step["content"][0]["text"])) for step in body["input"]]
+    assert steps == [
+        ("user_input", {"message": "Fly drone 2 to Sarona."}),
+        ("model_output", {"reply": "Review and confirm.", "proposed": [{"type": "fly_to"}]}),
+        ("user_input", {"sandbox_data": {"drones": []}, "message": MESSAGE}),
+    ]
+    assert "Fly drone 2 to Sarona." not in body["system_instruction"]
+
+
+def test_hebrew_goes_unescaped_and_a_lone_surrogate_cannot_break_the_request() -> None:
+    earlier = Turn("שלח את רחפן 2 לשרונה", "broken \ud800 reply")
+
+    steps = input_steps("עכשיו תחזיר אותו הביתה", {}, (earlier,))
+
+    body = json.dumps({"input": steps}, ensure_ascii=False).encode("utf-8")
+    assert "שלח את רחפן 2".encode() in body
+    assert b"broken ? reply" in body

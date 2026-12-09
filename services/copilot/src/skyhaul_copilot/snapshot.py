@@ -1,13 +1,16 @@
 """Only selected fields about the caller's running sandbox leave Copilot."""
 
 import math
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
 
 import httpx
 from skyhaul_contracts.eta import DEFAULT_CRUISE_MPS, Point
 
 from skyhaul_copilot.access import Owner, fleet_get, unavailable
-from skyhaul_copilot.places import PLACES
+
+MISSION_NAME_MAX = 40
+PLANNED_LIMIT = 3
 
 FLIGHT_STATES = ("LANDED", "ARMED", "TAKING_OFF", "HOVERING", "FLYING", "RETURNING", "LANDING")
 ALERT_CODES = ("LOW_BATTERY", "CRITICAL_BATTERY", "GEOFENCE_BREACH", "LINK_RESTORED", "LINK_LOST")
@@ -16,13 +19,31 @@ ALERT_SEVERITIES = ("INFO", "WARNING", "CRITICAL")
 
 @dataclass(frozen=True)
 class Flight:
-    """What the time to destination needs. Server-side only: model_data() never sends it."""
+    """What the time to destination and the model's facts need. The home stays server-side."""
 
     position: Point
     altitude_m: float
     home: Point
     cruise_mps: float
     est_remaining_s: int | None
+    target: Point | None = None
+    ground_speed_mps: float | None = None
+
+
+@dataclass(frozen=True)
+class MissionFacts:
+    """A mission as the model sees it. The name is the owner's own text: untrusted, bounded."""
+
+    name: str | None
+    stops: tuple[Point, ...]
+    next_index: int = 0
+
+
+@dataclass(frozen=True)
+class DroneMissions:
+    active: MissionFacts | None = None
+    planned: tuple[MissionFacts, ...] = ()
+    more_planned: bool = False
 
 
 @dataclass(frozen=True)
@@ -38,24 +59,8 @@ class Snapshot:
     drones: tuple[Drone, ...]
     recent_alerts: tuple[dict[str, str], ...] = ()
     alerts_truncated: bool = False
-
-    def model_data(self) -> dict[str, object]:
-        return {
-            "drones": [
-                {
-                    "id": drone.id,
-                    "name": f"Sandbox drone {int(drone.id[-3:])}",
-                    "state": drone.state,
-                }
-                for drone in self.drones
-            ],
-            "recent_alerts": self.recent_alerts,
-            "alerts_truncated": self.alerts_truncated,
-            "places": [
-                {"id": place_id, "name": place.name, "aliases": place.aliases}
-                for place_id, place in PLACES.items()
-            ],
-        }
+    # Active and planned missions per drone ID, read only for the model (context.py).
+    missions: Mapping[str, DroneMissions] = field(default_factory=dict)
 
 
 def _items(page: dict[str, object]) -> list[dict[str, object]]:
@@ -112,7 +117,9 @@ def _flight(row: dict[str, object]) -> Flight | None:
         return None
     if where is None or home is None or altitude is None or cruise is None:
         return None
-    return Flight(where, altitude, home, cruise, remaining)
+    target = _point(state.get("target"))
+    speed = _number(position.get("ground_speed_mps"), 0, 100)
+    return Flight(where, altitude, home, cruise, remaining, target, speed)
 
 
 def load_snapshot(client: httpx.Client, owner: Owner) -> Snapshot:
@@ -152,6 +159,48 @@ def with_recent_alerts(client: httpx.Client, snapshot: Snapshot) -> Snapshot:
                     )
                 )
     recent = sorted(alerts, key=lambda alert: alert[0], reverse=True)
-    return Snapshot(
-        snapshot.drones, tuple(alert for _, alert in recent[:25]), truncated or len(recent) > 25
+    return replace(
+        snapshot,
+        recent_alerts=tuple(alert for _, alert in recent[:25]),
+        alerts_truncated=truncated or len(recent) > 25,
     )
+
+
+def _mission_name(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    printable = "".join(char if char.isprintable() else " " for char in value)
+    name = " ".join(printable.split())[:MISSION_NAME_MAX]
+    return name or None
+
+
+def _mission(row: dict[str, object], drone_id: str, state: str) -> MissionFacts | None:
+    if row.get("drone_id") != drone_id or row.get("state") != state:
+        return None
+    waypoints = row.get("waypoints")
+    if not isinstance(waypoints, list) or not waypoints:
+        return None
+    stops = [point for waypoint in waypoints if (point := _point(waypoint)) is not None]
+    if len(stops) != len(waypoints):
+        return None
+    index = row.get("waypoint_index")
+    next_index = index if type(index) is int and 0 <= index < len(stops) else 0
+    return MissionFacts(_mission_name(row.get("name")), tuple(stops), next_index)
+
+
+def with_missions(client: httpx.Client, snapshot: Snapshot) -> Snapshot:
+    """The active mission and the first planned ones per drone. Odd rows are left out."""
+    missions: dict[str, DroneMissions] = {}
+    for drone in snapshot.drones:
+        found: dict[str, list[MissionFacts]] = {}
+        more = False
+        for state, limit in (("ACTIVE", 1), ("PLANNED", PLANNED_LIMIT)):
+            page = fleet_get(
+                client, "missions", params={"drone_id": drone.id, "state": state, "limit": limit}
+            )
+            more |= state == "PLANNED" and bool(page.get("next_cursor"))
+            rows = (_mission(row, drone.id, state) for row in _items(page))
+            found[state] = [mission for mission in rows if mission is not None]
+        active = found["ACTIVE"][0] if found["ACTIVE"] else None
+        missions[drone.id] = DroneMissions(active, tuple(found["PLANNED"]), more)
+    return replace(snapshot, missions=missions)

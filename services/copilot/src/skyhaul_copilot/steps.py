@@ -62,7 +62,7 @@ class Step:
         }
 
 
-def _estimate(drone: Drone, targets: tuple[Point, ...], *, lands_at_end: bool) -> Estimate:
+def drone_estimate(drone: Drone, targets: tuple[Point, ...], *, lands_at_end: bool) -> Estimate:
     flight, state, link = drone.flight, drone.state.get("flight_state"), drone.state.get("link")
     if flight is None or not isinstance(state, str) or not isinstance(link, str):
         return NO_ESTIMATE
@@ -82,15 +82,15 @@ def _estimate(drone: Drone, targets: tuple[Point, ...], *, lands_at_end: bool) -
     return estimate(trip)
 
 
-def _to_places(drone: Drone, place_ids: tuple[str, ...]) -> Estimate:
+def place_estimate(drone: Drone, place_ids: tuple[str, ...]) -> Estimate:
     points = tuple(Point(PLACES[place].lat, PLACES[place].lon) for place in place_ids)
-    return _estimate(drone, points, lands_at_end=False)
+    return drone_estimate(drone, points, lands_at_end=False)
 
 
 def _home(drone: Drone) -> Estimate:
     if drone.flight is None:
         return NO_ESTIMATE
-    return _estimate(drone, (drone.flight.home,), lands_at_end=True)
+    return drone_estimate(drone, (drone.flight.home,), lands_at_end=True)
 
 
 def waypoint(place_id: str) -> dict[str, float]:
@@ -141,7 +141,7 @@ def _fly(drone: Drone, place_id: str, mission: UUID | None) -> tuple[Step, ...]:
                 drone.id,
                 f"Fly {label} to {destination} at {ALTITUDE_M:g} m.",
                 (place_id,),
-                eta=_to_places(drone, (place_id,)),
+                eta=place_estimate(drone, (place_id,)),
             ),
         )
     if state in ("LANDED", "ARMED"):
@@ -154,7 +154,7 @@ def _fly(drone: Drone, place_id: str, mission: UUID | None) -> tuple[Step, ...]:
                 f"{verb} {label} on a one-stop mission to {destination} at {ALTITUDE_M:g} m.",
                 (place_id,),
                 arms_drone=arm,
-                eta=_to_places(drone, (place_id,)),
+                eta=place_estimate(drone, (place_id,)),
             ),
         )
     if state in AIRBORNE:
@@ -164,7 +164,7 @@ def _fly(drone: Drone, place_id: str, mission: UUID | None) -> tuple[Step, ...]:
                 drone.id,
                 f"Fly {label} to {destination} at {ALTITUDE_M:g} m.",
                 (place_id,),
-                eta=_to_places(drone, (place_id,)),
+                eta=place_estimate(drone, (place_id,)),
             ),
         )
     raise PlanUnavailable
@@ -192,7 +192,7 @@ def plan(
                     drone.id,
                     f"Plan a mission for {drone.name} at {ALTITUDE_M:g} m: {destinations}.",
                     places,
-                    eta=_to_places(drone, places),
+                    eta=place_estimate(drone, places),
                 )
             )
             continue

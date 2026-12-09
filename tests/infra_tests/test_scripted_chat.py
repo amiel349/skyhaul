@@ -32,7 +32,15 @@ def test_discard_clears_an_unused_reply(registered: tuple[FlaskClient, dict[str,
     reply = client.post(
         "/v1beta/interactions",
         headers={"x-goog-api-key": "e2e-fake-llm"},
-        json={"input": json.dumps({"message": PROMPT})},
+        # Copilot's Interactions input: the current message is the last user_input step.
+        json={
+            "input": [
+                {
+                    "type": "user_input",
+                    "content": [{"type": "text", "text": json.dumps({"message": PROMPT})}],
+                }
+            ]
+        },
     )
 
     assert reply.status_code == 400
