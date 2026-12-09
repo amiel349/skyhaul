@@ -62,14 +62,14 @@ class AlertsPanel:
     def __init__(self, root: Locator) -> None:
         self.locators = AlertsPanelLocators(root)
 
-    def open(self) -> None:
-        """Show the rows. The tray opens itself for an unacknowledged critical alert, so it
-        is only pressed when it is folded."""
+    def unfold(self) -> None:
+        """Show the rows of a folded tray. The tray opens itself for an unacknowledged critical
+        alert, and the bar toggles, so the check and the click are one step in the page: a
+        stale read cannot fold a tray that opened meanwhile."""
         toggle = self.locators.toggle
-        if toggle.get_attribute("aria-expanded") == "false":
-            toggle.click()
+        toggle.evaluate("el => { if (el.getAttribute('aria-expanded') === 'false') el.click(); }")
         expect(toggle).to_have_attribute("aria-expanded", "true")
 
     def row(self, alert_id: str) -> AlertRow:
-        self.open()
+        self.unfold()
         return AlertRow(self.locators.row(alert_id), alert_id)

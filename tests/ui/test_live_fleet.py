@@ -38,8 +38,19 @@ class TestLiveFleet:
 
         fleet_page = skyhaul.ui.fleet.open()
 
-        expect(fleet_page.map.locators.marker(courier.id)).to_be_attached()
-        assert fleet_page.map.position_of(courier.id).lat == pytest.approx(position.lat)
+        # Selected, the drone is named on the map and shows its home: the marker is drawn, and
+        # drawn north of the home icon by the distance the drone flew, not only stored.
+        fleet_page.fleet_list.row(courier.id).select()
+        live_map = fleet_page.map
+        expect(live_map.locators.marker(courier.id)).to_be_visible()
+        expect(live_map.locators.home(courier.name)).to_be_visible()
+        assert live_map.position_of(courier.id).lat == pytest.approx(position.lat)
+        assert live_map.position_of(courier.id).lon == pytest.approx(position.lon)
+        skyhaul.waiter.wait_until(
+            lambda: live_map.pixels_north_of_home(courier.id, courier.name),
+            lambda pixels: pixels is not None and pixels >= MIN_RISE_PX,
+            description=f"the marker of {courier.id} to be drawn north of its home",
+        )
 
 
 @pytest.mark.real_sim
@@ -53,7 +64,7 @@ class TestRealFlight:
         # A landed drone reports no position, so it gets its marker once it flies.
         skyhaul.drones.take_off(courier)
         live_map = fleet_page.map
-        expect(live_map.locators.marker(courier.id)).to_be_attached()
+        expect(live_map.locators.marker(courier.id)).to_be_visible()
         expect(live_map.locators.home(courier.name)).to_be_visible()
         start_px = skyhaul.waiter.wait_until(
             lambda: live_map.pixels_north_of_home(courier.id, courier.name),

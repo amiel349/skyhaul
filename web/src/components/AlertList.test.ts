@@ -13,6 +13,8 @@ import { useFleetStore } from "../stores/fleet";
 import { useSelectionStore } from "../stores/selection";
 import AlertList from "./AlertList.vue";
 
+/** An alert as the tray opens for: unacknowledged and critical. Warnings and info say so with `severity`. */
+const alertOf = (over: Parameters<typeof alertFaketory.build>[0] = {}) => alertFaketory.build({ severity: "CRITICAL", ...over });
 const A1 = "00000000-0000-4000-8000-0000000000a1";
 const A2 = "00000000-0000-4000-8000-0000000000a2";
 const A3 = "00000000-0000-4000-8000-0000000000a3";
@@ -48,49 +50,49 @@ describe("AlertList", () => {
     worker.use(alertEndpoints.failListWith(500));
     await render();
     await expect.element(page.getByRole("alert")).toHaveTextContent("Could not load the alerts");
-    fakeDb.alerts.add(alertFaketory.build({ id: A1 }));
+    fakeDb.alerts.add(alertOf({ id: A1 }));
     worker.resetHandlers();
 
     await userEvent.click(page.getByRole("button", { name: "Retry" }));
 
-    await expect.element(page.getByText("1 open")).toBeInTheDocument();
+    await expect.element(page.getByText(/^1 open/)).toBeInTheDocument();
     await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
   });
 
   it("keeps the alerts it has and says they may be out of date when a later read fails", async () => {
-    fakeDb.alerts.add(alertFaketory.build({ id: A1 }));
+    fakeDb.alerts.add(alertOf({ id: A1 }));
     const { pinia } = await render();
-    await expect.element(page.getByText("1 open")).toBeInTheDocument();
+    await expect.element(page.getByText(/^1 open/)).toBeInTheDocument();
     worker.use(alertEndpoints.failListWith(500));
 
     await useAlertsStore(pinia).refetch();
 
     await expect.element(page.getByRole("alert")).toHaveTextContent("The alerts may be out of date");
-    await expect.element(page.getByText("1 open")).toBeInTheDocument();
+    await expect.element(page.getByText(/^1 open/)).toBeInTheDocument();
   });
 
   it("counts the open alerts and the critical ones in the bar", async () => {
     fakeDb.alerts.add(
-      alertFaketory.build({ id: A1 }),
-      alertFaketory.build({ id: A2, severity: "CRITICAL", message: "crit" }),
-      alertFaketory.build({ id: A3, ...acked }),
+      alertOf({ id: A1, severity: "WARNING" }),
+      alertOf({ id: A2, message: "crit" }),
+      alertOf({ id: A3, ...acked }),
     );
 
     await render();
 
-    await expect.element(toggle()).toHaveTextContent("3 open · 1 critical");
+    await expect.element(toggle()).toHaveTextContent("3 open · 2 critical");
   });
 
   it("counts 200+ when the server has more open alerts than the page it sent", async () => {
-    worker.use(alertEndpoints.pagedList([alertFaketory.build({ id: A1 })], []));
+    worker.use(alertEndpoints.pagedList([alertOf({ id: A1 })], []));
 
     await render();
 
-    await expect.element(page.getByText("1+ open")).toBeInTheDocument();
+    await expect.element(page.getByText(/^1\+ open/)).toBeInTheDocument();
   });
 
-  it("opens by itself while an alert is waiting, and folds and unfolds with the bar", async () => {
-    fakeDb.alerts.add(alertFaketory.build({ id: A1, message: "Battery below 20%" }));
+  it("opens by itself while a critical alert is waiting, and folds and unfolds with the bar", async () => {
+    fakeDb.alerts.add(alertOf({ id: A1, message: "Battery below 20%" }));
     await render();
     await expect.element(page.getByText("Battery below 20%")).toBeInTheDocument();
     await expect.element(toggle()).toHaveAttribute("aria-expanded", "true");
@@ -104,11 +106,11 @@ describe("AlertList", () => {
   });
 
   it("lists the severity, code, drone, message and how long ago for each open alert", async () => {
-    fakeDb.alerts.add(alertFaketory.build({ id: A1, drone_id: "d1", message: "Battery below 20%" }));
+    fakeDb.alerts.add(alertOf({ id: A1, drone_id: "d1", message: "Battery below 20%" }));
 
     await render();
 
-    await expect.element(page.getByText("Warning", { exact: true })).toBeInTheDocument();
+    await expect.element(page.getByText("Critical", { exact: true })).toBeInTheDocument();
     await expect.element(page.getByText("LOW_BATTERY", { exact: true })).toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Open drone d1" })).toBeInTheDocument();
     await expect.element(page.getByText("Battery below 20%")).toBeInTheDocument();
@@ -118,8 +120,8 @@ describe("AlertList", () => {
 
   it("shows the open alerts whatever the Alerts page filters say", async () => {
     fakeDb.alerts.add(
-      alertFaketory.build({ id: A1, drone_id: "d1", message: "on d1" }),
-      alertFaketory.build({ id: A2, drone_id: "d2", severity: "CRITICAL", message: "on d2" }),
+      alertOf({ id: A1, drone_id: "d1", message: "on d1" }),
+      alertOf({ id: A2, drone_id: "d2", severity: "CRITICAL", message: "on d2" }),
     );
     const { pinia } = await render();
     await expect.element(page.getByText("on d2")).toBeInTheDocument();
@@ -131,7 +133,7 @@ describe("AlertList", () => {
   });
 
   it("shows the drone id for an alert whose drone is not in the fleet", async () => {
-    fakeDb.alerts.add(alertFaketory.build({ id: A1, drone_id: "ghost-9" }));
+    fakeDb.alerts.add(alertOf({ id: A1, drone_id: "ghost-9" }));
 
     await render();
 
@@ -139,26 +141,26 @@ describe("AlertList", () => {
   });
 
   it("puts a raised alert at the top without a reload", async () => {
-    fakeDb.alerts.add(alertFaketory.build({ id: A1, message: "Old one", raised_at: "2026-01-01T00:00:00Z" }));
+    fakeDb.alerts.add(alertOf({ id: A1, message: "Old one", raised_at: "2026-01-01T00:00:00Z" }));
     const { pinia } = await render();
     await expect.element(page.getByText("Old one")).toBeInTheDocument();
 
     useAlertsStore(pinia).applyUpdate(
-      alertFaketory.build({ id: A2, message: "Fresh one", raised_at: "2026-01-01T00:10:00Z" }),
+      alertOf({ id: A2, message: "Fresh one", raised_at: "2026-01-01T00:10:00Z" }),
     );
 
     await expect.element(rows().first()).toMatchTextContent("Fresh one");
   });
 
   it("opens itself for a new unacknowledged critical alert and announces it politely, without moving the focus", async () => {
-    fakeDb.alerts.add(alertFaketory.build({ id: A1, message: "Old one", ...acked }));
+    fakeDb.alerts.add(alertOf({ id: A1, message: "Old one", ...acked }));
     const { pinia } = await render();
     await expect.element(toggle()).toHaveAttribute("aria-expanded", "false"); // everything open is acknowledged
     const button = page.getByRole("button", { name: /open/ }).element() as HTMLElement;
     button.focus();
 
     useAlertsStore(pinia).applyUpdate(
-      alertFaketory.build({ id: A2, code: "GEOFENCE_BREACH", severity: "CRITICAL", message: "Outside the area" }),
+      alertOf({ id: A2, code: "GEOFENCE_BREACH", message: "Outside the area" }),
     );
 
     await expect.element(page.getByText("Outside the area")).toBeInTheDocument();
@@ -167,21 +169,40 @@ describe("AlertList", () => {
     expect(document.activeElement).toBe(button);
   });
 
+  it("stays folded on the first read when the open alerts are warnings, only the bar counting them", async () => {
+    fakeDb.alerts.add(alertOf({ id: A1, severity: "WARNING", message: "Battery below 20%" }));
+
+    await render();
+
+    await expect.element(toggle()).toHaveTextContent("1 open");
+    await expect.element(toggle()).toHaveAttribute("aria-expanded", "false");
+    await expect.element(page.getByText("Battery below 20%")).not.toBeInTheDocument();
+  });
+
+  it("opens on the first read when an unacknowledged critical alert is already there", async () => {
+    fakeDb.alerts.add(alertOf({ id: A1, severity: "WARNING" }), alertOf({ id: A2, message: "Outside the area" }));
+
+    await render();
+
+    await expect.element(toggle()).toHaveAttribute("aria-expanded", "true");
+    await expect.element(page.getByText("Outside the area")).toBeInTheDocument();
+  });
+
   it("does not open for a new warning while the dispatcher has the tray folded", async () => {
-    fakeDb.alerts.add(alertFaketory.build({ id: A1, message: "Old one" }));
+    fakeDb.alerts.add(alertOf({ id: A1, message: "Old one" }));
     const { pinia } = await render();
     await userEvent.click(toggle());
 
-    useAlertsStore(pinia).applyUpdate(alertFaketory.build({ id: A2, message: "Another warning" }));
+    useAlertsStore(pinia).applyUpdate(alertOf({ id: A2, severity: "WARNING", message: "Another warning" }));
 
-    await expect.element(page.getByText("2 open")).toBeInTheDocument();
+    await expect.element(page.getByText(/^2 open/)).toBeInTheDocument();
     await expect.element(page.getByText("Another warning")).not.toBeInTheDocument();
   });
 
   it("dims an acknowledged alert and moves it below the unacknowledged ones, and keeps it", async () => {
     fakeDb.alerts.add(
-      alertFaketory.build({ id: A1, message: "First", raised_at: "2026-01-01T00:10:00Z" }),
-      alertFaketory.build({ id: A2, message: "Second", raised_at: "2026-01-01T00:01:00Z" }),
+      alertOf({ id: A1, message: "First", raised_at: "2026-01-01T00:10:00Z" }),
+      alertOf({ id: A2, message: "Second", raised_at: "2026-01-01T00:01:00Z" }),
     );
     await render();
     await expect.element(rows().first()).toMatchTextContent("First");
@@ -195,7 +216,7 @@ describe("AlertList", () => {
   });
 
   it("shows Acknowledge on an unacknowledged row, and a viewer sees none of the buttons and no ⋯ menu", async () => {
-    fakeDb.alerts.add(alertFaketory.build({ id: A1 }));
+    fakeDb.alerts.add(alertOf({ id: A1 }));
 
     await render("viewer");
 
@@ -206,7 +227,7 @@ describe("AlertList", () => {
   });
 
   it("shows the first acknowledger, with no error, when someone else got there first (409)", async () => {
-    fakeDb.alerts.add(alertFaketory.build({ id: A1 }));
+    fakeDb.alerts.add(alertOf({ id: A1 }));
     worker.use(alertEndpoints.respondWith(409, { acknowledgedBy: "dispatcher-two" }));
     await render();
 
@@ -217,7 +238,7 @@ describe("AlertList", () => {
   });
 
   it("says Not allowed when the server answers 403 to an acknowledge", async () => {
-    fakeDb.alerts.add(alertFaketory.build({ id: A1 }));
+    fakeDb.alerts.add(alertOf({ id: A1 }));
     worker.use(alertEndpoints.respondWith(403));
     await render();
 
@@ -227,7 +248,7 @@ describe("AlertList", () => {
   });
 
   it("puts Remove in the ⋯ menu, asks before removing an unacknowledged alert, and removes it only after Confirm", async () => {
-    fakeDb.alerts.add(alertFaketory.build({ id: A1, message: "Battery below 20%" }));
+    fakeDb.alerts.add(alertOf({ id: A1, message: "Battery below 20%" }));
     await render();
     expect(page.getByRole("button", { name: /^Remove/ }).elements()).toHaveLength(0);
 
@@ -244,7 +265,7 @@ describe("AlertList", () => {
   });
 
   it("removes an acknowledged alert at once from the ⋯ menu, with no dialog", async () => {
-    fakeDb.alerts.add(alertFaketory.build({ id: A1, message: "Seen one", ...acked }));
+    fakeDb.alerts.add(alertOf({ id: A1, message: "Seen one", ...acked }));
     await render();
     await userEvent.click(toggle());
 
@@ -257,19 +278,19 @@ describe("AlertList", () => {
   });
 
   it("drops the row and the count when someone else removes an alert", async () => {
-    fakeDb.alerts.add(alertFaketory.build({ id: A1, message: "Goes away" }), alertFaketory.build({ id: A2, message: "Stays here" }));
+    fakeDb.alerts.add(alertOf({ id: A1, message: "Goes away" }), alertOf({ id: A2, message: "Stays here" }));
     const { pinia } = await render();
-    await expect.element(page.getByText("2 open")).toBeInTheDocument();
+    await expect.element(page.getByText(/^2 open/)).toBeInTheDocument();
 
     useAlertsStore(pinia).applyRemoved([A1]);
 
     await expect.element(page.getByText("Goes away")).not.toBeInTheDocument();
     await expect.element(page.getByText("Stays here")).toBeInTheDocument();
-    await expect.element(page.getByText("1 open")).toBeInTheDocument();
+    await expect.element(page.getByText(/^1 open/)).toBeInTheDocument();
   });
 
   it("keeps the row and says why when removal answers 403, and the menu works again", async () => {
-    fakeDb.alerts.add(alertFaketory.build({ id: A1, message: "Still here", ...acked }));
+    fakeDb.alerts.add(alertOf({ id: A1, message: "Still here", ...acked }));
     worker.use(...alertEndpoints.failRemovalWith(403));
     await render();
     await userEvent.click(toggle());
@@ -284,7 +305,7 @@ describe("AlertList", () => {
 
   it("opens the drone in the inspector when its name is clicked", async () => {
     fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Courier 1" }));
-    fakeDb.alerts.add(alertFaketory.build({ id: A1, drone_id: "d1" }));
+    fakeDb.alerts.add(alertOf({ id: A1, drone_id: "d1" }));
     const { pinia } = await render();
 
     await userEvent.click(page.getByRole("button", { name: "Open drone d1" }));
@@ -293,7 +314,7 @@ describe("AlertList", () => {
   });
 
   it("shows a message that contains HTML as plain text", async () => {
-    fakeDb.alerts.add(alertFaketory.build({ id: A1, message: "<img src=x onerror=alert(1)> <b>bold</b>" }));
+    fakeDb.alerts.add(alertOf({ id: A1, message: "<img src=x onerror=alert(1)> <b>bold</b>" }));
 
     await render();
 
@@ -306,9 +327,9 @@ describe("AlertList", () => {
 
   it("offers Go home on open battery alerts only, also on an acknowledged one", async () => {
     fakeDb.alerts.add(
-      alertFaketory.build({ id: A1, ...acked }),
-      alertFaketory.build({ id: A2, code: "CRITICAL_BATTERY", severity: "CRITICAL" }),
-      alertFaketory.build({ id: A3, code: "LINK_LOST" }),
+      alertOf({ id: A1, ...acked }),
+      alertOf({ id: A2, code: "CRITICAL_BATTERY", severity: "CRITICAL" }),
+      alertOf({ id: A3, code: "LINK_LOST" }),
     );
     await render();
     await expect.element(rows().nth(2)).toBeInTheDocument();
@@ -319,7 +340,7 @@ describe("AlertList", () => {
   });
 
   it("Go home sends RETURN_HOME, follows the reply on the alert, and leaves the alert as it was", async () => {
-    fakeDb.alerts.add(alertFaketory.build({ id: A1 }));
+    fakeDb.alerts.add(alertOf({ id: A1 }));
     const { pinia } = await render();
 
     await userEvent.click(goHome());
@@ -337,7 +358,7 @@ describe("AlertList", () => {
   });
 
   it("shows on the alert why Go home did not work", async () => {
-    fakeDb.alerts.add(alertFaketory.build({ id: A1 }));
+    fakeDb.alerts.add(alertOf({ id: A1 }));
     worker.use(commandEndpoints.respondWith(429, { retryAfter: 12 }));
     await render();
 
@@ -349,7 +370,7 @@ describe("AlertList", () => {
 
   it("says inline why Go home is unavailable, and keeps the button focusable", async () => {
     fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "d1", state: liveStateFaketory.build({ flight_state: "LANDED" }) }));
-    fakeDb.alerts.add(alertFaketory.build({ id: A1 }));
+    fakeDb.alerts.add(alertOf({ id: A1 }));
     const { pinia } = await render();
     await useFleetStore(pinia).loadAll();
 
@@ -362,7 +383,7 @@ describe("AlertList", () => {
   });
 
   it("shows no Go home to a viewer", async () => {
-    fakeDb.alerts.add(alertFaketory.build({ id: A1 }));
+    fakeDb.alerts.add(alertOf({ id: A1 }));
 
     await render("viewer");
 
@@ -371,7 +392,7 @@ describe("AlertList", () => {
   });
 
   it.each([1100, 390])("keeps the alert's buttons inside the row at %i px", async (width) => {
-    fakeDb.alerts.add(alertFaketory.build({ id: A1 }));
+    fakeDb.alerts.add(alertOf({ id: A1 }));
     const view = await render();
     (view.container as HTMLElement).style.width = `${width}px`;
 
@@ -387,9 +408,9 @@ describe("AlertList", () => {
   it.each(THEMES)("has no accessibility violations in the %s theme", async (theme) => {
     useTheme(theme);
     fakeDb.alerts.add(
-      alertFaketory.build({ id: A1 }),
-      alertFaketory.build({ id: A2, severity: "CRITICAL", code: "LINK_LOST", message: "Link lost" }),
-      alertFaketory.build({ id: A3, ...acked, message: "Seen" }),
+      alertOf({ id: A1 }),
+      alertOf({ id: A2, severity: "CRITICAL", code: "LINK_LOST", message: "Link lost" }),
+      alertOf({ id: A3, ...acked, message: "Seen" }),
     );
     await render();
     await expect.element(rows().nth(2)).toBeInTheDocument();

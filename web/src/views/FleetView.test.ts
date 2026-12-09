@@ -155,7 +155,7 @@ describe("FleetView", () => {
   it.each(THEMES)("has no accessibility violations in the %s theme", async (theme) => {
     useTheme(theme);
     fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Courier" }));
-    fakeDb.alerts.add(alertFaketory.build({ id: "00000000-0000-4000-8000-0000000000a1", drone_id: "d1" }));
+    fakeDb.alerts.add(alertFaketory.build({ id: "00000000-0000-4000-8000-0000000000a1", drone_id: "d1", severity: "CRITICAL" }));
     await renderView("/drones/d1");
     await expect.element(page.getByTestId("alert-row-00000000-0000-4000-8000-0000000000a1")).toBeInTheDocument();
     await expect.element(page.getByRole("form", { name: "Send a command" })).toBeInTheDocument();
@@ -215,7 +215,7 @@ describe("FleetView", () => {
     // GOTO shows Pick on map: the drone is hovering, so the form can open on a command it can take.
     const id = `${NS}-d001`;
     fakeDb.drones.add(droneFaketory.build({ id, name: "Drone one" }));
-    fakeDb.alerts.add(alertFaketory.build({ id: "00000000-0000-4000-8000-0000000000a1", drone_id: id }));
+    fakeDb.alerts.add(alertFaketory.build({ id: "00000000-0000-4000-8000-0000000000a1", drone_id: id, severity: "CRITICAL" })); // critical: the tray opens for it
     fakeDb.sandbox.enable(sandboxFaketory.build({ drone_count: 1 }));
     const { pinia } = await renderViewAs(role, `/drones/${id}`);
     await expect.element(page.getByRole("region", { name: "Fleet map" })).toBeInTheDocument();

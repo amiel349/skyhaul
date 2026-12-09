@@ -89,15 +89,17 @@ const needsAck = (alert: Alert): boolean => !alert.cleared_at && !alert.acknowle
 const ackedBy = (alert: Alert): string =>
   alert.acknowledged_by && alert.acknowledged_by === auth.user?.id ? "you" : "another user";
 
-// ---- The fold. Open by itself while something is waiting for someone; the dispatcher's own choice wins. ----
+// ---- The fold. Open by itself for an unacknowledged CRITICAL alert, a new one or one already there when the page
+// first reads the alerts (a critical alert nobody has seen must not hide behind a fold). Warnings and info
+// alerts never open it: the bar's count shows them. The dispatcher's own choice wins, except over a new critical. ----
 const count = computed(() => alerts.open.length);
 const loading = computed(() => !alerts.openLoaded && !alerts.openFailed);
 const failed = computed(() => alerts.openFailed);
 const canFold = computed(() => alerts.openLoaded && count.value > 0);
-const hasUnacked = computed(() => alerts.open.some(needsAck));
-/** An alert waited for someone: the tray stays open after it is acknowledged (it only dims), until the dispatcher folds it. */
+const hasUnackedCritical = computed(() => alerts.open.some((alert) => alert.severity === "CRITICAL" && needsAck(alert)));
+/** A critical alert waited for someone: the tray stays open after it is acknowledged (it only dims), until the dispatcher folds it. */
 const wasWaiting = ref(false);
-watch(hasUnacked, (waiting) => waiting && (wasWaiting.value = true), { immediate: true });
+watch(hasUnackedCritical, (waiting) => waiting && (wasWaiting.value = true), { immediate: true });
 /** The dispatcher's own fold or unfold; null until they touch it. A new critical alert overrides it. */
 const choice = ref<boolean | null>(null);
 const expanded = computed(() => canFold.value && (choice.value ?? wasWaiting.value));
