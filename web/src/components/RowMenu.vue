@@ -47,7 +47,9 @@ function placeMenu(): void {
   if (!box) return;
   const height = menuEl.value?.offsetHeight ?? 0;
   const below = window.innerHeight - box.bottom;
-  const right = `${Math.max(0, window.innerWidth - box.right)}px`;
+  // Right-aligned to the button, but never past the left edge of the window (a long item text, a button at the far left).
+  const width = menuEl.value?.offsetWidth ?? 0;
+  const right = `${Math.max(0, Math.min(window.innerWidth - box.right, window.innerWidth - width - 8))}px`;
   // Under the button, or above it when there is no room below and more above.
   place.value =
     below < height + 8 && box.top > below
@@ -60,8 +62,11 @@ async function openAt(position: "first" | "last"): Promise<void> {
   open.value = true;
   await nextTick();
   placeMenu();
+  // Focus only once the menu sits where it was placed: an unplaced fixed menu is below the fold and focus would scroll
+  // the page, which closes the menu.
+  await nextTick();
   const last = itemEls.value.length - 1;
-  itemEls.value[position === "first" ? 0 : last]?.focus();
+  itemEls.value[position === "first" ? 0 : last]?.focus({ preventScroll: true });
 }
 
 function close(returnFocus: boolean): void {
@@ -222,7 +227,7 @@ onBeforeUnmount(() => listen(false));
   display: flex;
   flex-direction: column;
   min-width: 160px;
-  max-width: 260px;
+  max-width: min(260px, calc(100vw - 16px));
   padding: var(--space-1);
   background: var(--panel);
   border: 1px solid var(--control-line);

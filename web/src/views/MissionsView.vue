@@ -74,6 +74,12 @@ const etaOf = (mission: Mission): string => {
   return eta ? `next ${eta.nextStop}, end ${eta.end}` : DASH;
 };
 
+/**
+ * What the When column sorts by: one comparable moment per mission, the latest known (ended, else started, else
+ * created). The cell shows the same moment with its verb, so the order matches what a row says.
+ */
+const whenSortValue = (m: Mission): string => m.ended_at ?? m.started_at ?? m.created_at;
+
 const columns = computed<Column<Mission>[]>(() => [
   { key: "title", header: "Mission", sortable: true, cell: titleOf },
   { key: "drone", header: "Drone", sortable: true, cell: (m) => droneName(m.drone_id) },
@@ -86,7 +92,7 @@ const columns = computed<Column<Mission>[]>(() => [
     sortValue: (m) => m.progress_pct ?? -1,
   },
   { key: "eta", header: "Time left", cell: etaOf },
-  { key: "when", header: "When", sortable: true, cell: (m) => `${whenOf(m).verb} ${whenOf(m).iso}`, sortValue: (m) => whenOf(m).iso },
+  { key: "when", header: "When", sortable: true, cell: (m) => `${whenOf(m).verb} ${whenOf(m).iso}`, sortValue: whenSortValue },
   { key: "actions", header: "Actions" },
 ]);
 

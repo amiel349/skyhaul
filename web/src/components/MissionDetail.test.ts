@@ -592,4 +592,18 @@ describe("MissionDetail", () => {
     await expect.element(button("Launch")).toBeVisible();
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
   });
+
+  it("keeps the Stops list as the dispatcher left it when a plan is launched", async () => {
+    const { missions, id } = await renderDetail({ state: "PLANNED" });
+    const toggle = page.getByRole("button", { name: /^Stops/ });
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
+    await userEvent.click(toggle);
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(toggle);
+
+    missions.applyEvent(fakeDb.missions.move(id, "ACTIVE"));
+
+    await expect.element(state("Active")).toBeInTheDocument();
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
+  });
 });

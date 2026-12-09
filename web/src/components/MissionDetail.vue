@@ -122,6 +122,13 @@ watch(mission, (now, before) => {
   void focusListHeading();
 });
 const live = computed(() => mission.value?.state === "DISPATCHING" || mission.value?.state === "ACTIVE");
+/** Stops start open for a plan; after that the dispatcher's choice stands (launching does not fold the list). */
+const stopsOpen = ref(false);
+watch(
+  () => mission.value?.id,
+  () => (stopsOpen.value = mission.value?.state === "PLANNED"),
+  { immediate: true },
+);
 const blocked = computed(() => missionBlockedReason(drone.value?.state ?? null, connection.status === "live"));
 
 /** The way that was picked and waits for a yes. */
@@ -383,7 +390,7 @@ function abort(): void {
       <Disclosure
         :label="'Stops'"
         :count="mission.waypoints.length"
-        :open="mission.state === 'PLANNED'"
+        v-model:open="stopsOpen"
         testid="mission-stops-disclosure"
       >
         <ol

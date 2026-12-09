@@ -692,4 +692,19 @@ describe("MissionsView", () => {
     expect(box.left).toBeGreaterThanOrEqual(0);
     expect(box.right).toBeLessThanOrEqual(390);
   });
+
+  it("sorts the When column by one moment per mission: ended, else started, else created", async () => {
+    fakeDb.missions.add(
+      planned(M1, "Plan A", { created_at: "2026-01-03T00:00:00Z" }),
+      finished(M2, "Done B", { created_at: "2026-01-01T00:00:00Z", started_at: "2026-01-01T01:00:00Z", ended_at: "2026-01-04T00:00:00Z" }),
+      live(M3, "Run C", { created_at: "2026-01-01T00:00:00Z", started_at: "2026-01-02T00:00:00Z" }),
+    );
+    await render();
+    await expect.element(cell("Run C")).toBeInTheDocument();
+
+    await userEvent.click(page.getByRole("button", { name: "When" }));
+
+    const titles = page.getByRole("cell", { name: /^(Plan A|Done B|Run C)$/ }).elements().map((c) => c.textContent?.trim());
+    expect(titles).toEqual(["Run C", "Plan A", "Done B"]);
+  });
 });
