@@ -85,6 +85,7 @@ async function stop(): Promise<void> {
       role="status"
     >
       <StatusChip
+        :state="state ?? 'NONE'"
         :text="look.text"
         :tone="look.tone"
         testid="sandbox-state"
@@ -147,10 +148,10 @@ async function stop(): Promise<void> {
   gap: 8px;
   padding: 3px 6px 3px 10px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
 }
 .title {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -162,7 +163,7 @@ async function stop(): Promise<void> {
 }
 .count {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 .err {
   color: var(--crit);

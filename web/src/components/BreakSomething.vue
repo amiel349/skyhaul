@@ -116,7 +116,7 @@ async function inject(action: SandboxFaultAction): Promise<void> {
 }
 h3 {
   margin: 0;
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -129,7 +129,7 @@ h3 {
 }
 p {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 .warn {
   color: var(--warn);

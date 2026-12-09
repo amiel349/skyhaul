@@ -48,7 +48,9 @@ def open_visit(skyhaul: Skyhaul) -> Visit:
 def expect_live_sightings_of(fleet_page: FleetPage, drone_ids: tuple[str, ...]) -> None:
     """Every drone is in the list with a flight state: its telemetry reached this page."""
     for drone_id in drone_ids:
-        expect(fleet_page.fleet_list.row(drone_id).locators.flight_state).to_have_text(FLIGHT_STATE)
+        expect(fleet_page.fleet_list.row(drone_id).locators.flight_state).to_have_attribute(
+            "data-state", FLIGHT_STATE
+        )
 
 
 def expect_no_rows_of(fleet_page: FleetPage, drone_ids: tuple[str, ...]) -> None:

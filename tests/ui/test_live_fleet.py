@@ -27,7 +27,7 @@ class TestLiveFleet:
         courier = skyhaul.drones.fake(battery_pct=64)
 
         row = fleet_page.fleet_list.row(courier.id)
-        expect(row.locators.flight_state).to_have_text("LANDED")
+        expect(row.locators.flight_state).to_have_attribute("data-state", "LANDED")
         expect(row.locators.battery).to_have_text("64%")
 
     def test_page_opened_while_a_drone_flies_draws_it_on_the_map(self, skyhaul: Skyhaul) -> None:

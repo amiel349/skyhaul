@@ -162,7 +162,7 @@ function dismiss(): void {
     </ul>
     <AppButton
       size="sm"
-      variant="quiet"
+      variant="ghost"
       class="dismiss"
       aria-label="Dismiss the checklist"
       data-testid="try-this-dismiss"
@@ -188,7 +188,7 @@ function dismiss(): void {
   padding: 6px 14px;
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
 }
 .head {
   display: flex;
@@ -197,7 +197,7 @@ function dismiss(): void {
 }
 h2 {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -205,7 +205,7 @@ h2 {
 }
 .count,
 .hint {
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .dismiss {
@@ -218,7 +218,7 @@ ul {
   list-style: none;
   margin: 0;
   padding: 0;
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 li {
   display: flex;
@@ -231,7 +231,7 @@ li {
   width: 12px;
   height: 12px;
   border: 1px solid var(--muted);
-  border-radius: 3px;
+  border-radius: var(--radius-sm);
 }
 .done .box {
   border-color: var(--ok);

@@ -109,7 +109,7 @@ async function keepGoing(): Promise<void> {
   padding: 8px 14px;
   background: var(--panel);
   border: 1px solid var(--warn);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
 }
 p {
   margin: 0;

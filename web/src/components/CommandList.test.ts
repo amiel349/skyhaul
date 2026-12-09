@@ -66,11 +66,11 @@ describe("CommandList", () => {
   it("changes the status of a row in place when command.updated arrives", async () => {
     fakeDb.commands.add(commandFaketory.build({ id: id(1), status: "SENT" }));
     const store = await renderList();
-    await expect.element(shown("SENT")).toBeInTheDocument();
+    await expect.element(shown("Sent")).toBeInTheDocument();
 
     store.applyUpdate(commandFaketory.build({ id: id(1), status: "ACKED" }));
 
-    await expect.element(shown("ACKED")).toBeInTheDocument();
+    await expect.element(shown("Acked")).toBeInTheDocument();
     expect(items().elements()).toHaveLength(1);
   });
 
@@ -92,7 +92,7 @@ describe("CommandList", () => {
 
     store.applyUpdate(commandFaketory.build({ id: id(1), status: "ACKED", late: true }));
 
-    await expect.element(shown("ACKED")).toBeInTheDocument();
+    await expect.element(shown("Acked")).toBeInTheDocument();
     await expect.element(shown("Late reply")).toBeInTheDocument();
   });
 

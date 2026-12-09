@@ -43,7 +43,7 @@ class TestMissionPlanning:
         courier.report_mission(start, "ACTIVE")
 
         detail = fleet_page.missions.detail
-        expect(detail.state.locators.text).to_have_text("ACTIVE")
+        expect(detail.state.locators.text).to_have_attribute("data-state", "ACTIVE")
         expect(detail.locators.progress).to_have_text("0%")
         (mission,) = dispatcher.api.missions.list(drone_id=courier.id)
         assert (mission.state, mission.created_by) == (MissionState.ACTIVE, dispatcher.user.id)
@@ -79,7 +79,7 @@ class TestFlownMissions:
 
         assert completed.progress_pct == 100
         detail = fleet_page.missions.detail
-        expect(detail.state.locators.text).to_have_text("COMPLETED")
+        expect(detail.state.locators.text).to_have_attribute("data-state", "COMPLETED")
         expect(detail.locators.progress).to_have_text("100%")
 
     def test_mission_aborted_with_return_home_ends_aborted_and_the_drone_lands_at_home(
@@ -101,7 +101,9 @@ class TestFlownMissions:
 
         fleet_page.missions.detail.abort_and_return_home()
 
-        expect(fleet_page.missions.detail.state.locators.text).to_have_text("ABORTED")
+        expect(fleet_page.missions.detail.state.locators.text).to_have_attribute(
+            "data-state", "ABORTED"
+        )
         assert dispatcher.api.missions.get(mission.id).state is MissionState.ABORTED
         # The drone's reply to the abort command can arrive after its final mission status.
         returned = skyhaul.waiter.wait_until(
@@ -111,4 +113,6 @@ class TestFlownMissions:
         )
         assert (returned.type, returned.status) == ("RETURN_HOME", CommandStatus.ACKED)
         skyhaul.drones.wait_until_landed_at_home(courier)
-        expect(fleet_page.fleet_list.row(courier.id).locators.flight_state).to_have_text("LANDED")
+        expect(fleet_page.fleet_list.row(courier.id).locators.flight_state).to_have_attribute(
+            "data-state", "LANDED"
+        )

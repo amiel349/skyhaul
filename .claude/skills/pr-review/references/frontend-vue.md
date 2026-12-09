@@ -30,6 +30,11 @@ Applies to `web/**`.
 - No secrets in frontend code or `VITE_*` variables; everything shipped to the browser is public.
 - Role checks in the UI are for convenience only. The server enforces them; check that the matching endpoint does.
 
+## UI design (skill `ui-design`)
+- A UI change follows `.claude/skills/ui-design/`: buttons, icons, chips, times, tooltips, row menus, empty states and folds come from the shared parts (`AppButton`, `IconButton`, `AppIcon`, `StatusChip`, `RelTime`, `AppTooltip`, `RowMenu`, `EmptyState`, `Disclosure`), not a feature's own markup and CSS. A hand-styled copy of one is should-fix.
+- Every fact is in its tier (always visible, hover/focus/tap, collapsed, removed); a message is not repeated; empty, loading and error states exist; a disabled action says why (`AppButton` `reason`).
+- Status text is sentence case with the enum in `data-state`; times are `RelTime`; no colour literal, radius or font size outside the tokens (Stylelint catches most). A new shared part has an axe check in its component test.
+
 ## Testability and accessibility
 - Every element a test clicks or asserts has a stable `data-testid` in kebab-case (`drone-panel-battery`). Changing or removing one needs the matching E2E update in the same PR.
 - Inputs have labels, buttons have accessible names, focus is visible, and controls work with the keyboard.

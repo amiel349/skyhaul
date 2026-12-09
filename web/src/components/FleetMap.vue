@@ -585,7 +585,7 @@ onBeforeUnmount(() => {
   min-width: 0;
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   overflow: hidden;
 }
 .head {
@@ -598,7 +598,7 @@ onBeforeUnmount(() => {
 }
 h2 {
   margin: 0 auto 0 0;
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -608,7 +608,7 @@ h2 {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   cursor: pointer;
 }
 .toggle input {
@@ -654,11 +654,11 @@ h2 {
   justify-content: center;
   gap: 6px 10px;
   padding: 6px 10px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--ink);
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   pointer-events: auto;
 }
 .banner.warn {
@@ -681,12 +681,12 @@ h2 {
   color: var(--ink);
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   pointer-events: none;
 }
 .mono {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 </style>

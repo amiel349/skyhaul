@@ -88,7 +88,7 @@ watch(
       <div class="actions">
         <AppButton
           v-if="available"
-          variant="quiet"
+          variant="ghost"
           size="sm"
           :disabled="chat.busy"
           @click="newChat"
@@ -96,7 +96,7 @@ watch(
           New chat
         </AppButton>
         <AppButton
-          variant="quiet"
+          variant="ghost"
           size="sm"
           aria-label="Close chat"
           @click="$emit('close')"
@@ -228,7 +228,7 @@ watch(
         <template v-if="mapPick.pin">
           <span role="status">Map pin {{ coordinates(mapPick.pin) }} goes with your next message.</span>
           <AppButton
-            variant="quiet"
+            variant="ghost"
             size="sm"
             @click="mapPick.clearPin()"
           >
@@ -237,7 +237,7 @@ watch(
         </template>
         <AppButton
           v-else
-          variant="quiet"
+          variant="ghost"
           size="sm"
           :disabled="chat.busy"
           @click="mapPick.startPin()"
@@ -271,30 +271,30 @@ watch(
   background: var(--panel);
   color: var(--ink);
 }
-.drawer::backdrop { background: rgb(0 0 0 / 0.35); }
+.drawer::backdrop { background: var(--scrim); }
 header, form { padding: 14px 16px; }
 header { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); }
-h2 { margin: 0; font-size: 18px; }
+h2 { margin: 0; font-size: var(--text-lg); }
 .actions { display: flex; gap: 6px; }
 .history { flex: 1; min-height: 0; overflow-y: auto; padding: 16px; }
 p { margin: 0; }
-.notice { font-size: 13px; padding: 12px; border: 1px solid var(--line); border-radius: 6px; }
+.notice { font-size: var(--text-sm); padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-md); }
 .notice label { display: flex; align-items: baseline; gap: 8px; margin: 8px 0 2px; }
 .notice input { margin: 0; accent-color: var(--accent); }
 .muted { color: var(--muted); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 16px; }
 .turn { display: grid; gap: 8px; padding-top: 14px; }
 .message { white-space: pre-wrap; }
-.message b { display: block; font-size: 12px; color: var(--muted); }
-.visitor { justify-self: end; border-radius: 6px; padding: 8px 12px; background: var(--accent-soft); }
+.message b { display: block; font-size: var(--text-xs); color: var(--muted); }
+.visitor { justify-self: end; border-radius: var(--radius-md); padding: 8px 12px; background: var(--accent-soft); }
 .failure { color: var(--warn); }
 form { border-top: 1px solid var(--line); }
-form label { display: block; font-weight: 600; font-size: 12px; margin-bottom: 5px; }
-.pin { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12px; color: var(--muted); }
-.pinned { display: block; font-size: 12px; color: var(--muted); }
+form label { display: block; font-weight: 600; font-size: var(--text-xs); margin-bottom: 5px; }
+.pin { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: var(--text-xs); color: var(--muted); }
+.pinned { display: block; font-size: var(--text-xs); color: var(--muted); }
 .composer { display: flex; align-items: center; gap: 8px; }
 .composer input {
-  min-width: 0; flex: 1; height: 32px; padding: 0 8px; border: 1px solid var(--line);
-  border-radius: 6px; background: var(--panel-2); color: var(--ink); font: inherit;
+  min-width: 0; flex: 1; height: 32px; padding: 0 8px; border: 1px solid var(--control-line);
+  border-radius: var(--radius-md); background: var(--panel-2); color: var(--ink); font: inherit;
 }
 </style>

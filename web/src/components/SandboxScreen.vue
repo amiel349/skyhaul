@@ -103,11 +103,11 @@ const look = computed<Look | null>(() => {
   text-align: center;
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
 }
 h1 {
   margin: 0;
-  font-size: 18px;
+  font-size: var(--text-lg);
 }
 p {
   margin: 0;

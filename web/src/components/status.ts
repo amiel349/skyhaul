@@ -1,8 +1,11 @@
 import type { FleetDrone } from "../stores/fleet";
 
-export type Tone = "ok" | "warn" | "crit" | "neutral";
+export type Tone = "ok" | "warn" | "crit" | "accent" | "neutral";
 
 export interface ChipView {
+  /** The enum the word stands for; StatusChip puts it in `data-state`. */
+  state: string;
+  /** The word shown, in sentence case. */
   text: string;
   tone: Tone;
 }
@@ -10,9 +13,9 @@ export interface ChipView {
 /** Link chip: the state is always in words, the colour only supports it. */
 export function linkChip(drone: FleetDrone): ChipView {
   const link = drone.state?.link;
-  if (link === "UP") return { text: "UP", tone: "ok" };
-  if (link === "LOST") return { text: "LOST", tone: "crit" };
-  return { text: "NO DATA", tone: "neutral" };
+  if (link === "UP") return { state: "UP", text: "Link up", tone: "ok" };
+  if (link === "LOST") return { state: "LOST", text: "Link lost", tone: "crit" };
+  return { state: "NO_DATA", text: "No data", tone: "neutral" };
 }
 
 export const LOW_BATTERY_PCT = 20;

@@ -255,7 +255,7 @@ function confirmReplace(): void {
           </div>
           <AppButton
             size="sm"
-            variant="quiet"
+            variant="ghost"
             class="remove"
             :aria-label="`Remove waypoint ${index + 1}`"
             :data-testid="`mission-waypoint-${index + 1}-remove`"
@@ -371,7 +371,7 @@ function confirmReplace(): void {
 }
 h3 {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--text-md);
 }
 p {
   margin: 0;
@@ -385,11 +385,11 @@ fieldset {
 .waypoint {
   padding: 4px 10px 8px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
 }
 legend {
   padding: 0 4px;
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 .inputs {
   display: grid;
@@ -398,7 +398,7 @@ legend {
   gap: 6px;
 }
 label {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 input {
@@ -406,11 +406,11 @@ input {
   min-width: 0;
   background: var(--panel-2);
   color: var(--ink);
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  border: 1px solid var(--control-line);
+  border-radius: var(--radius-md);
   padding: 5px 6px;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 input[aria-invalid="true"] {
   border-color: var(--crit);
@@ -432,18 +432,18 @@ input[aria-invalid="true"] {
 }
 .muted {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 .err {
   color: var(--crit);
-  font-size: 12px;
+  font-size: var(--text-xs);
   overflow-wrap: anywhere;
 }
 .warn {
   padding: 8px 10px;
   border: 1px solid var(--warn);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   color: var(--warn);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 </style>

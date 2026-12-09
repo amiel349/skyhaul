@@ -233,7 +233,7 @@ const summary = (mission: Mission): string => {
 }
 h3 {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--text-md);
 }
 .filters {
   display: grid;
@@ -264,7 +264,7 @@ ul {
   text-align: left;
   background: var(--panel-2);
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   cursor: pointer;
 }
 .row:hover {
@@ -276,7 +276,7 @@ ul {
   overflow-wrap: anywhere;
 }
 .meta {
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .sr-only {
@@ -291,7 +291,7 @@ ul {
 .err,
 .warn {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 .warn {
   color: var(--warn);

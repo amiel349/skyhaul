@@ -1,9 +1,12 @@
-/* Design tokens. Every colour in the app comes from here (ADR 0017). Dark first. */
+/* Design tokens. Every colour in the app comes from here (ADR 0017). Dark first.
+   --line is for decoration only (dividers). A control boundary (input, select, checkbox, outline
+   button) uses --control-line, which has 3:1 against the surfaces it sits on. */
 :root {
   --bg: #0d1218;
   --panel: #141b23;
   --panel-2: #19222c;
   --line: #243040;
+  --control-line: #66778c;
   --ink: #e4eaf1;
   --muted: #8b99ab;
   --accent: #3fb6c9;
@@ -14,9 +17,34 @@
   --crit: #ee6b62;
   --sea: #101c2a;
   --focus: #6fd3e3;
+  --on-solid: #ffffff;
+  --scrim: rgb(0 0 0 / 0.5);
+  --shadow-pop: 0 8px 24px rgb(0 0 0 / 0.3);
   --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
   color-scheme: dark;
+
+  /* Derived from the tokens above, so they follow the theme. Chip and banner backgrounds, row hover. */
+  --tint-ok: color-mix(in srgb, var(--ok) 10%, var(--panel));
+  --tint-warn: color-mix(in srgb, var(--warn) 10%, var(--panel));
+  --tint-crit: color-mix(in srgb, var(--crit) 10%, var(--panel));
+  --tint-accent: color-mix(in srgb, var(--accent) 10%, var(--panel));
+  --hover: color-mix(in srgb, var(--ink) 6%, var(--panel));
+
+  /* Geometry shared by every component. */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-md: 14px;
+  --text-lg: 16px;
+  --text-xl: 20px;
 }
 @media (prefers-color-scheme: light) {
   :root:not([data-theme="dark"]) {
@@ -24,6 +52,7 @@
     --panel: #ffffff;
     --panel-2: #f3f6f9;
     --line: #d6dde6;
+    --control-line: #748193;
     --ink: #17212c;
     --muted: #5d6b7d;
     --accent: #0b6c7e;
@@ -42,6 +71,7 @@
   --panel: #ffffff;
   --panel-2: #f3f6f9;
   --line: #d6dde6;
+  --control-line: #748193;
   --ink: #17212c;
   --muted: #5d6b7d;
   --accent: #0b6c7e;
@@ -63,7 +93,7 @@ body {
   background: var(--bg);
   color: var(--ink);
   font-family: var(--font-body);
-  font-size: 14px;
+  font-size: var(--text-md);
   line-height: 1.45;
 }
 button {
@@ -73,6 +103,38 @@ button {
 :focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
+}
+
+/* The tooltip bubble of AppTooltip, AppButton (a reason) and IconButton (its label). Its parent is
+   position: relative. useTooltip.ts shows and hides it. */
+.tip {
+  position: absolute;
+  top: calc(100% + var(--space-1));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  width: max-content;
+  max-width: 260px;
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-xs);
+  font-weight: 400;
+  line-height: 1.35;
+  color: var(--ink);
+  background: var(--panel-2);
+  border: 1px solid var(--control-line);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-pop);
+  white-space: normal;
+  text-align: left;
+  /* Hoverable (WCAG 1.4.13): the pointer can move onto it. The ::before bridges the gap. */
+}
+.tip::before {
+  content: "";
+  position: absolute;
+  top: calc(-1 * var(--space-2));
+  left: 0;
+  right: 0;
+  height: var(--space-2);
 }
 
 /* Leaflet parts that live outside Vue's scoped styles. */

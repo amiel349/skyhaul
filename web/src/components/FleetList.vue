@@ -5,7 +5,7 @@ import { useFleetFilterStore, type LinkFilter } from "../stores/fleetFilter";
 import { useSelectionStore } from "../stores/selection";
 import AppSelect from "./AppSelect.vue";
 import BatteryBar from "./BatteryBar.vue";
-import { NO_DATA } from "./format";
+import { humanize, NO_DATA } from "./format";
 import StatusChip from "./StatusChip.vue";
 import { linkChip } from "./status";
 
@@ -83,8 +83,9 @@ const linkOptions = LINKS.map((value) => ({ value, label: value === "ALL" ? "All
             >{{ drone.id }}</span>
             <span
               class="state"
+              :data-state="drone.state?.flight_state ?? 'NO_DATA'"
               :data-testid="`fleet-row-state-${drone.id}`"
-            >{{ drone.state?.flight_state ?? NO_DATA }}</span>
+            >{{ drone.state?.flight_state ? humanize(drone.state.flight_state) : NO_DATA }}</span>
             <span
               v-if="eta.forDrone(drone.id)"
               class="eta"
@@ -107,13 +108,13 @@ const linkOptions = LINKS.map((value) => ({ value, label: value === "ALL" ? "All
 .card {
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   min-width: 0;
 }
 h2 {
   margin: 0;
   padding: 11px 14px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -134,8 +135,8 @@ h2 small {
   height: 32px;
   background: var(--panel-2);
   color: var(--ink);
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  border: 1px solid var(--control-line);
+  border-radius: var(--radius-md);
   padding: 0 8px;
   font: inherit;
   min-width: 0;
@@ -149,7 +150,7 @@ h2 small {
   color: var(--muted);
 }
 .state {
-  font-size: 11px;
+  font-size: var(--text-xs);
   letter-spacing: 0.04em;
 }
 .fleet {
@@ -170,7 +171,7 @@ h2 small {
   text-align: left;
   background: none;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   padding: 9px 10px;
   cursor: pointer;
 }
@@ -192,7 +193,7 @@ h2 small {
   justify-content: space-between;
   gap: 10px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-xs);
   min-width: 0;
 }
 .sub > .mono {

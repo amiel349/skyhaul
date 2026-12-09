@@ -184,8 +184,8 @@ button {
   font: inherit;
   color: var(--ink);
   background: var(--panel-2);
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  border: 1px solid var(--control-line);
+  border-radius: var(--radius-md);
 }
 button[type="submit"] {
   background: var(--accent);

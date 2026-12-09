@@ -35,7 +35,7 @@ class TestDispatcherCommands:
         assert received.payload == {"lat": target.lat, "lon": target.lon, "altitude_m": 15}
         latest = fleet_page.command_log.latest
         expect(latest.locators.type).to_have_text("GOTO")
-        expect(latest.status.locators.text).to_have_text("ACKED")
+        expect(latest.status.locators.text).to_have_attribute("data-state", "ACKED")
         (stored,) = dispatcher.api.drones.commands(courier.id)
         assert (stored.type, stored.status) == ("GOTO", CommandStatus.ACKED)
         assert (stored.requested_by, stored.correlation_id) == (
@@ -55,7 +55,7 @@ class TestDispatcherCommands:
         fleet_page.command_form.send("ARM")
 
         latest = fleet_page.command_log.latest
-        expect(latest.status.locators.text).to_have_text("NACKED")
+        expect(latest.status.locators.text).to_have_attribute("data-state", "NACKED")
         expect(latest.locators.nack_reason).to_have_text("BATTERY_TOO_LOW")
         (stored,) = dispatcher.api.drones.commands(courier.id)
         assert (stored.status, stored.nack_reason) == (CommandStatus.NACKED, "BATTERY_TOO_LOW")
@@ -75,12 +75,14 @@ class TestRealDroneCommands:
 
         fleet_page.command_form.send("ARM")
         expect(log.latest.locators.type).to_have_text("ARM")
-        expect(log.latest.status.locators.text).to_have_text("ACKED")
+        expect(log.latest.status.locators.text).to_have_attribute("data-state", "ACKED")
         fleet_page.command_form.send("TAKEOFF", {"altitude_m": 15})
 
         expect(log.latest.locators.type).to_have_text("TAKEOFF")
-        expect(log.latest.status.locators.text).to_have_text("ACKED")
-        expect(row.locators.flight_state).to_have_text(re.compile(r"^(TAKING_OFF|HOVERING)$"))
+        expect(log.latest.status.locators.text).to_have_attribute("data-state", "ACKED")
+        expect(row.locators.flight_state).to_have_attribute(
+            "data-state", re.compile(r"^(TAKING_OFF|HOVERING)$")
+        )
         sent = dispatcher.api.drones.commands(courier.id)
         assert [(c.type, c.status, c.requested_by) for c in sent] == [
             ("TAKEOFF", CommandStatus.ACKED, dispatcher.user.id),

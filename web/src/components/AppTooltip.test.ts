@@ -1,0 +1,72 @@
+import { page, userEvent } from "vitest/browser";
+import { describe, expect, it } from "vitest";
+import { renderComponent } from "../../tests/render";
+import { axeViolations, THEMES, useTheme } from "../../tests/axe";
+import AppTooltip from "./AppTooltip.vue";
+
+const TRIGGER = "<template #default='slot'><span role='button' tabindex='0' :aria-describedby='slot.id'>Trigger</span></template>";
+const render = (text = "What it does") => renderComponent(AppTooltip, { props: { text }, slots: { default: TRIGGER } });
+const trigger = () => page.getByRole("button", { name: "Trigger" });
+// A hidden tooltip is not in the accessibility tree, so it is found by its text.
+const tooltip = () => page.getByText("What it does");
+
+describe("AppTooltip", () => {
+  it("shows on hover and hides when the pointer leaves", async () => {
+    await render();
+
+    await expect.element(tooltip()).not.toBeVisible();
+    await userEvent.hover(trigger());
+    await expect.element(tooltip()).toBeVisible();
+    await userEvent.unhover(trigger());
+
+    await expect.element(tooltip()).not.toBeVisible();
+  });
+
+  it("shows on keyboard focus, is read with the trigger, and closes on Escape", async () => {
+    await render();
+
+    await userEvent.tab();
+    await expect.element(tooltip()).toBeVisible();
+    await expect.element(trigger()).toHaveAccessibleDescription("What it does");
+    await userEvent.keyboard("{Escape}");
+
+    await expect.element(tooltip()).not.toBeVisible();
+    await expect.element(trigger()).toHaveFocus();
+  });
+
+  it("hides when focus leaves", async () => {
+    await render();
+
+    await userEvent.tab();
+    await userEvent.tab();
+
+    await expect.element(tooltip()).not.toBeVisible();
+  });
+
+  it("opens and closes on a tap with a finger", async () => {
+    await render();
+    const host = trigger().element() as HTMLElement;
+
+    // A touch cannot be driven through userEvent, so the pointer event is dispatched by hand.
+    host.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "touch", bubbles: true }));
+    await expect.element(tooltip()).toBeVisible();
+    host.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "touch", bubbles: true }));
+
+    await expect.element(tooltip()).not.toBeVisible();
+  });
+
+  it("renders just its content when it has no text", async () => {
+    await render("");
+
+    await expect.element(trigger()).toBeVisible();
+    await expect.element(tooltip()).not.toBeInTheDocument();
+  });
+
+  it.each(THEMES)("has no accessibility violations in the %s theme", async (theme) => {
+    useTheme(theme);
+    await render();
+    await userEvent.hover(trigger());
+
+    expect(await axeViolations()).toEqual([]);
+  });
+});

@@ -22,12 +22,12 @@ describe("MissionList", () => {
     );
     const { pinia } = await renderComponent(MissionList, { user: { role: "dispatcher" } });
     await useFleetStore(pinia).loadAll();
-    await expect.element(row(/PLANNED.*Alpha/)).toBeInTheDocument();
+    await expect.element(row(/Planned.*Alpha/)).toBeInTheDocument();
 
     await userEvent.selectOptions(page.getByRole("combobox", { name: "State" }), "FAILED");
 
     await expect.element(row(/Alpha/)).not.toBeInTheDocument();
-    await expect.element(row(/FAILED.*Bravo/)).toBeInTheDocument();
+    await expect.element(row(/Failed.*Bravo/)).toBeInTheDocument();
     await expect.poll(query).toEqual({ state: "FAILED", limit: "200" });
 
     await userEvent.selectOptions(page.getByRole("combobox", { name: "Drone" }), "d1");
@@ -55,7 +55,7 @@ describe("MissionList", () => {
 
     await userEvent.click(page.getByRole("button", { name: "Launch Harbour run" }));
 
-    await expect.element(row(/DISPATCHING/)).toBeInTheDocument();
+    await expect.element(row(/Dispatching/)).toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Launch Harbour run" })).not.toBeInTheDocument();
     expect(fakeDb.missions.requests).toMatchObject([{ action: "start", id: "m1" }]);
   });
@@ -63,7 +63,7 @@ describe("MissionList", () => {
   it("offers Launch only on planned missions, and not to a viewer", async () => {
     fakeDb.missions.add(missionFaketory.build({ id: "m1", state: "ACTIVE" }));
     await renderComponent(MissionList, { user: { role: "dispatcher" } });
-    await expect.element(row(/ACTIVE/)).toBeInTheDocument();
+    await expect.element(row(/Active/)).toBeInTheDocument();
 
     await expect.element(page.getByRole("button", { name: /Launch/ })).not.toBeInTheDocument();
   });
@@ -71,7 +71,7 @@ describe("MissionList", () => {
   it("hides Launch from a viewer", async () => {
     fakeDb.missions.add(missionFaketory.build({ id: "m1" }));
     await renderComponent(MissionList, { user: { role: "viewer" } });
-    await expect.element(row(/PLANNED/)).toBeInTheDocument();
+    await expect.element(row(/Planned/)).toBeInTheDocument();
 
     await expect.element(page.getByRole("button", { name: /Launch/ })).not.toBeInTheDocument();
   });
@@ -300,7 +300,7 @@ describe("MissionList", () => {
     fakeDb.missions.add(missionFaketory.build());
     const { pinia } = await renderComponent(MissionList, { user: { role: "viewer" } });
 
-    await userEvent.click(row(/PLANNED.*d1/));
+    await userEvent.click(row(/Planned.*d1/));
 
     expect(useMissionsStore(pinia).openId).toBe(missionFaketory.build().id);
   });

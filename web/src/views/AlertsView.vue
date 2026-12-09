@@ -264,7 +264,7 @@ async function loadMore(): Promise<void> {
         <!-- Drone text is untrusted: every cell is interpolated, never HTML. -->
         <template #cell-severity="{ row }">
           <StatusChip
-            :text="row.severity"
+            :state="row.severity"
             :tone="TONE[row.severity]"
           />
         </template>
@@ -388,7 +388,7 @@ async function loadMore(): Promise<void> {
 }
 h1 {
   margin: 0;
-  font-size: 18px;
+  font-size: var(--text-xl);
 }
 .search-field {
   display: flex;
@@ -396,7 +396,7 @@ h1 {
   gap: 4px;
 }
 .search-field label {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -406,8 +406,8 @@ h1 {
   min-width: 200px;
   background: var(--panel-2);
   color: var(--ink);
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  border: 1px solid var(--control-line);
+  border-radius: var(--radius-md);
   padding: 0 8px;
   font: inherit;
 }

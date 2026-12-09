@@ -28,15 +28,16 @@ describe("FleetList", () => {
 
     await expect.element(row("d1").getByText("Alpha", { exact: true })).toBeInTheDocument();
     await expect.element(row("d1").getByText("d1", { exact: true })).toBeInTheDocument();
-    await expect.element(row("d1").getByText("UP", { exact: true })).toBeInTheDocument();
-    await expect.element(row("d2").getByText("LOST", { exact: true })).toBeInTheDocument();
+    await expect.element(row("d1").getByText("Link up", { exact: true })).toBeInTheDocument();
+    await expect.element(row("d2").getByText("Link lost", { exact: true })).toBeInTheDocument();
     await expect.element(row("d2").getByText("LOW 12%", { exact: true })).toBeInTheDocument();
-    await expect.element(row("d3").getByText("NO DATA", { exact: true })).toBeInTheDocument();
+    // "No data" is also the state and the battery, so the chip is found by its test id.
+    await expect.element(page.getByTestId("fleet-row-chip-d3")).toHaveTextContent("No data");
   });
 
   it("shows the flight state, updates a row live and keeps the order", async () => {
     const pinia = await renderList(droneFaketory.build({ id: "d1" }), droneFaketory.build({ id: "d2" }));
-    await expect.element(row("d1").getByText("FLYING", { exact: true })).toBeInTheDocument();
+    await expect.element(row("d1").getByText("Flying", { exact: true })).toBeInTheDocument();
 
     useFleetStore(pinia).applyState(
       droneStateEventFaketory.build({
@@ -45,7 +46,7 @@ describe("FleetList", () => {
       }),
     );
 
-    await expect.element(row("d1").getByText("LANDING", { exact: true })).toBeInTheDocument();
+    await expect.element(row("d1").getByText("Landing", { exact: true })).toBeInTheDocument();
     await expect.element(page.getByRole("button").nth(0)).toMatchTextContent("d1");
     await expect.element(page.getByRole("button").nth(1)).toMatchTextContent("d2");
     expect(page.getByRole("button").elements()).toHaveLength(2);

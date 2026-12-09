@@ -46,7 +46,7 @@ describe("MissionsView", () => {
     await expect.element(page.getByRole("table", { name: "Missions" })).toBeInTheDocument();
     await expect.element(cell("Roof delivery")).toBeInTheDocument();
     await expect.element(cell("Courier 1")).toBeInTheDocument();
-    await expect.element(cell("COMPLETED")).toBeInTheDocument();
+    await expect.element(cell("Completed")).toBeInTheDocument();
     await expect.element(cell("100%")).toBeInTheDocument();
     await expect.element(cell("2026-01-01 00:00:00 UTC")).toBeInTheDocument();
     await expect.element(cell("2026-01-01 00:01:00 UTC")).toBeInTheDocument();
@@ -176,7 +176,7 @@ describe("MissionsView", () => {
 
     await userEvent.click(button("Launch Roof delivery"));
 
-    await expect.element(cell("DISPATCHING")).toBeInTheDocument();
+    await expect.element(cell("Dispatching")).toBeInTheDocument();
     expect(fakeDb.missions.requests).toMatchObject([{ action: "start", id: M1 }]);
   });
 
@@ -214,7 +214,7 @@ describe("MissionsView", () => {
     await userEvent.click(button("Launch Roof delivery"));
 
     await expect.element(page.getByRole("alert")).toMatchTextContent("Not allowed");
-    await expect.element(cell("PLANNED")).toBeInTheDocument();
+    await expect.element(cell("Planned")).toBeInTheDocument();
   });
 
   it("asks before deleting a planned mission and says it has not been launched", async () => {
@@ -396,7 +396,7 @@ describe("MissionsView", () => {
     fake.handlers?.onConnect();
 
     await expect.element(cell("Plan A")).not.toBeInTheDocument();
-    await expect.element(cell("ABORTED")).toBeInTheDocument();
+    await expect.element(cell("Aborted")).toBeInTheDocument();
     await expect.element(button("Delete Run B")).not.toHaveAttribute("aria-disabled");
   });
 
@@ -533,7 +533,7 @@ describe("MissionsView", () => {
     await expect.element(cell("Plan B")).toBeInTheDocument();
     fake.handlers?.onMissionUpdated(live(M1, "Plan A"));
 
-    await expect.element(cell("ACTIVE")).toBeInTheDocument();
+    await expect.element(cell("Active")).toBeInTheDocument();
   });
 
   it("removes a mission from the table on mission.removed, and does not bring it back on a late update", async () => {

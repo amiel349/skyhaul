@@ -223,7 +223,7 @@ function confirmRemoval(): void {
       >
         <div class="line">
           <StatusChip
-            :text="alert.severity"
+            :state="alert.severity"
             :tone="TONE[alert.severity]"
             :testid="`alert-severity-${alert.id}`"
           />
@@ -359,7 +359,7 @@ function confirmRemoval(): void {
   overflow-y: auto;
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
 }
 .head {
   display: flex;
@@ -379,7 +379,7 @@ function confirmRemoval(): void {
 }
 .head h2 {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -419,7 +419,7 @@ function confirmRemoval(): void {
 }
 .item {
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   padding: 8px 10px;
   display: flex;
   flex-direction: column;
@@ -453,7 +453,7 @@ function confirmRemoval(): void {
 }
 .mono {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 .muted {
   color: var(--muted);

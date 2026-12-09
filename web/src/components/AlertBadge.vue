@@ -42,7 +42,7 @@ const label = computed(
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .badge b {
@@ -51,7 +51,7 @@ const label = computed(
   text-align: center;
   font-family: var(--font-mono);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
 }
 .unread {
   color: var(--crit);

@@ -1,6 +1,6 @@
 // How a mission and its history read on screen.
 import type { Mission, MissionEvent, MissionState } from "../api/types";
-import { NO_DATA } from "./format";
+import { humanize, NO_DATA } from "./format";
 import type { ChipView, Tone } from "./status";
 
 const TONE: Record<MissionState, Tone> = {
@@ -15,7 +15,7 @@ const TONE: Record<MissionState, Tone> = {
 
 export const MISSION_STATES = Object.keys(TONE) as MissionState[];
 
-export const missionChip = (state: MissionState): ChipView => ({ text: state, tone: TONE[state] });
+export const missionChip = (state: MissionState): ChipView => ({ state, text: humanize(state), tone: TONE[state] });
 
 /** `waypoint_index` counts from zero, and equals the number of waypoints once the last one is reached. */
 export function waypointText({ waypoint_index, waypoints }: Mission): string {

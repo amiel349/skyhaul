@@ -33,7 +33,7 @@ const view = computed(() => batteryView(props.pct));
   flex: none;
   width: 70px;
   height: 6px;
-  border-radius: 3px;
+  border-radius: var(--radius-sm);
   background: var(--line);
   overflow: hidden;
 }
@@ -57,6 +57,6 @@ const view = computed(() => batteryView(props.pct));
 }
 .text {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 </style>

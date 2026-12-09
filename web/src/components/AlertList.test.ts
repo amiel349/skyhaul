@@ -28,7 +28,7 @@ describe("AlertList", () => {
 
     await render();
 
-    await expect.element(page.getByText("WARNING", { exact: true })).toBeInTheDocument();
+    await expect.element(page.getByText("Warning", { exact: true })).toBeInTheDocument();
     await expect.element(page.getByText("LOW_BATTERY", { exact: true })).toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Open drone d1" })).toBeInTheDocument();
     await expect.element(page.getByText("Battery below 20%")).toBeInTheDocument();
@@ -193,7 +193,7 @@ describe("AlertList", () => {
 
     await render();
 
-    await expect.element(rows().first()).toMatchTextContent("CRITICAL");
+    await expect.element(rows().first()).toMatchTextContent("Critical");
     await expect.element(rows().first()).toMatchTextContent("crit msg");
   });
 

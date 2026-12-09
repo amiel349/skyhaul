@@ -37,11 +37,11 @@ defineSlots<{
   padding: 10px 14px;
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
 }
 .brand {
   font-weight: 600;
-  font-size: 16px;
+  font-size: var(--text-lg);
 }
 .brand span {
   color: var(--accent);

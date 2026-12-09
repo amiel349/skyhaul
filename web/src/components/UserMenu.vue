@@ -179,7 +179,7 @@ function logout(): void {
   flex-direction: column;
   align-items: flex-end;
   max-width: 240px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   line-height: 1.3;
 }
 .identity-name {
@@ -198,9 +198,9 @@ function logout(): void {
   height: 34px;
   border-radius: 50%;
   border: 2px solid var(--line);
-  color: #fff;
+  color: var(--on-solid);
   font-weight: 600;
-  font-size: 13px;
+  font-size: var(--text-sm);
   cursor: pointer;
 }
 .avatar:hover {
@@ -216,8 +216,8 @@ function logout(): void {
   padding: 6px;
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 8px;
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.3);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-pop);
 }
 .who {
   display: flex;
@@ -232,7 +232,7 @@ function logout(): void {
 }
 .role {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-xs);
   text-transform: capitalize;
 }
 .group {
@@ -250,7 +250,7 @@ function logout(): void {
   text-align: left;
   background: none;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   padding: 7px 10px;
   cursor: pointer;
 }
@@ -265,7 +265,7 @@ function logout(): void {
   position: relative;
   width: 36px;
   height: 20px;
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   background: var(--line);
   border: 1px solid var(--muted);
   transition: background 0.15s;

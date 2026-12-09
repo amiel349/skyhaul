@@ -23,7 +23,8 @@ class MissionTableRowLocators:
 
     @property
     def state(self) -> Locator:
-        return self._root.get_by_test_id(f"data-table-cell-state-{self._id}")
+        # The chip in the state cell: `data-state` is the enum (ACTIVE), the text a word (Active).
+        return self._root.get_by_test_id(f"missions-page-state-{self._id}")
 
     @property
     def launch_button(self) -> Locator:

@@ -46,6 +46,7 @@ Python: `uv run pytest` (per-package coverage floors: `scripts/coverage_floors.t
 - Push every check to the lowest test layer that can prove it. Which layer: `.claude/skills/choosing-tests/`.
 - Web component tests: one test file per `.vue`, rendering only that component. Follow `.claude/skills/web-component-tests/`.
 - E2E tests, page objects, fixtures and all of `tests/infra`: follow `.claude/skills/e2e-tests/`.
+- Anything a user sees in `web/` (components, styles, status words, times, icons): follow `.claude/skills/ui-design/`. Shared parts and tokens only; `pnpm lint` (Stylelint) enforces colours, radius and font size.
 
 ## Security rules (public repo)
 

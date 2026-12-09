@@ -63,7 +63,7 @@ class TestMissionLifecycle:
         fleet_page.missions.planner.save_plan()
 
         detail = fleet_page.missions.detail
-        expect(detail.state.locators.text).to_have_text("PLANNED")
+        expect(detail.state.locators.text).to_have_attribute("data-state", "PLANNED")
         detail.rename(NEW_NAME)
         expect(detail.locators.title).to_have_text(NEW_NAME)
         (mission,) = dispatcher.api.missions.list(drone_id=courier.id)
@@ -80,7 +80,7 @@ class TestMissionLifecycle:
         row.start_mission()
         start = planned.drone.wait_for_command("START_MISSION")
         planned.drone.report_mission(start, "ACTIVE")
-        expect(row.locators.state).to_have_text("ACTIVE")
+        expect(row.locators.state).to_have_attribute("data-state", "ACTIVE")
 
         assert dispatcher.api.missions.get(planned.mission.id).state is MissionState.ACTIVE
 

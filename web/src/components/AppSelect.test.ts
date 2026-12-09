@@ -1,6 +1,7 @@
 import { page, userEvent } from "vitest/browser";
 import { describe, expect, it } from "vitest";
 import { renderComponent } from "../../tests/render";
+import { axeViolations, THEMES, useTheme } from "../../tests/axe";
 import AppSelect from "./AppSelect.vue";
 
 const OPTIONS = [
@@ -82,5 +83,22 @@ describe("AppSelect", () => {
 
     await expect.element(page.getByTestId("letters")).toHaveDisplayValue(long);
     await expect.element(select()).toBeInTheDocument();
+  });
+
+  it.each([
+    ["dark", "rgb(102, 119, 140)"],
+    ["light", "rgb(116, 129, 147)"],
+  ] as const)("draws its border in the control-line colour in the %s theme", async (theme, colour) => {
+    useTheme(theme);
+    await render();
+
+    expect(getComputedStyle(select().element()).borderTopColor).toBe(colour);
+  });
+
+  it.each(THEMES)("has no accessibility violations in the %s theme", async (theme) => {
+    useTheme(theme);
+    await render();
+
+    expect(await axeViolations()).toEqual([]);
   });
 });

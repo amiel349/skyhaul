@@ -268,7 +268,7 @@ async function submit(): Promise<void> {
   gap: 4px;
 }
 label {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -276,8 +276,8 @@ label {
 input {
   background: var(--panel-2);
   color: var(--ink);
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  border: 1px solid var(--control-line);
+  border-radius: var(--radius-md);
   padding: 7px 10px;
   font: inherit;
   min-width: 0;
@@ -292,7 +292,7 @@ input[aria-invalid="true"] {
 .err,
 .warn {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 .err {
   color: var(--crit);
@@ -300,7 +300,7 @@ input[aria-invalid="true"] {
 .warn {
   padding: 8px 10px;
   border: 1px solid var(--warn);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   color: var(--warn);
 }
 .unavailable ul {
@@ -309,7 +309,7 @@ input[aria-invalid="true"] {
   padding: 0;
 }
 .unavailable {
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--muted);
   overflow-wrap: anywhere;
 }
