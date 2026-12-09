@@ -1,47 +1,131 @@
-import { page } from "vitest/browser";
-import { describe, expect, it } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { afterEach, describe, expect, it } from "vitest";
+import type { User } from "../api/types";
+import { useConnectionStore } from "../stores/connection";
+import { useSandboxStore } from "../stores/sandbox";
+import { fakeDb } from "../../tests/fake-db";
+import { sandboxFaketory } from "../../tests/faketories";
 import { renderComponent } from "../../tests/render";
+import { axeViolations, THEMES, useTheme } from "../../tests/axe";
 import AppHeader from "./AppHeader.vue";
 
-// Renders only the header, on the app's router, signed in as a dispatcher.
-const render = (slots?: Record<string, string>) =>
-  renderComponent(AppHeader, { route: "/drones", user: { role: "dispatcher" }, slots });
+// Renders only the header, on the app's router. The chat drawer's state belongs to App, so it is a prop here.
+async function renderHeader(role: User["role"] = "dispatcher", props: { chatOpen?: boolean } = {}) {
+  const view = await renderComponent(AppHeader, { route: "/drones", user: { role }, props: { chatOpen: false, ...props } });
+  return view;
+}
+
+/** A visitor or admin whose simulation is running, as the sandbox store knows it. */
+async function renderWithSimulation(role: User["role"] = "visitor") {
+  fakeDb.sandbox.enable(sandboxFaketory.build({ drone_count: 5 }));
+  const view = await renderHeader(role);
+  await useSandboxStore(view.pinia).init();
+  return view;
+}
+
+const launcher = () => page.getByRole("button", { name: "Ask SkyhaulAI" });
+
+afterEach(() => page.viewport(1280, 800)); // a narrow test must not leave the next one narrow
 
 describe("AppHeader", () => {
-  it("shows the brand", async () => {
-    await render();
+  it("shows the brand, the navigation and the connection in one row", async () => {
+    await renderHeader();
 
     await expect.element(page.getByText("Skyhaul")).toBeInTheDocument();
-  });
-
-  it("shows the navigation to the pages, marking the current one", async () => {
-    await render();
-
     await expect.element(page.getByRole("navigation", { name: "Main" })).toBeInTheDocument();
     await expect.element(page.getByRole("link", { name: "Fleet" })).toHaveAttribute("aria-current", "page");
-  });
-
-  it("shows the connection status", async () => {
-    await render();
-
     await expect.element(page.getByTestId("connection-badge")).toBeInTheDocument();
+    expect(page.getByRole("banner").element().getBoundingClientRect().height).toBe(52);
   });
 
   it("shows the account menu of the signed-in user", async () => {
-    await render();
+    await renderHeader();
 
     await expect.element(page.getByRole("button", { name: "Account menu for a@skyhaul.dev" })).toBeInTheDocument();
   });
 
-  it("shows what a page puts in its slot", async () => {
-    await render({ default: "<button>Page controls</button>" });
+  it("shows a visitor the simulation menu, Ask SkyhaulAI and a Demo chip", async () => {
+    await renderWithSimulation("visitor");
 
-    await expect.element(page.getByRole("button", { name: "Page controls" })).toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "Simulation · Running · 5" })).toBeInTheDocument();
+    await expect.element(launcher()).toBeVisible();
+    await expect.element(page.getByText("Demo", { exact: true })).toBeVisible();
   });
 
-  it("shows no page controls when the page puts nothing in the slot", async () => {
-    await render();
+  it("shows an admin with a simulation the same controls, without the Demo chip", async () => {
+    await renderWithSimulation("admin");
 
-    await expect.element(page.getByRole("button", { name: "Page controls" })).not.toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "Simulation · Running · 5" })).toBeInTheDocument();
+    await expect.element(launcher()).toBeVisible();
+    await expect.element(page.getByText("Demo", { exact: true })).not.toBeInTheDocument();
+  });
+
+  it.each(["dispatcher", "viewer"] as const)("shows a %s neither Ask SkyhaulAI nor a simulation", async (role) => {
+    await renderHeader(role);
+
+    await expect.element(launcher()).not.toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: /^Simulation/ })).not.toBeInTheDocument();
+  });
+
+  it("asks to toggle the chat when the launcher is pressed, and says whether it is open", async () => {
+    const { emitted } = await renderHeader("visitor", { chatOpen: true });
+
+    await expect.element(launcher()).toHaveAttribute("aria-expanded", "true");
+    await userEvent.click(launcher());
+
+    expect(emitted()).toHaveProperty("toggleChat");
+  });
+
+  it("shows the connection as one chip when the feed breaks", async () => {
+    const { pinia } = await renderHeader();
+
+    useConnectionStore(pinia).set("reconnecting");
+
+    await expect.element(page.getByRole("status")).toHaveTextContent("Reconnecting…");
+  });
+
+  it("keeps one 52 px row at 390 px: the links fold, and the launcher keeps its name as an icon of 44 px", async () => {
+    await page.viewport(390, 800);
+    await renderWithSimulation("visitor");
+
+    await expect.element(page.getByRole("button", { name: "Menu" })).toBeVisible();
+    await expect.element(page.getByRole("link", { name: "Map" })).not.toBeInTheDocument();
+    await expect.element(launcher()).toBeVisible();
+    await expect.element(launcher()).toHaveTextContent("");
+    const box = launcher().element().getBoundingClientRect();
+    expect([box.width, box.height]).toEqual([44, 44]);
+    expect(page.getByRole("banner").element().getBoundingClientRect().height).toBe(52);
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
+  });
+
+  it("drops the launcher's text under 1100 px and shows its name in a tooltip on focus", async () => {
+    await page.viewport(1000, 800);
+    await renderWithSimulation("visitor");
+    await expect.element(launcher()).toHaveTextContent("");
+
+    launcher().element().focus();
+
+    await expect.element(page.getByRole("tooltip")).toHaveTextContent("Ask SkyhaulAI");
+  });
+
+  it("shows the launcher's text from 1100 px up", async () => {
+    await page.viewport(1100, 800);
+    await renderWithSimulation("visitor");
+
+    await expect.element(launcher()).toHaveTextContent("Ask SkyhaulAI");
+  });
+
+  it("has no accessibility violations, wide and narrow, in both themes", async () => {
+    await renderWithSimulation("visitor");
+    for (const theme of THEMES) {
+      useTheme(theme);
+      expect(await axeViolations()).toEqual([]);
+    }
+
+    await page.viewport(390, 800);
+    for (const theme of THEMES) {
+      useTheme(theme);
+      expect(await axeViolations()).toEqual([]);
+    }
   });
 });

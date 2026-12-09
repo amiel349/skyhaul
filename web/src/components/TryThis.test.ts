@@ -6,6 +6,7 @@ import { useSandboxStore } from "../stores/sandbox";
 import { fakeDb } from "../../tests/fake-db";
 import { alertFaketory, commandFaketory, sandboxFaketory, userFaketory } from "../../tests/faketories";
 import { renderComponent } from "../../tests/render";
+import { axeViolations, THEMES, useTheme } from "../../tests/axe";
 import TryThis from "./TryThis.vue";
 
 const [NS, NEXT_NS] = [sandboxFaketory.namespace(0), sandboxFaketory.namespace(1)];
@@ -21,18 +22,43 @@ async function renderList() {
   return { view, sandbox, commands: useCommandsStore(view.pinia), alerts: useAlertsStore(view.pinia) };
 }
 
-const region = () => page.getByRole("region", { name: "Try this" });
+const pill = () => page.getByRole("button", { name: /^Try this/ });
+const panel = () => page.getByRole("region", { name: "Try this" });
 const step = (label: string) => page.getByRole("listitem").filter({ hasText: label });
-const count = () => page.getByRole("status");
+const count = () => page.getByTestId("try-this-count"); // a number inside the pill, which has no role of its own
+const openPanel = () => userEvent.click(pill());
 const accepted = (id: string, type: "GOTO" | "RETURN_HOME", drone = DRONE) =>
   commandFaketory.build({ id, drone_id: drone, type, status: "ACKED" });
 const lostLink = (over = {}) =>
   alertFaketory.build({ drone_id: DRONE, code: "LINK_LOST", source: "DERIVED", ...over });
 
 describe("TryThis", () => {
+  it("is a Try this 1/4 pill in the header: the steps stay hidden until it is opened", async () => {
+    const { commands } = await renderList();
+    commands.applyUpdate(accepted("c1", "RETURN_HOME"));
+
+    await expect.element(pill()).toHaveAccessibleName("Try this 1/4");
+    await expect.element(panel()).not.toBeInTheDocument();
+    await openPanel();
+
+    await expect.element(pill()).toHaveAttribute("aria-expanded", "true");
+    await expect.element(panel().getByRole("listitem")).toHaveLength(4);
+  });
+
+  it("closes the popover with Escape and puts the focus back on the pill", async () => {
+    await renderList();
+    await openPanel();
+
+    await userEvent.keyboard("{Escape}");
+
+    await expect.element(panel()).not.toBeInTheDocument();
+    await expect.element(pill()).toHaveFocus();
+  });
+
   it("ticks each step when the stores observe it, with a way to do the next one", async () => {
     const { commands, alerts } = await renderList();
-    await expect.element(count()).toHaveTextContent("0 of 4 done");
+    await expect.element(count()).toHaveTextContent("0/4");
+    await openPanel();
 
     commands.applyUpdate(accepted("c1", "RETURN_HOME"));
     await expect.element(step("Send a drone home")).toMatchTextContent("(done)");
@@ -43,7 +69,7 @@ describe("TryThis", () => {
     await expect.element(step("Acknowledge the LINK_LOST alert")).toMatchTextContent("(to do)");
     alerts.applyUpdate(lostLink({ acknowledged_by: ME, acknowledged_at: "2026-01-01T00:00:10Z" }));
 
-    await expect.element(count()).toHaveTextContent("4 of 4 done");
+    await expect.element(count()).toHaveTextContent("4/4");
     await expect.element(page.getByText(/^All done/)).toBeInTheDocument();
   });
 
@@ -54,33 +80,35 @@ describe("TryThis", () => {
     commands.applyUpdate(accepted("c2", "RETURN_HOME", "d1"));
     alerts.applyUpdate(lostLink({ acknowledged_by: "someone-else", acknowledged_at: "2026-01-01T00:00:10Z" }));
 
-    await expect.element(count()).toHaveTextContent("1 of 4 done"); // only the lost link
+    await expect.element(count()).toHaveTextContent("1/4"); // only the lost link
+    await openPanel();
     await expect.element(step("Cut a drone's link")).toMatchTextContent("(done)");
   });
 
   it("keeps the ticks over a reload and starts over for a new simulation", async () => {
     const first = await renderList();
     first.commands.applyUpdate(accepted("c1", "GOTO"));
-    await expect.element(count()).toHaveTextContent("1 of 4 done");
+    await expect.element(count()).toHaveTextContent("1/4");
     await first.view.unmount();
 
     const { sandbox } = await renderList(); // fresh stores: nothing to observe, only what was kept
-    await expect.element(count()).toHaveTextContent("1 of 4 done");
+    await expect.element(count()).toHaveTextContent("1/4");
     sandbox.applyEvent(sandboxFaketory.build({ namespace: NEXT_NS, state: "STARTING" }));
     sandbox.applyEvent(sandboxFaketory.build({ namespace: NEXT_NS }));
 
-    await expect.element(count()).toHaveTextContent("0 of 4 done");
+    await expect.element(count()).toHaveTextContent("0/4");
   });
 
   it("stays dismissed for this simulation", async () => {
     const first = await renderList();
+    await openPanel();
 
     await userEvent.click(page.getByRole("button", { name: "Dismiss the checklist" }));
-    await expect.element(region()).not.toBeInTheDocument();
+    await expect.element(pill()).not.toBeInTheDocument();
     await first.view.unmount();
     await renderList();
 
-    await expect.element(region()).not.toBeInTheDocument();
+    await expect.element(pill()).not.toBeInTheDocument();
   });
 
   it("still ticks when sessionStorage is not available", async () => {
@@ -93,6 +121,18 @@ describe("TryThis", () => {
 
     commands.applyUpdate(accepted("c1", "GOTO"));
 
-    await expect.element(count()).toHaveTextContent("1 of 4 done");
+    await expect.element(count()).toHaveTextContent("1/4");
+  });
+
+  it("has no accessibility violations, open or closed, in both themes", async () => {
+    await renderList();
+
+    for (const theme of THEMES) {
+      useTheme(theme);
+      expect(await axeViolations()).toEqual([]);
+      await openPanel();
+      expect(await axeViolations()).toEqual([]);
+      await userEvent.keyboard("{Escape}");
+    }
   });
 });

@@ -4,6 +4,7 @@ import { useRouter } from "vue-router";
 import { useAuthStore } from "../stores/auth";
 import { useThemeStore } from "../theme/theme";
 import { avatarColor, initialsOf } from "./avatar";
+import StatusChip from "./StatusChip.vue";
 
 const auth = useAuthStore();
 const theme = useThemeStore();
@@ -85,14 +86,15 @@ function logout(): void {
     @keydown="onKeydown"
     @focusout="onFocusOut"
   >
-    <!-- Who is signed in, as what (issue 44). The menu repeats it, so a narrow screen can drop it. -->
-    <span
-      class="identity"
-      data-testid="user-identity"
-    >
-      <span class="identity-name">{{ email }}</span>
-      <span class="role">{{ auth.user?.role }}</span>
-    </span>
+    <!-- A visitor's bar says "Demo" and nothing more: who they are is in the menu. -->
+    <StatusChip
+      v-if="auth.isVisitor"
+      class="demo"
+      state="DEMO"
+      text="Demo"
+      tone="accent"
+      testid="user-demo-chip"
+    />
     <button
       ref="button"
       type="button"
@@ -101,11 +103,10 @@ function logout(): void {
       aria-haspopup="menu"
       :aria-expanded="open"
       :aria-label="`Account menu for ${email}`"
+      :data-initials="initials"
       :style="{ background: color }"
       @click="open = !open"
-    >
-      {{ initials }}
-    </button>
+    />
     <div
       v-if="open"
       ref="menu"
@@ -119,10 +120,13 @@ function logout(): void {
           class="email"
           data-testid="user-menu-email"
         >{{ email }}</span>
-        <span
+        <StatusChip
+          v-if="auth.user"
           class="role"
-          data-testid="user-menu-role"
-        >{{ auth.user?.role }}</span>
+          :state="auth.user.role"
+          tone="neutral"
+          testid="user-menu-role"
+        />
       </div>
       <div class="group">
         <button
@@ -161,7 +165,7 @@ function logout(): void {
         tabindex="-1"
         @click="logout"
       >
-        Log out
+        Sign out
       </button>
     </div>
   </div>
@@ -172,39 +176,36 @@ function logout(): void {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-2);
 }
-.identity {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  max-width: 240px;
-  font-size: var(--text-xs);
-  line-height: 1.3;
+.demo {
+  flex: none;
 }
-.identity-name {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-@media (max-width: 700px) {
-  .identity {
+@media (max-width: 699px) {
+  .demo {
     display: none;
   }
 }
 .avatar {
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   border-radius: 50%;
-  border: 2px solid var(--line);
+  border: 2px solid var(--control-line);
   color: var(--on-solid);
   font-weight: 600;
   font-size: var(--text-sm);
   cursor: pointer;
 }
+/* The initials are drawn, not text: the name of the button is the account, which they do not spell. */
+.avatar::before {
+  content: attr(data-initials);
+}
 .avatar:hover {
   border-color: var(--accent);
+}
+.avatar:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 .menu {
   position: absolute;
@@ -231,9 +232,7 @@ function logout(): void {
   overflow-wrap: anywhere;
 }
 .role {
-  color: var(--muted);
-  font-size: var(--text-xs);
-  text-transform: capitalize;
+  align-self: flex-start;
 }
 .group {
   display: flex;

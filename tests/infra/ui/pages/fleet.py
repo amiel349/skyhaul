@@ -5,6 +5,7 @@ from typing import ClassVar
 
 from playwright.sync_api import Locator, Page
 
+from tests.infra.ui.pages.app_chrome import AppChromeLocators
 from tests.infra.ui.pages.base import BasePage
 from tests.infra.ui.panels.alerts import AlertsPanel
 from tests.infra.ui.panels.app_nav import AppNav
@@ -37,7 +38,7 @@ class FleetPageLocators:
 
     @property
     def top_bar(self) -> Locator:
-        return self._page.get_by_role("banner")
+        return AppChromeLocators(self._page).top_bar
 
     @property
     def fleet_list(self) -> Locator:
@@ -63,7 +64,7 @@ class FleetPageLocators:
 
     @property
     def simulation(self) -> Locator:
-        """A visitor's own simulation, in the top bar."""
+        """A visitor's own simulation, in the top bar of every page."""
         return self._page.get_by_role("group", name="Your simulation", exact=True)
 
     @property
@@ -119,7 +120,9 @@ class FleetPage(BasePage):
             stop_dialog=self._dialog("Stop the simulation?"),
         )
         self.command_log = CommandLog(self.locators.command_log)
-        self.copilot = CopilotPanel(self.locators.dialog("Ask SkyhaulAI"))
+        self.copilot = CopilotPanel(
+            self.locators.dialog("Ask SkyhaulAI"), launcher=self.locators.ask_skyhaul
+        )
         self.missions = MissionsPanel(
             self.locators.missions, abort_dialog=self._dialog("Abort the mission?")
         )
@@ -133,7 +136,7 @@ class FleetPage(BasePage):
         self.locators.missions_switch.click()
 
     def open_copilot(self) -> None:
-        self.locators.ask_skyhaul.click()
+        self.copilot.open()
 
     def _dialog(self, title: str) -> ConfirmDialog:
         return ConfirmDialog(self.locators.dialog(title))

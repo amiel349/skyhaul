@@ -1,23 +1,59 @@
 import { page } from "vitest/browser";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { useConnectionStore } from "../stores/connection";
 import ConnectionBadge from "./ConnectionBadge.vue";
 import { renderComponent } from "../../tests/render";
+import { axeViolations, THEMES, useTheme } from "../../tests/axe";
+
+const badge = () => page.getByTestId("connection-badge");
 
 describe("ConnectionBadge", () => {
-  it("shows the connection status in words", async () => {
+  it("is quiet while the feed is live: a dot and the word Live, no alert and no chip", async () => {
     const { pinia } = await renderComponent(ConnectionBadge);
 
     useConnectionStore(pinia).set("live");
 
-    await expect.element(page.getByText("live", { exact: true })).toBeInTheDocument();
+    await expect.element(page.getByText("Live", { exact: true })).toBeVisible();
+    await expect.element(badge()).toHaveAttribute("data-status", "live");
+    await expect.element(page.getByRole("status")).not.toBeInTheDocument();
   });
 
-  it("shows a Reconnecting banner while the socket is down", async () => {
+  it("shows one Reconnecting chip while the socket is down", async () => {
     const { pinia } = await renderComponent(ConnectionBadge);
 
     useConnectionStore(pinia).set("reconnecting");
 
-    await expect.element(page.getByRole("status")).toHaveTextContent("Reconnecting");
+    await expect.element(page.getByRole("status")).toHaveTextContent("Reconnecting…");
+    await expect.element(page.getByText("Reconnecting", { exact: false })).toHaveLength(1);
+  });
+
+  it("shows an Offline chip with the age of the last update", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-01-01T12:00:00Z"), toFake: ["Date", "setInterval", "clearInterval"] });
+    const { pinia } = await renderComponent(ConnectionBadge);
+    const connection = useConnectionStore(pinia);
+    connection.set("live");
+    connection.touch();
+
+    connection.set("offline");
+    await vi.advanceTimersByTimeAsync(3 * 60_000);
+
+    await expect.element(page.getByRole("status")).toMatchTextContent("Offline, data may be stale");
+    await expect.element(page.getByRole("status")).toMatchTextContent("3 min ago");
+    await expect.element(badge()).toHaveAttribute("data-status", "offline");
+  });
+
+  it("has no accessibility violations in any state, in both themes", async () => {
+    const { pinia } = await renderComponent(ConnectionBadge);
+    const connection = useConnectionStore(pinia);
+    connection.touch();
+
+    for (const theme of THEMES) {
+      useTheme(theme);
+      for (const status of ["live", "reconnecting", "offline"] as const) {
+        connection.set(status);
+        await expect.element(badge()).toHaveAttribute("data-status", status);
+        expect(await axeViolations()).toEqual([]);
+      }
+    }
   });
 });

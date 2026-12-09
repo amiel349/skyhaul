@@ -3,13 +3,11 @@
 // Read-only: the only action is to open a drone on the map.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { DroneLiveState } from "../api/types";
-import AppHeader from "../components/AppHeader.vue";
 import AppSelect from "../components/AppSelect.vue";
 import BatteryBar from "../components/BatteryBar.vue";
 import DataTable from "../components/DataTable.vue";
 import type { Column } from "../components/dataTable";
 import { formatAgo, formatTimestamp, humanize, NO_DATA } from "../components/format";
-import SandboxChip from "../components/SandboxChip.vue";
 import StatusChip from "../components/StatusChip.vue";
 import { batteryBand, linkChip, type BatteryBand, type Tone } from "../components/status";
 import { missionTitle } from "../missions/title";
@@ -124,9 +122,6 @@ const rows = computed(() => {
 
 <template>
   <div class="page">
-    <AppHeader>
-      <SandboxChip />
-    </AppHeader>
     <main
       class="main"
       aria-labelledby="drones-page-heading"
@@ -222,7 +217,7 @@ const rows = computed(() => {
   flex-direction: column;
   gap: 12px;
   padding: 12px;
-  min-height: 100vh;
+  flex: 1;
 }
 .main {
   display: flex;

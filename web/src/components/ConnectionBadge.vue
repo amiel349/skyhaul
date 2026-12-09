@@ -1,59 +1,107 @@
 <script setup lang="ts">
+// The socket's state in the header. Healthy is quiet (a dot and "Live"); a broken feed is one chip, once:
+// "Reconnecting…" (warn), or "Offline, data may be stale" (crit) with the age of the last update.
+import { computed } from "vue";
 import { useConnectionStore } from "../stores/connection";
+import RelTime from "./RelTime.vue";
 
 const connection = useConnectionStore();
+const lastUpdate = computed(() =>
+  connection.lastUpdateAt === null ? null : new Date(connection.lastUpdateAt).toISOString(),
+);
+const word = computed(() => (connection.status === "connecting" ? "Connecting…" : "Live"));
 </script>
 
 <template>
-  <div class="conn">
-    <span
-      class="badge"
-      data-testid="connection-badge"
-      :data-status="connection.status"
-    ><i aria-hidden="true" />{{ connection.status }}</span>
-    <p
-      v-if="connection.status === 'reconnecting'"
-      role="status"
-      class="banner"
-      data-testid="connection-reconnecting"
-    >
-      Reconnecting
-    </p>
-  </div>
+  <span
+    v-if="connection.status === 'reconnecting'"
+    class="chip warn"
+    role="status"
+    data-testid="connection-badge"
+    data-status="reconnecting"
+  ><i aria-hidden="true" />Reconnecting…</span>
+  <span
+    v-else-if="connection.status === 'offline'"
+    class="chip crit"
+    role="status"
+    data-testid="connection-badge"
+    data-status="offline"
+  ><i aria-hidden="true" /><span>Offline<span class="more">, data may be stale</span></span><span
+    v-if="lastUpdate"
+    class="age"
+  ><span class="more">Last update </span><RelTime
+    :iso="lastUpdate"
+    :focusable="false"
+  /></span></span>
+  <span
+    v-else
+    class="quiet"
+    data-testid="connection-badge"
+    :data-status="connection.status"
+  ><i aria-hidden="true" /><span class="word">{{ word }}</span></span>
 </template>
 
 <style scoped>
-.conn {
+.quiet,
+.chip {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-}
-.badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
+  gap: var(--space-2);
   font-size: var(--text-xs);
+  white-space: nowrap;
+}
+.quiet {
   color: var(--muted);
 }
-.badge i {
+i {
   width: 8px;
   height: 8px;
   border-radius: 50%;
   background: var(--muted);
+  flex: none;
 }
 [data-status="live"] i {
   background: var(--ok);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 25%, transparent);
 }
-[data-status="reconnecting"] i {
+.chip {
+  height: 24px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+}
+.chip.warn {
+  background: var(--tint-warn);
+  color: var(--warn);
+}
+.chip.warn i {
   background: var(--warn);
 }
-.banner {
-  margin: 0;
-  padding: 1px 8px;
-  border: 1px dashed var(--warn);
-  border-radius: var(--radius-sm);
-  color: var(--warn);
-  font-size: var(--text-xs);
+.chip.crit {
+  background: var(--tint-crit);
+  color: var(--crit);
+}
+.chip.crit i {
+  background: var(--crit);
+}
+.age {
+  color: var(--muted);
+}
+@media (max-width: 479px) {
+  .age {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+@media (max-width: 999px) {
+  .word,
+  .more {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
 }
 </style>

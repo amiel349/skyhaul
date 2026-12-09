@@ -61,34 +61,33 @@ async function keepGoing(): Promise<void> {
     aria-label="Idle warning"
     data-testid="idle-banner"
   >
-    <p role="alert">
-      Your simulation is about to stop because nothing has happened for a while.
+    <span
+      class="sr"
+      role="alert"
+    >Your simulation is about to stop because nothing has happened for a while.</span>
+    <p class="line">
+      <template v-if="secondsLeft > 0">
+        Stops in
+        <span
+          role="timer"
+          data-testid="idle-countdown"
+        >{{ countdown }}</span>
+        for inactivity
+      </template>
+      <template v-else>
+        Stops for inactivity at any moment
+      </template>
+      <span aria-hidden="true">·</span>
+      <AppButton
+        size="sm"
+        variant="primary"
+        :loading="sending"
+        data-testid="idle-keep-going"
+        @click="void keepGoing()"
+      >
+        Keep going
+      </AppButton>
     </p>
-    <p
-      v-if="secondsLeft > 0"
-      class="time"
-    >
-      Time left:
-      <span
-        role="timer"
-        data-testid="idle-countdown"
-      >{{ countdown }}</span>
-    </p>
-    <p
-      v-else
-      class="time"
-    >
-      It can stop at any moment.
-    </p>
-    <AppButton
-      size="sm"
-      variant="primary"
-      :loading="sending"
-      data-testid="idle-keep-going"
-      @click="void keepGoing()"
-    >
-      Keep going
-    </AppButton>
     <p
       v-if="failed"
       class="err"
@@ -104,24 +103,38 @@ async function keepGoing(): Promise<void> {
 .banner {
   display: flex;
   align-items: center;
+  justify-content: center;
   flex-wrap: wrap;
-  gap: 6px 14px;
-  padding: 8px 14px;
-  background: var(--panel);
-  border: 1px solid var(--warn);
-  border-radius: var(--radius-lg);
+  gap: var(--space-1) var(--space-3);
+  min-height: 36px;
+  padding: var(--space-1) var(--space-4);
+  background: var(--tint-warn);
+  color: var(--ink);
+  border-bottom: 1px solid var(--warn);
+  font-size: var(--text-sm);
 }
 p {
   margin: 0;
 }
-.time {
-  font-variant-numeric: tabular-nums;
+.line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }
 [role="timer"] {
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   color: var(--warn);
 }
 .err {
   color: var(--crit);
+}
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 </style>

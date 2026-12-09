@@ -1,14 +1,16 @@
 <script setup lang="ts">
-// A short checklist for the owner of a running simulation. A step is ticked by what the stores
+// A short checklist for the owner of a running simulation, as a "Try this 1/4" pill in the header with a
+// popover that lists the steps and the next hint. A step is ticked by what the stores
 // observe (a command the drone accepted, an alert and its acknowledgement), never by a click here.
 // Ticks and dismissal are kept in sessionStorage for one run (no credential); a new run starts over.
-import { computed, ref, watch } from "vue";
+import { computed, ref, useId, watch } from "vue";
 import { useAlertsStore } from "../stores/alerts";
 import { useAuthStore } from "../stores/auth";
 import { useCommandsStore } from "../stores/commands";
 import { namespaceOf } from "../stores/namespace";
 import { useSandboxStore } from "../stores/sandbox";
 import AppButton from "./AppButton.vue";
+import { usePopover } from "./usePopover";
 
 const STORAGE_KEY = "skyhaul.try-this";
 
@@ -120,101 +122,137 @@ const hint = computed(
 );
 const allDone = computed(() => progress.value?.done.length === STEPS.length);
 
+const root = ref<HTMLElement | null>(null);
+const pill = ref<InstanceType<typeof AppButton> | null>(null);
+const popover = usePopover(root, () => pill.value?.$el.focus());
+const panelId = useId();
+
 function dismiss(): void {
   if (!progress.value) return;
+  popover.close();
   progress.value = { ...progress.value, dismissed: true };
   save(progress.value);
 }
 </script>
 
 <template>
-  <section
+  <div
     v-if="progress && !progress.dismissed"
+    ref="root"
     class="try"
-    aria-labelledby="try-heading"
     data-testid="try-this"
+    v-on="popover.handlers"
   >
-    <div class="head">
+    <AppButton
+      ref="pill"
+      size="sm"
+      :aria-expanded="popover.open.value"
+      :aria-controls="popover.open.value ? panelId : undefined"
+      data-testid="try-this-pill"
+      @click="popover.toggle()"
+    >
+      <span class="label-text">Try this</span>
+      <span
+        class="count"
+        data-testid="try-this-count"
+      >{{ progress.done.length }}/{{ STEPS.length }}</span>
+    </AppButton>
+    <section
+      v-if="popover.open.value"
+      :id="panelId"
+      class="panel"
+      aria-labelledby="try-heading"
+      data-testid="try-this-panel"
+    >
       <h2 id="try-heading">
         Try this
       </h2>
-      <span
-        class="count"
-        role="status"
-        data-testid="try-this-count"
-      >{{ progress.done.length }} of {{ STEPS.length }} done</span>
-    </div>
-    <ul aria-labelledby="try-heading">
-      <li
-        v-for="step in STEPS"
-        :key="step.id"
-        :class="{ done: isDone(step.id) }"
-        :data-done="isDone(step.id)"
-        :data-testid="`try-this-${step.id}`"
+      <ul aria-labelledby="try-heading">
+        <li
+          v-for="step in STEPS"
+          :key="step.id"
+          :class="{ done: isDone(step.id) }"
+          :data-done="isDone(step.id)"
+          :data-testid="`try-this-${step.id}`"
+        >
+          <span
+            class="box"
+            aria-hidden="true"
+          />
+          <span class="label">{{ step.label }}</span>
+          <span class="sr">{{ isDone(step.id) ? "(done)" : "(to do)" }}</span>
+        </li>
+      </ul>
+      <p
+        class="hint"
+        data-testid="try-this-hint"
       >
-        <span
-          class="box"
-          aria-hidden="true"
-        />
-        <span class="label">{{ step.label }}</span>
-        <span class="sr">{{ isDone(step.id) ? "(done)" : "(to do)" }}</span>
-      </li>
-    </ul>
-    <AppButton
-      size="sm"
-      variant="ghost"
-      class="dismiss"
-      aria-label="Dismiss the checklist"
-      data-testid="try-this-dismiss"
-      @click="dismiss"
-    >
-      Dismiss
-    </AppButton>
-    <p
-      class="hint"
-      data-testid="try-this-hint"
-    >
-      {{ allDone ? "" : "Next: " }}{{ hint }}
-    </p>
-  </section>
+        {{ allDone ? "" : "Next: " }}{{ hint }}
+      </p>
+      <AppButton
+        size="sm"
+        variant="ghost"
+        class="dismiss"
+        aria-label="Dismiss the checklist"
+        data-testid="try-this-dismiss"
+        @click="dismiss"
+      >
+        Dismiss
+      </AppButton>
+    </section>
+  </div>
 </template>
 
 <style scoped>
 .try {
+  position: relative;
+}
+@media (max-width: 699px) {
+  .label-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+.count {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + var(--space-2));
+  z-index: 2000;
   display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 20px;
-  padding: 6px 14px;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 320px;
+  max-width: 90vw;
+  padding: var(--space-3);
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
-}
-.head {
-  display: flex;
-  align-items: center;
-  gap: 12px;
+  box-shadow: var(--shadow-pop);
 }
 h2 {
   margin: 0;
-  font-size: var(--text-xs);
+  font-size: var(--text-lg);
   font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--muted);
 }
-.count,
 .hint {
-  font-size: var(--text-xs);
+  margin: 0;
+  font-size: var(--text-sm);
   color: var(--muted);
 }
 .dismiss {
-  margin-left: auto;
+  align-self: flex-end;
 }
 ul {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px 20px;
+  flex-direction: column;
+  gap: var(--space-2);
   list-style: none;
   margin: 0;
   padding: 0;
@@ -223,7 +261,7 @@ ul {
 li {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
 }
 .box {
   position: relative;
@@ -258,10 +296,5 @@ li {
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
-}
-.hint {
-  /* A line of its own under the steps. */
-  flex-basis: 100%;
-  margin: 0;
 }
 </style>

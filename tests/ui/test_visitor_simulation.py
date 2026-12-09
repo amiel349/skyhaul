@@ -71,7 +71,7 @@ class TestVisitorSimulation:
         fleet_page = visitor.ui.fleet.open()
 
         expect(fleet_page.simulation.locators.state).to_have_text("Running")
-        expect(fleet_page.simulation.locators.drone_count).to_have_text("5 drones")
+        expect(fleet_page.simulation.locators.drone_count).to_have_text("5")
         first = visitor.wait_for_simulation(SandboxState.RUNNING)
         assert (first.drone_count, len(first.drone_ids)) == (FIRST_FLEET_SIZE, FIRST_FLEET_SIZE)
         courier_id = first.drone_ids[0]
@@ -117,7 +117,7 @@ class TestVisitorSimulation:
         (drone_id,) = second.drone_ids
         assert drone_id not in first.drone_ids
         visitor.wait_until_live(drone_id)
-        expect(simulation.locators.drone_count).to_have_text("1 drone")
+        expect(simulation.locators.drone_count).to_have_text("1")
         expect(fleet_page.fleet_list.row(drone_id).locators.flight_state).to_have_attribute(
             "data-state", FLIGHT_STATE
         )

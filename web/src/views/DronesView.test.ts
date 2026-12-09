@@ -153,7 +153,7 @@ describe("DronesView", () => {
     await expect.element(cell("<b>bold</b>")).toBeInTheDocument();
   });
 
-  it("tells a role with a simulation how to get drones, and shows the simulation controls", async () => {
+  it("tells a role with a simulation how to get drones, and starts one for a visitor", async () => {
     fakeDb.sandbox.enable();
 
     await render("visitor");
@@ -161,19 +161,19 @@ describe("DronesView", () => {
     await expect
       .element(page.getByText("No drones. Start a simulation with New simulation in the top bar", { exact: true }))
       .toBeInTheDocument();
-    await expect.element(button("New simulation")).toBeInTheDocument();
     // A visitor with no run gets one started by the page. Wait until the API has received that request: if
     // the test ended first, its POST landed in the next test, after that test had set up its own simulation,
-    // and replaced it ("Starting" on screen is not enough, the chip shows it before the request is sent).
+    // and replaced it.
     await expect.poll(() => fakeDb.sandbox.starts).toHaveLength(1);
   });
 
-  it("starts the visitor's simulation view on this page", async () => {
+  it("asks for the visitor's running simulation when the page opens, and starts no other", async () => {
     fakeDb.sandbox.enable(sandboxFaketory.build({ drone_count: 2 }));
 
     await render("visitor");
 
-    await expect.element(page.getByText("Running", { exact: true })).toBeInTheDocument();
+    await expect.poll(() => fakeDb.sandbox.reads).toBeGreaterThan(0);
+    expect(fakeDb.sandbox.starts).toEqual([]);
   });
 
   it("says so when there are no drones", async () => {

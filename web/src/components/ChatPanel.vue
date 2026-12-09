@@ -6,7 +6,8 @@ import AppButton from "./AppButton.vue";
 import ChatClarify from "./ChatClarify.vue";
 import ChatProposal from "./ChatProposal.vue";
 
-withDefaults(defineProps<{ available?: boolean }>(), { available: true });
+// `canPick` is false off the Map page: Pick on map needs the map, so it says why instead of acting.
+withDefaults(defineProps<{ available?: boolean; canPick?: boolean }>(), { available: true, canPick: true });
 defineEmits<{ close: [] }>();
 const chat = useChatStore();
 const mapPick = useMapPickStore();
@@ -239,7 +240,8 @@ watch(
           v-else
           variant="ghost"
           size="sm"
-          :disabled="chat.busy"
+          :disabled="chat.busy || !canPick"
+          :reason="canPick ? undefined : 'Pick on map works on the Map page'"
           @click="mapPick.startPin()"
         >
           Pick on map

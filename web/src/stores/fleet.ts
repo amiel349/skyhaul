@@ -134,6 +134,7 @@ export const useFleetStore = defineStore("fleet", () => {
       onConnect: () => {
         clearTimeout(rejoinTimer); // already back
         connection.set("live");
+        connection.touch();
         // A visitor's socket may connect only after the page loaded (the sandbox came later).
         if (hasConnected || auth.isVisitor) {
           // Events sent while we were away are gone: REST is the source of truth.
@@ -155,19 +156,39 @@ export const useFleetStore = defineStore("fleet", () => {
         if (reason === "io server disconnect" && auth.isVisitor) rejoin();
       },
       onDroneState: (event) => {
+        connection.touch();
         applyState(event);
         // A plan may be waiting for this drone to land.
         useMissionsStore().checkWaiting(event.drone_id);
       },
       onCommandUpdated: (event) => {
+        connection.touch();
         if (auth.can("command:send")) useCommandsStore().applyUpdate(event);
       },
-      onMissionUpdated: (event) => useMissionsStore().applyEvent(event),
-      onMissionRemoved: (event) => useMissionsStore().applyRemoved(event.id),
-      onAlertRaised: (event) => useAlertsStore().applyUpdate(event),
-      onAlertUpdated: (event) => useAlertsStore().applyUpdate(event),
-      onAlertRemoved: (event) => useAlertsStore().applyRemoved(event.ids),
-      onSandboxUpdated: (event) => sandbox.applyEvent(event),
+      onMissionUpdated: (event) => {
+        connection.touch();
+        useMissionsStore().applyEvent(event);
+      },
+      onMissionRemoved: (event) => {
+        connection.touch();
+        useMissionsStore().applyRemoved(event.id);
+      },
+      onAlertRaised: (event) => {
+        connection.touch();
+        useAlertsStore().applyUpdate(event);
+      },
+      onAlertUpdated: (event) => {
+        connection.touch();
+        useAlertsStore().applyUpdate(event);
+      },
+      onAlertRemoved: (event) => {
+        connection.touch();
+        useAlertsStore().applyRemoved(event.ids);
+      },
+      onSandboxUpdated: (event) => {
+        connection.touch();
+        sandbox.applyEvent(event);
+      },
       onSandboxRequired: () => {
         connection.set("offline");
         // Not a lost session. Ask what we have; if there is a live run after all, try again.

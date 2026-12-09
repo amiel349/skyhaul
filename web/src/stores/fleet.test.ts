@@ -66,6 +66,23 @@ describe("fleet store", () => {
     expect(connection.status).toBe("live");
   });
 
+  it("notes when the socket last brought data, so the header can show how stale an offline feed is", async () => {
+    await signedIn();
+    const fleet = useFleetStore();
+    const connection = useConnectionStore();
+    fleet.startRealtime();
+    expect(connection.lastUpdateAt).toBeNull();
+
+    fake.handlers!.onConnect();
+    const connected = connection.lastUpdateAt;
+    expect(connected).not.toBeNull();
+    vi.useFakeTimers({ now: Date.now() + 60_000, toFake: ["Date"] });
+    fake.handlers!.onDroneState(droneStateEventFaketory.build({ drone_id: "d1" }));
+
+    expect(connection.lastUpdateAt).toBeGreaterThan(connected!);
+    vi.useRealTimers();
+  });
+
   it("keeps the list order when a state arrives, and puts a new drone in id order", () => {
     const fleet = useFleetStore();
     fleet.drones.set("d2", { id: "d2", name: "b", state: null });

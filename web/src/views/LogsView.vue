@@ -6,7 +6,6 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { CommandLogEntry, CommandStatus, CommandType, MissionEventKind, MissionEventLogEntry } from "../api/types";
 import AppButton from "../components/AppButton.vue";
-import AppHeader from "../components/AppHeader.vue";
 import AppSelect from "../components/AppSelect.vue";
 import DataTable from "../components/DataTable.vue";
 import type { Column } from "../components/dataTable";
@@ -212,7 +211,6 @@ async function loadMore(which: LogTab): Promise<void> {
 
 <template>
   <div class="page">
-    <AppHeader />
     <main
       class="main"
       aria-labelledby="logs-page-heading"
@@ -595,7 +593,7 @@ async function loadMore(which: LogTab): Promise<void> {
   flex-direction: column;
   gap: 12px;
   padding: 12px;
-  min-height: 100vh;
+  flex: 1;
 }
 .main {
   display: flex;
