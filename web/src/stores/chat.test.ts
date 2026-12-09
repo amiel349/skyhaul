@@ -161,4 +161,16 @@ describe("chat store", () => {
 
     expect(useMapPickStore().pin).toBeNull();
   });
+
+  it("keeps a picked map point when the send fails, so a retry carries it", async ({ chat }) => {
+    const point = { lat: 32.08, lon: 34.8 };
+    server.use(chatEndpoints.rejectMessage(503, "Chat is unavailable."));
+    useMapPickStore().startPin();
+    useMapPickStore().pick(point.lat, point.lon);
+
+    await chat.send(text);
+
+    expect(chat.turns[0]?.error).toBe("Chat is unavailable.");
+    expect(useMapPickStore().pin).toEqual(point);
+  });
 });

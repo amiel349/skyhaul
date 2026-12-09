@@ -46,9 +46,10 @@ export const useChatStore = defineStore("chat", () => {
     const text = input.trim();
     if (busy.value || !text || text.length > 500) return;
     // A picked point goes with this one message only: a follow-up needs a new click (ADR 0025).
+    // It stays pending until the reply arrives, so a failed send can be tried again with it.
     const mapPick = useMapPickStore();
-    const pin = mapPick.pin ? { lat: mapPick.pin.lat, lon: mapPick.pin.lon } : undefined;
-    mapPick.clearPin();
+    const pending = mapPick.pin;
+    const pin = pending ? { lat: pending.lat, lon: pending.lon } : undefined;
     const turn: ChatTurn = reactive({ id: ++nextId, text, consumed: false, ...(pin ? { mapPoint: pin } : {}) });
     turns.value.push(turn);
     busy.value = true;
@@ -59,8 +60,10 @@ export const useChatStore = defineStore("chat", () => {
         signal,
       });
       if (signal.aborted) return;
-      if (data) turn.reply = data;
-      else turn.error = messageError(response, error);
+      if (data) {
+        turn.reply = data;
+        if (pending && mapPick.pin === pending) mapPick.clearPin();
+      } else turn.error = messageError(response, error);
     } catch {
       if (!signal.aborted) turn.error = "Could not reach SkyhaulAI. Please try again.";
     } finally {

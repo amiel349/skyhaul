@@ -13,7 +13,9 @@ HOME = re.compile(r"(?:return|bring|send) (?:the )?(?P<drone>.+?) (?:home|to bas
 STATUS = re.compile(r"(?:status of|where is) (?:the )?(?P<drone>.+)")
 MISSION = re.compile(r"plan (?:a )?mission for (?:the )?(?P<drone>.+?) to (?P<place>.+)")
 # Words for the point picked with Pick on map. Without a map point the scope check refuses it.
-PIN_WORDS = frozenset({"here", "there", "the pin", "map pin", "the map pin", "the point"})
+PIN_WORDS = frozenset(
+    {"here", "there", "this point", "the point", "the pin", "map pin", "the map pin"}
+)
 
 
 def _drone(name: str, snapshot: Snapshot) -> Drone | None:
@@ -41,8 +43,9 @@ def parse_rules(message: str, snapshot: Snapshot) -> list[dict[str, Any]]:
     for operation, pattern in (
         ("return_home", HOME),
         ("land", LAND),
-        ("fly_to", HERE),
+        # "to here" first: HERE alone would read "drone 1 to" as the drone.
         ("fly_to", FLY),
+        ("fly_to", HERE),
         ("plan_mission", MISSION),
         ("status", STATUS),
     ):

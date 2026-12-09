@@ -1130,13 +1130,24 @@ def test_memory_keeps_the_map_pin_but_never_the_point(chat: Chat) -> None:
     assert str(PIN["lat"]) not in stored
 
 
-def test_the_rules_fly_here_with_a_map_point(chat: Chat) -> None:
-    response = chat.post("Fly drone 1 here", map_point=PIN)
+HERE_PHRASES = [
+    "Fly drone 1 here",
+    "fly drone 1 to here",
+    "send drone 1 to there",
+    "Fly drone 1 to this point",
+    "Send drone 1 to the pin",
+]
+
+
+@pytest.mark.parametrize("text", HERE_PHRASES)
+def test_the_rules_fly_here_with_a_map_point(chat: Chat, text: str) -> None:
+    response = chat.post(text, map_point=PIN)
 
     assert "the point you picked on the map" in response.json["steps"][0]["description"]
 
 
-def test_the_rules_ask_for_a_click_without_a_map_point(chat: Chat) -> None:
-    response = chat.post("Fly drone 1 here")
+@pytest.mark.parametrize("text", HERE_PHRASES)
+def test_the_rules_ask_for_a_click_without_a_map_point(chat: Chat, text: str) -> None:
+    response = chat.post(text)
 
     assert response.json["text"] == "Pick a point with Pick on map first, then ask again."
