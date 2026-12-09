@@ -1,21 +1,34 @@
 <script setup lang="ts">
-import { computed, watch } from "vue";
+// The compact log under the command form: the last five commands, each one line (type, outcome, how long ago).
+// The payload and the exact time open under the row; the full history is on the Logs page (admin).
+import { computed, reactive, watch } from "vue";
 import type { Command, CommandStatus } from "../api/types";
-import { formatTimestamp } from "./format";
+import { useAuthStore } from "../stores/auth";
+import { useCommandsStore } from "../stores/commands";
+import { formatExact } from "./format";
+import AppIcon from "./AppIcon.vue";
+import RelTime from "./RelTime.vue";
 import StatusChip from "./StatusChip.vue";
 import type { Tone } from "./status";
-import { useCommandsStore } from "../stores/commands";
 
 const props = defineProps<{ droneId: string }>();
 
+const SHOWN = 5;
+const auth = useAuthStore();
 const commands = useCommandsStore();
-const rows = computed(() => commands.forDrone(props.droneId));
+const rows = computed(() => commands.forDrone(props.droneId).slice(0, SHOWN));
 const loadError = computed(() => commands.loadError.get(props.droneId) ?? null);
+const canSeeLogs = computed(() => auth.can("logs:read"));
+/** The rows that are open, by command id. */
+const open = reactive(new Set<string>());
 
 // The history loads when the drone's detail opens (and when another drone is opened).
 watch(
   () => props.droneId,
-  (id) => void commands.load(id),
+  (id) => {
+    open.clear();
+    void commands.load(id);
+  },
   { immediate: true },
 );
 
@@ -27,6 +40,11 @@ const TONE: Record<CommandStatus, Tone> = {
   TIMED_OUT: "crit",
   FAILED: "crit",
 };
+
+function toggle(id: string): void {
+  if (open.has(id)) open.delete(id);
+  else open.add(id);
+}
 
 // Names, details and reasons are untrusted drone text: always interpolated, never HTML.
 // A list (the waypoints of START_MISSION) is summarised by its size, an object is shown as compact
@@ -40,6 +58,10 @@ const payloadText = (command: Command): string =>
   Object.entries(command.payload)
     .map(([key, value]) => `${key} ${formatValue(value)}`)
     .join(", ");
+const exactTime = (command: Command): string => {
+  const exact = formatExact(command.created_at);
+  return exact ? `${exact.utc} · local ${exact.local}` : "";
+};
 </script>
 
 <template>
@@ -70,105 +92,188 @@ const payloadText = (command: Command): string =>
       class="item"
       :data-testid="`command-row-${command.id}`"
     >
-      <div class="line">
-        <strong :data-testid="`command-type-${command.id}`">{{ command.type }}</strong>
+      <button
+        type="button"
+        class="line"
+        :aria-expanded="open.has(command.id)"
+        :aria-controls="`command-detail-${command.id}`"
+        :data-testid="`command-toggle-${command.id}`"
+        @click="toggle(command.id)"
+      >
+        <AppIcon
+          name="chevron"
+          class="chev"
+          :class="{ open: open.has(command.id) }"
+        />
+        <strong
+          class="type"
+          :data-testid="`command-type-${command.id}`"
+        >{{ command.type }}</strong>
         <StatusChip
           :state="command.status"
           :tone="TONE[command.status]"
           :testid="`command-status-${command.id}`"
         />
-        <span
+        <StatusChip
           v-if="command.late"
-          class="late"
-          :data-testid="`command-late-${command.id}`"
-        >Late reply</span>
-      </div>
-      <div
-        v-if="payloadText(command)"
-        class="mono muted"
-        :data-testid="`command-payload-${command.id}`"
-      >
-        {{ payloadText(command) }}
-      </div>
-      <div
+          state="LATE"
+          tone="warn"
+          text="Late reply"
+          :testid="`command-late-${command.id}`"
+        />
+        <RelTime
+          class="when"
+          :iso="command.created_at"
+          :focusable="false"
+        />
+      </button>
+      <!-- Why it went wrong, without opening the row. -->
+      <p
         v-if="command.status === 'NACKED'"
-        class="crit"
+        class="why"
         :data-testid="`command-nack-${command.id}`"
       >
-        <span :data-testid="`command-nack-reason-${command.id}`">{{ command.nack_reason }}</span>
-        <span
-          v-if="command.nack_detail"
-          :data-testid="`command-nack-detail-${command.id}`"
-        >: {{ command.nack_detail }}</span>
-      </div>
-      <div
+        Refused: <span :data-testid="`command-nack-reason-${command.id}`">{{ command.nack_reason }}</span>
+      </p>
+      <p
         v-if="command.status === 'TIMED_OUT'"
-        class="crit"
+        class="why"
         :data-testid="`command-timeout-${command.id}`"
       >
         No reply from drone
-      </div>
-      <div
+      </p>
+      <p
         v-if="command.status === 'FAILED'"
-        class="crit"
+        class="why"
         :data-testid="`command-failed-${command.id}`"
       >
         Not sent to the drone
-      </div>
+      </p>
       <div
-        class="mono muted"
-        :data-testid="`command-time-${command.id}`"
+        v-if="open.has(command.id)"
+        :id="`command-detail-${command.id}`"
+        class="detail"
       >
-        {{ formatTimestamp(command.created_at) }}
+        <div
+          v-if="payloadText(command)"
+          class="mono"
+          :data-testid="`command-payload-${command.id}`"
+        >
+          {{ payloadText(command) }}
+        </div>
+        <div
+          v-if="command.nack_detail"
+          :data-testid="`command-nack-detail-${command.id}`"
+        >
+          {{ command.nack_detail }}
+        </div>
+        <div
+          class="mono"
+          :data-testid="`command-time-${command.id}`"
+        >
+          {{ exactTime(command) }}
+        </div>
       </div>
     </li>
   </ul>
+  <p
+    v-if="canSeeLogs && rows.length > 0"
+    class="all"
+  >
+    <RouterLink
+      :to="{ name: 'logs' }"
+      data-testid="command-see-all"
+    >
+      See all in Logs
+    </RouterLink>
+  </p>
 </template>
 
 <style scoped>
-.note {
+.note,
+.all {
   margin: 0;
+  font-size: var(--text-sm);
   color: var(--muted);
 }
 .err,
-.crit {
+.why {
   color: var(--crit);
+}
+.all a {
+  color: var(--accent);
+}
+.all a:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 .list {
   list-style: none;
-  margin: 0;
+  margin: 0 0 var(--space-2);
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
 }
 .item {
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  padding: 8px 10px;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  border-bottom: 1px solid var(--line);
   overflow-wrap: anywhere;
+}
+.item:last-child {
+  border-bottom: 0;
 }
 .line {
   display: flex;
   align-items: center;
-  gap: 8px;
   flex-wrap: wrap;
+  gap: var(--space-2);
+  min-height: 32px;
+  padding: 0 var(--space-1);
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--ink);
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-md);
+  cursor: pointer;
 }
-.late {
+.line:hover {
+  background: var(--hover);
+}
+.line:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.type {
+  font-weight: 600;
+}
+.when {
+  margin-left: auto;
   font-size: var(--text-xs);
-  color: var(--warn);
-  border: 1px solid var(--warn);
-  border-radius: var(--radius-sm);
-  padding: 1px 6px;
+  color: var(--muted);
+}
+.chev {
+  color: var(--muted);
+  transform: rotate(-90deg);
+}
+.chev.open {
+  transform: none;
+}
+.why {
+  margin: 0 0 var(--space-1) var(--space-5);
+  font-size: var(--text-xs);
+}
+.detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: 0 var(--space-1) var(--space-2) var(--space-5);
+  font-size: var(--text-xs);
+  color: var(--muted);
 }
 .mono {
   font-family: var(--font-mono);
-  font-size: var(--text-xs);
-}
-.muted {
-  color: var(--muted);
 }
 </style>

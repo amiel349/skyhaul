@@ -99,6 +99,10 @@ export const useAlertsStore = defineStore("alerts", () => {
   const loadError = reactive({ failed: false });
   /** The open alerts were read at least once (REST), so a count of them means something. */
   const openLoaded = ref(false);
+  /** The last read of the open alerts failed. With `openLoaded` it means what we hold may be out of date. */
+  const openFailed = ref(false);
+  /** The server has more open alerts than the ones we hold (the first page of the open alerts had a next page). */
+  const openMore = ref(false);
   const ackError = shallowReactive(new Map<string, string>());
   const acking = shallowReactive(new Set<string>());
   const removeError = shallowReactive(new Map<string, string>());
@@ -136,6 +140,14 @@ export const useAlertsStore = defineStore("alerts", () => {
   /** The server has more alerts for the current filters than the ones we hold. */
   const hasMore = computed(() => paging.cursor !== null && paging.forKey === filterKey(activeFilter.value));
   const visible = computed(() => sorted.value.filter((alert) => matchesFilter(alert, activeFilter.value)));
+  /**
+   * Every open alert we hold, whatever the Alerts page filters say: the tray on the map reads this one.
+   * Unacknowledged first, CRITICAL first, newest first (the order of `sorted`).
+   */
+  const open = computed(() => sorted.value.filter((alert) => !alert.cleared_at));
+  const openCritical = computed(() => open.value.filter((alert) => alert.severity === "CRITICAL").length);
+  /** The open alerts were read and the last read failed: what shows may be out of date. */
+  const stale = computed(() => openLoaded.value && openFailed.value);
   /** Unread = open (not cleared) and not yet acknowledged by anyone. */
   const unread = computed(() => sorted.value.filter(isUnread).length);
   /** Unread among the rows the table shows, so the count beside the title never contradicts the table. */
@@ -196,7 +208,12 @@ export const useAlertsStore = defineStore("alerts", () => {
     // snapshot, so one raised over the socket while it was in flight is newer and must stay.
     const heldBefore = [...byId.keys()];
     const page = await fetchPage(query);
-    if (started !== epoch || !page) return;
+    // The open alerts with no other filter are what the tray and the navigation count.
+    const isOpenRead = query.open === true && query.severity === undefined && query.drone_id === undefined;
+    if (started !== epoch) return;
+    if (isOpenRead) openFailed.value = !page;
+    if (!page) return;
+    if (isOpenRead) openMore.value = page.next_cursor != null;
     const listed = new Set(page.items.map((a) => a.id));
     // The list is newest first. With more pages to come, it says nothing about rows at or below its last one.
     const floor = page.next_cursor ? page.items.at(-1)?.raised_at : undefined;
@@ -384,6 +401,8 @@ export const useAlertsStore = defineStore("alerts", () => {
     acking.clear();
     loadError.failed = false;
     openLoaded.value = false;
+    openFailed.value = false;
+    openMore.value = false;
     filter.severity = "ALL";
     filter.droneId = "";
     filter.openOnly = true;
@@ -400,6 +419,11 @@ export const useAlertsStore = defineStore("alerts", () => {
     activeFilter,
     loadError,
     openLoaded,
+    openFailed,
+    openMore,
+    open,
+    openCritical,
+    stale,
     ackError,
     acking,
     removeError,

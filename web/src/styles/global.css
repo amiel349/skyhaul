@@ -153,6 +153,10 @@ button {
 .leaflet-tooltip.drone-tag::before {
   display: none;
 }
+/* A name nobody needs now: hidden, but still in the DOM, so the marker keeps its position data. */
+.leaflet-tooltip.drone-tag.is-hidden {
+  visibility: hidden;
+}
 .leaflet-tooltip.drone-tag.is-selected {
   border-color: var(--accent);
   font-weight: 600;

@@ -1,12 +1,13 @@
 <script setup lang="ts">
-// The header button "Remove N filtered alerts" and its confirmation (ADR 0020): count with a dry run,
-// confirm that count, and ask again if the server's matches changed in between.
+// "Remove N filtered alerts" in a ⋯ menu next to the Alerts page filters, only while something matches, and
+// its confirmation (ADR 0020): count with a dry run, confirm that count, and ask again if the server's matches
+// changed in between.
 import { computed, reactive, shallowRef } from "vue";
 import type { AlertFilter, AlertRemovePreview } from "../api/types";
 import { matchesFilter, useAlertsStore } from "../stores/alerts";
 import { useFleetStore } from "../stores/fleet";
-import AppButton from "./AppButton.vue";
 import ConfirmDialog from "./ConfirmDialog.vue";
+import RowMenu from "./RowMenu.vue";
 
 const emit = defineEmits<{ removed: [] }>();
 const alerts = useAlertsStore();
@@ -108,15 +109,15 @@ async function confirm(): Promise<void> {
 
 <template>
   <div class="bulk">
-    <AppButton
+    <!-- Nothing to remove, nothing to offer. -->
+    <RowMenu
+      v-if="shown > 0"
       class="trigger"
-      variant="danger"
-      :disabled="shown === 0"
-      data-testid="alerts-remove-filtered"
-      @click="ask"
-    >
-      Remove {{ shown }} filtered {{ plural(shown) }}
-    </AppButton>
+      label="Actions for the filtered alerts"
+      :items="[{ key: 'remove', label: `Remove ${shown} filtered ${plural(shown)}`, tone: 'danger' }]"
+      testid="alerts-remove-filtered"
+      @select="ask"
+    />
     <p
       v-if="error"
       class="line err"
@@ -181,8 +182,7 @@ async function confirm(): Promise<void> {
 .bulk {
   display: contents;
 }
-/* A flex child of the header row (through .bulk): the default size is as tall as a select, and sitting at the
-   bottom puts it level with the selects, which have their label above, also after the row wraps. */
+/* A flex child of the filter row (through .bulk): sits level with the selects, which have their label above. */
 .trigger {
   align-self: flex-end;
 }

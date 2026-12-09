@@ -32,9 +32,6 @@ export function missingTests(vueFiles, exists) {
  * goes when its PR lands; a new entry is not added: use `<RelTime :iso="...">`.
  */
 export const TIMESTAMP_ALLOWED = {
-  "src/components/AlertList.vue": "UI-3 (alert tray)",
-  "src/components/CommandList.vue": "UI-3 (compact command log)",
-  "src/components/DronePanel.vue": "UI-3 (inspector details)",
   "src/components/MissionDetail.vue": "UI-5 (relative timeline)",
   "src/components/MissionList.vue": "UI-5 (mission rows)",
   "src/views/AlertsView.vue": "UI-7 (alerts table)",

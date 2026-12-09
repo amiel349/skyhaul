@@ -25,7 +25,7 @@ describe("AppIcon", () => {
     expect([box.width, box.height]).toEqual([size, size]);
   });
 
-  it.each(["spark", "close", "more", "info", "chevron", "send", "pin", "refresh", "plus", "check", "alert", "crosshair"] as const)(
+  it.each(["spark", "close", "more", "info", "chevron", "send", "pin", "refresh", "plus", "check", "alert", "crosshair", "layers"] as const)(
     "draws the %s icon with at least one shape",
     async (name) => {
       await renderComponent(AppIcon, { props: { name, label: name } });

@@ -382,4 +382,45 @@ describe("AlertsView", () => {
     await expect.element(page.getByRole("cell", { name: "LOW_BATTERY" })).toBeInTheDocument();
     await expect.element(page.getByText(/More alerts exist/)).not.toBeInTheDocument();
   });
+
+  describe("Remove filtered", () => {
+    const actions = () => page.getByRole("button", { name: "Actions for the filtered alerts" });
+
+    it("offers Remove N filtered alerts in a ⋯ menu next to the filters, and removes what the filters match", async () => {
+      fakeDb.alerts.add(
+        alertFaketory.build({ id: A1, drone_id: "d1" }),
+        alertFaketory.build({ id: A2, drone_id: "d1", code: "LINK_LOST" }),
+        alertFaketory.build({ id: A3, drone_id: "d2" }),
+      );
+      await render();
+      await userEvent.selectOptions(page.getByLabelText("Drone"), "d1");
+      await expect.element(page.getByRole("cell", { name: "LINK_LOST" })).toBeInTheDocument();
+
+      await userEvent.click(actions());
+      await userEvent.click(page.getByRole("menuitem", { name: "Remove 2 filtered alerts" }));
+      await userEvent.click(page.getByRole("dialog", { name: "Remove filtered alerts?" }).getByRole("button", { name: "Remove", exact: true }));
+
+      await expect.element(page.getByRole("cell", { name: "LINK_LOST" })).not.toBeInTheDocument();
+      expect(fakeDb.alerts.alerts.map((a) => a.id)).toEqual([A3]);
+      // Nothing matches any more: nothing to offer, and the keyboard is not left on a button that is gone.
+      await expect.element(actions()).not.toBeInTheDocument();
+      await expect.element(page.getByRole("heading", { name: "Alerts", level: 1 })).toHaveFocus();
+    });
+
+    it("offers nothing while no alert matches", async () => {
+      await render();
+
+      await expect.element(page.getByText("No alerts", { exact: true })).toBeInTheDocument();
+      await expect.element(actions()).not.toBeInTheDocument();
+    });
+
+    it("offers nothing to a role that may not remove alerts", async () => {
+      fakeDb.alerts.add(alertFaketory.build({ id: A1 }));
+
+      await render("viewer");
+
+      await expect.element(page.getByRole("cell", { name: "LOW_BATTERY" })).toBeInTheDocument();
+      await expect.element(actions()).not.toBeInTheDocument();
+    });
+  });
 });

@@ -1,11 +1,6 @@
 from __future__ import annotations
 
-import re
-
-from playwright.sync_api import Locator
-
-from tests.infra.ui.widgets.confirm_dialog import ConfirmDialog
-from tests.infra.ui.widgets.select import Select
+from playwright.sync_api import Locator, expect
 
 
 class AlertRowLocators:
@@ -23,7 +18,7 @@ class AlertRowLocators:
 
     @property
     def acknowledged_note(self) -> Locator:
-        """ "Acknowledged by ... at ...", there once somebody acknowledged."""
+        """ "Acknowledged by ...", there once somebody acknowledged."""
         return self._root.get_by_test_id(f"alert-acked-{self._id}")
 
     @property
@@ -44,9 +39,13 @@ class AlertsPanelLocators:
         self._root = root
 
     @property
-    def total(self) -> Locator:
-        """The number of alerts in the table; it follows the filters."""
-        return self._root.get_by_test_id("alert-badge-count")
+    def toggle(self) -> Locator:
+        """The bar of the tray: it folds and opens the rows."""
+        return self._root.get_by_test_id("alerts-toggle")
+
+    @property
+    def summary(self) -> Locator:
+        return self._root.get_by_test_id("alerts-summary").first
 
     @property
     def rows(self) -> Locator:
@@ -55,30 +54,22 @@ class AlertsPanelLocators:
     def row(self, alert_id: str) -> Locator:
         return self._root.get_by_test_id(f"alert-row-{alert_id}")
 
-    @property
-    def drone_filter(self) -> Locator:
-        return self._root.get_by_label("Drone", exact=True)
-
-    @property
-    def remove_filtered_button(self) -> Locator:
-        return self._root.get_by_role("button", name=re.compile(r"^Remove \d+ filtered alerts?$"))
-
 
 class AlertsPanel:
-    """The alert table. It shows every drone's alerts, other tests' included: filter by your
-    drone before you count or remove."""
+    """The alert tray under the map. It counts every open alert, other tests' included, and
+    has no filters: find your alert by its id."""
 
-    def __init__(self, root: Locator, *, remove_filtered_dialog: ConfirmDialog) -> None:
+    def __init__(self, root: Locator) -> None:
         self.locators = AlertsPanelLocators(root)
-        self._remove_filtered_dialog = remove_filtered_dialog
+
+    def unfold(self) -> None:
+        """Show the rows of a folded tray. The tray opens itself for an unacknowledged critical
+        alert, and the bar toggles, so the check and the click are one step in the page: a
+        stale read cannot fold a tray that opened meanwhile."""
+        toggle = self.locators.toggle
+        toggle.evaluate("el => { if (el.getAttribute('aria-expanded') === 'false') el.click(); }")
+        expect(toggle).to_have_attribute("aria-expanded", "true")
 
     def row(self, alert_id: str) -> AlertRow:
+        self.unfold()
         return AlertRow(self.locators.row(alert_id), alert_id)
-
-    def filter_by_drone(self, drone_id: str) -> None:
-        Select(self.locators.drone_filter).choose(drone_id)
-
-    def remove_filtered(self) -> None:
-        """Remove every alert the filters match, and confirm. Filter by your drone first."""
-        self.locators.remove_filtered_button.click()
-        self._remove_filtered_dialog.confirm("Remove")

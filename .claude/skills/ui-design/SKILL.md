@@ -35,7 +35,8 @@ A feature composes these. It does not style its own buttons, chips, times, menus
 | Rare or destructive row action | `RowMenu` (⋯) |
 | Nothing here yet | `EmptyState` (icon, one line, the action that fixes it) |
 | Folded section | `Disclosure` |
-| Pick mode on the map | `MapPickBar` (arrives in UI-3) |
+| Pick mode on the map | `MapPickBar` |
+| Choose one of two to five options in place (a filter, a view) | `SegmentedControl` |
 
 - Do: `<AppButton variant="primary">Launch</AppButton>`. Don't: `<button class="launch">` with its own colours.
 - One primary button per area, for the next action. A danger button is red text; only the final confirm in a dialog is a solid red button.

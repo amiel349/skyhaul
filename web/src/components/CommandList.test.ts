@@ -1,27 +1,30 @@
 import { commandFaketory } from "../../tests/faketories";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { describe, expect, it } from "vitest";
 import type { Command } from "../api/types";
 import { useCommandsStore } from "../stores/commands";
+import { THEMES, axeViolations, useTheme } from "../../tests/axe";
 import { fakeDb } from "../../tests/fake-db";
 import { renderComponent } from "../../tests/render";
 import CommandList from "./CommandList.vue";
 
-async function renderList() {
-  const { pinia } = await renderComponent(CommandList, { props: { droneId: "d1" } });
+// A router, because the admin's "See all in Logs" is a link to the Logs page.
+async function renderList(role: "dispatcher" | "admin" = "dispatcher") {
+  const { pinia } = await renderComponent(CommandList, { props: { droneId: "d1" }, route: "/", user: { role } });
   return useCommandsStore(pinia);
 }
 
-const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
+const id = (n: number) => `00000000-0000-4000-8000-0000000000${String(n).padStart(2, "0")}`;
 const shown = (text: string) => page.getByText(text, { exact: true });
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const items = () => page.getByRole("listitem");
+const rowToggle = (type: string) => page.getByRole("button", { name: new RegExp(`^${type}\\b`) });
 
 describe("CommandList", () => {
-  it("loads the history when it opens and shows it newest first", async () => {
+  it("loads the history when it opens and shows it newest first, one line each: type, outcome and how long ago", async () => {
     fakeDb.commands.add(
-      commandFaketory.build({ id: id(1), type: "ARM", created_at: "2026-01-01T00:00:00Z" }),
-      commandFaketory.build({ id: id(2), type: "LAND", created_at: "2026-01-01T00:05:00Z" }),
+      commandFaketory.build({ id: id(1), type: "ARM", status: "ACKED", created_at: "2026-01-01T00:00:00Z" }),
+      commandFaketory.build({ id: id(2), type: "LAND", status: "SENT", created_at: "2026-01-01T00:05:00Z" }),
     );
 
     await renderList();
@@ -29,9 +32,52 @@ describe("CommandList", () => {
     await expect.element(page.getByRole("list", { name: "Commands of this drone" })).toBeInTheDocument();
     await expect.element(items().nth(1)).toBeInTheDocument();
     await expect.element(items().nth(0)).toMatchTextContent("LAND");
+    await expect.element(items().nth(0)).toMatchTextContent("Sent");
     await expect.element(items().nth(1)).toMatchTextContent("ARM");
-    expect(items().elements()).toHaveLength(2);
+    await expect.element(items().nth(1)).toMatchTextContent("Acked");
+    await expect.element(items().nth(1).getByRole("time")).toBeInTheDocument();
     expect(fakeDb.commands.listed).toEqual(["d1"]);
+  });
+
+  it("shows only the last five commands", async () => {
+    fakeDb.commands.add(
+      ...[1, 2, 3, 4, 5, 6, 7].map((n) => commandFaketory.build({ id: id(n), type: "ARM", created_at: `2026-01-01T00:0${n}:00Z` })),
+    );
+
+    await renderList();
+
+    await expect.element(items().nth(4)).toBeInTheDocument();
+    expect(items().elements()).toHaveLength(5);
+  });
+
+  it("keeps the payload and the exact time (UTC and local) under the row until it is opened", async () => {
+    fakeDb.commands.add(
+      commandFaketory.build({ id: id(1), type: "TAKEOFF", payload: { altitude_m: 15 } as unknown as Command["payload"], created_at: "2026-01-01T00:00:00Z" }),
+    );
+    await renderList();
+    await expect.element(page.getByText("altitude_m 15")).not.toBeInTheDocument();
+
+    await userEvent.click(rowToggle("TAKEOFF"));
+
+    await expect.element(rowToggle("TAKEOFF")).toHaveAttribute("aria-expanded", "true");
+    await expect.element(page.getByText("altitude_m 15")).toBeInTheDocument();
+    // The row's relative time carries the same text in its tooltip, so the detail is found by its test id.
+    await expect.element(page.getByTestId(`command-time-${id(1)}`)).toMatchTextContent("2026-01-01 00:00:00 UTC · local ");
+    await userEvent.click(rowToggle("TAKEOFF"));
+    await expect.element(page.getByText("altitude_m 15")).not.toBeInTheDocument();
+  });
+
+  it("opens and closes a row from the keyboard", async () => {
+    fakeDb.commands.add(commandFaketory.build({ id: id(1), type: "TAKEOFF", payload: { altitude_m: 15 } as unknown as Command["payload"] }));
+    await renderList();
+    await expect.element(rowToggle("TAKEOFF")).toBeInTheDocument();
+    (rowToggle("TAKEOFF").element() as HTMLElement).focus();
+
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText("altitude_m 15")).toBeInTheDocument();
+    await userEvent.keyboard(" ");
+
+    await expect.element(page.getByText("altitude_m 15")).not.toBeInTheDocument();
   });
 
   it("summarises a list in the payload by its size instead of printing [object Object]", async () => {
@@ -50,8 +96,9 @@ describe("CommandList", () => {
         } as unknown as Command["payload"],
       }),
     );
-
     await renderList();
+
+    await userEvent.click(rowToggle("START_MISSION"));
 
     await expect.element(page.getByText("mission_id m1, waypoints 3 items")).toBeInTheDocument();
     await expect.element(page.getByText("[object Object]")).not.toBeInTheDocument();
@@ -74,13 +121,14 @@ describe("CommandList", () => {
     expect(items().elements()).toHaveLength(1);
   });
 
-  it("shows nack_reason and nack_detail as text, never as HTML", async () => {
+  it("says Refused and the reason on the row of a NACK, and the detail, as text never HTML, when it is opened", async () => {
     const hostile = '<img src=x onerror="alert(1)">';
     fakeDb.commands.add(commandFaketory.build({ id: id(1), status: "NACKED", nack_reason: "INVALID_STATE", nack_detail: hostile }));
-
     await renderList();
 
-    await expect.element(shown("INVALID_STATE")).toBeInTheDocument();
+    await expect.element(items().first()).toMatchTextContent("Refused: INVALID_STATE");
+    await userEvent.click(rowToggle("ARM"));
+
     await expect.element(page.getByText(new RegExp(escapeRegExp(hostile)))).toBeInTheDocument();
     expect(page.getByRole("img").elements()).toHaveLength(0);
   });
@@ -102,5 +150,34 @@ describe("CommandList", () => {
     await renderList();
 
     await expect.element(shown("Not sent to the drone")).toBeInTheDocument();
+  });
+
+  it("offers See all in Logs to an admin only", async () => {
+    fakeDb.commands.add(commandFaketory.build({ id: id(1) }));
+
+    await renderList("admin");
+    await expect.element(page.getByRole("link", { name: "See all in Logs" })).toHaveAttribute("href", "/logs");
+  });
+
+  it("offers no link to the Logs to a dispatcher", async () => {
+    fakeDb.commands.add(commandFaketory.build({ id: id(1) }));
+
+    await renderList("dispatcher");
+
+    await expect.element(rowToggle("ARM")).toBeInTheDocument();
+    await expect.element(page.getByRole("link", { name: "See all in Logs" })).not.toBeInTheDocument();
+  });
+
+  it.each(THEMES)("has no accessibility violations in the %s theme", async (theme) => {
+    useTheme(theme);
+    fakeDb.commands.add(
+      commandFaketory.build({ id: id(1), status: "NACKED", nack_reason: "INVALID_STATE", nack_detail: "not flying" }),
+      commandFaketory.build({ id: id(2), type: "LAND", status: "ACKED", late: true }),
+    );
+    await renderList("admin");
+    await userEvent.click(rowToggle("ARM"));
+    await expect.element(page.getByText("not flying")).toBeInTheDocument();
+
+    expect(await axeViolations()).toEqual([]);
   });
 });

@@ -107,10 +107,7 @@ class FleetPage(BasePage):
         self.user_menu = UserMenu(self.locators.top_bar)
         self.fleet_list = FleetListPanel(self.locators.fleet_list)
         self.map = FleetMapPanel(self.locators.fleet_map)
-        self.alerts = AlertsPanel(
-            self.locators.alerts,
-            remove_filtered_dialog=self._dialog("Remove filtered alerts?"),
-        )
+        self.alerts = AlertsPanel(self.locators.alerts)
         self.drone_panel = DronePanel(self.locators.drone_panel)
         self.command_form = CommandForm(self.locators.command_form)
         self.break_something = BreakSomethingPanel(self.locators.break_something)

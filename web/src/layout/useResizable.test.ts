@@ -28,18 +28,18 @@ describe("useResizable", () => {
     api.set("fleet", 9999);
     expect(api.sizes.fleet).toBe(api.limits.value.fleet.max);
     api.reset("fleet");
-    expect(api.sizes.fleet).toBe(270);
+    expect(api.sizes.fleet).toBe(260);
   });
 
   it("saves sizes, restores them, and ignores bad stored data", async () => {
     const first = host();
     first.api.set("map", 404);
     await vi.waitFor(() =>
-      expect(JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? "{}")).toEqual({ fleet: 270, panel: 330, map: 404 }),
+      expect(JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? "{}")).toEqual({ fleet: 260, panel: 340, map: 404 }),
     );
     expect(readSizes().map).toBe(404);
 
     localStorage.setItem(LAYOUT_KEY, JSON.stringify({ fleet: "wide", panel: 9999, map: 1 }));
-    expect(readSizes()).toEqual({ fleet: 270, panel: 330, map: 420 });
+    expect(readSizes()).toEqual({ fleet: 260, panel: 340, map: 420 });
   });
 });

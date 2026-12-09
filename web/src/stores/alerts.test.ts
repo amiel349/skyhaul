@@ -51,6 +51,60 @@ describe("alerts store", () => {
     expect(store.unread).toBe(1);
   });
 
+  it("counts the open and critical alerts, and the tray's count ignores the page's filters", () => {
+    const store = useAlertsStore();
+    store.applyUpdate(alert("a1", { severity: "CRITICAL" }));
+    store.applyUpdate(alert("a2", { severity: "WARNING" }));
+    store.applyUpdate(alert("a3", { severity: "CRITICAL", cleared_at: "2026-01-01T00:06:00Z" }));
+
+    store.setFilter({ severity: "WARNING", droneId: "d9", openOnly: false });
+
+    expect(store.open.map((a) => a.id).sort()).toEqual(["a1", "a2"]);
+    expect(store.openCritical).toBe(1);
+    expect(store.visible.map((a) => a.id)).toEqual([]); // the page's filter shows none, the tray still counts both
+  });
+
+  it("is not stale before the open alerts were read, and is stale when a later read of them fails", async () => {
+    const store = useAlertsStore();
+    expect(store.openLoaded).toBe(false);
+    expect(store.stale).toBe(false);
+
+    server.use(listAlerts([alert("a1")]));
+    await store.load();
+    expect(store.openLoaded).toBe(true);
+    expect(store.stale).toBe(false);
+
+    server.use(http.get(url("/alerts"), () => HttpResponse.json({ detail: "down" }, { status: 500 })));
+    await store.refetch();
+    expect(store.stale).toBe(true);
+    expect(store.open).toHaveLength(1); // what we hold stays on show
+
+    server.use(listAlerts([alert("a1")]));
+    await store.refetch();
+    expect(store.stale).toBe(false);
+  });
+
+  it("says there are more open alerts than held when the open read has a next page, and clears it on reset", async () => {
+    server.use(http.get(url("/alerts"), () => HttpResponse.json({ items: [alert("a1")], next_cursor: "c1" })));
+    const store = useAlertsStore();
+
+    await store.load();
+    expect(store.openMore).toBe(true);
+
+    store.reset();
+    expect([store.openMore, store.openLoaded, store.stale]).toEqual([false, false, false]);
+  });
+
+  it("does not take a read of one drone or severity for a read of the open alerts", async () => {
+    const store = useAlertsStore();
+    server.use(http.get(url("/alerts"), () => HttpResponse.json({ detail: "down" }, { status: 500 })));
+    store.setFilter({ droneId: "d2" });
+    await vi.waitFor(() => expect(store.loadError.failed).toBe(true));
+
+    expect(store.openFailed).toBe(false);
+    expect(store.stale).toBe(false);
+  });
+
   it("filters by severity, drone and open only, and puts CRITICAL first within its group", () => {
     const store = useAlertsStore();
     store.applyUpdate(alert("a1", { severity: "WARNING", raised_at: "2026-01-01T00:02:00Z" }));

@@ -3,7 +3,10 @@ import { page, userEvent } from "vitest/browser";
 import { describe, expect, it } from "vitest";
 import { useFleetStore } from "../stores/fleet";
 import { fakeDb } from "../../tests/fake-db";
+import { droneEndpoints } from "../../tests/fake-endpoints";
+import { THEMES, axeViolations, useTheme } from "../../tests/axe";
 import { renderComponent } from "../../tests/render";
+import { worker } from "../../tests/worker";
 import FleetList from "./FleetList.vue";
 
 // Renders only FleetList; the fleet store is filled through the fake GET /drones.
@@ -14,28 +17,64 @@ async function renderList(...drones: ReturnType<typeof droneFaketory.build>[]) {
   return pinia;
 }
 
-// Every faketory drone is named "Drone d1" unless told otherwise, so a row is picked by the id it shows.
-const row = (id: string) => page.getByRole("button").filter({ has: page.getByText(id, { exact: true }) });
+// Every faketory drone is named "Drone d1" unless told otherwise; a row names its drone and carries its id for screen readers.
+const row = (id: string) => page.getByRole("button", { name: new RegExp(`ID ${id}\\.`) });
 const search = () => page.getByRole("searchbox", { name: "Search drones by name or id" });
+const lostOnly = () => page.getByRole("button", { name: "Lost", exact: true });
+const allDrones = () => page.getByRole("button", { name: "All", exact: true });
 
 describe("FleetList", () => {
-  it("shows a row with name, id, link chip and battery for each drone", async () => {
-    await renderList(
-      droneFaketory.build({ id: "d1", name: "Alpha" }),
-      droneFaketory.build({ id: "d2", state: liveStateFaketory.build({ link: "LOST", battery_pct: 12 }) }),
-      droneFaketory.build({ id: "d3", state: null }),
-    );
+  it("shows the fleet count in the title and one calm row per drone with its name and flight state", async () => {
+    await renderList(droneFaketory.build({ id: "d1", name: "Alpha" }), droneFaketory.build({ id: "d2", name: "Bravo" }));
 
+    await expect.element(page.getByRole("heading", { name: "Fleet 2" })).toBeInTheDocument();
     await expect.element(row("d1").getByText("Alpha", { exact: true })).toBeInTheDocument();
-    await expect.element(row("d1").getByText("d1", { exact: true })).toBeInTheDocument();
-    await expect.element(row("d1").getByText("Link up", { exact: true })).toBeInTheDocument();
-    await expect.element(row("d2").getByText("Link lost", { exact: true })).toBeInTheDocument();
-    await expect.element(row("d2").getByText("LOW 12%", { exact: true })).toBeInTheDocument();
-    // "No data" is also the state and the battery, so the chip is found by its test id.
-    await expect.element(page.getByTestId("fleet-row-chip-d3")).toHaveTextContent("No data");
+    await expect.element(row("d1").getByText("Flying", { exact: true })).toBeInTheDocument();
+    await expect.element(row("d1").getByText("80%", { exact: true })).toBeInTheDocument();
   });
 
-  it("shows the flight state, updates a row live and keeps the order", async () => {
+  it("shows the id only as a tooltip and to screen readers, not under the name, and no chip for a healthy link", async () => {
+    await renderList(droneFaketory.build({ id: "gw0-d001", name: "Alpha" }));
+
+    await expect.element(row("gw0-d001")).toHaveAttribute("title", "Alpha (gw0-d001)");
+    // Visually hidden text, so it takes no room: the row is the two lines it was built for.
+    expect(row("gw0-d001").element().getBoundingClientRect().height).toBeLessThan(52);
+    await expect.element(row("gw0-d001").getByText("Link up")).not.toBeInTheDocument();
+    await expect.element(row("gw0-d001").getByText("UP", { exact: true })).not.toBeInTheDocument();
+  });
+
+  it("says Waiting for telemetry in one muted line for a drone with no data: no chip, no bar", async () => {
+    await renderList(droneFaketory.build({ id: "d3", state: null }));
+
+    await expect.element(row("d3").getByText("Waiting for telemetry", { exact: true })).toBeInTheDocument();
+    await expect.element(row("d3").getByText("No data")).not.toBeInTheDocument();
+    await expect.element(row("d3").getByText(/%/)).not.toBeInTheDocument();
+  });
+
+  it("flags a lost link with a Link lost chip and keeps the last battery, dimmed, with its age in the tooltip", async () => {
+    await renderList(
+      droneFaketory.build({
+        id: "d2",
+        state: liveStateFaketory.build({ link: "LOST", battery_pct: 12, last_seen_at: "2026-01-01T00:00:00Z" }),
+      }),
+    );
+
+    await expect.element(row("d2").getByText("Link lost", { exact: true })).toBeInTheDocument();
+    await expect.element(row("d2").getByText("LOW 12%", { exact: true })).toBeInTheDocument();
+    await expect.element(page.getByTestId("fleet-row-battery-d2")).toHaveAttribute("title", expect.stringMatching(/^Last known battery, as of /));
+  });
+
+  it("keeps a low battery as a word, LOW or CRITICAL, with the number", async () => {
+    await renderList(
+      droneFaketory.build({ id: "d1", state: liveStateFaketory.build({ battery_pct: 18 }) }),
+      droneFaketory.build({ id: "d2", state: liveStateFaketory.build({ battery_pct: 7 }) }),
+    );
+
+    await expect.element(row("d1").getByText("LOW 18%", { exact: true })).toBeInTheDocument();
+    await expect.element(row("d2").getByText("CRITICAL 7%", { exact: true })).toBeInTheDocument();
+  });
+
+  it("updates a row live and keeps the order", async () => {
     const pinia = await renderList(droneFaketory.build({ id: "d1" }), droneFaketory.build({ id: "d2" }));
     await expect.element(row("d1").getByText("Flying", { exact: true })).toBeInTheDocument();
 
@@ -47,9 +86,8 @@ describe("FleetList", () => {
     );
 
     await expect.element(row("d1").getByText("Landing", { exact: true })).toBeInTheDocument();
-    await expect.element(page.getByRole("button").nth(0)).toMatchTextContent("d1");
-    await expect.element(page.getByRole("button").nth(1)).toMatchTextContent("d2");
-    expect(page.getByRole("button").elements()).toHaveLength(2);
+    await expect.element(page.getByRole("listitem").nth(0)).toMatchTextContent("ID d1");
+    await expect.element(page.getByRole("listitem").nth(1)).toMatchTextContent("ID d2");
   });
 
   it("searches by name or id, ignoring case, and says so when nothing matches", async () => {
@@ -66,16 +104,30 @@ describe("FleetList", () => {
     await expect.element(page.getByRole("status")).toHaveTextContent("No drones match");
   });
 
-  it("filters by link", async () => {
+  it("narrows to the lost links with the All and Lost toggle, and back", async () => {
     await renderList(
       droneFaketory.build({ id: "d1" }),
       droneFaketory.build({ id: "d2", state: liveStateFaketory.build({ link: "LOST" }) }),
     );
+    await expect.element(allDrones()).toHaveAttribute("aria-pressed", "true");
 
-    await userEvent.selectOptions(page.getByRole("combobox", { name: "Filter by link" }), "LOST");
+    await userEvent.click(lostOnly());
 
+    await expect.element(lostOnly()).toHaveAttribute("aria-pressed", "true");
     await expect.element(row("d2")).toBeInTheDocument();
     await expect.element(row("d1")).not.toBeInTheDocument();
+    await userEvent.click(allDrones());
+    await expect.element(row("d1")).toBeInTheDocument();
+  });
+
+  it("draws the search and the toggle as one clean row, with no select and no second chevron", async () => {
+    await renderList(droneFaketory.build({ id: "d1" }));
+
+    expect(page.getByRole("combobox").elements()).toHaveLength(0);
+    const field = search().element().getBoundingClientRect();
+    const toggle = page.getByRole("group", { name: "Link filter" }).element().getBoundingClientRect();
+    expect(toggle.left).toBeGreaterThanOrEqual(field.right);
+    expect(Math.abs(toggle.top + toggle.height / 2 - (field.top + field.height / 2))).toBeLessThan(2);
   });
 
   it("selects a drone by click and highlights its row", async () => {
@@ -98,6 +150,20 @@ describe("FleetList", () => {
     await userEvent.keyboard("{Tab} ");
     await expect.element(row("d3")).toHaveAttribute("aria-pressed", "true");
     await expect.element(row("d2")).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("keeps a long name on one line, cut with an ellipsis, with the whole name in the tooltip", async () => {
+    const long = "Courier with a very long name that cannot fit in a narrow rail of drones";
+    fakeDb.drones.add(droneFaketory.build({ id: "d1", name: long }));
+    const { pinia, container } = await renderComponent(FleetList);
+    (container as HTMLElement).style.width = "260px"; // the rail's width
+    await useFleetStore(pinia).loadAll();
+
+    const name = row("d1").getByText(long, { exact: true }).element() as HTMLElement;
+
+    expect(name.scrollWidth).toBeGreaterThan(name.clientWidth);
+    expect(getComputedStyle(name).textOverflow).toBe("ellipsis");
+    await expect.element(row("d1")).toHaveAttribute("title", `${long} (d1)`);
   });
 
   it("renders a hostile drone name as text, never as HTML", async () => {
@@ -126,5 +192,31 @@ describe("FleetList", () => {
     );
 
     await expect.element(row("d1").getByText("ETA unknown", { exact: true })).toBeInTheDocument();
+  });
+
+  it("says No drones yet once an empty fleet is loaded", async () => {
+    await renderList();
+
+    await expect.element(page.getByRole("status").getByText("No drones yet")).toBeInTheDocument();
+  });
+
+  it("says so when the drones cannot be loaded", async () => {
+    worker.use(droneEndpoints.respondWith(500));
+    const { pinia } = await renderComponent(FleetList);
+    await useFleetStore(pinia).loadAll();
+
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Could not load the drones");
+  });
+
+  it.each(THEMES)("has no accessibility violations in the %s theme", async (theme) => {
+    useTheme(theme);
+    await renderList(
+      droneFaketory.build({ id: "d1", name: "Alpha" }),
+      droneFaketory.build({ id: "d2", state: liveStateFaketory.build({ link: "LOST", battery_pct: 12 }) }),
+      droneFaketory.build({ id: "d3", state: null }),
+    );
+    await expect.element(row("d3")).toBeInTheDocument();
+
+    expect(await axeViolations()).toEqual([]);
   });
 });

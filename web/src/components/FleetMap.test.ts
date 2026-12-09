@@ -8,8 +8,7 @@ import { useMapPickStore } from "../stores/mapPick";
 import { useSelectionStore } from "../stores/selection";
 import { token, useThemeStore } from "../theme/theme";
 import { fakeDb } from "../../tests/fake-db";
-import { droneEndpoints } from "../../tests/fake-endpoints";
-import { worker } from "../../tests/worker";
+import { THEMES, axeViolations, useTheme } from "../../tests/axe";
 import { renderComponent } from "../../tests/render";
 import FleetMap from "./FleetMap.vue";
 
@@ -49,8 +48,18 @@ const move = (id: string, lat: number, lon = 34.8) =>
   });
 
 const trailPoints = (count: number) => expect.element(fleetMap()).toHaveAttribute("data-trail-points", String(count));
+const layersButton = () => page.getByRole("button", { name: "Layers" });
 const trailMode = () => page.getByRole("combobox", { name: "Trails" });
 const showAllHomes = () => page.getByRole("checkbox", { name: "Show all homes" });
+const pickBar = () => page.getByRole("group", { name: "Pick on map" });
+/** Trails and homes live behind the Layers button. */
+const sized = <V extends { container: HTMLElement }>(view: V): V => {
+  view.container.style.cssText = "display: grid; grid-template-rows: 1fr; width: 600px; height: 400px";
+  return view;
+};
+async function openLayers() {
+  if (layersButton().element().getAttribute("aria-expanded") !== "true") await userEvent.click(layersButton());
+}
 const home = (name: string) => page.getByRole("img", { name: `Home of ${name}` });
 
 // Lines are canvas pixels with no DOM, so they are read from Leaflet itself. Call before rendering.
@@ -201,19 +210,19 @@ describe("FleetMap", () => {
     await settleCanvas();
   });
 
-  it("in pick mode shows the crosshair and a banner, and Escape or Cancel leaves it without picking", async () => {
+  it("in pick mode shows the crosshair and the pick bar, and Escape or Cancel leaves it without picking", async () => {
     const { pinia } = await renderMap(droneFaketory.build({ id: "d1" }));
     const pick = useMapPickStore(pinia);
-    const banner = page.getByRole("status").filter({ hasText: "Click the map to set the target. Esc cancels." });
+    const banner = pickBar();
 
     pick.start();
 
-    await expect.element(banner).toBeInTheDocument();
+    await expect.element(banner).toMatchTextContent("Pick the target");
     expect(getComputedStyle(fleetMap().element()).cursor).toBe("crosshair");
     await userEvent.keyboard("{Escape}");
     await expect.element(banner).not.toBeInTheDocument();
     pick.start();
-    await userEvent.click(page.getByRole("button", { name: "Cancel" }));
+    await userEvent.click(banner.getByRole("button", { name: "Cancel" }));
     await expect.element(banner).not.toBeInTheDocument();
     expect(pick.picked).toBeNull();
     expect(pick.target).toBeNull();
@@ -236,7 +245,7 @@ describe("FleetMap", () => {
     expect(Number(label.element().getAttribute("data-lat"))).toBeCloseTo(centre("data-center-lat"), 3);
     expect(Number(label.element().getAttribute("data-lon"))).toBeCloseTo(centre("data-center-lon"), 3);
     expect(pick.picked).toEqual({ lat: Number(label.element().getAttribute("data-lat")), lon: Number(label.element().getAttribute("data-lon")) });
-    await expect.element(page.getByText("Click the map to set the target. Esc cancels.")).not.toBeInTheDocument();
+    await expect.element(pickBar()).not.toBeInTheDocument();
     await settleCanvas();
   });
 
@@ -283,12 +292,12 @@ describe("FleetMap", () => {
     const pick = useMapPickStore(pinia);
 
     pick.startPlacing(2);
-    await expect.element(page.getByText(/Click the map to place drone 1 of 2/)).toBeInTheDocument();
-    await userEvent.click(page.getByRole("button", { name: "Place at map centre" }));
-    await expect.element(page.getByText(/Click the map to place drone 2 of 2/)).toBeInTheDocument();
+    await expect.element(pickBar()).toMatchTextContent("Drone 1 of 2");
+    await userEvent.click(page.getByRole("button", { name: "Use map centre" }));
+    await expect.element(pickBar()).toMatchTextContent("Drone 2 of 2");
     await userEvent.click(fleetMap(), { position: { x: 300, y: 150 } });
 
-    await expect.element(page.getByText(/Click the map to place/)).not.toBeInTheDocument();
+    await expect.element(pickBar()).not.toBeInTheDocument();
     await expect.element(page.getByText("1", { exact: true })).toBeInTheDocument();
     await expect.element(page.getByText("2", { exact: true })).toBeInTheDocument();
     expect(pick.positions).toHaveLength(2);
@@ -310,7 +319,7 @@ describe("FleetMap", () => {
     await expect.element(page.getByRole("alert")).toHaveTextContent("Pick a point inside the demo area");
     await userEvent.keyboard("{Escape}");
 
-    await expect.element(page.getByText(/Click the map to place/)).not.toBeInTheDocument();
+    await expect.element(pickBar()).not.toBeInTheDocument();
     expect(pick.positions).toEqual([]);
     await settleCanvas();
   });
@@ -461,53 +470,90 @@ describe("FleetMap", () => {
     await settleCanvas();
   });
 
-  it("says there is no live data when drones are registered but none has a position, and hides it once one does", async () => {
-    const { pinia } = await renderMap(droneFaketory.build({ id: "d1", state: null }));
-
-    await expect.element(page.getByRole("status")).toMatchTextContent("No live data yet");
-    await expect.element(page.getByRole("status")).toMatchTextContent("Start the simulator: make sim, then make seed");
-    useFleetStore(pinia).applyState(
-      droneStateEventFaketory.build({ drone_id: "d1", state: liveStateFaketory.build({ position: at(32.1, 34.9) }) }),
-    );
-
-    await expect.element(page.getByText("No live data yet")).not.toBeInTheDocument();
-  });
-
-  it("shows no notice while any drone has a position, even if another has none yet", async () => {
-    await renderMap(
-      droneFaketory.build({ id: "d1", state: liveStateFaketory.build({ position: at(32.0123, 34.8123) }) }),
-      droneFaketory.build({ id: "d2", state: null }),
-    );
-
-    await expect.element(fleetMap()).toHaveAttribute("data-marker-count", "1");
-    await expect.element(page.getByText("No live data yet")).not.toBeInTheDocument();
-  });
-
-  it("leaves out the simulator hint in a production build", async () => {
-    vi.stubEnv("DEV", false);
-
+  it("has no title row and no dev hint above or on the map, even for drones that have no position", async () => {
     await renderMap(droneFaketory.build({ id: "d1", state: null }));
+    await expect.element(fleetMap()).toBeInTheDocument();
 
-    await expect.element(page.getByText("No live data yet")).toBeInTheDocument();
+    expect(page.getByRole("heading").elements()).toHaveLength(0);
+    await expect.element(page.getByText("Live map")).not.toBeInTheDocument();
+    await expect.element(page.getByText("No live data yet")).not.toBeInTheDocument();
     await expect.element(page.getByText(/Start the simulator/)).not.toBeInTheDocument();
   });
 
-  it("shows no notice while the first load runs, or when there are no drones", async () => {
-    let release = () => {};
-    const gate = new Promise<void>((resolve) => (release = resolve));
-    worker.use(droneEndpoints.holdUntil(gate));
-    fakeDb.drones.add(droneFaketory.build({ id: "d1", state: null }));
-    const { pinia } = await renderComponent(FleetMap);
-    const loading = useFleetStore(pinia).loadAll();
-    await expect.element(page.getByText("No live data yet")).not.toBeInTheDocument();
+  it("opens Layers with trails and homes in a popover, by click or keyboard, and Escape closes it and returns the focus", async () => {
+    await renderMap();
+    await expect.element(layersButton()).toHaveAttribute("aria-expanded", "false");
+    expect(trailMode().elements()).toHaveLength(0);
 
-    release();
-    await loading;
-    await expect.element(page.getByText("No live data yet")).toBeInTheDocument();
+    (layersButton().element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
 
-    fakeDb.drones.reset();
-    await useFleetStore(pinia).loadAll();
-    await expect.element(page.getByText("No live data yet")).not.toBeInTheDocument();
+    await expect.element(layersButton()).toHaveAttribute("aria-expanded", "true");
+    await expect.element(trailMode()).toBeVisible();
+    await expect.element(showAllHomes()).toBeVisible();
+    await userEvent.keyboard("{Tab}{Escape}");
+    await expect.element(trailMode()).not.toBeInTheDocument();
+    await expect.element(layersButton()).toHaveFocus();
+  });
+
+  it("names only the selected drone, the hovered one, a lost link and a low battery on the map", async () => {
+    const { pinia } = await renderMap(
+      droneFaketory.build({ id: "d1", name: "Quiet", state: liveStateFaketory.build({ position: at(32.01, 34.8) }) }),
+      droneFaketory.build({ id: "d2", name: "Picked", state: liveStateFaketory.build({ position: at(32.02, 34.8) }) }),
+      droneFaketory.build({ id: "d3", name: "Lost", state: liveStateFaketory.build({ link: "LOST", position: at(32.03, 34.8) }) }),
+      droneFaketory.build({ id: "d4", name: "Weak", state: liveStateFaketory.build({ battery_pct: 12, position: at(32.04, 34.8) }) }),
+    );
+    await expect.element(fleetMap()).toHaveAttribute("data-marker-count", "4");
+
+    await expect.element(marker("Quiet")).not.toBeVisible();
+    await expect.element(marker("Picked")).not.toBeVisible();
+    await expect.element(marker("Lost (link lost)")).toBeVisible();
+    await expect.element(marker("Weak")).toBeVisible();
+    useSelectionStore(pinia).select("d2");
+    await expect.element(marker("Picked")).toBeVisible();
+    await expect.element(marker("Quiet")).not.toBeVisible();
+    // Still in the page, with its position, for tools that read the marker.
+    await expect.element(marker("Quiet")).toHaveAttribute("data-lat", "32.01");
+    await settleCanvas();
+  });
+
+  it("names a drone while the pointer is over its marker, and stops when it leaves", async () => {
+    await renderMap(
+      droneFaketory.build({ id: "d1", name: "Quiet", state: liveStateFaketory.build({ position: at(area.center.lat, area.center.lon) }) }),
+    );
+    await mapIsReady();
+    await expect.element(marker("Quiet")).not.toBeVisible();
+
+    await userEvent.hover(fleetMap()); // the middle of the map, where the marker is
+    await expect.element(marker("Quiet")).toBeVisible();
+    await userEvent.unhover(fleetMap());
+
+    await expect.element(marker("Quiet")).not.toBeVisible();
+    await settleCanvas();
+  });
+
+  it.each(THEMES)("has no accessibility violations in the %s theme, with Layers and the pick bar open", async (theme) => {
+    useTheme(theme);
+    const { pinia } = await renderMap(droneFaketory.build({ id: "d1" }));
+    await openLayers();
+    useMapPickStore(pinia).startPlacing(3);
+    await expect.element(pickBar()).toBeInTheDocument();
+
+    expect(await axeViolations()).toEqual([]);
+    await settleCanvas();
+  });
+
+  it("keeps the pick bar inside a 390 px wide map", async () => {
+    const { pinia, container } = await renderMap();
+    container.style.width = "390px";
+    useMapPickStore(pinia).startRoute();
+
+    await expect.element(pickBar()).toBeInTheDocument();
+    const map = fleetMap().element().getBoundingClientRect();
+    const bar = pickBar().element().getBoundingClientRect();
+    expect(bar.left).toBeGreaterThanOrEqual(map.left);
+    expect(bar.right).toBeLessThanOrEqual(map.right);
+    await settleCanvas();
   });
 
   it("draws a thin see-through line in the drone's colour that grows as the drone moves", async () => {
@@ -579,6 +625,7 @@ describe("FleetMap", () => {
       fleet.applyState(move("d1", lat, 34.8));
       fleet.applyState(move("d2", lat, 34.81));
     }
+    await openLayers();
     await expect.element(trailMode()).toHaveValue("all");
     await trailPoints(4);
 
@@ -598,23 +645,27 @@ describe("FleetMap", () => {
   });
 
   it("remembers the trails choice, and falls back to all for an unknown stored value", async () => {
-    const first = await renderComponent(FleetMap);
+    const first = sized(await renderComponent(FleetMap));
+    await openLayers();
     await userEvent.selectOptions(trailMode(), "selected");
     await expect.poll(() => localStorage.getItem("skyhaul.show-trails")).toBe("selected");
     expect(localStorage.length).toBe(1);
     await first.unmount();
 
-    const second = await renderComponent(FleetMap);
+    const second = sized(await renderComponent(FleetMap));
+    await openLayers();
     await expect.element(trailMode()).toHaveValue("selected");
     await second.unmount();
 
     localStorage.setItem("skyhaul.show-trails", "on"); // what the old checkbox saved
-    const third = await renderComponent(FleetMap);
+    const third = sized(await renderComponent(FleetMap));
+    await openLayers();
     await expect.element(trailMode()).toHaveValue("all");
     await third.unmount();
 
     localStorage.setItem("skyhaul.show-trails", "{broken");
-    await renderComponent(FleetMap);
+    sized(await renderComponent(FleetMap));
+    await openLayers();
     await expect.element(trailMode()).toHaveValue("all");
   });
 
@@ -674,6 +725,7 @@ describe("FleetMap", () => {
     // Known only from an event, and the registry does not answer for it: no home.
     useFleetStore(pinia).applyState(move("d9", 32.07));
     await expect.element(fleetMap()).toHaveAttribute("data-marker-count", "2");
+    await openLayers();
     await expect.element(showAllHomes()).not.toBeChecked();
     expect(page.getByRole("img").elements()).toHaveLength(0);
 
@@ -691,7 +743,9 @@ describe("FleetMap", () => {
     const hostile = "<b>Courier</b>";
     await renderMap(droneFaketory.build({ id: "d1", name: hostile, home: area.center, state: null }));
     await mapIsReady();
+    await openLayers();
     await userEvent.click(showAllHomes());
+    await userEvent.click(layersButton()); // close the popover: it must not sit over the home
     await expect.element(home(hostile)).toBeInTheDocument();
     await settleCanvas();
 
@@ -712,7 +766,9 @@ describe("FleetMap", () => {
       droneFaketory.build({ id: "d2", name: "Drone d2", home: area.center, state: null }),
     );
     await mapIsReady();
+    await openLayers();
     await userEvent.click(showAllHomes());
+    await userEvent.click(layersButton());
     await expect.element(home("Drone d2")).toBeInTheDocument();
     await settleCanvas();
 
@@ -747,8 +803,8 @@ describe("FleetMap", () => {
     const { pinia } = await renderMap();
     const mapPick = useMapPickStore(pinia);
     mapPick.startRoute();
-    await expect.element(page.getByText("Click the map to add waypoints. Esc finishes.")).toBeInTheDocument();
-    await userEvent.click(page.getByRole("button", { name: "Add map centre" }));
+    await expect.element(pickBar()).toMatchTextContent("Add waypoints");
+    await userEvent.click(page.getByRole("button", { name: "Use map centre" }));
     expect(mapPick.waypoint?.lat).toBeCloseTo(area.center.lat, 3);
     const first = mapPick.waypoint;
 
@@ -773,10 +829,10 @@ describe("FleetMap", () => {
     const { pinia } = await renderMap();
     await mapIsReady();
     const pick = useMapPickStore(pinia);
-    const banner = page.getByRole("status").filter({ hasText: "Click the map to pick a point for SkyhaulAI. Esc cancels." });
+    const banner = pickBar();
 
     pick.startPin();
-    await expect.element(banner).toBeInTheDocument();
+    await expect.element(banner).toMatchTextContent("Pick a point for SkyhaulAI");
     pick.pick(area.bounds.lat_max + 1, area.center.lon);
     await expect.element(page.getByRole("alert")).toHaveTextContent("Pick a point inside the demo area");
     await userEvent.click(fleetMap()); // the middle of the map, inside the area
