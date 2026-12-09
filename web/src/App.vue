@@ -84,6 +84,7 @@ const showHeader = computed(() => !route.meta.public);
       v-if="showHeader && auth.can('sandbox:use') && chatOpen"
       :available="chatNamespace !== null"
       :can-pick="onMap"
+      :changing="sandbox.changing"
       @close="closeChat"
       @new-simulation="newSimulation"
     />

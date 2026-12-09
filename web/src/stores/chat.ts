@@ -15,7 +15,7 @@ export interface ChatTurn {
   reply?: Schemas["MessageReply"];
   result?: Schemas["ConfirmReply"];
   error?: string;
-  /** Set when the server refused with 429: `until` is when to try again (ms), or null when it did not say. */
+  /** Set when the server refused with 429: `until` is when to try again (server clock, ms), or null when it did not say. */
   limit?: { until: number | null };
   consumed: boolean;
 }
@@ -27,14 +27,15 @@ const NEW_CHAT_FAILED = "Could not start a new chat. Please try again.";
 function limitOf(response: Response): ChatTurn["limit"] {
   if (response.status !== 429) return undefined;
   const retry = Number(response.headers.get("Retry-After"));
-  return { until: Number.isFinite(retry) && retry > 0 ? Date.now() + retry * 1000 : null };
+  // The server clock, as the status line compares it with: a browser clock that is off would hide or keep the line.
+  return { until: Number.isFinite(retry) && retry > 0 ? serverNow() + retry * 1000 : null };
 }
 
 function messageError(response: Response, error?: Schemas["Error"]): string {
   if (response.status === 429) {
     const retry = Number(response.headers.get("Retry-After"));
     if (Number.isFinite(retry) && retry > 0) {
-      const reset = new Date(Date.now() + retry * 1000);
+      const reset = new Date(serverNow() + retry * 1000);
       return `Chat limit reached. Try again at ${reset.toLocaleString()}.`;
     }
     return "Chat limit reached. Please try again later.";

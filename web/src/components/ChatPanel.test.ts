@@ -275,6 +275,50 @@ describe("ChatPanel", () => {
     expect(await axeViolations()).toEqual([]);
   });
 
+  it("says the simulation is starting, with no New simulation button, while it starts", async () => {
+    await renderComponent(ChatPanel, { user: { role: "admin" }, props: { available: false, changing: "starting" } });
+
+    await expect.element(page.getByTestId("chat-unavailable")).toMatchTextContent("Simulation is starting");
+    await expect.element(page.getByRole("button", { name: "New simulation" })).not.toBeInTheDocument();
+  });
+
+  it("says the simulation is stopping, with no New simulation button, while it stops", async () => {
+    await renderComponent(ChatPanel, { user: { role: "admin" }, props: { available: false, changing: "stopping" } });
+
+    await expect.element(page.getByTestId("chat-unavailable")).toMatchTextContent("Simulation is stopping");
+    await expect.element(page.getByRole("button", { name: "New simulation" })).not.toBeInTheDocument();
+  });
+
+  it("announces the busy line only through the chat log, not a second live region", async () => {
+    worker.use(chatEndpoints.message(chatFaketory.text({ text: "SkyhaulAI is busy, using simple mode.\nYour drone is landed." })));
+    await renderPanel();
+
+    await send();
+
+    const line = page.getByTestId("chat-status");
+    await expect.element(line).toBeVisible();
+    expect(line.element().closest("[aria-live]")).toBeNull();
+  });
+
+  it.each([
+    { what: "the reason of a blocked Pick on map", canPick: false, button: "Pick on map", text: "Pick on map works on the Map page" },
+    { what: "the label of Pick on map", canPick: true, button: "Pick on map", text: "Pick on map" },
+    { what: "the label of Close", canPick: true, button: "Close chat", text: "Close chat" },
+  ])("shows $what fully inside the drawer, not clipped by it", async ({ canPick, button, text }) => {
+    await renderComponent(ChatPanel, { user: { role: "visitor" }, props: { canPick } });
+
+    (page.getByRole("button", { name: button }).element() as HTMLElement).focus();
+
+    const bubble = page.getByText(text, { exact: true }).last();
+    await expect.element(bubble).toBeVisible();
+    const tip = bubble.element().getBoundingClientRect();
+    const drawer = page.getByRole("dialog", { name: "Ask SkyhaulAI" }).element().getBoundingClientRect();
+    expect(tip.left).toBeGreaterThanOrEqual(drawer.left);
+    expect(tip.right).toBeLessThanOrEqual(drawer.right);
+    expect(tip.top).toBeGreaterThanOrEqual(drawer.top);
+    expect(tip.bottom).toBeLessThanOrEqual(drawer.bottom);
+  });
+
   it("asks for New simulation from the unavailable state", async () => {
     const view = await renderComponent(ChatPanel, { user: { role: "admin" }, props: { available: false } });
 

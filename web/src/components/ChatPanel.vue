@@ -11,7 +11,11 @@ import IconButton from "./IconButton.vue";
 import { useNow } from "./useNow";
 
 // `canPick` is false off the Map page: Pick on map needs the map, so it says why instead of acting.
-withDefaults(defineProps<{ available?: boolean; canPick?: boolean }>(), { available: true, canPick: true });
+// `changing` is set while the simulation starts or stops: a new one cannot be started then (the header menu's rule).
+withDefaults(
+  defineProps<{ available?: boolean; canPick?: boolean; changing?: "starting" | "stopping" | null }>(),
+  { available: true, canPick: true, changing: null },
+);
 defineEmits<{ close: []; newSimulation: [] }>();
 const chat = useChatStore();
 const mapPick = useMapPickStore();
@@ -26,8 +30,10 @@ const canSend = computed(() => !chat.busy && draft.value.trim().length > 0);
 // The consent card stays until the visitor has chosen (Continue, or sending a message); then it is one line.
 const chosen = ref(chat.adultNoticeAccepted || chat.turns.length > 0);
 
-// What the copilot service says when its model is busy (services/copilot messages.py BUSY); the reply
-// still carries the simple-mode answer, so the thread keeps it and the status line names the fact.
+// What the copilot service says when its model is busy (services/copilot messages.py BUSY). The reply has
+// no code or field for it (a backend change), so the English prefix is the only signal. The reply keeps
+// the simple-mode answer, and the chat log announces it; so the busy line is not a live region, or a
+// screen reader would hear the fact twice. Only the limit line is announced (nothing else says it).
 const BUSY_PREFIX = "SkyhaulAI is busy, using simple mode";
 const clock = (ms: number): string => {
   const at = new Date(ms);
@@ -150,6 +156,7 @@ watch(
         </AppButton>
         <IconButton
           icon="close"
+          class="close"
           label="Close chat"
           data-testid="chat-close"
           @click="$emit('close')"
@@ -162,10 +169,15 @@ watch(
     >
       <EmptyState
         icon="spark"
-        text="Chat works with your own running simulation. Start one to ask SkyhaulAI."
+        :text="changing === 'starting'
+          ? 'Simulation is starting… Chat opens when it is running.'
+          : changing === 'stopping'
+            ? 'Simulation is stopping… Start a new one when it has stopped.'
+            : 'Chat works with your own running simulation. Start one to ask SkyhaulAI.'"
         testid="chat-unavailable"
       >
         <AppButton
+          v-if="!changing"
           variant="primary"
           size="sm"
           data-testid="chat-new-simulation"
@@ -294,18 +306,26 @@ watch(
       @submit.prevent="send"
     >
       <div
-        class="status"
         aria-live="polite"
-        data-testid="chat-status"
+        data-testid="chat-status-live"
       >
         <p
-          v-if="status"
+          v-if="status?.state === 'limit'"
           class="status-line"
-          :data-state="status.state"
+          data-state="limit"
+          data-testid="chat-status"
         >
           <AppIcon name="alert" />{{ status.text }}
         </p>
       </div>
+      <p
+        v-if="status?.state === 'busy'"
+        class="status-line"
+        data-state="busy"
+        data-testid="chat-status"
+      >
+        <AppIcon name="alert" />{{ status.text }}
+      </p>
       <div
         v-if="mapPick.pin"
         class="attachment"
@@ -329,6 +349,7 @@ watch(
         <IconButton
           v-if="canPick"
           icon="crosshair"
+          class="pick-blocked"
           label="Pick on map"
           :disabled="chat.busy"
           data-testid="chat-pick"
@@ -443,5 +464,11 @@ form { display: flex; flex-direction: column; border-top: 1px solid var(--line);
 }
 .composer input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .pick-blocked { width: 28px; padding: 0; color: var(--muted); }
+/* The reason bubble opens upward and from the left edge: the button sits at the drawer's bottom-left, where
+   the default (centred, below) would be cut off by the drawer's overflow. */
+.pick-blocked :deep(.tip) { top: auto; bottom: calc(100% + var(--space-1)); left: 0; transform: none; }
+.pick-blocked :deep(.tip::before) { top: auto; bottom: calc(-1 * var(--space-2)); }
+/* The close button sits at the drawer's right edge: its label is right-aligned so it stays inside. */
+.close :deep(.tip) { left: auto; right: 0; transform: none; }
 .send { width: 32px; height: 32px; padding: 0; }
 </style>

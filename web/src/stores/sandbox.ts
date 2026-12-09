@@ -104,6 +104,12 @@ export const useSandboxStore = defineStore("sandbox", () => {
   /** There is a run that a socket can join. */
   const joinable = computed(() => sandbox.value !== null && isJoinable(sandbox.value.state));
 
+  /** A run is starting or stopping: the server refuses a new one meanwhile (409). */
+  const changing = computed<"starting" | "stopping" | null>(() => {
+    if (starting.value || sandbox.value?.state === "STARTING") return "starting";
+    return sandbox.value?.state === "STOPPING" ? "stopping" : null;
+  });
+
   const screen = computed<ScreenKind | null>(() => {
     if (starting.value) return "starting";
     if (problem.value && !live.value) return problem.value.kind;
@@ -332,6 +338,7 @@ export const useSandboxStore = defineStore("sandbox", () => {
     problem,
     live,
     joinable,
+    changing,
     screen,
     applyEvent,
     refresh,

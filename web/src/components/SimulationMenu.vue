@@ -32,7 +32,7 @@ const state = computed<SandboxState | null>(() =>
 );
 const look = computed(() => (state.value ? LOOK[state.value] : { text: "None", tone: "neutral" as Tone }));
 const droneCount = computed(() => (state.value === "RUNNING" ? (sandbox.sandbox?.drone_count ?? null) : null));
-const busy = computed(() => state.value === "STARTING" || state.value === "STOPPING");
+const busy = computed(() => sandbox.changing !== null);
 /** The server refuses a new run while one is starting or stopping (409). */
 const canStop = computed(() => !sandbox.starting && sandbox.joinable);
 const buttonName = computed(
