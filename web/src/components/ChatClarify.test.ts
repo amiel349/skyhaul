@@ -1,5 +1,6 @@
 import { page, userEvent } from "vitest/browser";
 import { describe, expect, it } from "vitest";
+import { axeViolations, THEMES, useTheme } from "../../tests/axe";
 import { renderComponent } from "../../tests/render";
 import ChatClarify from "./ChatClarify.vue";
 
@@ -29,5 +30,12 @@ describe("ChatClarify", () => {
     await renderComponent(ChatClarify, { props: { choices: ["Drone 1", "Drone 2"], disabled: true } });
 
     await expect.element(choices().getByRole("button", { name: "Drone 1" })).toBeDisabled();
+  });
+
+  it.each(THEMES)("has no accessibility violations in the %s theme", async (theme) => {
+    useTheme(theme);
+    await renderComponent(ChatClarify, { props: { choices: ["Drone 1", "Drone 2"], disabled: false } });
+
+    expect(await axeViolations()).toEqual([]);
   });
 });

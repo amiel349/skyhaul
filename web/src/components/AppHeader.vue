@@ -18,7 +18,11 @@ defineEmits<{ toggleChat: [] }>();
 
 const auth = useAuthStore();
 const launcher = ref<InstanceType<typeof AppButton> | null>(null);
-defineExpose({ focusLauncher: (): void => launcher.value?.$el.focus() });
+const simulation = ref<InstanceType<typeof SimulationMenu> | null>(null);
+defineExpose({
+  focusLauncher: (): void => launcher.value?.$el.focus(),
+  openNewSimulation: (): void => simulation.value?.openNew(),
+});
 </script>
 
 <template>
@@ -59,7 +63,7 @@ defineExpose({ focusLauncher: (): void => launcher.value?.$el.focus() });
         </AppButton>
       </template>
     </AppTooltip>
-    <SimulationMenu />
+    <SimulationMenu ref="simulation" />
     <UserMenu />
   </header>
 </template>

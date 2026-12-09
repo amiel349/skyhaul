@@ -50,6 +50,13 @@ async function closeChat(): Promise<void> {
   header.value?.focusLauncher();
 }
 
+// The unavailable chat offers New simulation: the drawer makes room, then the header's own dialog opens.
+async function newSimulation(): Promise<void> {
+  chatOpen.value = false;
+  await nextTick();
+  header.value?.openNewSimulation();
+}
+
 // Picking a point needs the map. Leaving the map page ends a pick that is under way.
 const onMap = computed(() => route.name === "fleet" || route.name === "drone");
 watch(onMap, (isOnMap) => {
@@ -78,6 +85,7 @@ const showHeader = computed(() => !route.meta.public);
       :available="chatNamespace !== null"
       :can-pick="onMap"
       @close="closeChat"
+      @new-simulation="newSimulation"
     />
     <RouterView />
   </div>

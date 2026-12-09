@@ -173,4 +173,30 @@ describe("chat store", () => {
     expect(chat.turns[0]?.error).toBe("Chat is unavailable.");
     expect(useMapPickStore().pin).toEqual(point);
   });
+
+  it("marks a turn refused with 429 with the time to try again", async ({ chat }) => {
+    server.use(chatEndpoints.rejectMessage(429, "Chat limit reached.", 60));
+    const before = Date.now();
+
+    await chat.send(text);
+
+    const until = chat.turns[0]?.limit?.until ?? 0;
+    expect(until).toBeGreaterThanOrEqual(before + 60_000);
+  });
+
+  it("marks a refusal without Retry-After as a limit with no time", async ({ chat }) => {
+    server.use(chatEndpoints.rejectMessage(429, "Chat limit reached."));
+
+    await chat.send(text);
+
+    expect(chat.turns[0]?.limit).toEqual({ until: null });
+  });
+
+  it("does not mark other failures as a limit", async ({ chat }) => {
+    server.use(chatEndpoints.rejectMessage(503, "Chat is unavailable."));
+
+    await chat.send(text);
+
+    expect(chat.turns[0]?.limit).toBeUndefined();
+  });
 });

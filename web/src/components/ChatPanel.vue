@@ -3,14 +3,19 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useChatStore } from "../stores/chat";
 import { useMapPickStore, type Point } from "../stores/mapPick";
 import AppButton from "./AppButton.vue";
+import AppIcon from "./AppIcon.vue";
 import ChatClarify from "./ChatClarify.vue";
 import ChatProposal from "./ChatProposal.vue";
+import EmptyState from "./EmptyState.vue";
+import IconButton from "./IconButton.vue";
+import { useNow } from "./useNow";
 
 // `canPick` is false off the Map page: Pick on map needs the map, so it says why instead of acting.
 withDefaults(defineProps<{ available?: boolean; canPick?: boolean }>(), { available: true, canPick: true });
-defineEmits<{ close: [] }>();
+defineEmits<{ close: []; newSimulation: [] }>();
 const chat = useChatStore();
 const mapPick = useMapPickStore();
+const now = useNow();
 const draft = ref("");
 const dialog = ref<HTMLDialogElement | null>(null);
 const input = ref<HTMLInputElement | null>(null);
@@ -18,10 +23,43 @@ const history = ref<HTMLElement | null>(null);
 const suggestions = ["Where is drone 1?", "List places", "Send drone 1 to Azrieli Towers"];
 const canSend = computed(() => !chat.busy && draft.value.trim().length > 0);
 
+// The consent card stays until the visitor has chosen (Continue, or sending a message); then it is one line.
+const chosen = ref(chat.adultNoticeAccepted || chat.turns.length > 0);
+
+// What the copilot service says when its model is busy (services/copilot messages.py BUSY); the reply
+// still carries the simple-mode answer, so the thread keeps it and the status line names the fact.
+const BUSY_PREFIX = "SkyhaulAI is busy, using simple mode";
+const clock = (ms: number): string => {
+  const at = new Date(ms);
+  const sameDay = at.toDateString() === new Date(now.value).toDateString();
+  return sameDay
+    ? at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    : at.toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+};
+const lastTurn = computed(() => chat.turns.at(-1));
+/** A limit is shown while its time is ahead (or unknown) and it belongs to the last message. */
+const limited = computed(() => {
+  const limit = lastTurn.value?.limit;
+  return limit !== undefined && (limit.until === null || limit.until > now.value);
+});
+const status = computed<{ state: string; text: string } | null>(() => {
+  const turn = lastTurn.value;
+  if (!turn) return null;
+  const limit = turn.limit;
+  if (limit && limited.value) {
+    return { state: "limit", text: limit.until === null ? "Limit reached, try again later" : `Limit reached, try again at ${clock(limit.until)}` };
+  }
+  if (turn.reply?.kind === "text" && turn.reply.text.startsWith(BUSY_PREFIX)) {
+    return { state: "busy", text: "Busy, using simple mode" };
+  }
+  return null;
+});
+
 function send() {
   if (!canSend.value) return;
   const message = draft.value.trim();
   draft.value = "";
+  chosen.value = true;
   void chat.send(message);
 }
 
@@ -38,6 +76,7 @@ function newChat() {
 // A clicked choice is the next message: memory gives the model the question it answers.
 function answer(choice: string) {
   input.value?.focus();
+  chosen.value = true;
   void chat.send(choice);
 }
 
@@ -85,42 +124,67 @@ watch(
     @cancel.prevent="$emit('close')"
   >
     <header>
-      <h2>Ask SkyhaulAI</h2>
+      <div class="title">
+        <span
+          class="mark"
+          aria-hidden="true"
+        ><AppIcon
+          name="spark"
+          :size="20"
+        /></span>
+        <h2>SkyhaulAI</h2>
+      </div>
       <div class="actions">
         <AppButton
           v-if="available"
           variant="ghost"
           size="sm"
           :disabled="chat.busy"
+          data-testid="chat-new"
           @click="newChat"
         >
+          <template #icon>
+            <AppIcon name="plus" />
+          </template>
           New chat
         </AppButton>
-        <AppButton
-          variant="ghost"
-          size="sm"
-          aria-label="Close chat"
+        <IconButton
+          icon="close"
+          label="Close chat"
+          data-testid="chat-close"
           @click="$emit('close')"
-        >
-          Close
-        </AppButton>
+        />
       </div>
     </header>
-    <p
+    <div
       v-if="!available"
-      class="history unavailable"
-      role="status"
+      class="history"
     >
-      Chat works with your own running simulation. Start one with New simulation in the top bar, then ask again.
-    </p>
+      <EmptyState
+        icon="spark"
+        text="Chat works with your own running simulation. Start one to ask SkyhaulAI."
+        testid="chat-unavailable"
+      >
+        <AppButton
+          variant="primary"
+          size="sm"
+          data-testid="chat-new-simulation"
+          @click="$emit('newSimulation')"
+        >
+          New simulation
+        </AppButton>
+      </EmptyState>
+    </div>
     <div
       v-else
       ref="history"
       class="history"
     >
       <section
+        v-if="!chosen"
         class="notice"
         aria-label="Google data notice"
+        data-testid="chat-consent"
       >
         <p>With your permission, SkyhaulAI may send your messages and your sandbox data, including drone positions and mission names, to Google. People at Google may read them. Chat remembers your last messages for 15 minutes; New chat clears them. Keep personal information out of chat and mission names.</p>
         <label>
@@ -133,7 +197,30 @@ watch(
         <p class="muted">
           Leave unchecked to use simple commands only.
         </p>
+        <AppButton
+          size="sm"
+          data-testid="chat-consent-continue"
+          @click="chosen = true"
+        >
+          Continue
+        </AppButton>
       </section>
+      <p
+        v-else
+        class="mode"
+        data-testid="chat-mode"
+      >
+        <span>{{ chat.adultNoticeAccepted ? "Smart mode (Google)" : "Simple mode" }}</span>
+        <span aria-hidden="true">·</span>
+        <AppButton
+          variant="ghost"
+          size="sm"
+          data-testid="chat-mode-change"
+          @click="chosen = false"
+        >
+          Change
+        </AppButton>
+      </p>
       <div
         v-if="!chat.turns.length"
         class="chips"
@@ -191,8 +278,9 @@ watch(
             :busy="chat.busy"
             @confirm="confirm(turn.id)"
           />
+          <!-- A limit that still holds is said once, in the status line above the composer. -->
           <p
-            v-if="turn.error"
+            v-if="turn.error && !(turn.limit && turn === lastTurn && limited)"
             class="failure"
             role="alert"
           >
@@ -205,8 +293,61 @@ watch(
       v-if="available"
       @submit.prevent="send"
     >
-      <label for="chat-message">Message</label>
+      <div
+        class="status"
+        aria-live="polite"
+        data-testid="chat-status"
+      >
+        <p
+          v-if="status"
+          class="status-line"
+          :data-state="status.state"
+        >
+          <AppIcon name="alert" />{{ status.text }}
+        </p>
+      </div>
+      <div
+        v-if="mapPick.pin"
+        class="attachment"
+        role="status"
+        data-testid="chat-pin"
+      >
+        <AppIcon name="pin" />
+        <span>Map pin {{ coordinates(mapPick.pin) }}</span>
+        <IconButton
+          icon="close"
+          label="Remove pin"
+          data-testid="chat-pin-remove"
+          @click="mapPick.clearPin()"
+        />
+      </div>
+      <label
+        class="sr"
+        for="chat-message"
+      >Message</label>
       <div class="composer">
+        <IconButton
+          v-if="canPick"
+          icon="crosshair"
+          label="Pick on map"
+          :disabled="chat.busy"
+          data-testid="chat-pick"
+          @click="mapPick.startPin()"
+        />
+        <AppButton
+          v-else
+          class="pick-blocked"
+          variant="ghost"
+          size="sm"
+          aria-label="Pick on map"
+          disabled
+          reason="Pick on map works on the Map page"
+          data-testid="chat-pick"
+        >
+          <template #icon>
+            <AppIcon name="crosshair" />
+          </template>
+        </AppButton>
         <input
           id="chat-message"
           ref="input"
@@ -217,34 +358,18 @@ watch(
           placeholder="Ask about your fleet"
         >
         <AppButton
+          class="send"
           type="submit"
           variant="primary"
+          size="sm"
+          aria-label="Send"
           :disabled="!canSend"
           :loading="chat.busy"
+          data-testid="chat-send"
         >
-          Send
-        </AppButton>
-      </div>
-      <div class="pin">
-        <template v-if="mapPick.pin">
-          <span role="status">Map pin {{ coordinates(mapPick.pin) }} goes with your next message.</span>
-          <AppButton
-            variant="ghost"
-            size="sm"
-            @click="mapPick.clearPin()"
-          >
-            Remove pin
-          </AppButton>
-        </template>
-        <AppButton
-          v-else
-          variant="ghost"
-          size="sm"
-          :disabled="chat.busy || !canPick"
-          :reason="canPick ? undefined : 'Pick on map works on the Map page'"
-          @click="mapPick.startPin()"
-        >
-          Pick on map
+          <template #icon>
+            <AppIcon name="send" />
+          </template>
         </AppButton>
       </div>
     </form>
@@ -274,29 +399,49 @@ watch(
   color: var(--ink);
 }
 .drawer::backdrop { background: var(--scrim); }
-header, form { padding: 14px 16px; }
-header { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); }
-h2 { margin: 0; font-size: var(--text-lg); }
-.actions { display: flex; gap: 6px; }
-.history { flex: 1; min-height: 0; overflow-y: auto; padding: 16px; }
+header, form { padding: var(--space-3) var(--space-4); }
+header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); border-bottom: 1px solid var(--line); }
+.title { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.mark {
+  display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px;
+  color: var(--accent); background: var(--accent-soft); border-radius: var(--radius-md);
+}
+h2 { margin: 0; font-size: var(--text-lg); font-weight: 600; }
+.actions { display: flex; align-items: center; gap: var(--space-1); }
+.history { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-4); }
 p { margin: 0; }
-.notice { font-size: var(--text-sm); padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-md); }
-.notice label { display: flex; align-items: baseline; gap: 8px; margin: 8px 0 2px; }
+.notice { display: grid; gap: var(--space-2); justify-items: start; font-size: var(--text-sm); padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-lg); }
+.notice label { display: flex; align-items: baseline; gap: var(--space-2); }
 .notice input { margin: 0; accent-color: var(--accent); }
 .muted { color: var(--muted); }
-.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 16px; }
-.turn { display: grid; gap: 8px; padding-top: 14px; }
+.mode { display: flex; align-items: center; gap: var(--space-1); font-size: var(--text-sm); color: var(--muted); }
+.chips { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-4); }
+.turn { display: grid; gap: var(--space-2); padding-top: var(--space-3); }
 .message { white-space: pre-wrap; }
 .message b { display: block; font-size: var(--text-xs); color: var(--muted); }
-.visitor { justify-self: end; border-radius: var(--radius-md); padding: 8px 12px; background: var(--accent-soft); }
+.visitor { justify-self: end; border-radius: var(--radius-lg); padding: var(--space-2) var(--space-3); background: var(--accent-soft); }
 .failure { color: var(--warn); }
-form { border-top: 1px solid var(--line); }
-form label { display: block; font-weight: 600; font-size: var(--text-xs); margin-bottom: 5px; }
-.pin { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: var(--text-xs); color: var(--muted); }
+form { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+.status-line {
+  display: flex; margin-bottom: var(--space-2); align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-2);
+  font-size: var(--text-sm); color: var(--warn); background: var(--tint-warn); border-radius: var(--radius-md);
+}
+.attachment {
+  display: flex; align-items: center; gap: var(--space-2); align-self: flex-start; max-width: 100%; margin-bottom: var(--space-2);
+  padding: 0 var(--space-1) 0 var(--space-2); font-size: var(--text-xs); color: var(--ink);
+  background: var(--tint-accent); border-radius: var(--radius-sm);
+}
 .pinned { display: block; font-size: var(--text-xs); color: var(--muted); }
-.composer { display: flex; align-items: center; gap: 8px; }
+.sr {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap;
+}
+.composer { display: flex; align-items: center; gap: var(--space-2); }
 .composer input {
-  min-width: 0; flex: 1; height: 32px; padding: 0 8px; border: 1px solid var(--control-line);
+  min-width: 0; flex: 1; height: 32px; padding: 0 var(--space-2); border: 1px solid var(--control-line);
   border-radius: var(--radius-md); background: var(--panel-2); color: var(--ink); font: inherit;
 }
+.composer input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.pick-blocked { width: 28px; padding: 0; color: var(--muted); }
+.send { width: 32px; height: 32px; padding: 0; }
 </style>

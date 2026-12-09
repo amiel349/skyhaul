@@ -1,5 +1,6 @@
 import { page, userEvent } from "vitest/browser";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { axeViolations, THEMES, useTheme } from "../../tests/axe";
 import { fakeDb } from "../../tests/fake-db";
 import { chatEndpoints } from "../../tests/fake-endpoints/chat";
 import { chatFaketory } from "../../tests/faketories";
@@ -16,6 +17,8 @@ async function send(text = "Where is drone 1?") {
   await userEvent.click(page.getByRole("button", { name: "Send", exact: true }));
 }
 
+afterEach(() => page.viewport(1280, 800)); // a narrow test must not leave the next one narrow
+
 describe("ChatPanel", () => {
   it("shows the Google data notice before sending and leaves sharing unchecked", async () => {
     await renderPanel();
@@ -30,7 +33,8 @@ describe("ChatPanel", () => {
   it("says a simulation is needed, and hides the message form, when none is running", async () => {
     await renderComponent(ChatPanel, { user: { role: "admin" }, props: { available: false } });
 
-    await expect.element(page.getByRole("status")).toMatchTextContent("Start one with New simulation");
+    await expect.element(page.getByTestId("chat-unavailable")).toMatchTextContent("Chat works with your own running simulation");
+    await expect.element(page.getByRole("button", { name: "New simulation" })).toBeVisible();
     await expect.element(message()).not.toBeInTheDocument();
   });
 
@@ -80,7 +84,8 @@ describe("ChatPanel", () => {
 
     await send();
 
-    await expect.element(page.getByRole("alert")).toMatchTextContent(/Chat limit reached.*Try again at/);
+    await expect.element(page.getByTestId("chat-status")).toMatchTextContent(/Limit reached, try again at \d{1,2}:\d{2}/);
+    await expect.element(page.getByRole("alert")).not.toBeInTheDocument(); // said once, not also in the thread
   });
 
   it("keeps keyboard focus on the message field after confirming", async () => {
@@ -89,7 +94,7 @@ describe("ChatPanel", () => {
     await send("Send drone 1 to Azrieli Towers");
     const confirm = page.getByRole("button", { name: "Confirm" });
     await expect.element(confirm).toBeEnabled();
-    await userEvent.keyboard("{Shift>}{Tab}{/Shift}{Shift>}{Tab}{/Shift}");
+    (confirm.element() as HTMLElement).focus(); // reached by keyboard in the browser; a component alone starts with no focus
     await expect.element(confirm).toHaveFocus();
 
     await userEvent.keyboard("{Enter}");
@@ -143,7 +148,7 @@ describe("ChatPanel", () => {
     useMapPickStore(pinia).pick(32.08, 34.8); // the map reports the click (FleetMap's own test)
 
     await expect.element(drawer).toBeVisible();
-    await expect.element(page.getByRole("status")).toMatchTextContent("Map pin 32.0800, 34.8000");
+    await expect.element(page.getByTestId("chat-pin")).toMatchTextContent("Map pin 32.0800, 34.8000");
     await send("Fly drone 1 here");
     await expect.element(page.getByRole("log", { name: "Chat messages" })).toMatchTextContent("Map pin 32.0800, 34.8000");
     await expect.poll(() => fakeDb.chat.messages[0]?.map_point).toEqual({ lat: 32.08, lon: 34.8 });
@@ -160,5 +165,121 @@ describe("ChatPanel", () => {
 
     await expect.poll(() => fakeDb.chat.messages).toHaveLength(1);
     expect(fakeDb.chat.messages[0]).not.toHaveProperty("map_point");
+  });
+
+  it("is titled SkyhaulAI and has a Close button", async () => {
+    await renderPanel();
+
+    await expect.element(page.getByRole("heading", { name: "SkyhaulAI" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Close chat" })).toBeVisible();
+  });
+
+  it("asks to close from the Close button", async () => {
+    const view = await renderPanel();
+
+    await userEvent.click(page.getByRole("button", { name: "Close chat" }));
+    expect(view.emitted().close).toHaveLength(1);
+  });
+
+  it("folds the consent card to a mode line after Continue, and Change brings it back", async () => {
+    await renderPanel();
+    await userEvent.click(acknowledgement());
+
+    await userEvent.click(page.getByRole("button", { name: "Continue" }));
+
+    await expect.element(page.getByRole("region", { name: "Google data notice" })).not.toBeInTheDocument();
+    await expect.element(page.getByTestId("chat-mode")).toMatchTextContent("Smart mode (Google)");
+    await userEvent.click(page.getByRole("button", { name: "Change" }));
+    await expect.element(acknowledgement()).toBeChecked();
+  });
+
+  it("folds the consent card to simple mode when the first message is sent without consent", async () => {
+    await renderPanel();
+
+    await send();
+
+    await expect.element(page.getByTestId("chat-mode")).toMatchTextContent("Simple mode");
+  });
+
+  it("says the model is busy in the status line when the reply came in simple mode", async () => {
+    worker.use(chatEndpoints.message(chatFaketory.text({ text: "SkyhaulAI is busy, using simple mode.\nYour drone is landed." })));
+    await renderPanel();
+
+    await send();
+
+    await expect.element(page.getByTestId("chat-status")).toHaveTextContent("Busy, using simple mode");
+  });
+
+  it("starts Pick on map from the crosshair icon button", async () => {
+    await renderPanel();
+
+    await userEvent.click(page.getByRole("button", { name: "Pick on map" }));
+
+    expect(useMapPickStore().pinning).toBe(true);
+  });
+
+  it("sends with Enter from the keyboard", async () => {
+    await renderPanel();
+    await userEvent.fill(message(), "Where is drone 1?");
+
+    await userEvent.keyboard("{Enter}");
+
+    await expect.poll(() => fakeDb.chat.messages).toHaveLength(1);
+  });
+
+  it("keeps the composer and its icon buttons visible at 390 px wide", async () => {
+    await page.viewport(390, 800);
+    await renderPanel();
+
+    await expect.element(message()).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Pick on map" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Send", exact: true })).toBeVisible();
+  });
+
+  it.each(THEMES)("has no accessibility violations with the consent card in the %s theme", async (theme) => {
+    useTheme(theme);
+    await renderPanel();
+
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it.each(THEMES)("has no accessibility violations with a proposal, a clarify and a limit in the %s theme", async (theme) => {
+    useTheme(theme);
+    worker.use(chatEndpoints.message(chatFaketory.proposal({ warning: "Battery may not last the trip" })));
+    await renderPanel();
+    await send("Send drone 1 to Azrieli Towers");
+    await expect.element(page.getByRole("button", { name: "Confirm" })).toBeVisible();
+    expect(await axeViolations()).toEqual([]);
+
+    worker.use(chatEndpoints.rejectMessage(429, "Chat limit reached.", 30));
+    await send("Again");
+    await expect.element(page.getByTestId("chat-status")).toMatchTextContent("Limit reached");
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it.each(THEMES)("has no accessibility violations with choices in the %s theme", async (theme) => {
+    useTheme(theme);
+    const clarify = { question: "Which museum?", choices: ["Palmach Museum", "Eretz Israel Museum"] };
+    worker.use(chatEndpoints.message(chatFaketory.text({ text: clarify.question, clarify })));
+    await renderPanel();
+    await send("Send drone 1 to the museum");
+    await expect.element(page.getByRole("button", { name: "Palmach Museum" })).toBeVisible();
+
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it.each(THEMES)("has no accessibility violations in the unavailable state in the %s theme", async (theme) => {
+    useTheme(theme);
+    await renderComponent(ChatPanel, { user: { role: "admin" }, props: { available: false } });
+
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("asks for New simulation from the unavailable state", async () => {
+    const view = await renderComponent(ChatPanel, { user: { role: "admin" }, props: { available: false } });
+
+    await userEvent.click(page.getByRole("button", { name: "New simulation" }));
+
+    expect(view.emitted().newSimulation).toHaveLength(1);
   });
 });
