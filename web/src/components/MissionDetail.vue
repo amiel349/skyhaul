@@ -35,7 +35,7 @@ const mission = computed(() => (missions.openId ? missions.byId.get(missions.ope
 const eta = computed(() => (mission.value ? etaStore.forMission(mission.value) : null));
 const drone = computed(() => (mission.value ? fleet.drones.get(mission.value.drone_id) : undefined));
 const name = computed(() => drone.value?.name ?? mission.value?.drone_id ?? "");
-const link = computed(() => (drone.value ? linkChip(drone.value) : { text: "NO DATA", tone: "neutral" as const }));
+const link = computed(() => (drone.value ? linkChip(drone.value) : { state: "NO_DATA", text: "No data", tone: "neutral" as const }));
 const linkLost = computed(() => drone.value?.state?.link === "LOST");
 const history = computed(() => (missions.openId ? (missions.events.get(missions.openId) ?? []) : []));
 const pending = computed(() => (missions.openId ? missions.pending.get(missions.openId) : undefined));
@@ -181,7 +181,7 @@ function abort(): void {
         v-if="mission && canWrite && !renaming"
         ref="renameButton"
         size="sm"
-        variant="quiet"
+        variant="ghost"
         data-testid="mission-rename"
         @click="startRename"
       >
@@ -513,7 +513,7 @@ function abort(): void {
   gap: 4px;
 }
 label {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 input {
@@ -521,11 +521,11 @@ input {
   min-width: 0;
   background: var(--panel-2);
   color: var(--ink);
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  border: 1px solid var(--control-line);
+  border-radius: var(--radius-md);
   padding: 5px 6px;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 input[aria-invalid="true"] {
   border-color: var(--crit);
@@ -536,10 +536,10 @@ h4 {
   overflow-wrap: anywhere;
 }
 h3 {
-  font-size: 14px;
+  font-size: var(--text-md);
 }
 h4 {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -551,14 +551,14 @@ h4 {
   margin: 0;
 }
 dt {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
 dd {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
 }
 progress {
@@ -567,19 +567,19 @@ progress {
 }
 p {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 .muted {
   color: var(--muted);
 }
 .err {
   color: var(--crit);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 .warn {
   padding: 8px 10px;
   border: 1px solid var(--warn);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   color: var(--warn);
   overflow-wrap: anywhere;
 }
@@ -599,7 +599,7 @@ ol {
   list-style: none;
   margin: 0;
   padding: 0;
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 li {
   display: flex;
@@ -608,7 +608,7 @@ li {
 }
 time {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 </style>

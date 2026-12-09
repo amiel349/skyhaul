@@ -2,6 +2,7 @@ import { droneFaketory, droneStateEventFaketory, liveStateFaketory, missionFaket
 import { page, userEvent } from "vitest/browser";
 import { describe, expect, it } from "vitest";
 import type { Mission, User } from "../api/types";
+import { humanize } from "./format";
 import { useFleetStore } from "../stores/fleet";
 import { useMapPickStore } from "../stores/mapPick";
 import { useMissionsStore } from "../stores/missions";
@@ -44,10 +45,10 @@ describe("MissionDetail", () => {
 
     await expect.element(button("Launch")).toBeDisabled();
     await expect.element(button("Cancel mission")).toBeDisabled();
-    await expect.element(await fact("State")).toHaveTextContent("PLANNED");
+    await expect.element(await fact("State")).toHaveTextContent("Planned");
     await expect.poll(writes).toHaveLength(1);
     open();
-    await expect.element(await fact("State")).toHaveTextContent("DISPATCHING");
+    await expect.element(await fact("State")).toHaveTextContent("Dispatching");
     expect(writes()).toEqual([{ action: "start", id, body: null }]);
   });
 
@@ -56,7 +57,7 @@ describe("MissionDetail", () => {
 
     await userEvent.click(button("Cancel mission"));
 
-    await expect.element(await fact("State")).toHaveTextContent("CANCELLED");
+    await expect.element(await fact("State")).toHaveTextContent("Cancelled");
     await expect.element(button("Launch")).not.toBeInTheDocument();
     expect(writes()).toEqual([{ action: "cancel", id, body: null }]);
   });
@@ -74,7 +75,7 @@ describe("MissionDetail", () => {
     await userEvent.click(button("Abort mission"));
 
     await expect.element(page.getByText("Abort sent. Waiting for the drone.")).toBeInTheDocument();
-    await expect.element(await fact("State")).toHaveTextContent("ACTIVE");
+    await expect.element(await fact("State")).toHaveTextContent("Active");
     expect(writes()).toEqual([{ action: "abort", id, body: { action } }]);
   });
 
@@ -123,7 +124,7 @@ describe("MissionDetail", () => {
 
       missions.applyEvent(fakeDb.missions.move(id, state, { failure_reason: state === "FAILED" ? "BATTERY_TOO_LOW" : null }));
 
-      await expect.element(await fact("State")).toHaveTextContent(state);
+      await expect.element(await fact("State")).toHaveTextContent(humanize(state));
       for (const name of ["Launch", "Cancel mission", "Abort", "Return home", "Land"]) {
         await expect.element(button(name)).not.toBeInTheDocument();
       }
@@ -143,7 +144,7 @@ describe("MissionDetail", () => {
       }),
     );
 
-    await expect.element(await fact("Drone link")).toHaveTextContent("LOST");
+    await expect.element(await fact("Drone link")).toHaveTextContent("Link lost");
     await expect.element(await fact("Progress")).toHaveTextContent("50%");
     await expect.element(await fact("Waypoint")).toHaveTextContent("Waypoint 2 of 2");
   });
@@ -156,7 +157,7 @@ describe("MissionDetail", () => {
     await userEvent.click(button("Launch"));
 
     await expect.element(page.getByRole("alert")).toHaveTextContent("Not allowed while the mission is CANCELLED.");
-    await expect.element(await fact("State")).toHaveTextContent("CANCELLED");
+    await expect.element(await fact("State")).toHaveTextContent("Cancelled");
   });
 
   it("titles the page with the mission's name, or with its last waypoint when it has none", async () => {

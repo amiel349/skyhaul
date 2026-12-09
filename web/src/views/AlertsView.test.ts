@@ -32,7 +32,7 @@ describe("AlertsView", () => {
     await render();
 
     await expect.element(page.getByRole("table", { name: "Alerts" })).toBeInTheDocument();
-    await expect.element(page.getByRole("cell", { name: "WARNING" })).toBeInTheDocument();
+    await expect.element(page.getByRole("cell", { name: "Warning" })).toBeInTheDocument();
     await expect.element(page.getByRole("cell", { name: "LOW_BATTERY" })).toBeInTheDocument();
     await expect.element(page.getByRole("cell", { name: "Courier 1" })).toBeInTheDocument();
     await expect.element(page.getByRole("cell", { name: "Battery below 20%" })).toBeInTheDocument();

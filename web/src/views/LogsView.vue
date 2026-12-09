@@ -355,12 +355,13 @@ async function loadMore(which: LogTab): Promise<void> {
             <template #cell-status="{ row }">
               <span class="chips">
                 <StatusChip
-                  :text="row.status"
+                  :state="row.status"
                   :tone="STATUS_TONE[row.status]"
                 />
                 <StatusChip
                   v-if="row.late"
-                  text="late reply"
+                  state="LATE"
+                  text="Late reply"
                   tone="warn"
                 />
               </span>
@@ -604,7 +605,7 @@ async function loadMore(which: LogTab): Promise<void> {
 }
 h1 {
   margin: 0;
-  font-size: 18px;
+  font-size: var(--text-xl);
 }
 .bar {
   display: flex;
@@ -621,8 +622,8 @@ h1 {
   font: inherit;
   font-weight: 600;
   padding: 5px 14px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  border: 1px solid var(--control-line);
+  border-radius: var(--radius-md);
   background: var(--panel);
   color: var(--muted);
   cursor: pointer;
@@ -651,7 +652,7 @@ h1 {
   gap: 4px;
 }
 .field label {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -661,13 +662,13 @@ h1 {
   min-width: 200px;
   background: var(--panel-2);
   color: var(--ink);
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  border: 1px solid var(--control-line);
+  border-radius: var(--radius-md);
   padding: 0 8px;
   font: inherit;
 }
 .hint {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .chips {
@@ -677,12 +678,12 @@ h1 {
 }
 .toggle {
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 600;
   color: var(--accent);
   background: none;
-  border: 1px solid var(--line);
-  border-radius: 4px;
+  border: 1px solid var(--control-line);
+  border-radius: var(--radius-sm);
   padding: 2px 8px;
   cursor: pointer;
 }
@@ -691,7 +692,7 @@ h1 {
   grid-template-columns: max-content 1fr;
   gap: 2px 12px;
   margin: 8px 0 0;
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 .detail dt {
   color: var(--muted);

@@ -1,60 +1,128 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref, useAttrs } from "vue";
+import { useTooltip } from "./useTooltip";
+
+// A feature draws its buttons with this and nothing else (skill ui-design). Variants: primary (one per
+// area, the next action), secondary (outline), ghost (text only) and danger (red text).
+defineOptions({ inheritAttrs: false });
 
 const props = withDefaults(
   defineProps<{
-    variant?: "primary" | "secondary" | "danger" | "quiet";
+    variant?: "primary" | "secondary" | "ghost" | "danger";
     size?: "sm" | "md";
     loading?: boolean;
     type?: "button" | "submit" | "reset";
     disabled?: boolean;
+    /**
+     * Why the button cannot be used right now. With `disabled`, the button keeps keyboard focus and
+     * says why in a tooltip (`aria-disabled`, click ignored) instead of a native `disabled`, which
+     * would take it out of the tab order.
+     */
+    reason?: string;
   }>(),
-  { variant: "secondary", size: "md", loading: false, type: "button", disabled: false },
+  { variant: "secondary", size: "md", loading: false, type: "button", disabled: false, reason: undefined },
 );
+const emit = defineEmits<{ click: [event: MouseEvent] }>();
 
 // A loading button is a disabled button that keeps its text: the browser then fires no click at all.
-const blocked = computed(() => props.disabled || props.loading);
+const explained = computed(() => props.disabled && Boolean(props.reason));
+const nativeDisabled = computed(() => props.loading || (props.disabled && !explained.value));
+
+const el = ref<HTMLElement | null>(null);
+const tip = useTooltip(el, () => explained.value);
+
+// The caller's own attributes (data-testid, aria-describedby, ...) stay; the explained and busy states add to them.
+const attrs = useAttrs();
+const buttonAttrs = computed(() => ({
+  ...attrs,
+  ...(props.loading ? { "aria-busy": "true" as const } : {}),
+  ...(explained.value
+    ? {
+        "aria-disabled": "true" as const,
+        "aria-describedby": [attrs["aria-describedby"], tip.id].filter(Boolean).join(" "),
+      }
+    : {}),
+}));
+
+function onClick(event: MouseEvent): void {
+  if (explained.value) {
+    event.preventDefault();
+    return;
+  }
+  emit("click", event);
+}
 </script>
 
 <template>
   <button
+    v-bind="buttonAttrs"
+    ref="el"
     :type="type"
     class="btn"
     :class="[`v-${variant}`, `s-${size}`, { loading }]"
-    :disabled="blocked"
-    :aria-busy="loading ? 'true' : undefined"
+    :disabled="nativeDisabled"
+    v-on="tip.handlers"
+    @click="onClick"
   >
     <span
       v-if="loading"
       class="spin"
       aria-hidden="true"
     />
+    <span
+      v-if="$slots.icon"
+      class="icon"
+      aria-hidden="true"
+    ><slot name="icon" /></span>
     <slot />
+    <!-- Inside the button but hidden from the name (aria-hidden); it still describes it (aria-describedby). -->
+    <span
+      v-if="explained"
+      v-show="tip.open.value"
+      :id="tip.id"
+      class="tip"
+      aria-hidden="true"
+    >{{ reason }}</span>
   </button>
 </template>
 
 <style scoped>
 .btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: var(--space-2);
   font: inherit;
+  font-size: var(--text-sm);
   font-weight: 600;
   line-height: 1.2;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   cursor: pointer;
   white-space: nowrap;
 }
 .s-md {
   height: 32px;
-  padding: 0 16px;
+  padding: 0 var(--space-3);
 }
 .s-sm {
-  height: 26px;
-  padding: 0 10px;
-  font-size: 12px;
+  height: 28px;
+  padding: 0 var(--space-2);
+}
+/* A finger needs 44 px: the hit area grows past the box, the layout does not change. */
+@media (pointer: coarse) {
+  .btn::after {
+    content: "";
+    position: absolute;
+    top: min(0px, calc((100% - 44px) / 2));
+    bottom: min(0px, calc((100% - 44px) / 2));
+    left: min(0px, calc((100% - 44px) / 2));
+    right: min(0px, calc((100% - 44px) / 2));
+  }
+}
+.icon {
+  display: inline-flex;
 }
 .v-primary {
   background: var(--accent);
@@ -62,25 +130,27 @@ const blocked = computed(() => props.disabled || props.loading);
   border-color: var(--accent);
 }
 .v-secondary {
-  background: var(--panel-2);
+  background: transparent;
   color: var(--ink);
-  border-color: var(--line);
+  border-color: var(--control-line);
+}
+.v-ghost {
+  background: transparent;
+  color: var(--accent);
 }
 .v-danger {
   background: transparent;
   color: var(--crit);
-  border-color: var(--crit);
 }
-.v-quiet {
-  background: transparent;
-  color: var(--accent);
-}
-.btn:hover:not(:disabled):not([aria-disabled="true"]) {
+.v-primary:hover:not(:disabled):not([aria-disabled="true"]) {
   filter: brightness(1.12);
 }
-.v-secondary:hover:not(:disabled),
-.v-quiet:hover:not(:disabled) {
-  border-color: var(--accent);
+.v-secondary:hover:not(:disabled):not([aria-disabled="true"]),
+.v-ghost:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--hover);
+}
+.v-danger:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--tint-crit);
 }
 .btn:focus-visible {
   outline: 2px solid var(--focus);

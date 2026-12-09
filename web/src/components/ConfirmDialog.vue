@@ -124,19 +124,19 @@ function onClick(event: MouseEvent): void {
   background: var(--panel);
   color: var(--ink);
   border: 1px solid var(--line);
-  border-radius: 8px;
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.3);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-pop);
   overflow-wrap: anywhere;
 }
 .dialog::backdrop {
-  background: rgb(0 0 0 / 0.5);
+  background: var(--scrim);
 }
 .content {
   padding: 16px 18px;
 }
 h3 {
   margin: 0 0 8px;
-  font-size: 15px;
+  font-size: var(--text-lg);
 }
 .actions {
   display: flex;

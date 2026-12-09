@@ -55,7 +55,7 @@ const current = computed(() => LINKS.find((link) => (link.pages as readonly stri
 }
 .link {
   padding: 5px 12px;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   color: var(--muted);
   text-decoration: none;
   font-weight: 600;

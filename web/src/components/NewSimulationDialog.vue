@@ -177,7 +177,7 @@ fieldset {
 legend {
   margin-bottom: 4px;
   padding: 0;
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -205,7 +205,7 @@ input {
 .warn {
   padding: 8px 10px;
   border: 1px solid var(--warn);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   color: var(--warn);
 }
 .err {

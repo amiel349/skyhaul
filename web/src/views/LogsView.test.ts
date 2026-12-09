@@ -73,10 +73,10 @@ describe("LogsView", () => {
 
       await render();
 
-      await expect.element(commandsTable().getByText("TIMED_OUT", { exact: true })).toBeInTheDocument();
-      await expect.element(commandsTable().getByText("NACKED", { exact: true })).toBeInTheDocument();
-      await expect.element(commandsTable().getByText("FAILED", { exact: true })).toBeInTheDocument();
-      await expect.element(commandsTable().getByText("late reply", { exact: true })).toBeInTheDocument();
+      await expect.element(commandsTable().getByText("Timed out", { exact: true })).toBeInTheDocument();
+      await expect.element(commandsTable().getByText("Nacked", { exact: true })).toBeInTheDocument();
+      await expect.element(commandsTable().getByText("Failed", { exact: true })).toBeInTheDocument();
+      await expect.element(commandsTable().getByText("Late reply", { exact: true })).toBeInTheDocument();
     });
 
     it("shows who requested a command: you, or the user's id", async () => {

@@ -8,7 +8,7 @@ import BatteryBar from "./BatteryBar.vue";
 import BreakSomething from "./BreakSomething.vue";
 import CommandForm from "./CommandForm.vue";
 import CommandList from "./CommandList.vue";
-import { formatDuration, formatPoint, formatTimestamp, NO_DATA } from "./format";
+import { formatDuration, formatPoint, formatTimestamp, humanize, NO_DATA } from "./format";
 import StatusChip from "./StatusChip.vue";
 import { linkChip } from "./status";
 
@@ -101,8 +101,11 @@ const armed = computed(() => (state.value?.armed == null ? NO_DATA : state.value
         >
           <div>
             <dt>Flight state</dt>
-            <dd data-testid="drone-panel-flight-state">
-              {{ state?.flight_state ?? NO_DATA }}
+            <dd
+              :data-state="state?.flight_state ?? 'NO_DATA'"
+              data-testid="drone-panel-flight-state"
+            >
+              {{ state?.flight_state ? humanize(state.flight_state) : NO_DATA }}
             </dd>
           </div>
           <div>
@@ -258,13 +261,13 @@ const armed = computed(() => (state.value?.armed == null ? NO_DATA : state.value
 .card {
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   min-width: 0;
 }
 h2 {
   margin: 0;
   padding: 11px 14px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -300,14 +303,14 @@ h2 {
   min-width: 0;
 }
 dt {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
 dd {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
@@ -321,7 +324,7 @@ dd {
   margin: 0;
   padding: 8px 10px;
   border: 1px solid var(--crit);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   color: var(--crit);
 }
 .facts.stale dd {

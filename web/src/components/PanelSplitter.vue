@@ -86,7 +86,7 @@ function onKeydown(e: KeyboardEvent): void {
   flex: none;
   touch-action: none;
   user-select: none;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 }
 .splitter.vertical {
   cursor: col-resize;
@@ -100,7 +100,7 @@ function onKeydown(e: KeyboardEvent): void {
   content: "";
   position: absolute;
   background: var(--line);
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   transition: background 0.12s;
 }
 .splitter.vertical::after {

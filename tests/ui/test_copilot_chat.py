@@ -33,7 +33,9 @@ class TestCopilotChat:
         sandbox = visitor.wait_for_simulation(SandboxState.RUNNING, other_than=first.namespace)
         (drone_id,) = sandbox.drone_ids
         page.reload()
-        expect(page.fleet_list.row(drone_id).locators.flight_state).to_have_text("LANDED")
+        expect(page.fleet_list.row(drone_id).locators.flight_state).to_have_attribute(
+            "data-state", "LANDED"
+        )
         message = skyhaul.scripted_chat.reply_to(
             "Send drone 1 to Azrieli Towers",
             actions=[{"type": "fly_to", "drone_id": drone_id, "place_id": "azrieli-towers"}],
@@ -51,7 +53,9 @@ class TestCopilotChat:
         page.copilot.confirm()
         page.copilot.close()
 
-        expect(page.fleet_list.row(drone_id).locators.flight_state).to_have_text("FLYING")
+        expect(page.fleet_list.row(drone_id).locators.flight_state).to_have_attribute(
+            "data-state", "FLYING"
+        )
         (mission,) = visitor.api.missions.list(drone_id=drone_id)
         flown = visitor.missions.wait_for(mission.id, MissionState.COMPLETED)
         assert (flown.waypoints[0].lat, flown.waypoints[0].lon) == (

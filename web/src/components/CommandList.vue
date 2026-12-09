@@ -73,7 +73,7 @@ const payloadText = (command: Command): string =>
       <div class="line">
         <strong :data-testid="`command-type-${command.id}`">{{ command.type }}</strong>
         <StatusChip
-          :text="command.status"
+          :state="command.status"
           :tone="TONE[command.status]"
           :testid="`command-status-${command.id}`"
         />
@@ -144,7 +144,7 @@ const payloadText = (command: Command): string =>
 }
 .item {
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   padding: 8px 10px;
   display: flex;
   flex-direction: column;
@@ -158,15 +158,15 @@ const payloadText = (command: Command): string =>
   flex-wrap: wrap;
 }
 .late {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--warn);
   border: 1px solid var(--warn);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   padding: 1px 6px;
 }
 .mono {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 .muted {
   color: var(--muted);

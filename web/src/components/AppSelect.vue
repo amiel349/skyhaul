@@ -71,7 +71,7 @@ function onChange(event: Event): void {
   min-width: 0;
 }
 label {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -102,8 +102,8 @@ label {
     calc(100% - 10px) 50%;
   background-size: 5px 5px;
   background-repeat: no-repeat;
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  border: 1px solid var(--control-line);
+  border-radius: var(--radius-md);
   cursor: pointer;
   text-overflow: ellipsis;
   white-space: nowrap;

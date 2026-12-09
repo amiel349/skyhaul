@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain Node script without types
-import { missingTests, testFileFor } from "./check-component-tests.mjs";
+import { missingTests, templateOf, testFileFor, timestampInTemplate } from "./check-component-tests.mjs";
 
 describe("check-component-tests", () => {
   it("names every .vue file that has no sibling test file", () => {
@@ -10,5 +10,19 @@ describe("check-component-tests", () => {
 
     expect(missing).toEqual(["src/views/B.vue"]);
     expect(testFileFor("src/views/B.vue")).toBe("src/views/B.test.ts");
+  });
+
+  it("finds a formatTimestamp call in a template, but not in the script, and skips the allowed files", () => {
+    const sources: Record<string, string> = {
+      "src/views/Allowed.vue": "<template>\n  {{ formatTimestamp(a) }}\n</template>",
+      "src/views/Bad.vue": "<template>\n  <p>{{ formatTimestamp(a) }}</p>\n</template>",
+      "src/views/Script.vue": "<script setup>\nconst t = formatTimestamp(a);\n</script>\n<template>\n  {{ t }}\n</template>",
+    };
+    const read = (file: string) => sources[file] ?? "";
+
+    const found = timestampInTemplate(Object.keys(sources), read, { "src/views/Allowed.vue": "UI-9" });
+
+    expect(found).toEqual(["src/views/Bad.vue"]);
+    expect(templateOf(sources["src/views/Script.vue"] ?? "")).not.toContain("formatTimestamp");
   });
 });

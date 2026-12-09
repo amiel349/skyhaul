@@ -27,6 +27,7 @@ web/tests/
   setup-browser.ts      # global hooks for component tests
   setup-unit.ts         # global hooks for unit tests
   render.ts             # the thin renderComponent helper
+  axe.ts                # axeViolations(): axe-core scan (contrast, names, roles) for a rendered component
   worker.ts             # MSW worker (browser), node-server.ts (unit tests)
   reset.ts              # fake dbs register their reset() here
   public/mockServiceWorker.js
@@ -152,5 +153,6 @@ A component test that shows up in `pnpm test` fails there, because it imports `v
 - [ ] Data comes from faketories, the fake db and fake endpoints in `web/tests/`; no raw payloads in the test, no mocked `fetch` or API client.
 - [ ] Rendered through `renderComponent`; no stubs except a heavy third-party part, with a comment.
 - [ ] Queries follow the priority order; `data-testid` only as a last resort. No CSS-class or tag selectors.
+- [ ] A shared part of the UI (`AppButton`, `IconButton`, `StatusChip`, `RelTime`, ...) has an axe test in both themes: `expect(await axeViolations()).toEqual([])` with `useTheme("dark" | "light")` from `tests/axe.ts`.
 - [ ] `userEvent` for interactions; fake timers instead of real sleeps; Arrange, Act, Assert.
 - [ ] `pnpm lint && pnpm typecheck && pnpm test && pnpm test:components && pnpm check:tests && pnpm build` pass in `web/`.

@@ -43,7 +43,7 @@ describe("DronesView", () => {
     await expect.element(page.getByRole("table", { name: "Drones" })).toBeInTheDocument();
     await expect.element(cell("Courier 1")).toBeInTheDocument();
     await expect.element(cell("ns-d1")).toBeInTheDocument();
-    await expect.element(cell("HOVERING")).toBeInTheDocument();
+    await expect.element(cell("Hovering")).toBeInTheDocument();
     await expect.element(cell("64%")).toBeInTheDocument();
     await expect.element(cell("—")).toBeInTheDocument();
   });
@@ -53,7 +53,7 @@ describe("DronesView", () => {
 
     await render();
 
-    await expect.element(cell("FLYING LOST")).toBeInTheDocument();
+    await expect.element(cell("Flying Link lost")).toBeInTheDocument();
   });
 
   it("shows when a drone was last seen, with the exact time as the tooltip", async () => {

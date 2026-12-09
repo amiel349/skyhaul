@@ -114,15 +114,15 @@ const rows = computed(() => props.proposal.steps.map((step, index) => {
   padding: 12px;
   border: 1px solid var(--line);
   border-inline-start: 3px solid var(--accent);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--panel-2);
 }
 p { margin: 0; white-space: pre-wrap; }
 ol { margin: 10px 0; padding-inline-start: 22px; }
 ol > li { padding: 3px 0; }
 ul { color: var(--muted); padding-inline-start: 16px; }
-.command { font-family: var(--font-mono); font-size: 12px; }
+.command { font-family: var(--font-mono); font-size: var(--text-xs); }
 .failure { color: var(--warn); }
-.eta { color: var(--muted); font-size: 12px; }
+.eta { color: var(--muted); font-size: var(--text-xs); }
 .warning { margin-top: 8px; color: var(--warn); font-weight: 500; }
 </style>

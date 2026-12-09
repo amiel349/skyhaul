@@ -69,11 +69,11 @@ describe("DronePanel", () => {
 
     await expect.element(shown("Alpha")).toBeInTheDocument();
     await expect.element(shown("d1")).toBeInTheDocument();
-    await expect.element(await fact("Flight state")).toHaveTextContent("HOVERING");
+    await expect.element(await fact("Flight state")).toHaveTextContent("Hovering");
     await expect.element(await fact("Armed")).toHaveTextContent("Yes");
     await expect.element(await fact("Battery")).toHaveTextContent("64%");
     await expect.element(await fact("Remaining")).toHaveTextContent("12 min 5 s");
-    await expect.element(await fact("Link")).toHaveTextContent("UP");
+    await expect.element(await fact("Link")).toHaveTextContent("Link up");
     await expect.element(await fact("Last heartbeat")).toHaveTextContent("2026-01-01 00:00:09 UTC");
     await expect.element(await fact("Position")).toHaveTextContent("32.01230, 34.81230");
     await expect.element(await fact("Altitude")).toHaveTextContent("42 m");
@@ -160,7 +160,7 @@ describe("DronePanel", () => {
     ]) {
       await expect.element(await fact(label)).toHaveTextContent("No data");
     }
-    await expect.element(await fact("Link")).toHaveTextContent("NO DATA");
+    await expect.element(await fact("Link")).toHaveTextContent("No data");
   });
 
   it("shows LOW under 20% and CRITICAL under 10% in words", async () => {

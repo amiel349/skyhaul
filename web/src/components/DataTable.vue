@@ -189,7 +189,7 @@ const showTable = computed(() => !props.loading && props.rows.length > 0);
         :clear="clear"
       />
       <AppButton
-        variant="quiet"
+        variant="ghost"
         size="sm"
         data-testid="data-table-clear"
         @click="clear()"
@@ -394,7 +394,7 @@ const showTable = computed(() => !props.loading && props.rows.length > 0);
   padding: 8px 12px;
   background: var(--panel-2);
   border: 1px solid var(--accent);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
 }
 .count {
   font-weight: 600;
@@ -412,7 +412,7 @@ const showTable = computed(() => !props.loading && props.rows.length > 0);
 .scroll {
   overflow-x: auto;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
 }
 table {
   width: 100%;
@@ -428,7 +428,7 @@ td {
   overflow-wrap: anywhere;
 }
 th {
-  font-size: 11px;
+  font-size: var(--text-xs);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--muted);
@@ -453,7 +453,7 @@ tbody tr:last-child td {
   padding: 2px 4px;
   margin: -2px -4px;
   cursor: pointer;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 }
 .sort:hover {
   color: var(--ink);

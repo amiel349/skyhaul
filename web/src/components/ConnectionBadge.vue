@@ -32,7 +32,7 @@ const connection = useConnectionStore();
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .badge i {
@@ -52,8 +52,8 @@ const connection = useConnectionStore();
   margin: 0;
   padding: 1px 8px;
   border: 1px dashed var(--warn);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   color: var(--warn);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 </style>

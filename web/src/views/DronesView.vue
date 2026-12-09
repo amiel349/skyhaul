@@ -8,7 +8,7 @@ import AppSelect from "../components/AppSelect.vue";
 import BatteryBar from "../components/BatteryBar.vue";
 import DataTable from "../components/DataTable.vue";
 import type { Column } from "../components/dataTable";
-import { formatAgo, formatTimestamp, NO_DATA } from "../components/format";
+import { formatAgo, formatTimestamp, humanize, NO_DATA } from "../components/format";
 import SandboxChip from "../components/SandboxChip.vue";
 import StatusChip from "../components/StatusChip.vue";
 import { batteryBand, linkChip, type BatteryBand, type Tone } from "../components/status";
@@ -59,7 +59,7 @@ const ticker = setInterval(() => (now.value = Date.now()), 10_000);
 const loading = computed(() => !fleet.loaded.done && !fleet.loaded.failed);
 
 const STATES = ["LANDED", "ARMED", "TAKING_OFF", "HOVERING", "FLYING", "RETURNING", "LANDING"] as const;
-const stateOf = (drone: FleetDrone): string => drone.state?.flight_state ?? NO_DATA;
+const stateOf = (drone: FleetDrone): string => (drone.state?.flight_state ? humanize(drone.state.flight_state) : NO_DATA);
 const missionOf = (drone: FleetDrone): string => {
   const live = missions.liveOf(drone.id);
   if (live) return missionTitle(live);
@@ -179,7 +179,7 @@ const rows = computed(() => {
         <template #cell-state="{ row }">
           <span class="chips">
             <StatusChip
-              :text="stateOf(row)"
+              :state="row.state?.flight_state ?? 'NO_DATA'"
               :tone="stateTone(row)"
             />
             <StatusChip
@@ -232,7 +232,7 @@ const rows = computed(() => {
 }
 h1 {
   margin: 0;
-  font-size: 18px;
+  font-size: var(--text-xl);
 }
 .search-field {
   display: flex;
@@ -240,7 +240,7 @@ h1 {
   gap: 4px;
 }
 .search-field label {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--muted);
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -250,8 +250,8 @@ h1 {
   min-width: 200px;
   background: var(--panel-2);
   color: var(--ink);
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  border: 1px solid var(--control-line);
+  border-radius: var(--radius-md);
   padding: 0 8px;
   font: inherit;
 }

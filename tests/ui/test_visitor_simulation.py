@@ -77,7 +77,7 @@ class TestVisitorSimulation:
         courier_id = first.drone_ids[0]
         visitor.wait_until_patrolling(courier_id)
         courier = fleet_page.fleet_list.row(courier_id)
-        expect(courier.locators.flight_state).to_have_text(FLIGHT_STATE)
+        expect(courier.locators.flight_state).to_have_attribute("data-state", FLIGHT_STATE)
 
     def test_command_after_the_reject_next_fault_is_shown_nacked_with_the_injected_reason(
         self, visit: Visit
@@ -93,7 +93,7 @@ class TestVisitorSimulation:
         expect(fleet_page.command_log.latest.locators.type).to_have_text("SET_SPEED")
         sent = visitor.api.drones.commands(courier_id)[0]
         refused = fleet_page.command_log.row(sent.id)
-        expect(refused.status.locators.text).to_have_text("NACKED")
+        expect(refused.status.locators.text).to_have_attribute("data-state", "NACKED")
         expect(refused.locators.nack_reason).to_have_text("INJECTED")
         stored = visitor.api.commands.get(sent.id)
         assert (stored.type, stored.status, stored.nack_reason) == (
@@ -118,7 +118,9 @@ class TestVisitorSimulation:
         assert drone_id not in first.drone_ids
         visitor.wait_until_live(drone_id)
         expect(simulation.locators.drone_count).to_have_text("1 drone")
-        expect(fleet_page.fleet_list.row(drone_id).locators.flight_state).to_have_text(FLIGHT_STATE)
+        expect(fleet_page.fleet_list.row(drone_id).locators.flight_state).to_have_attribute(
+            "data-state", FLIGHT_STATE
+        )
         expect(old_row.locators.root).to_have_count(0)
 
     def test_restart_delivers_live_updates_for_the_new_drone(self, visit: Visit) -> None:
@@ -140,7 +142,9 @@ class TestVisitorSimulation:
         fleet_page.command_form.send("ARM")
 
         expect(fleet_page.drone_panel.locators.armed).to_have_text("Yes")
-        expect(fleet_page.command_log.latest.status.locators.text).to_have_text("ACKED")
+        expect(fleet_page.command_log.latest.status.locators.text).to_have_attribute(
+            "data-state", "ACKED"
+        )
         (sent,) = visitor.api.drones.commands(drone_id)
         assert (sent.type, sent.status) == ("ARM", CommandStatus.ACKED)
 

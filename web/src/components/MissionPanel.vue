@@ -33,13 +33,13 @@ const missions = useMissionsStore();
 .card {
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   min-width: 0;
 }
 h2 {
   margin: 0;
   padding: 11px 14px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;

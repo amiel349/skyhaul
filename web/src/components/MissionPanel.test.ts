@@ -24,14 +24,14 @@ describe("MissionPanel", () => {
     await userEvent.click(button("Save and launch"));
 
     await expect.element(page.getByRole("heading", { name: "Mission to 32.01000, 34.81000" })).toBeInTheDocument();
-    await expect.element(shown("DISPATCHING")).toBeInTheDocument();
+    await expect.element(shown("Dispatching")).toBeInTheDocument();
     const [mission] = [...fakeDb.missions.missions.values()];
     // What the fleet socket does with `mission.updated` (FleetView's own test covers the wiring).
     useMissionsStore(pinia).applyEvent(fakeDb.missions.move(mission?.id ?? "", "ACTIVE"));
-    await expect.element(shown("ACTIVE")).toBeInTheDocument();
+    await expect.element(shown("Active")).toBeInTheDocument();
 
     await userEvent.click(button("Back to missions"));
-    await expect.element(page.getByRole("button", { name: /ACTIVE.*Alpha/ })).toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: /Active.*Alpha/ })).toBeInTheDocument();
   });
 
   it("moves the focus to the list heading after a mission is deleted", async () => {
