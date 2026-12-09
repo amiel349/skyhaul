@@ -19,6 +19,7 @@ from skyhaul_copilot.budgets import ChatBudgets
 from skyhaul_copilot.gemini import GeminiConfig, GeminiProvider
 from skyhaul_copilot.memory import Conversations
 from skyhaul_copilot.messages import Message, MessageConfig, reply_to_message
+from skyhaul_copilot.places import demo_area
 from skyhaul_copilot.proposals import Proposals
 from skyhaul_copilot.wire import unique_members
 
@@ -32,6 +33,7 @@ def create_app(*, transport: httpx.BaseTransport | None = None) -> Flask:
     gemini = GeminiConfig.from_env()
     provider = GeminiProvider(gemini) if gemini else None
     config = MessageConfig.from_env()
+    demo_area()  # A missing demo area file fails the start, not the first map click.
     fleet_url = os.environ["FLEET_API_URL"]
     password = os.environ["COPILOT_REDIS_PASSWORD"]
     if not password:

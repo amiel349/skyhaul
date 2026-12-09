@@ -64,6 +64,9 @@ class Snapshot:
     alerts_truncated: bool = False
     # Active and planned missions per drone ID, read only for the model (context.py).
     missions: Mapping[str, DroneMissions] = field(default_factory=dict)
+    # The point the user clicked with Pick on map, checked inside the demo area. Only for the
+    # message that carries it, and for confirming that message's proposal (ADR 0025).
+    map_pin: Point | None = None
 
 
 def _items(page: dict[str, object]) -> list[dict[str, object]]:

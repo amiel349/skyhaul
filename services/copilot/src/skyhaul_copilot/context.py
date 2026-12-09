@@ -6,7 +6,7 @@ numbers and never calculates them. The home point and raw drone names stay serve
 
 from skyhaul_contracts.eta import Point, distance_m, round_half_up
 
-from skyhaul_copilot.places import PLACES
+from skyhaul_copilot.places import MAP_PIN, PLACES, Place
 from skyhaul_copilot.snapshot import Drone, MissionFacts, Snapshot
 from skyhaul_copilot.steps import drone_estimate, place_estimate
 
@@ -86,18 +86,26 @@ def _planned(mission: MissionFacts) -> dict[str, object]:
     return facts
 
 
-def _to_places(drone: Drone) -> dict[str, dict[str, object]]:
+def _points(snapshot: Snapshot) -> dict[str, Point]:
+    """Every place the model may name now: the catalog, and map-pin with a clicked point."""
+    points = {key: Point(place.lat, place.lon) for key, place in PLACES.items()}
+    if snapshot.map_pin is not None:
+        points[MAP_PIN] = snapshot.map_pin
+    return points
+
+
+def _to_places(drone: Drone, snapshot: Snapshot) -> dict[str, dict[str, object]]:
     """Distance and time from where the drone is now, as a flight there would go."""
     flight = drone.flight
     if flight is None:
         return {}
     facts: dict[str, dict[str, object]] = {}
-    for place_id, place in PLACES.items():
-        estimate = place_estimate(drone, (place_id,))
+    for place_id, point in _points(snapshot).items():
+        estimate = place_estimate(drone, (place_id,), snapshot.map_pin)
         if estimate.eta_s is None:
             return {}
         facts[place_id] = {
-            "distance_m": _meters(distance_m(flight.position, Point(place.lat, place.lon))),
+            "distance_m": _meters(distance_m(flight.position, point)),
             "eta": eta_text(estimate.eta_s),
         }
     return facts
@@ -137,13 +145,12 @@ def _drone(drone: Drone, snapshot: Snapshot) -> dict[str, object]:
         facts["planned_missions"] = [_planned(mission) for mission in missions.planned]
         if missions.more_planned:
             facts["more_planned_missions"] = True
-    if to_places := _to_places(drone):
+    if to_places := _to_places(drone, snapshot):
         facts["to_places"] = to_places
     return facts
 
 
-def _closest(snapshot: Snapshot, place_id: str) -> str | None:
-    place = Point(PLACES[place_id].lat, PLACES[place_id].lon)
+def _closest(snapshot: Snapshot, place: Point) -> str | None:
     known = [
         (distance_m(drone.flight.position, place), drone.id)
         for drone in snapshot.drones
@@ -152,11 +159,32 @@ def _closest(snapshot: Snapshot, place_id: str) -> str | None:
     return min(known)[1] if known else None
 
 
+def _catalog_entry(place_id: str, place: Place) -> dict[str, object]:
+    """Names in English and Hebrew, so the model matches a place in either language."""
+    entry: dict[str, object] = {"id": place_id, "name": place.name}
+    if place.hebrew:
+        entry["name_he"] = place.hebrew[0]
+    if aliases := (*place.aliases, *place.hebrew[1:]):
+        entry["aliases"] = aliases
+    return entry
+
+
+# The model sees the clicked point by this entry only, never by its coordinates (ADR 0025).
+PIN_ENTRY: dict[str, object] = {
+    "id": MAP_PIN,
+    "name": "The point the user picked on the map",
+    "aliases": ("here", "there", "this point", "the pin", "כאן", "לכאן", "הנקודה"),
+}
+
+
 def model_context(snapshot: Snapshot) -> dict[str, object]:
+    entries = {key: _catalog_entry(key, place) for key, place in PLACES.items()}
+    if snapshot.map_pin is not None:
+        entries[MAP_PIN] = dict(PIN_ENTRY)
     places = []
-    for place_id, place in PLACES.items():
-        entry: dict[str, object] = {"id": place_id, "name": place.name, "aliases": place.aliases}
-        if closest := _closest(snapshot, place_id):
+    for place_id, point in _points(snapshot).items():
+        entry = entries[place_id]
+        if closest := _closest(snapshot, point):
             entry["closest_drone"] = closest
         places.append(entry)
     return {

@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import redis
+from skyhaul_contracts.eta import Point
 from skyhaul_copilot.access import ChatError, Owner
 from skyhaul_copilot.budgets import PACIFIC, ChatBudgets
 from skyhaul_copilot.memory import Conversations, Turn
@@ -182,6 +183,16 @@ def test_a_new_sandbox_cannot_consume_an_old_proposal(
         store.take(restarted, proposal_id)
 
     assert exc.value.status == 404
+
+
+def test_a_proposal_keeps_its_clicked_point_until_confirm(copilot_cache: redis.Redis) -> None:
+    owner = Owner(uuid4(), "sbaaaaaaaaaa", ("sbaaaaaaaaaa-d001",))
+    store = Proposals(copilot_cache)
+    pin = Point(32.0812, 34.8034)
+    land = (Step("land", owner.drone_ids[0], "Land sandbox drone 1 in place."),)
+    proposal = store.create(owner, [{"type": "land", "drone_id": owner.drone_ids[0]}], land, pin)
+
+    assert store.take(owner, UUID(proposal["proposal_id"])).map_pin == pin
 
 
 @pytest.fixture

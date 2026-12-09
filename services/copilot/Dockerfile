@@ -14,6 +14,8 @@ RUN useradd --create-home --uid 10001 app
 COPY --from=build /app/.venv /app/.venv
 WORKDIR /app
 COPY contracts/copilot ./contracts/copilot
+# The demo area bounds a clicked map point (ADR 0025).
+COPY contracts/geo ./contracts/geo
 ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1
 USER app
 EXPOSE 8001

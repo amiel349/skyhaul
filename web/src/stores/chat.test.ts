@@ -6,6 +6,7 @@ import { chatFaketory, commandFaketory } from "../../tests/faketories";
 import { server } from "../../tests/node-server";
 import { useChatStore } from "./chat";
 import { useCommandsStore } from "./commands";
+import { useMapPickStore } from "./mapPick";
 
 const text = "Send drone 1 to Azrieli Towers";
 const it = base.extend<{
@@ -137,5 +138,39 @@ describe("chat store", () => {
 
     expect(chat.turns).toHaveLength(1);
     expect(chat.newChatError).toBe("Could not start a new chat. Please try again.");
+  });
+
+  it("sends a picked map point with the next message only", async ({ chat }) => {
+    const point = { lat: 32.08, lon: 34.8 };
+    useMapPickStore().startPin();
+    useMapPickStore().pick(point.lat, point.lon);
+
+    await chat.send(text);
+    await chat.send("Hello");
+
+    expect(fakeDb.chat.messages.map((message) => message.map_point)).toEqual([point, undefined]);
+    expect(chat.turns[0]?.mapPoint).toEqual(point);
+    expect(useMapPickStore().pin).toBeNull();
+  });
+
+  it("drops a pending map point when the chat is reset", ({ chat }) => {
+    useMapPickStore().startPin();
+    useMapPickStore().pick(32.08, 34.8);
+
+    chat.reset();
+
+    expect(useMapPickStore().pin).toBeNull();
+  });
+
+  it("keeps a picked map point when the send fails, so a retry carries it", async ({ chat }) => {
+    const point = { lat: 32.08, lon: 34.8 };
+    server.use(chatEndpoints.rejectMessage(503, "Chat is unavailable."));
+    useMapPickStore().startPin();
+    useMapPickStore().pick(point.lat, point.lon);
+
+    await chat.send(text);
+
+    expect(chat.turns[0]?.error).toBe("Chat is unavailable.");
+    expect(useMapPickStore().pin).toEqual(point);
   });
 });

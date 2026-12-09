@@ -3,14 +3,19 @@
 import re
 from typing import Any
 
-from skyhaul_copilot.places import PLACE_CHOICES, place_id
+from skyhaul_copilot.places import MAP_PIN, PLACE_CHOICES, place_id
 from skyhaul_copilot.snapshot import Drone, Snapshot
 
 FLY = re.compile(r"(?:send|fly) (?:the )?(?P<drone>.+?) to (?P<place>.+)")
+HERE = re.compile(r"(?:send|fly) (?:the )?(?P<drone>.+?) (?P<place>here|there)")
 LAND = re.compile(r"land (?:the )?(?P<drone>.+)")
 HOME = re.compile(r"(?:return|bring|send) (?:the )?(?P<drone>.+?) (?:home|to base|back to base)")
 STATUS = re.compile(r"(?:status of|where is) (?:the )?(?P<drone>.+)")
 MISSION = re.compile(r"plan (?:a )?mission for (?:the )?(?P<drone>.+?) to (?P<place>.+)")
+# Words for the point picked with Pick on map. Without a map point the scope check refuses it.
+PIN_WORDS = frozenset(
+    {"here", "there", "this point", "the point", "the pin", "map pin", "the map pin"}
+)
 
 
 def _drone(name: str, snapshot: Snapshot) -> Drone | None:
@@ -38,7 +43,9 @@ def parse_rules(message: str, snapshot: Snapshot) -> list[dict[str, Any]]:
     for operation, pattern in (
         ("return_home", HOME),
         ("land", LAND),
+        # "to here" first: HERE alone would read "drone 1 to" as the drone.
         ("fly_to", FLY),
+        ("fly_to", HERE),
         ("plan_mission", MISSION),
         ("status", STATUS),
     ):
@@ -53,7 +60,7 @@ def parse_rules(message: str, snapshot: Snapshot) -> list[dict[str, Any]]:
             return [{"type": "answer", "text": f"{drone.name} has flight state {state}."}]
         action = {"type": operation, "drone_id": drone.id}
         if "place" in match.groupdict():
-            place = place_id(match["place"])
+            place = MAP_PIN if match["place"] in PIN_WORDS else place_id(match["place"])
             if place is None:
                 return [{"type": "answer", "text": PLACE_CHOICES}]
             if operation == "plan_mission":

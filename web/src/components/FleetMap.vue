@@ -60,6 +60,7 @@ let tiles: L.TileLayer | null = null;
 let sizeObserver: ResizeObserver | null = null;
 const markers = new Map<string, L.CircleMarker>();
 let targetMarker: L.CircleMarker | null = null;
+let pinMarker: L.CircleMarker | null = null;
 let placementLayer: L.LayerGroup | null = null;
 let trailLayer: ReturnType<typeof createTrailLayer> | null = null;
 let homeLayer: ReturnType<typeof createHomeLayer> | null = null;
@@ -233,6 +234,29 @@ function syncTarget(): void {
   targetMarker.bindTooltip(label, { permanent: true, direction: "top", offset: [0, -8], className: "drone-tag" });
 }
 
+/** The point picked for the next SkyhaulAI message, while it is pending. */
+function syncPin(): void {
+  if (!map) return;
+  pinMarker?.remove();
+  pinMarker = null;
+  const point = mapPick.pin;
+  if (!point) return;
+  const label = document.createElement("span");
+  label.textContent = "Map pin";
+  label.dataset.testid = "map-pin-label";
+  label.dataset.lat = String(point.lat);
+  label.dataset.lon = String(point.lon);
+  pinMarker = L.circleMarker([point.lat, point.lon], {
+    radius: 7,
+    color: "#ffffff",
+    weight: 2,
+    fillColor: token("--accent"),
+    fillOpacity: 1,
+    interactive: false,
+  }).addTo(map);
+  pinMarker.bindTooltip(label, { permanent: true, direction: "top", offset: [0, -8], className: "drone-tag" });
+}
+
 /**
  * The start points of a new simulation, numbered in drone order, and while placing them the outline of
  * the demo area, which they must be inside.
@@ -241,7 +265,7 @@ function syncPlacement(): void {
   if (!map) return;
   placementLayer ??= L.layerGroup().addTo(map);
   placementLayer.clearLayers();
-  if (mapPick.placing) {
+  if (mapPick.placing || mapPick.pinning) {
     L.rectangle(
       [
         [area.bounds.lat_min, area.bounds.lon_min],
@@ -316,6 +340,7 @@ onMounted(() => {
     if (mapPick.active) mapPick.pick(event.latlng.lat, event.latlng.lng);
   });
   syncTarget();
+  syncPin();
   syncPlacement();
   syncRoute();
   // The map may be opened for placing (from a screen with no fleet).
@@ -348,7 +373,8 @@ watch(() => selection.selectedId, () => sync(), { flush: "post" });
 watch(() => selection.follow, () => sync(), { flush: "post" }); // turning Follow on centres at once
 watch(() => mapPick.target, () => syncTarget(), { flush: "post" });
 watch(() => mapPick.route, () => syncRoute(), { flush: "post" });
-watch(() => [mapPick.positions, mapPick.placing] as const, () => syncPlacement(), { flush: "post" });
+watch(() => mapPick.pin, () => syncPin(), { flush: "post" });
+watch(() => [mapPick.positions, mapPick.placing, mapPick.pinning] as const, () => syncPlacement(), { flush: "post" });
 watch(() => mapPick.placing, (on) => {
   if (on) void focusPlacement();
 }, { flush: "post" });
@@ -372,6 +398,7 @@ watch(
   () => {
     applyTiles();
     sync(true);
+    syncPin();
     syncPlacement();
     syncRoute();
   },
@@ -381,6 +408,7 @@ watch(
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onEscape);
   targetMarker = null;
+  pinMarker = null;
   placementLayer = null;
   trailLayer = null;
   homeLayer = null;
@@ -487,7 +515,22 @@ onBeforeUnmount(() => {
           </AppButton>
         </p>
         <p
-          v-if="mapPick.placing && mapPick.refused"
+          v-if="mapPick.pinning"
+          class="banner"
+          role="status"
+          data-testid="map-pin-banner"
+        >
+          <span>Click the map to pick a point for SkyhaulAI. Esc cancels.</span>
+          <AppButton
+            size="sm"
+            data-testid="map-pin-cancel"
+            @click="mapPick.cancel()"
+          >
+            Cancel
+          </AppButton>
+        </p>
+        <p
+          v-if="(mapPick.placing || mapPick.pinning) && mapPick.refused"
           class="banner warn"
           role="alert"
           data-testid="map-place-refused"
@@ -495,7 +538,7 @@ onBeforeUnmount(() => {
           Pick a point inside the demo area
         </p>
         <p
-          v-else-if="mapPick.active && !mapPick.placing && !mapPick.routing"
+          v-else-if="mapPick.targeting"
           class="banner"
           role="status"
           data-testid="map-pick-banner"

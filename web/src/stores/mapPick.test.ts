@@ -75,4 +75,22 @@ describe("mapPick store", () => {
     expect(pick.picked).toBeNull();
     expect(pick.target).toBeNull();
   });
+
+  it("picks one chat point inside the demo area, keeps it until cleared, and GoTo pick mode ends it", () => {
+    const pick = useMapPickStore();
+    const inside = { lat: area.center.lat, lon: area.center.lon };
+
+    pick.startPin();
+    expect(pick.targeting).toBe(false);
+    pick.pick(area.bounds.lat_max + 1, inside.lon);
+    expect([pick.refused, pick.pinning, pick.pin]).toEqual([true, true, null]);
+    pick.pick(inside.lat, inside.lon);
+
+    expect([pick.pin, pick.pinning, pick.active, pick.picked]).toEqual([inside, false, false, null]);
+    pick.startPin();
+    pick.start();
+    expect([pick.pinning, pick.targeting]).toEqual([false, true]);
+    pick.clearPin();
+    expect(pick.pin).toBeNull();
+  });
 });

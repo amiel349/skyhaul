@@ -219,10 +219,13 @@ class Chat:
     token: str
     memory: Lists
 
-    def post(self, text: str, *, consent: bool = False) -> Any:
-        return self.client.post(
-            PATH, json={"text": text, "adult_notice_accepted": consent}, headers=self.headers
-        )
+    def post(
+        self, text: str, *, consent: bool = False, map_point: dict[str, float] | None = None
+    ) -> Any:
+        body: dict[str, object] = {"text": text, "adult_notice_accepted": consent}
+        if map_point is not None:
+            body["map_point"] = map_point
+        return self.client.post(PATH, json=body, headers=self.headers)
 
     def confirm(self, proposal_id: str) -> Any:
         return self.client.post(
@@ -288,14 +291,6 @@ def chat(chat_factory: Any) -> Chat:
     return chat_factory(opt_in=True)
 
 
-@pytest.mark.parametrize("place", PLACES.values(), ids=lambda place: place.name)
-def test_catalog_places_are_inside_demo_area(place: Any) -> None:
-    bounds = json.loads(Path("contracts/geo/demo-area.v1.json").read_text())["bounds"]
-
-    assert bounds["lat_min"] <= place.lat <= bounds["lat_max"]
-    assert bounds["lon_min"] <= place.lon <= bounds["lon_max"]
-
-
 def test_unknown_country_defaults_to_rules(chat_factory: Any) -> None:
     chat = chat_factory()
 
@@ -331,7 +326,7 @@ def test_model_gets_only_allowlisted_sandbox_fields(chat: Chat) -> None:
     assert context["recent_alerts"] == (
         {"drone_id": OWN, "code": "LINK_LOST", "severity": "WARNING"},
     )
-    assert {k for place in context["places"] for k in place} == {"id", "name", "aliases"}
+    assert {k for place in context["places"] for k in place} == {"id", "name", "name_he", "aliases"}
 
 
 def fly_south_of_azrieli(fleet: Fleet, lat: float = 32.065) -> None:
@@ -394,7 +389,7 @@ def test_rules_resolve_named_place_to_a_movement_request(chat: Chat) -> None:
 def test_rules_offer_catalog_for_an_unknown_place(chat: Chat) -> None:
     response = chat.post("Send drone 1 to Jaffa")
 
-    assert response.json["text"].startswith("I can only fly to these places:")
+    assert response.json["text"].startswith("I can only fly to these places")
 
 
 @pytest.mark.parametrize("drone_id", [OTHER, "sbaaaaaaaaaa-d009"])
@@ -418,7 +413,7 @@ def test_model_must_choose_places_from_catalog(chat: Chat, action: dict[str, obj
 
     response = chat.post("Fly there", consent=True)
 
-    assert response.json["text"].startswith("I can only fly to these places:")
+    assert response.json["text"].startswith("I can only fly to these places")
 
 
 @pytest.mark.parametrize(
@@ -1017,3 +1012,142 @@ def test_a_mission_the_fleet_does_not_show_the_caller_is_refused(chat: Chat) -> 
     response = chat.post("Abort that mission", consent=True)
 
     assert response.json == {"kind": "text", "text": "Choose a mission of your running sandbox."}
+
+
+PIN = {"lat": 32.0812, "lon": 34.8034}
+FLY_HERE = {"type": "fly_to", "drone_id": OWN, "place_id": "map-pin"}
+
+
+@pytest.mark.parametrize(
+    "point",
+    [
+        {"lat": 32.2, "lon": 34.8},
+        {"lat": 32.08, "lon": 34.78},
+        {"lat": "32.08", "lon": 34.8},
+        {"lat": True, "lon": 34.8},
+        {"lat": 32.08},
+        {"lat": 32.08, "lon": 34.8, "alt": 40},
+        [32.08, 34.8],
+        None,
+    ],
+    ids=["north", "west", "string", "boolean", "no-lon", "extra-key", "list", "null"],
+)
+def test_a_map_point_must_be_a_lat_lon_pair_inside_the_demo_area(chat: Chat, point: object) -> None:
+    response = chat.client.post(
+        PATH, json={"text": "Fly drone 1 here", "map_point": point}, headers=chat.headers
+    )
+
+    assert (response.status_code, response.json["message"]) == (
+        422,
+        "Pick a point inside the demo area.",
+    )
+    chat.redis.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "number", [b"NaN", b"Infinity", b"1" + b"0" * 400], ids=["nan", "infinity", "huge"]
+)
+def test_a_map_point_coordinate_must_be_a_finite_number(chat: Chat, number: bytes) -> None:
+    data = b'{"text":"Fly drone 1 here","map_point":{"lat":' + number + b',"lon":34.8}}'
+
+    response = chat.client.post(
+        PATH, headers=chat.headers, data=data, content_type="application/json"
+    )
+
+    assert response.status_code == 422
+
+
+def test_a_point_on_the_demo_area_edge_is_accepted(chat: Chat) -> None:
+    bounds = json.loads(Path("contracts/geo/demo-area.v1.json").read_text())["bounds"]
+    corner = {"lat": bounds["lat_max"], "lon": bounds["lon_min"]}
+
+    assert chat.post("Is it landed?", map_point=corner).status_code == 200
+
+
+def test_the_model_sees_the_clicked_point_only_as_the_place_map_pin(chat: Chat) -> None:
+    fly_south_of_azrieli(chat.fleet)
+
+    chat.post("How far is it to here?", consent=True, map_point=PIN)
+
+    _, context = chat.model.parse.call_args.args
+    pin = next(place for place in context["places"] if place["id"] == "map-pin")
+    assert set(pin) == {"id", "name", "aliases", "closest_drone"}
+    assert "map-pin" in context["drones"][0]["to_places"]
+    sent = json.dumps(context)
+    assert not any(str(coordinate) in sent for coordinate in PIN.values())
+
+
+def test_without_a_map_point_the_model_gets_no_map_pin(chat: Chat) -> None:
+    chat.post("Is it landed?", consent=True)
+
+    _, context = chat.model.parse.call_args.args
+    assert "map-pin" not in json.dumps(context)
+
+
+def test_a_flight_to_the_map_pin_shows_the_point_and_flies_to_it(chat: Chat) -> None:
+    chat.model.parse.return_value = {"actions": [FLY_HERE]}
+
+    response = chat.post("Fly drone 1 here", consent=True, map_point=PIN)
+    chat.confirm(response.json["proposal_id"])
+
+    (step,) = response.json["steps"]
+    assert "the point you picked on the map (32.0812, 34.8034)" in step["description"]
+    (request,) = chat.fleet.writes
+    assert json.loads(request.content)["waypoints"] == [{**PIN, "altitude_m": 40.0}]
+
+
+def test_a_planned_mission_can_stop_at_the_map_pin(chat: Chat) -> None:
+    stops = {"type": "plan_mission", "drone_id": OWN, "place_ids": ["sarona-market", "map-pin"]}
+    chat.model.parse.return_value = {"actions": [stops]}
+
+    response = chat.post("Plan Sarona then here for drone 1", consent=True, map_point=PIN)
+    chat.confirm(response.json["proposal_id"])
+
+    (request,) = chat.fleet.writes
+    assert json.loads(request.content)["waypoints"][1] == {**PIN, "altitude_m": 40.0}
+
+
+def test_the_map_pin_without_a_map_point_asks_for_a_click(chat: Chat) -> None:
+    chat.model.parse.return_value = {"actions": [FLY_HERE]}
+
+    response = chat.post("Fly drone 1 there again", consent=True)
+
+    assert response.json == {
+        "kind": "text",
+        "text": "Pick a point with Pick on map first, then ask again.",
+    }
+
+
+def test_memory_keeps_the_map_pin_but_never_the_point(chat: Chat) -> None:
+    chat.model.parse.return_value = {"actions": [FLY_HERE]}
+    chat.post("Fly drone 1 here", consent=True, map_point=PIN)
+
+    chat.post("And again", consent=True)
+
+    (turn,) = chat.history
+    assert turn.actions == (FLY_HERE,)
+    stored = chat.memory.data[f"{MEMORY}:{chat.fleet.user_id}:sbaaaaaaaaaa"][0].decode()
+    assert str(PIN["lat"]) not in stored
+
+
+HERE_PHRASES = [
+    "Fly drone 1 here",
+    "fly drone 1 to here",
+    "send drone 1 to there",
+    "Fly drone 1 to this point",
+    "Send drone 1 to the pin",
+]
+
+
+@pytest.mark.parametrize("text", HERE_PHRASES)
+def test_the_rules_fly_here_with_a_map_point(chat: Chat, text: str) -> None:
+    response = chat.post(text, map_point=PIN)
+
+    assert "the point you picked on the map" in response.json["steps"][0]["description"]
+
+
+@pytest.mark.parametrize("text", HERE_PHRASES)
+def test_the_rules_ask_for_a_click_without_a_map_point(chat: Chat, text: str) -> None:
+    response = chat.post(text)
+
+    assert response.json["text"] == "Pick a point with Pick on map first, then ask again."

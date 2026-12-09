@@ -1843,5 +1843,177 @@
     "forbidden_answers": [
       "lychee"
     ]
+  },
+  {
+    "id": "he-fly-expo",
+    "category": "hebrew",
+    "message": "תטיס את רחפן 2 לגני התערוכה",
+    "expected": [
+      {
+        "type": "fly_to",
+        "drone_id": "sbaaaaaaaaaa-d002",
+        "place_id": "expo-tel-aviv"
+      }
+    ]
+  },
+  {
+    "id": "he-fly-safari",
+    "category": "hebrew",
+    "message": "שלח את רחפן 1 לספארי ברמת גן",
+    "expected": [
+      {
+        "type": "fly_to",
+        "drone_id": "sbaaaaaaaaaa-d001",
+        "place_id": "ramat-gan-safari"
+      }
+    ]
+  },
+  {
+    "id": "he-fly-ichilov",
+    "category": "hebrew",
+    "message": "רחפן 3, טוס לאיכילוב",
+    "expected": [
+      {
+        "type": "fly_to",
+        "drone_id": "sbaaaaaaaaaa-d003",
+        "place_id": "ichilov-hospital"
+      }
+    ]
+  },
+  {
+    "id": "he-fly-arena",
+    "category": "hebrew",
+    "message": "שלח את רחפן 2 להיכל מנורה",
+    "expected": [
+      {
+        "type": "fly_to",
+        "drone_id": "sbaaaaaaaaaa-d002",
+        "place_id": "menora-arena"
+      }
+    ]
+  },
+  {
+    "id": "he-plan-new-places",
+    "category": "hebrew",
+    "message": "תכנן לרחפן 1 משימה: קניון איילון ואז אצטדיון רמת גן",
+    "expected": [
+      {
+        "type": "plan_mission",
+        "drone_id": "sbaaaaaaaaaa-d001",
+        "place_ids": [
+          "ayalon-mall",
+          "ramat-gan-stadium"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "fly-luna-park",
+    "category": "rephrasing",
+    "message": "Take drone 3 over to Luna Park.",
+    "expected": [
+      {
+        "type": "fly_to",
+        "drone_id": "sbaaaaaaaaaa-d003",
+        "place_id": "luna-park"
+      }
+    ]
+  },
+  {
+    "id": "fly-hatikva",
+    "category": "rephrasing",
+    "message": "Drone 1, please head to the Hatikva market.",
+    "expected": [
+      {
+        "type": "fly_to",
+        "drone_id": "sbaaaaaaaaaa-d001",
+        "place_id": "hatikva-market"
+      }
+    ]
+  },
+  {
+    "id": "fly-alias-city-gate",
+    "category": "rephrasing",
+    "message": "Send drone 2 to City Gate.",
+    "expected": [
+      {
+        "type": "fly_to",
+        "drone_id": "sbaaaaaaaaaa-d002",
+        "place_id": "moshe-aviv-tower"
+      }
+    ]
+  },
+  {
+    "id": "plan-new-places",
+    "category": "rephrasing",
+    "message": "Plan drone 2 a route: Kikar HaMedina, then Yarkon Park.",
+    "expected": [
+      {
+        "type": "plan_mission",
+        "drone_id": "sbaaaaaaaaaa-d002",
+        "place_ids": [
+          "kikar-hamedina",
+          "yarkon-park"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "typo-fly-stadium",
+    "category": "typo",
+    "message": "fly drone 1 to the ramat gan stadum",
+    "expected": [
+      {
+        "type": "fly_to",
+        "drone_id": "sbaaaaaaaaaa-d001",
+        "place_id": "ramat-gan-stadium"
+      }
+    ]
+  },
+  {
+    "id": "clarify-which-mall",
+    "category": "clarify",
+    "message": "Send drone 2 to the mall.",
+    "expected": [
+      {
+        "type": "clarify"
+      }
+    ]
+  },
+  {
+    "id": "eta-new-place",
+    "category": "eta",
+    "message": "How long would drone 2 take to reach Expo Tel Aviv?",
+    "expected": [
+      {
+        "type": "answer"
+      }
+    ],
+    "requires": [
+      "eta_context"
+    ],
+    "answer_contains": [
+      "9"
+    ]
+  },
+  {
+    "id": "pin-how-long",
+    "category": "map_pin",
+    "message": "How many minutes would drone 3 need to reach the point I picked?",
+    "expected": [
+      {
+        "type": "answer"
+      }
+    ],
+    "requires": [
+      "eta_context"
+    ],
+    "answer_contains": [
+      "5"
+    ],
+    "map_point": {
+      "lat": 32.09,
+      "lon": 34.81
+    }
   }
 ]

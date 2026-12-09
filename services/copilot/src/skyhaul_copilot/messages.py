@@ -1,19 +1,21 @@
 """Handle one chat message, with the remembered turns, without performing fleet writes."""
 
 import logging
+import math
 import os
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
 import httpx
+from skyhaul_contracts.eta import Point
 
 from skyhaul_copilot.access import ChatError, Owner
 from skyhaul_copilot.budgets import GEMINI_LIMITS, ChatBudgets
 from skyhaul_copilot.context import model_context
 from skyhaul_copilot.gemini import RETRYABLE, ProviderError
 from skyhaul_copilot.memory import Conversations, Turn, summary
-from skyhaul_copilot.places import PLACE_CHOICES, PLACES
+from skyhaul_copilot.places import MAP_PIN, PLACE_CHOICES, PLACES, in_demo_area
 from skyhaul_copilot.proposals import Proposals
 from skyhaul_copilot.rules import parse_rules
 from skyhaul_copilot.snapshot import Snapshot, load_snapshot, with_missions, with_recent_alerts
@@ -23,6 +25,9 @@ EXAMPLE = "Try: Send drone 1 to Azrieli Towers."
 MISUNDERSTOOD = "I didn't understand. " + EXAMPLE
 RULES_ONLY = "Chat understands simple commands only right now. " + EXAMPLE
 BUSY = "SkyhaulAI is busy, using simple mode."
+INVALID = "Enter a message of 1 to 500 characters."
+OUTSIDE = "Pick a point inside the demo area."
+NO_PIN = "Pick a point with Pick on map first, then ask again."
 log = logging.getLogger(__name__)
 
 
@@ -74,24 +79,49 @@ def ask_gemini(
     return GeminiResult(None, tuple(failures))
 
 
+def _coordinate(value: object) -> float | None:
+    """A JSON number as a finite float. A boolean is not a number here."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        number = float(value)
+    except OverflowError:  # an integer with hundreds of digits
+        return None
+    return number if math.isfinite(number) else None
+
+
+def map_point(value: object) -> Point:
+    """The clicked point: exactly lat and lon, finite numbers, inside the demo area. Rounded to
+    six decimals (about 0.1 m), so the card, the stored proposal and the waypoint agree."""
+    if not isinstance(value, dict) or value.keys() != {"lat", "lon"}:
+        raise ChatError(422, "invalid_message", OUTSIDE)
+    lat, lon = _coordinate(value["lat"]), _coordinate(value["lon"])
+    if lat is None or lon is None or not in_demo_area(Point(lat, lon)):
+        raise ChatError(422, "invalid_message", OUTSIDE)
+    return Point(round(lat, 6), round(lon, 6))
+
+
 @dataclass(frozen=True)
 class Message:
     text: str
     adult_notice_accepted: bool
+    # Only ever from the request body, checked here: never from a header or from memory.
+    map_point: Point | None = None
 
     @classmethod
     def from_json(cls, data: object) -> "Message":
         if (
             not isinstance(data, dict)
-            or data.keys() - {"text", "adult_notice_accepted"}
+            or data.keys() - {"text", "adult_notice_accepted", "map_point"}
             or not isinstance(text := data.get("text"), str)
             or len(text) > 500
             or not text.strip()
             or any(0xD800 <= ord(char) <= 0xDFFF for char in text)
             or type(accepted := data.get("adult_notice_accepted", False)) is not bool
         ):
-            raise ChatError(422, "invalid_message", "Enter a message of 1 to 500 characters.")
-        return cls(text, accepted)
+            raise ChatError(422, "invalid_message", INVALID)
+        point = map_point(data["map_point"]) if "map_point" in data else None
+        return cls(text, accepted, point)
 
 
 @dataclass(frozen=True)
@@ -149,7 +179,8 @@ NO_DRONE = ("answer", "clarify", "start_mission", "abort_mission")
 
 def action_scope_error(actions: list[dict[str, Any]], snapshot: Snapshot) -> str | None:
     """Reject the entire action document when a drone or place is outside scope. A mission
-    action names no drone: planning checks that its mission belongs to this sandbox."""
+    action names no drone: planning checks that its mission belongs to this sandbox. map-pin
+    is a place only in a message that carries a checked map point (ADR 0025)."""
     ids = {drone.id for drone in snapshot.drones}
     for action in actions:
         if action["type"] in NO_DRONE:
@@ -161,7 +192,9 @@ def action_scope_error(actions: list[dict[str, Any]], snapshot: Snapshot) -> str
             places = (action["place_id"],)
         elif action["type"] == "plan_mission":
             places = tuple(action["place_ids"])
-        if any(place not in PLACES for place in places):
+        if MAP_PIN in places and snapshot.map_pin is None:
+            return "missing_map_point"
+        if any(place not in PLACES and place != MAP_PIN for place in places):
             return "unknown_place"
     return None
 
@@ -179,6 +212,8 @@ def _checked_reply(
         return MessageReply("Choose a drone in your running sandbox.", provider, scope_error)
     if scope_error == "unknown_place":
         return MessageReply(PLACE_CHOICES, provider, scope_error)
+    if scope_error == "missing_map_point":
+        return MessageReply(NO_PIN, provider, scope_error)
     answers = [action["text"] for action in actions if action["type"] == "answer"]
     intents = [action for action in actions if action["type"] not in NOT_INTENTS]
     if clarify := next((action for action in actions if action["type"] == "clarify"), None):
@@ -208,7 +243,7 @@ def _checked_reply(
         "\n".join([*answers, "Review and confirm the proposed steps."]),
         provider,
         "proposal",
-        proposals.create(owner, intents, steps),
+        proposals.create(owner, intents, steps, snapshot.map_pin),
         intents,
     )
 
@@ -293,7 +328,7 @@ def reply_to_message(
         and gemini is not None
         and all(config.gemini_limits)
     )
-    snapshot = load_snapshot(fleet, owner)
+    snapshot = replace(load_snapshot(fleet, owner), map_pin=message.map_point)
     if not eligible or gemini is None:
         # Only Gemini reads history, and only eligible messages are remembered (ADR 0025).
         return _rules_reply(

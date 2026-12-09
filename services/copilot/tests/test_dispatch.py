@@ -4,12 +4,14 @@ import json
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from typing import Any
+from unittest.mock import Mock
 from uuid import uuid4
 
 import httpx
 import pytest
-from skyhaul_copilot.access import ChatError
-from skyhaul_copilot.proposals import execute
+import redis
+from skyhaul_copilot.access import ChatError, Owner
+from skyhaul_copilot.proposals import Proposals, execute
 from skyhaul_copilot.steps import Step
 
 DRONE = "sbaaaaaaaaaa-d001"
@@ -198,3 +200,18 @@ def test_a_rate_limit_part_way_keeps_the_accepted_steps(dispatch: Run) -> None:
     assert len(result["accepted"]) == 2
     assert result["failed"]["reason"] == "The fleet API rate limit was reached."
     assert result["failed"]["uncertain"] is False
+
+
+def test_a_stored_point_outside_the_demo_area_is_refused_on_take() -> None:
+    record = {
+        "actions": [{"type": "fly_to", "drone_id": DRONE, "place_id": "map-pin"}],
+        "steps": [],
+        "map_pin": {"lat": 0.0, "lon": 0.0},
+    }
+    cache = Mock(spec=redis.Redis)
+    cache.getdel.return_value = json.dumps(record).encode()
+
+    with pytest.raises(ChatError) as error:
+        Proposals(cache).take(Owner(uuid4(), "sbaaaaaaaaaa", (DRONE,)), uuid4())
+
+    assert error.value.status == 503

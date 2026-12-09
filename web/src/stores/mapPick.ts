@@ -22,11 +22,12 @@ export interface MapRoute {
 }
 
 /**
- * Picking points on the map. Three users share pick mode:
+ * Picking points on the map. Four users share pick mode:
  * - the GoTo form: it starts and cancels it and reads the one picked point, the map draws the
  *   marker and reports the click;
  * - the New simulation dialog ("placing"): one start point per drone, all inside the demo area;
- * - the mission planner ("routing"): every click is one more waypoint, until the dispatcher ends it.
+ * - the mission planner ("routing"): every click is one more waypoint, until the dispatcher ends it;
+ * - SkyhaulAI's Pick on map ("pinning"): one point inside the demo area, sent with the next chat message.
  * It also holds the mission route the map draws.
  */
 export const useMapPickStore = defineStore("mapPick", () => {
@@ -47,15 +48,22 @@ export const useMapPickStore = defineStore("mapPick", () => {
   /** The last waypoint clicked. A new object per click, so the planner reacts to each one. */
   const waypoint = ref<Point | null>(null);
   const route = shallowRef<MapRoute | null>(null);
-  /** The last click while placing was outside the demo area, which the server refuses. */
+  /** Pick mode is picking the point for the next SkyhaulAI message. */
+  const pinning = ref(false);
+  /** The point the next chat message carries, until it is sent or removed. */
+  const pin = ref<Point | null>(null);
+  /** The last click while placing or pinning was outside the demo area, which the server refuses. */
   const refused = ref(false);
 
   /** A target outside the demo area is accepted; the map only warns. The server decides. */
   const outsideArea = computed(() => target.value !== null && !inDemoArea(target.value));
+  /** Pick mode is picking the GoTo target. */
+  const targeting = computed(() => active.value && !placing.value && !routing.value && !pinning.value);
 
   function start(): void {
     placing.value = false;
     routing.value = false;
+    pinning.value = false;
     active.value = true;
   }
 
@@ -63,20 +71,38 @@ export const useMapPickStore = defineStore("mapPick", () => {
     active.value = false;
     routing.value = false;
     placing.value = false;
+    pinning.value = false;
     refused.value = false;
   }
 
   function toggle(): void {
-    if (active.value && !placing.value && !routing.value) cancel();
+    if (targeting.value) cancel();
     else start();
   }
 
   function startRoute(): void {
     resetTarget();
     placing.value = false;
+    pinning.value = false;
     refused.value = false;
     routing.value = true;
     active.value = true;
+  }
+
+  /** Pick the point for the next chat message. A new pick replaces the pending one. */
+  function startPin(): void {
+    resetTarget();
+    placing.value = false;
+    routing.value = false;
+    refused.value = false;
+    pinning.value = true;
+    active.value = true;
+  }
+
+  /** Forget the pending chat point, and end its pick mode. */
+  function clearPin(): void {
+    if (pinning.value) cancel();
+    pin.value = null;
   }
 
   /** End adding waypoints. Another user's pick mode is left alone. */
@@ -95,6 +121,7 @@ export const useMapPickStore = defineStore("mapPick", () => {
     wanted.value = count;
     refused.value = false;
     routing.value = false;
+    pinning.value = false;
     placing.value = true;
     active.value = true;
   }
@@ -118,6 +145,13 @@ export const useMapPickStore = defineStore("mapPick", () => {
       waypoint.value = { lat, lon };
       return;
     }
+    if (pinning.value) {
+      refused.value = !inDemoArea({ lat, lon });
+      if (refused.value) return;
+      pin.value = { lat, lon };
+      cancel();
+      return;
+    }
     picked.value = { lat, lon };
     target.value = { lat, lon };
     active.value = false;
@@ -130,7 +164,7 @@ export const useMapPickStore = defineStore("mapPick", () => {
 
   /** Forget the GoTo target and end its pick mode. Placing start points is left alone. */
   function resetTarget(): void {
-    if (!placing.value) {
+    if (!placing.value && !pinning.value) {
       active.value = false;
       routing.value = false;
     }
@@ -140,6 +174,7 @@ export const useMapPickStore = defineStore("mapPick", () => {
 
   function reset(): void {
     clearPositions();
+    clearPin();
     resetTarget();
     waypoint.value = null;
     route.value = null;
@@ -153,8 +188,13 @@ export const useMapPickStore = defineStore("mapPick", () => {
     picked,
     target,
     outsideArea,
+    targeting,
     placing,
     routing,
+    pinning,
+    pin,
+    startPin,
+    clearPin,
     waypoint,
     route,
     startRoute,

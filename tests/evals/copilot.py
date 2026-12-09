@@ -3,12 +3,14 @@ import json
 import os
 import sys
 from contextlib import closing
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, cast
 from uuid import UUID
 
 import httpx
+from skyhaul_contracts.eta import Point
 from skyhaul_copilot.access import Owner
 from skyhaul_copilot.budgets import GEMINI_LIMITS
 from skyhaul_copilot.context import model_context
@@ -34,10 +36,10 @@ type Mode = Literal["fake", "gemini"]
 
 CASES = Path(__file__).with_name("cases.json")
 NAMESPACE = "sbaaaaaaaaaa"
-# What the chat under test can take: memory, the position, mission and ETA facts (PR 4) and
-# actions v2 (PR 5). Map points come with PR 6; their cases stay unsupported until then.
+# What the chat under test can take: memory, the position, mission and ETA facts (PR 4),
+# actions v2 (PR 5) and a clicked map point (PR 6).
 SUPPORTED_FEATURES: frozenset[str] = frozenset(
-    {"history", "rich_context", "eta_context", "actions_v2"}
+    {"history", "rich_context", "eta_context", "actions_v2", "map_point"}
 )
 # One nightly run plus one on-demand run must fit in the daily Gemini budget. Retries use only
 # what the cases leave of a run's share, so a run never takes more than MAX_CASES calls.
@@ -91,14 +93,11 @@ def _owner(case: Case) -> Owner:
     return Owner(UUID(int=0), NAMESPACE, _drones(case))
 
 
-def _model_data(case: Case, snapshot: Snapshot) -> dict[str, object]:
-    """The service's model context, plus the clicked point as a place id (PR 6 wires it)."""
-    data = model_context(snapshot)
-    if case.map_point is not None:
-        # The model sees the point only as the place map-pin. The coordinates stay on the server.
-        places = cast(list[dict[str, object]], data["places"])
-        data["places"] = [*places, {"id": "map-pin", "name": "Map pin", "aliases": []}]
-    return data
+def _snapshot(case: Case, fleet: httpx.Client) -> Snapshot:
+    """The service's snapshot, with the case's click as the checked map point."""
+    snapshot = with_missions(fleet, with_recent_alerts(fleet, load_snapshot(fleet, _owner(case))))
+    point = case.map_point
+    return replace(snapshot, map_pin=None if point is None else Point(point["lat"], point["lon"]))
 
 
 def _history(case: Case) -> tuple[Turn, ...]:
@@ -270,12 +269,13 @@ def _evaluate(
     attempts: Attempts | None = None,
 ) -> Outcome:
     attempts = attempts or Attempts(None, 0)
-    snapshot = with_missions(fleet, with_recent_alerts(fleet, load_snapshot(fleet, _owner(case))))
-    # The same call and retry rule as the service: history as earlier turns, one retry.
+    snapshot = _snapshot(case, fleet)
+    # The same call and retry rule as the service: history as earlier turns, one retry. The
+    # model sees a clicked point only as the place map-pin, as in the service.
     result = ask_gemini(
         provider,
         case.message,
-        _model_data(case, snapshot),
+        model_context(snapshot),
         history=_history(case),
         reserve=attempts.reserve,
     )
