@@ -95,6 +95,23 @@ def test_provider_uses_an_equivalent_schema_for_gemini(harness: Harness) -> None
     ]
 
 
+def test_the_schema_sent_to_gemini_has_no_array_caps_it_cannot_compile(harness: Harness) -> None:
+    harness.register(output_body(OUTPUT))
+
+    harness.provider.parse(MESSAGE, {})
+
+    (request,) = harness.requests
+    assert "maxItems" not in request.content.decode()
+
+
+def test_provider_still_refuses_more_than_ten_actions(harness: Harness) -> None:
+    answers = [{"type": "answer", "text": "ok"}] * 11
+    harness.register(output_body({"schema_version": 2, "actions": answers}))
+
+    with pytest.raises(ProviderError, match="invalid_output"):
+        harness.provider.parse(MESSAGE, {})
+
+
 def test_provider_refuses_a_v1_document(harness: Harness) -> None:
     harness.register(output_body(OUTPUT | {"schema_version": 1}))
 

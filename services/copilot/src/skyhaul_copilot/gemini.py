@@ -77,7 +77,11 @@ class GeminiConfig:
 
 
 def _generation_schema(node: object) -> object:
-    """Encode the same variants for Gemini. Distinct action enums make the branches disjoint."""
+    """Encode the same variants for Gemini. Distinct action enums make the branches disjoint.
+
+    `maxItems` is left out: Gemini refuses the v2 schema ("too many states for serving")
+    with the 10-action cap on a nested array. The validator still enforces every limit on
+    the reply, and the instruction names the cap."""
     if isinstance(node, list):
         return [_generation_schema(item) for item in node]
     if not isinstance(node, dict):
@@ -85,7 +89,7 @@ def _generation_schema(node: object) -> object:
     result = {
         ("anyOf" if key == "oneOf" else key): _generation_schema(value)
         for key, value in node.items()
-        if key not in {"$schema", "const"}
+        if key not in {"$schema", "const", "maxItems"}
     }
     if "const" in node:
         result["enum"] = [node["const"]]

@@ -23,7 +23,7 @@ Chat feels rigid: "now send it home" fails because each message stands alone, "a
 - `clarify` must be the only action besides answers. A document that mixes it with a write action is invalid output. A click on a choice sends its text as an ordinary next message.
 - The model writes v2. The rules parser keeps writing v1 until it moves. v1 is a subset of v2 in meaning, so the server plans both the same way.
 - Every write still goes through the confirmation card. Nothing runs without a click.
-- The Gemini conversion stays as in ADR 0022 (oneOf to anyOf, const to enum). Each variant has its own `type` value, so the branches stay disjoint. v2 uses only the keywords v1 uses plus `description`, `minimum`, `maximum` and `maxLength`, all in Gemini's documented schema subset.
+- The Gemini conversion stays as in ADR 0022 (oneOf to anyOf, const to enum). Each variant has its own `type` value, so the branches stay disjoint. v2 uses only the keywords v1 uses plus `description`, `minimum`, `maximum` and `maxLength`, all in Gemini's documented schema subset. Gemini gets no `maxItems`: it rejected the 10-action cap as "too many states for serving" (HTTP 400, found by the real-model eval after #194). The validator enforces every array cap on the reply, and the instruction names them. Do not add `maxItems` back to the schema sent to Gemini.
 
 **Retry.**
 - One retry after a timeout, a connection error or a 5xx. No retry after 429, invalid output or an incomplete answer, since a second call would not help.
