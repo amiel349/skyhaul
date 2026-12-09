@@ -80,12 +80,15 @@ export interface components {
             /** @constant */
             kind: "text";
             text: string;
-            /** @description Present when SkyhaulAI asks instead of guessing. text carries the same question, so a client without buttons still shows it. */
+            /** @description Present when SkyhaulAI asks instead of guessing. text carries the same question, so a client without buttons still shows it. Question and choices are model text: render them as plain text only. */
             clarify?: components["schemas"]["Clarify"];
         };
         Step: {
-            /** @enum {string} */
-            operation: "goto" | "return_home" | "land" | "create_mission" | "create_and_start_mission" | "abort_return_home";
+            /**
+             * @description What the step does. takeoff (ARM first for a LANDED drone, then TAKEOFF), set_speed and start_mission (a PLANNED mission by ID) were added with actions v2 (ADR 0025). New values are added without a version bump because the web client ships with Copilot and renders every step from description; a separate strict reader must treat an unknown value as a step to show by its description, never reject the proposal.
+             * @enum {string}
+             */
+            operation: "goto" | "return_home" | "land" | "create_mission" | "create_and_start_mission" | "abort_return_home" | "takeoff" | "set_speed" | "start_mission";
             drone_id: string;
             /** @description Plain text describing the exact operation and any destinations or patrol interruption. */
             description: string;

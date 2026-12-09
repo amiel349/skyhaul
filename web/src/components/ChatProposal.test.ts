@@ -99,4 +99,24 @@ describe("ChatProposal", () => {
     await expect.element(page.getByText("Warning: Battery may not last the trip")).toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Confirm" })).toBeEnabled();
   });
+
+  it("shows the actions v2 steps with the stop times of a planned mission it starts", async () => {
+    const steps = [
+      chatFaketory.step({ operation: "set_speed", description: "Set the cruise speed of Courier 1 to 6 m/s." }),
+      chatFaketory.step({ operation: "takeoff", description: "Arm and take off Courier 2 and hover at 40 m." }),
+      chatFaketory.step({
+        operation: "start_mission", description: "Launch Courier 3 on its planned mission (2 stops).",
+        eta_s: 300, stop_eta_s: [120, 300],
+      }),
+    ];
+
+    await renderComponent(ChatProposal, {
+      props: { proposal: chatFaketory.proposal({ steps }), consumed: false, busy: false },
+    });
+
+    const items = page.getByRole("listitem");
+    await expect.element(items.nth(0)).toHaveTextContent("Set the cruise speed of Courier 1 to 6 m/s.");
+    await expect.element(items.nth(1)).toHaveTextContent("Arm and take off Courier 2 and hover at 40 m.");
+    await expect.element(items.nth(2)).toMatchTextContent(/planned mission \(2 stops\).*Stop 1: about 2 min.*Total: about 5 min/);
+  });
 });

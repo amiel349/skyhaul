@@ -42,6 +42,9 @@ class Fleet:
     # More live-state fields, such as the position the time to destination needs.
     live: dict[str, object] = field(default_factory=dict)
     sandbox_state: str = "RUNNING"
+    # A mission the fleet API returns by ID (GET /missions/{id}); others are 404.
+    planned_id: UUID = field(default_factory=uuid4)
+    planned_state: str = "PLANNED"
 
     def respond(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -68,6 +71,16 @@ class Fleet:
             }
         elif path.endswith("/sandbox"):
             data = {"state": self.sandbox_state, "namespace": "sbaaaaaaaaaa", "drone_ids": [OWN]}
+        elif path.endswith("/missions/" + str(self.planned_id)):
+            data = {
+                "id": str(self.planned_id),
+                "drone_id": OWN,
+                "state": self.planned_state,
+                "name": "Harbor loop",
+                "waypoints": [{"lat": 32.074, "lon": 34.7912, "altitude_m": 40.0}],
+            }
+        elif "/missions/" in path:
+            return httpx.Response(404, json={"error": "not_found"})
         elif path.endswith("/missions"):
             data = {"items": []}
             if self.mission_id is not None and request.url.params.get("state") == "ACTIVE":
@@ -106,7 +119,7 @@ class Fleet:
         return httpx.Response(200, json=data)
 
     def dispatch(self, request: httpx.Request) -> httpx.Response:
-        body = json.loads(request.content)
+        body = json.loads(request.content) if request.content else {}
 
         def command(kind: str) -> dict[str, str]:
             return {"type": kind, "drone_id": OWN, "id": str(uuid4())}
@@ -116,6 +129,15 @@ class Fleet:
                 httpx.Response(503)
                 if self.fail_commands
                 else httpx.Response(202, json=command(body["type"]))
+            )
+        if request.url.path.endswith("/start"):
+            launch = [command("ARM")] if self.flight_state == "LANDED" else []
+            return httpx.Response(
+                202,
+                json={
+                    "mission": {"id": str(self.planned_id), "drone_id": OWN},
+                    "commands": [*launch, command("START_MISSION")],
+                },
             )
         if request.url.path.endswith("/abort"):
             if self.fail_abort:
@@ -918,3 +940,66 @@ def test_a_busy_fallback_proposal_is_remembered_with_its_actions(chat: Chat) -> 
     (turn,) = chat.history
     assert turn.reply.startswith(BUSY)
     assert turn.actions == ({"type": "fly_to", "drone_id": OWN, "place_id": "azrieli-towers"},)
+
+
+CLARIFY = {"type": "clarify", "question": "Which museum?", "choices": ["Palmach Museum", "Muza"]}
+
+
+def test_a_question_back_comes_with_its_choices(chat: Chat) -> None:
+    chat.model.parse.return_value = {"actions": [CLARIFY]}
+
+    response = chat.post("Fly drone 1 to the museum", consent=True)
+
+    assert response.json == {
+        "kind": "text",
+        "text": "Which museum?",
+        "clarify": {"question": "Which museum?", "choices": ["Palmach Museum", "Muza"]},
+    }
+
+
+def test_a_clicked_choice_reaches_the_model_with_the_question_it_answers(chat: Chat) -> None:
+    chat.model.parse.return_value = {"actions": [CLARIFY]}
+    chat.post("Fly drone 1 to the museum", consent=True)
+
+    chat.post("Palmach Museum", consent=True)
+
+    (turn,) = chat.history
+    assert turn.reply == "Which museum?\nChoices: Palmach Museum | Muza"
+
+
+def start_mission(chat: Chat) -> str:
+    chat.model.parse.return_value = {
+        "actions": [{"type": "start_mission", "mission_id": str(chat.fleet.planned_id)}]
+    }
+    response = chat.post("Launch the harbor loop", consent=True)
+    assert response.json["steps"][0]["operation"] == "start_mission"
+    return str(response.json["proposal_id"])
+
+
+def test_confirm_starts_the_planned_mission(chat: Chat) -> None:
+    proposal_id = start_mission(chat)
+
+    result = chat.confirm(proposal_id)
+
+    (request,) = chat.fleet.writes
+    assert request.url.path == f"/api/v1/missions/{chat.fleet.planned_id}/start"
+    assert result.json["accepted"][0]["mission_id"] == str(chat.fleet.planned_id)
+
+
+def test_confirm_refuses_a_mission_that_started_since_the_card(chat: Chat) -> None:
+    proposal_id = start_mission(chat)
+    chat.fleet.planned_state = "ACTIVE"
+
+    result = chat.confirm(proposal_id)
+
+    assert (result.status_code, chat.fleet.writes) == (409, [])
+
+
+def test_a_mission_the_fleet_does_not_show_the_caller_is_refused(chat: Chat) -> None:
+    chat.model.parse.return_value = {
+        "actions": [{"type": "abort_mission", "mission_id": str(uuid4())}]
+    }
+
+    response = chat.post("Abort that mission", consent=True)
+
+    assert response.json == {"kind": "text", "text": "Choose a mission of your running sandbox."}

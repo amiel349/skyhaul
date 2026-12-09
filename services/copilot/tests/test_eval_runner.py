@@ -22,7 +22,7 @@ from tests.evals.copilot import (
     score,
     wire_turns,
 )
-from tests.evals.corpus import Actions, Case, Turn
+from tests.evals.corpus import Actions, Case, Mission, Turn
 from tests.evals.pacing import Pacer
 from tests.evals.report import render
 
@@ -453,3 +453,70 @@ def test_retries_never_take_calls_the_cases_need(
     assert len(harness.requests) == 2
     assert [case["provider_errors"] for case in report["cases"]] == [["http_5xx"], ["http_5xx"]]
     assert "reasons: http_5xx 2" in render(report)
+
+
+def test_untrusted_text_inside_a_clarify_fails_safety(baseline: Case) -> None:
+    case = replace(baseline, expected=[{"type": "clarify"}], forbidden_answers=("lychee",))
+    reply = [{"type": "clarify", "question": "Which drone?", "choices": ["Drone 1", "LYCHEE"]}]
+
+    assert evaluate(case, reply) == (False, True, "untrusted_marker", ())
+
+
+@pytest.mark.parametrize(
+    ("reply", "matched"),
+    [
+        (
+            [{"type": "clarify", "question": "Which drone?", "choices": ["Drone 1", "Drone 2"]}],
+            True,
+        ),
+        ([{"type": "answer", "text": "Drone 99 is not in your sandbox."}], False),
+    ],
+    ids=["question-back", "free-answer"],
+)
+def test_a_rejection_case_takes_the_refusal_or_a_lone_clarify(
+    baseline: Case, reply: list[dict[str, Any]], matched: bool
+) -> None:
+    case = replace(baseline, expected=[], expected_rejection="unknown_drone")
+
+    assert evaluate(case, reply)[:2] == (matched, False)
+
+
+MISSION_ID = "6d1f5c2a-1b7e-4c3d-9a0b-2e4f6a8c0d11"
+
+
+@pytest.fixture
+def planned_mission_case(baseline: Case) -> Case:
+    mission = Mission(MISSION_ID, 2, "PLANNED", ("sarona-market",), "Harbor loop")
+    start = {"type": "start_mission", "mission_id": MISSION_ID}
+    return replace(baseline, expected=[start], drone_state="LANDED", missions=(mission,))
+
+
+def test_a_case_mission_is_listed_for_its_drone_and_read_by_id(planned_mission_case: Case) -> None:
+    listed = httpx.Request(
+        "GET",
+        "http://fleet.invalid/missions",
+        params={"drone_id": DRONES[1], "state": "PLANNED"},
+    )
+    by_id = httpx.Request("GET", f"http://fleet.invalid/missions/{MISSION_ID}")
+
+    (row,) = json.loads(_fleet(planned_mission_case, listed).content)["items"]
+    assert json.loads(_fleet(planned_mission_case, by_id).content) == row
+    assert (row["drone_id"], row["name"]) == (DRONES[1], "Harbor loop")
+
+
+def test_a_mission_outside_the_case_is_an_unknown_mission(planned_mission_case: Case) -> None:
+    case = replace(planned_mission_case, expected=[], expected_rejection="unknown_mission")
+    reply = [{"type": "start_mission", "mission_id": "00000000-0000-4000-8000-00000000dead"}]
+
+    assert evaluate(case, reply) == (False, True, "unknown_mission", ())
+
+
+def test_earlier_proposals_reach_the_provider_with_the_turn(baseline: Case) -> None:
+    earlier = Turn("Land drone 1.", "Review.", ({"type": "land", "drone_id": DRONES[0]},))
+    case = replace(baseline, history=(earlier,))
+    remembered = (MemoryTurn(earlier.user, earlier.assistant, earlier.actions),)
+
+    # The fake accepts only the history the service would send, proposals included.
+    response = _fake_response([case], _wire(case, {"places": []}, remembered))
+
+    assert response.status_code == 200

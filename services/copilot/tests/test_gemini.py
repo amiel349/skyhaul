@@ -19,7 +19,7 @@ from tools.fake_llm.server import create_app as create_fake
 
 MESSAGE = "Land drone 2."
 LAND = {"type": "land", "drone_id": "sbaaaaaaaaaa-d002"}
-OUTPUT = {"schema_version": 1, "actions": [LAND]}
+OUTPUT = {"schema_version": 2, "actions": [LAND]}
 
 
 @dataclass
@@ -86,8 +86,45 @@ def test_provider_uses_an_equivalent_schema_for_gemini(harness: Harness) -> None
         ["return_home"],
         ["land"],
         ["plan_mission"],
+        ["takeoff"],
+        ["set_speed"],
+        ["start_mission"],
+        ["abort_mission"],
         ["answer"],
+        ["clarify"],
     ]
+
+
+def test_provider_refuses_a_v1_document(harness: Harness) -> None:
+    harness.register(output_body(OUTPUT | {"schema_version": 1}))
+
+    with pytest.raises(ProviderError, match=r"^invalid_output$"):
+        harness.provider.parse(MESSAGE, {})
+
+
+CLARIFY = {"type": "clarify", "question": "Which drone?", "choices": ["Drone 1", "Drone 2"]}
+ANSWER = {"type": "answer", "text": "Two drones are landed."}
+
+
+@pytest.mark.parametrize(
+    "actions",
+    [[CLARIFY, LAND], [LAND, CLARIFY], [CLARIFY, CLARIFY]],
+    ids=["clarify-then-write", "write-then-clarify", "two-questions"],
+)
+def test_clarify_must_be_alone_apart_from_answers(
+    harness: Harness, actions: list[dict[str, Any]]
+) -> None:
+    harness.register(output_body(OUTPUT | {"actions": actions}))
+
+    with pytest.raises(ProviderError, match=r"^invalid_output$"):
+        harness.provider.parse(MESSAGE, {})
+
+
+def test_clarify_may_follow_an_answer(harness: Harness) -> None:
+    output = OUTPUT | {"actions": [ANSWER, CLARIFY]}
+    harness.register(output_body(output))
+
+    assert harness.provider.parse(MESSAGE, {}) == output
 
 
 def test_provider_rejects_coordinates_in_model_output(harness: Harness) -> None:

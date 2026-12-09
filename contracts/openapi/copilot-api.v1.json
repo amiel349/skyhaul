@@ -319,7 +319,7 @@
           },
           "clarify": {
             "$ref": "#/components/schemas/Clarify",
-            "description": "Present when SkyhaulAI asks instead of guessing. text carries the same question, so a client without buttons still shows it."
+            "description": "Present when SkyhaulAI asks instead of guessing. text carries the same question, so a client without buttons still shows it. Question and choices are model text: render them as plain text only."
           }
         },
         "required": [
@@ -339,8 +339,12 @@
               "land",
               "create_mission",
               "create_and_start_mission",
-              "abort_return_home"
-            ]
+              "abort_return_home",
+              "takeoff",
+              "set_speed",
+              "start_mission"
+            ],
+            "description": "What the step does. takeoff (ARM first for a LANDED drone, then TAKEOFF), set_speed and start_mission (a PLANNED mission by ID) were added with actions v2 (ADR 0025). New values are added without a version bump because the web client ships with Copilot and renders every step from description; a separate strict reader must treat an unknown value as a step to show by its description, never reject the proposal."
           },
           "drone_id": {
             "type": "string",

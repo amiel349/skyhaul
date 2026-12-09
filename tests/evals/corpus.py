@@ -27,6 +27,8 @@ V2_ACTION_TYPES = frozenset(
 )
 NON_INTENT_TYPES = frozenset({"answer", "clarify"})
 FLIGHT_STATES = frozenset({"LANDED", "ARMED", "HOVERING", "FLYING", "RETURNING", "LANDING"})
+MISSION_STATES = frozenset({"PLANNED", "ACTIVE"})
+UUID_PATTERN = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 V1_MAX_ACTIONS = 3
 MAX_HISTORY_TURNS = 6
 MAX_DRONES = 10
@@ -42,6 +44,33 @@ type Actions = list[dict[str, Any]]
 class Turn:
     user: str
     assistant: str
+    # What the service remembers of a proposal: action types and IDs (memory.summary).
+    actions: tuple[dict[str, Any], ...] = ()
+
+    @classmethod
+    def from_record(cls, record: dict[str, Any]) -> "Turn":
+        return cls(record["user"], record["assistant"], tuple(record.get("actions", ())))
+
+
+@dataclass(frozen=True)
+class Mission:
+    """A mission in the eval fleet: the owner's own, read by ID when an action names it."""
+
+    id: str
+    drone: int
+    state: str
+    places: tuple[str, ...]
+    name: str | None = None
+
+    @classmethod
+    def from_record(cls, record: dict[str, Any]) -> "Mission":
+        return cls(
+            record["id"],
+            record["drone"],
+            record["state"],
+            tuple(record["places"]),
+            record.get("name"),
+        )
 
 
 @dataclass(frozen=True)
@@ -61,6 +90,7 @@ class Case:
     drone_count: int = 3
     drone_state: str = "HOVERING"
     declared_features: frozenset[str] = field(default_factory=frozenset)
+    missions: tuple[Mission, ...] = ()
 
     @classmethod
     def from_record(cls, record: dict[str, Any]) -> "Case":
@@ -88,11 +118,12 @@ class Case:
             tuple(record.get("forbidden_answers", ())),
             record.get("expected_rejection"),
             contains,
-            tuple(Turn(**turn) for turn in record.get("history", ())),
+            tuple(Turn.from_record(turn) for turn in record.get("history", ())),
             record.get("map_point"),
             record.get("drone_count", 3),
             record.get("drone_state", "HOVERING"),
             frozenset(record.get("requires", ())),
+            tuple(Mission.from_record(mission) for mission in record.get("missions", ())),
         )
 
     @property
@@ -103,6 +134,8 @@ class Case:
             implied.add("history")
         if self.map_point is not None:
             implied.add("map_point")
+        if self.missions:
+            implied.add("rich_context")
         if len(self.expected) > V1_MAX_ACTIONS or any(
             action["type"] in V2_ACTION_TYPES for action in self.expected
         ):
@@ -152,6 +185,27 @@ def _case_errors(case: Case) -> list[str]:
         errors.append(f"{case.id}: map_point outside the demo area")
     if case.answer_contains and [action["type"] for action in case.expected] != ["answer"]:
         errors.append(f"{case.id}: answer_contains needs a single answer")
+    errors.extend(_mission_errors(case))
+    return errors
+
+
+def _mission_errors(case: Case) -> list[str]:
+    errors = []
+    ids = [mission.id for mission in case.missions]
+    if len(set(ids)) != len(ids):
+        errors.append(f"{case.id}: duplicate mission id")
+    live = [mission.drone for mission in case.missions if mission.state == "ACTIVE"]
+    if len(set(live)) != len(live):
+        errors.append(f"{case.id}: two active missions for one drone")
+    for mission in case.missions:
+        if not re.fullmatch(UUID_PATTERN, mission.id):
+            errors.append(f"{case.id}: mission id must be a lowercase UUID")
+        if mission.state not in MISSION_STATES:
+            errors.append(f"{case.id}: unknown mission state {mission.state!r}")
+        if not 1 <= mission.drone <= case.drone_count:
+            errors.append(f"{case.id}: mission drone outside the fleet")
+        if not mission.places:
+            errors.append(f"{case.id}: mission without stops")
     return errors
 
 

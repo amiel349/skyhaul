@@ -17,7 +17,7 @@ from skyhaul_copilot.access import Owner, unavailable
 MAX_TURNS = 6
 TTL_S = 15 * 60
 MAX_TEXT = 500
-ACTION_KEYS = ("type", "drone_id", "place_id", "place_ids")
+ACTION_KEYS = ("type", "drone_id", "place_id", "place_ids", "mission_id", "speed_mps")
 log = logging.getLogger(__name__)
 
 

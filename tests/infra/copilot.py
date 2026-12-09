@@ -16,7 +16,8 @@ class ScriptedChat:
     def reply_to(self, prompt: str, *, actions: Sequence[Mapping[str, object]]) -> str:
         """Register a reply to a unique message. The suffix also prevents rules fallback."""
         message = f"{prompt} [case {uuid4().hex}]"
-        output = json.dumps({"schema_version": 1, "actions": list(actions)})
+        # Copilot reads the model's actions v2 document (ADR 0025).
+        output = json.dumps({"schema_version": 2, "actions": list(actions)})
         body = {
             "status": "completed",
             "steps": [{"type": "model_output", "content": [{"type": "text", "text": output}]}],

@@ -39,12 +39,29 @@ class Owner:
 def fleet_get(
     client: httpx.Client, path: str, *, params: dict[str, str | int] | None = None
 ) -> dict[str, object]:
+    return _read(client, path, params=params, missing_ok=False) or {}
+
+
+def fleet_find(client: httpx.Client, path: str) -> dict[str, object] | None:
+    """Like fleet_get, but None for a 404: a missing, removed or foreign row."""
+    return _read(client, path, params=None, missing_ok=True)
+
+
+def _read(
+    client: httpx.Client,
+    path: str,
+    *,
+    params: dict[str, str | int] | None,
+    missing_ok: bool,
+) -> dict[str, object] | None:
     try:
         response = client.get(path, params=params)
         if response.status_code == 401:
             raise unauthorized()
         if response.status_code == 403 or (path == "sandbox" and response.status_code == 404):
             raise forbidden()
+        if missing_ok and response.status_code == 404:
+            return None
         if response.status_code != 200:
             raise unavailable()
         data = response.json()

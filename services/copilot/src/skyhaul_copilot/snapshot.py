@@ -3,6 +3,7 @@
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
+from uuid import UUID
 
 import httpx
 from skyhaul_contracts.eta import DEFAULT_CRUISE_MPS, Point
@@ -37,6 +38,8 @@ class MissionFacts:
     name: str | None
     stops: tuple[Point, ...]
     next_index: int = 0
+    # The fleet API's mission ID, so start_mission and abort_mission can name it.
+    id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -166,7 +169,23 @@ def with_recent_alerts(client: httpx.Client, snapshot: Snapshot) -> Snapshot:
     )
 
 
-def _mission_name(value: object) -> str | None:
+def mission_id(value: object) -> str | None:
+    """A canonical lowercase UUID, the form the actions v2 schema accepts."""
+    try:
+        return str(UUID(value)) if isinstance(value, str) else None
+    except ValueError:
+        return None
+
+
+def mission_stops(row: dict[str, object]) -> tuple[Point, ...] | None:
+    waypoints = row.get("waypoints")
+    if not isinstance(waypoints, list) or not waypoints:
+        return None
+    stops = [point for waypoint in waypoints if (point := _point(waypoint)) is not None]
+    return tuple(stops) if len(stops) == len(waypoints) else None
+
+
+def mission_name(value: object) -> str | None:
     if not isinstance(value, str):
         return None
     printable = "".join(char if char.isprintable() else " " for char in value)
@@ -177,15 +196,12 @@ def _mission_name(value: object) -> str | None:
 def _mission(row: dict[str, object], drone_id: str, state: str) -> MissionFacts | None:
     if row.get("drone_id") != drone_id or row.get("state") != state:
         return None
-    waypoints = row.get("waypoints")
-    if not isinstance(waypoints, list) or not waypoints:
-        return None
-    stops = [point for waypoint in waypoints if (point := _point(waypoint)) is not None]
-    if len(stops) != len(waypoints):
+    stops = mission_stops(row)
+    if stops is None:
         return None
     index = row.get("waypoint_index")
     next_index = index if type(index) is int and 0 <= index < len(stops) else 0
-    return MissionFacts(_mission_name(row.get("name")), tuple(stops), next_index)
+    return MissionFacts(mission_name(row.get("name")), stops, next_index, mission_id(row.get("id")))
 
 
 def with_missions(client: httpx.Client, snapshot: Snapshot) -> Snapshot:

@@ -1,22 +1,38 @@
 """Plan concrete fleet operations from checked intents and current sandbox state."""
 
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 from uuid import UUID
 
 import httpx
 from skyhaul_contracts.eta import NO_ESTIMATE, Estimate, Point, Trip, estimate
 
-from skyhaul_copilot.access import fleet_get, unavailable
+from skyhaul_copilot.access import fleet_find, fleet_get, unavailable
 from skyhaul_copilot.places import PLACES
-from skyhaul_copilot.snapshot import Drone, Snapshot
+from skyhaul_copilot.snapshot import Drone, Snapshot, mission_name, mission_stops
 
 Operation = Literal[
-    "goto", "return_home", "land", "create_mission", "create_and_start_mission", "abort_return_home"
+    "goto",
+    "return_home",
+    "land",
+    "create_mission",
+    "create_and_start_mission",
+    "abort_return_home",
+    "takeoff",
+    "set_speed",
+    "start_mission",
 ]
 ALTITUDE_M = 40.0  # Same height as the sandbox's patrols.
 AIRBORNE = ("TAKING_OFF", "HOVERING", "FLYING", "RETURNING", "LANDING")
-MISSIONS = ("create_mission", "create_and_start_mission")
+ON_GROUND = ("LANDED", "ARMED")
+# A planned mission may start from the ground (the fleet API arms a LANDED drone first) or
+# from a steady flight. Not while the drone takes off, returns or lands.
+START_STATES = ("LANDED", "ARMED", "HOVERING", "FLYING")
+MISSIONS = ("create_mission", "create_and_start_mission", "start_mission")
+MISSION_ACTIONS = ("start_mission", "abort_mission")
+# Not movements: a drone may get one of each next to its one movement.
+NOT_MOVEMENTS = ("plan_mission", "set_speed")
 
 
 class PlanUnavailable(Exception):
@@ -27,6 +43,10 @@ class ConflictingIntents(PlanUnavailable):
     """Two movement intents depend on future state for the same drone."""
 
 
+class UnknownMission(PlanUnavailable):
+    """The mission is missing, removed, or not one of this sandbox's drones."""
+
+
 @dataclass(frozen=True)
 class Step:
     operation: Operation
@@ -35,6 +55,7 @@ class Step:
     place_ids: tuple[str, ...] = ()
     mission_id: UUID | None = None
     arms_drone: bool = False
+    speed_mps: float | None = None
     # An estimate of the moment, so not part of identity(): the drone moves before confirm.
     eta: Estimate = NO_ESTIMATE
 
@@ -59,7 +80,19 @@ class Step:
             "waypoints": [waypoint(place_id) for place_id in self.place_ids],
             "mission_id": str(self.mission_id) if self.mission_id else None,
             "arms_drone": self.arms_drone,
+            "speed_mps": self.speed_mps,
         }
+
+
+@dataclass(frozen=True)
+class MissionRow:
+    """A mission an action names by ID, read again from the fleet API on every plan."""
+
+    id: UUID
+    drone_id: str
+    state: str
+    name: str | None
+    stops: tuple[Point, ...]
 
 
 def drone_estimate(drone: Drone, targets: tuple[Point, ...], *, lands_at_end: bool) -> Estimate:
@@ -122,6 +155,27 @@ def _mission(fleet: httpx.Client, drone_id: str) -> UUID | None:
     return None
 
 
+def _named_mission(fleet: httpx.Client, drones: dict[str, Drone], mission_id: str) -> MissionRow:
+    """The mission by ID. The fleet API scopes the read to the caller; the drone check keeps
+    it to this sandbox, since an admin can also read staff missions."""
+    try:
+        wanted = UUID(mission_id)
+    except ValueError:
+        raise UnknownMission from None
+    row = fleet_find(fleet, f"missions/{wanted}")
+    if row is None:
+        raise UnknownMission
+    drone_id, state = row.get("drone_id"), row.get("state")
+    if row.get("id") != str(wanted) or not isinstance(state, str):
+        raise unavailable()
+    if not isinstance(drone_id, str) or drone_id not in drones:
+        raise UnknownMission
+    stops = mission_stops(row)
+    if stops is None:
+        raise unavailable()
+    return MissionRow(wanted, drone_id, state, mission_name(row.get("name")), stops)
+
+
 def _fly(drone: Drone, place_id: str, mission: UUID | None) -> tuple[Step, ...]:
     destination = PLACES[place_id].name
     state = drone.state.get("flight_state")
@@ -144,7 +198,7 @@ def _fly(drone: Drone, place_id: str, mission: UUID | None) -> tuple[Step, ...]:
                 eta=place_estimate(drone, (place_id,)),
             ),
         )
-    if state in ("LANDED", "ARMED"):
+    if state in ON_GROUND:
         arm = state == "LANDED"
         verb = "Arm and launch" if arm else "Launch"
         return (
@@ -170,20 +224,118 @@ def _fly(drone: Drone, place_id: str, mission: UUID | None) -> tuple[Step, ...]:
     raise PlanUnavailable
 
 
+def _takeoff(drone: Drone, mission: UUID | None) -> Step:
+    """TAKEOFF needs an ARMED drone (the simulator NACKs anything else). For a LANDED drone the
+    step sends ARM first, as a mission launch does, so "take off" works from the ground."""
+    state = drone.state.get("flight_state")
+    if state not in ON_GROUND or mission:
+        raise PlanUnavailable
+    arm = state == "LANDED"
+    verb = "Arm and take off" if arm else "Take off"
+    return Step(
+        "takeoff",
+        drone.id,
+        f"{verb} {drone.name} and hover at {ALTITUDE_M:g} m.",
+        arms_drone=arm,
+    )
+
+
+def _start(drone: Drone, row: MissionRow, live: UUID | None) -> Step:
+    state = drone.state.get("flight_state")
+    if row.state != "PLANNED" or live or state not in START_STATES:
+        raise PlanUnavailable
+    arm = state == "LANDED"
+    verb = "Arm and launch" if arm else "Launch"
+    # The owner's own mission name, cleaned and bounded, shown as plain text.
+    named = f' "{row.name}"' if row.name else ""
+    stops = "1 stop" if len(row.stops) == 1 else f"{len(row.stops)} stops"
+    return Step(
+        "start_mission",
+        drone.id,
+        f"{verb} {drone.name} on its planned mission{named} ({stops}).",
+        mission_id=row.id,
+        arms_drone=arm,
+        eta=drone_estimate(drone, row.stops, lands_at_end=False),
+    )
+
+
+def _abort(drone: Drone, row: MissionRow) -> Step:
+    """Abort with RETURN_HOME, the same operation that ends a patrol before a new flight."""
+    live = row.state in ("DISPATCHING", "ACTIVE")
+    if not live or drone.state.get("flight_state") not in AIRBORNE:
+        raise PlanUnavailable
+    return Step(
+        "abort_return_home",
+        drone.id,
+        f"End the mission of {drone.name}, return home and land.",
+        mission_id=row.id,
+        eta=_home(drone),
+    )
+
+
+def _set_speed(drone: Drone, speed: float) -> Step:
+    if drone.state.get("flight_state") is None:
+        raise PlanUnavailable
+    return Step(
+        "set_speed",
+        drone.id,
+        f"Set the cruise speed of {drone.name} to {speed:g} m/s.",
+        speed_mps=speed,
+    )
+
+
+def _check_conflicts(targets: list[tuple[str, str]]) -> None:
+    """One movement and one speed change per drone. Plans are not limited."""
+    movements = Counter(drone for kind, drone in targets if kind not in NOT_MOVEMENTS)
+    speeds = Counter(drone for kind, drone in targets if kind == "set_speed")
+    if any(count > 1 for count in (*movements.values(), *speeds.values())):
+        raise ConflictingIntents
+
+
+def _at_speed(drone: Drone, speed: float | None) -> Drone:
+    """The drone as its movement will fly: after the speed change proposed with it."""
+    if speed is None or drone.flight is None:
+        return drone
+    return replace(drone, flight=replace(drone.flight, cruise_mps=speed))
+
+
 def plan(
     fleet: httpx.Client, snapshot: Snapshot, actions: list[dict[str, Any]]
 ) -> tuple[Step, ...]:
     drones = {drone.id: drone for drone in snapshot.drones}
-    moving = [action["drone_id"] for action in actions if action["type"] != "plan_mission"]
-    if len(set(moving)) != len(moving):
-        raise ConflictingIntents
+    named = {
+        action["mission_id"]: _named_mission(fleet, drones, action["mission_id"])
+        for action in actions
+        if action["type"] in MISSION_ACTIONS
+    }
+    targets = [
+        (
+            action["type"],
+            named[action["mission_id"]].drone_id
+            if action["type"] in MISSION_ACTIONS
+            else action["drone_id"],
+        )
+        for action in actions
+    ]
+    _check_conflicts(targets)
+    speeds = {
+        action["drone_id"]: float(action["speed_mps"])
+        for action in actions
+        if action["type"] == "set_speed"
+    }
+    # A speed change goes first, so the drone's movement flies at the new speed.
+    ordered = sorted(
+        zip(actions, targets, strict=True), key=lambda item: item[0]["type"] != "set_speed"
+    )
     steps: list[Step] = []
-    for action in actions:
-        drone = drones.get(action["drone_id"])
-        if drone is None:
+    for action, (kind, drone_id) in ordered:
+        found = drones.get(drone_id)
+        if found is None:
             raise PlanUnavailable
-        kind = action["type"]
-        if kind == "plan_mission":
+        drone = _at_speed(found, speeds.get(drone_id))
+        if kind == "set_speed":
+            steps.append(_set_speed(found, speeds[drone_id]))
+        elif kind == "plan_mission":
             places = tuple(action["place_ids"])
             destinations = ", ".join(PLACES[place].name for place in places)
             steps.append(
@@ -195,20 +347,32 @@ def plan(
                     eta=place_estimate(drone, places),
                 )
             )
-            continue
-        mission = _mission(fleet, drone.id)
-        if kind == "fly_to":
-            steps.extend(_fly(drone, action["place_id"], mission))
-        elif kind in ("return_home", "land") and drone.state.get("flight_state") in AIRBORNE:
-            text = (
-                f"Return {drone.name} home and land."
-                if kind == "return_home"
-                else f"Land {drone.name} in place."
-            )
-            if mission:
-                text += " This ends its patrol."
-            eta = _home(drone) if kind == "return_home" else NO_ESTIMATE
-            steps.append(Step(kind, drone.id, text, mission_id=mission, eta=eta))
+        elif kind == "abort_mission":
+            steps.append(_abort(drone, named[action["mission_id"]]))
         else:
-            raise PlanUnavailable
+            steps.extend(_movement(fleet, drone, action, named))
     return tuple(steps)
+
+
+def _movement(
+    fleet: httpx.Client, drone: Drone, action: dict[str, Any], named: dict[str, MissionRow]
+) -> tuple[Step, ...]:
+    kind = action["type"]
+    mission = _mission(fleet, drone.id)
+    if kind == "fly_to":
+        return _fly(drone, action["place_id"], mission)
+    if kind == "takeoff":
+        return (_takeoff(drone, mission),)
+    if kind == "start_mission":
+        return (_start(drone, named[action["mission_id"]], mission),)
+    if kind in ("return_home", "land") and drone.state.get("flight_state") in AIRBORNE:
+        text = (
+            f"Return {drone.name} home and land."
+            if kind == "return_home"
+            else f"Land {drone.name} in place."
+        )
+        if mission:
+            text += " This ends its patrol."
+        eta = _home(drone) if kind == "return_home" else NO_ESTIMATE
+        return (Step(kind, drone.id, text, mission_id=mission, eta=eta),)
+    raise PlanUnavailable

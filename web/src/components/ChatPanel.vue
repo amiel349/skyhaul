@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { useChatStore } from "../stores/chat";
 import AppButton from "./AppButton.vue";
+import ChatClarify from "./ChatClarify.vue";
 import ChatProposal from "./ChatProposal.vue";
 
 withDefaults(defineProps<{ available?: boolean }>(), { available: true });
@@ -29,6 +30,12 @@ function confirm(turnId: number) {
 function newChat() {
   input.value?.focus();
   void chat.newChat();
+}
+
+// A clicked choice is the next message: memory gives the model the question it answers.
+function answer(choice: string) {
+  input.value?.focus();
+  void chat.send(choice);
 }
 
 function choose(text: string) {
@@ -147,6 +154,12 @@ watch(
           >
             <b>SkyhaulAI</b>{{ turn.reply.text }}
           </p>
+          <ChatClarify
+            v-if="turn.reply?.kind === 'text' && turn.reply.clarify && turn === chat.turns.at(-1)"
+            :choices="turn.reply.clarify.choices"
+            :disabled="chat.busy"
+            @choose="answer"
+          />
           <ChatProposal
             v-if="turn.reply?.kind === 'proposal'"
             :proposal="turn.reply"
