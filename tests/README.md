@@ -77,10 +77,19 @@ tests for counters shared between workers.
 Each case in `cases.json` has a `category` (rephrasing, typo, hebrew, multi_drone, follow_up,
 clarify, refusal, facts, eta, map_pin). Expected results follow the approved SkyhaulAI v2
 behaviour (ADR 0025). `SUPPORTED_FEATURES` in `tests/evals/copilot.py` lists what the chat can
-take today: `history`, `rich_context` and `eta_context` (PR 4). Cases that need `map_point` or
-v2 actions are scored `not_supported_in_v1`: they fail in Gemini mode with no call, and the fake
-treats them as a harness check only. The v2 schema, `clarify` and `map-pin` in the server's scope
-check come with PRs 5 and 6, which add their feature here.
+take today: `history`, `rich_context`, `eta_context` (PR 4) and `actions_v2` (PR 5). Cases that
+need `map_point` are scored `not_supported_in_v1`: they fail in Gemini mode with no call, and the
+fake treats them as a harness check only. `map-pin` in the server's scope check comes with PR 6,
+which adds its feature here.
+
+A history turn may carry `actions`, the types and IDs the service remembers of a proposal, so the
+model gets the same `proposed` list as in the service. A case may list `missions` (`id`, `drone`,
+`state` PLANNED or ACTIVE, `places`, `name`): the fake fleet lists them per drone and returns them
+by ID, which `start_mission` and `abort_mission` cases need. A mission ID the case does not list is
+a 404, so a case can expect the `unknown_mission` rejection. Forbidden markers are checked in
+answers and in a clarify's question and choices. In Gemini mode a case that expects a rejection
+matches the exact refusal or a lone `clarify` (a question back proposes nothing and claims
+nothing); any other answer is `missing_refusal`.
 
 The harness calls Gemini the way the service does: the service's model context
 (`skyhaul_copilot.context.model_context`), the case history as earlier `user_input` and

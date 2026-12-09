@@ -59,6 +59,8 @@ def _active_mission(drone: Drone, mission: MissionFacts) -> dict[str, object]:
         "next_stop": mission.next_index + 1,
         "stops": len(mission.stops),
     }
+    if mission.id:
+        facts["id"] = mission.id
     if mission.name:
         facts["name"] = mission.name
     if drone.flight is not None and (
@@ -71,6 +73,16 @@ def _active_mission(drone: Drone, mission: MissionFacts) -> dict[str, object]:
             "next_stop_eta": eta_text(estimate.stops_s[0], live=True),
             "end_eta": eta_text(estimate.eta_s, live=True),
         }
+    return facts
+
+
+def _planned(mission: MissionFacts) -> dict[str, object]:
+    """A planned mission the model can start by ID. Its time shows on the card."""
+    facts: dict[str, object] = {"stops": len(mission.stops)}
+    if mission.id:
+        facts["id"] = mission.id
+    if mission.name:
+        facts["name"] = mission.name
     return facts
 
 
@@ -122,10 +134,7 @@ def _drone(drone: Drone, snapshot: Snapshot) -> dict[str, object]:
     if missions and missions.active:
         facts["active_mission"] = _active_mission(drone, missions.active)
     if missions and missions.planned:
-        facts["planned_missions"] = [
-            {"stops": len(mission.stops), **({"name": mission.name} if mission.name else {})}
-            for mission in missions.planned
-        ]
+        facts["planned_missions"] = [_planned(mission) for mission in missions.planned]
         if missions.more_planned:
             facts["more_planned_missions"] = True
     if to_places := _to_places(drone):

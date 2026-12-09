@@ -12,6 +12,7 @@ AZRIELI = Point(PLACES["azrieli-towers"].lat, PLACES["azrieli-towers"].lon)
 SARONA = Point(PLACES["sarona-market"].lat, PLACES["sarona-market"].lon)
 # 0.009 degrees south of Azrieli Towers: 1000 m, 200 s at 5 m/s.
 SOUTH = Point(AZRIELI.lat - 0.009, AZRIELI.lon)
+MISSION = "0a1b2c3d-0000-4000-8000-00000000abcd"
 
 
 def drone(
@@ -75,14 +76,26 @@ def test_the_active_mission_has_its_next_stop_and_end_times() -> None:
     }
 
 
-def test_planned_missions_are_listed_by_name_and_size() -> None:
-    planned = (MissionFacts("Morning run", (SARONA,)), MissionFacts(None, (SARONA, AZRIELI)))
+def test_planned_missions_are_listed_by_id_name_and_size() -> None:
+    first = MissionFacts("Morning run", (SARONA,), id=MISSION)
+    planned = (first, MissionFacts(None, (SARONA, AZRIELI)))
     missions = {"sbaaaaaaaaaa-d001": DroneMissions(planned=planned, more_planned=True)}
 
     drone_facts = facts(Snapshot((drone(),), missions=missions))
 
-    assert drone_facts["planned_missions"] == [{"stops": 1, "name": "Morning run"}, {"stops": 2}]
+    # The id lets the model name the mission in start_mission.
+    assert drone_facts["planned_missions"] == [
+        {"stops": 1, "id": MISSION, "name": "Morning run"},
+        {"stops": 2},
+    ]
     assert drone_facts["more_planned_missions"] is True
+
+
+def test_the_active_mission_carries_its_id_for_abort_mission() -> None:
+    mission = MissionFacts(None, (SARONA,), id=MISSION)
+    snapshot = Snapshot((drone(),), missions={"sbaaaaaaaaaa-d001": DroneMissions(mission)})
+
+    assert facts(snapshot)["active_mission"]["id"] == MISSION  # type: ignore[index]
 
 
 def test_each_place_names_the_closest_drone() -> None:
@@ -96,10 +109,10 @@ def test_each_place_names_the_closest_drone() -> None:
 
 
 def test_ten_full_drones_stay_within_the_context_budget() -> None:
-    mission = MissionFacts("m" * 40, (SARONA, AZRIELI))
+    mission = MissionFacts("m" * 40, (SARONA, AZRIELI), id=MISSION)
     planned = DroneMissions(mission, (mission,) * 3, more_planned=True)
     drones = tuple(replace(drone(number), name="n" * 80) for number in range(1, 11))
     snapshot = Snapshot(drones, missions={item.id: planned for item in drones})
 
-    # About 4 characters per token: under 4,500 tokens for a full sandbox.
-    assert len(json.dumps(model_context(snapshot))) < 18_000
+    # About 4 characters per token: under 5,000 tokens for a full sandbox, mission IDs included.
+    assert len(json.dumps(model_context(snapshot))) < 20_000

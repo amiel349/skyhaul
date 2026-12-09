@@ -107,4 +107,18 @@ describe("ChatPanel", () => {
     await expect.element(log).not.toMatchTextContent("Where is drone 1?");
     expect(fakeDb.chat.cleared).toBe(1);
   });
+
+  it("sends a clicked choice as the next message", async () => {
+    const clarify = { question: "Which museum?", choices: ["Palmach Museum", "Eretz Israel Museum"] };
+    worker.use(chatEndpoints.message(chatFaketory.text({ text: clarify.question, clarify })));
+    await renderPanel();
+    await send("Send drone 1 to the museum");
+
+    await userEvent.click(page.getByRole("button", { name: "Palmach Museum" }));
+
+    await expect.poll(() => fakeDb.chat.messages.map(message => message.text)).toEqual([
+      "Send drone 1 to the museum",
+      "Palmach Museum",
+    ]);
+  });
 });

@@ -1,5 +1,6 @@
 """Verify confirmation outcomes at the Fleet HTTP boundary."""
 
+import json
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from typing import Any
@@ -21,10 +22,16 @@ Run = Callable[..., dict[str, Any]]
 
 
 @pytest.fixture
-def dispatch() -> Iterator[Run]:
+def sent() -> list[httpx.Request]:
+    return []
+
+
+@pytest.fixture
+def dispatch(sent: list[httpx.Request]) -> Iterator[Run]:
     replies: list[httpx.Response | httpx.RequestError] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
         reply = replies.pop(0)
         if isinstance(reply, httpx.RequestError):
             raise reply
@@ -130,3 +137,64 @@ def test_unreviewed_launch_sequence_is_never_accepted(
 ) -> None:
     step, response = unreviewed
     assert dispatch((step,), response)["failed"]["uncertain"] is True
+
+
+TAKEOFF = Step("takeoff", DRONE, "Arm and take off", arms_drone=True)
+MISSION = uuid4()
+START = Step("start_mission", DRONE, "Launch the planned mission", mission_id=MISSION)
+
+
+def command(kind: str) -> httpx.Response:
+    return httpx.Response(202, json={"id": str(uuid4()), "type": kind, "drone_id": DRONE})
+
+
+def test_a_takeoff_from_the_ground_sends_arm_then_takeoff_with_their_own_keys(
+    dispatch: Run, sent: list[httpx.Request]
+) -> None:
+    result = dispatch((TAKEOFF,), command("ARM"), command("TAKEOFF"))
+
+    bodies = [json.loads(request.content) for request in sent]
+    assert bodies == [
+        {"type": "ARM", "payload": {}},
+        {"type": "TAKEOFF", "payload": {"altitude_m": 40.0}},
+    ]
+    keys = [request.headers["Idempotency-Key"] for request in sent]
+    assert keys[0] == keys[1] + "-arm"
+    assert len(result["accepted"][0]["command_ids"]) == 2
+
+
+def test_a_failed_takeoff_after_arm_reports_the_arm_command(dispatch: Run) -> None:
+    arm = command("ARM")
+
+    failed = dispatch((TAKEOFF,), arm, httpx.Response(503))["failed"]
+
+    assert (failed["command_ids"], failed["uncertain"]) == ([arm.json()["id"]], True)
+
+
+@pytest.mark.parametrize("kinds", [["START_MISSION"], ["ARM", "START_MISSION"]])
+def test_starting_a_planned_mission_accepts_the_launch_fleet_chose(
+    dispatch: Run, sent: list[httpx.Request], kinds: list[str]
+) -> None:
+    started = httpx.Response(
+        202,
+        json={
+            "mission": {"id": str(MISSION), "drone_id": DRONE},
+            "commands": [{"id": str(uuid4()), "type": k, "drone_id": DRONE} for k in kinds],
+        },
+    )
+
+    result = dispatch((START,), started)
+
+    (request,) = sent
+    assert request.url.path == f"/missions/{MISSION}/start"
+    assert result["accepted"][0]["mission_id"] == str(MISSION)
+
+
+def test_a_rate_limit_part_way_keeps_the_accepted_steps(dispatch: Run) -> None:
+    speeds = tuple(Step("set_speed", DRONE, f"Speed {n}", speed_mps=float(n)) for n in range(1, 4))
+
+    result = dispatch(speeds, command("SET_SPEED"), command("SET_SPEED"), httpx.Response(429))
+
+    assert len(result["accepted"]) == 2
+    assert result["failed"]["reason"] == "The fleet API rate limit was reached."
+    assert result["failed"]["uncertain"] is False

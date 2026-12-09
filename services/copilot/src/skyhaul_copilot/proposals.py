@@ -1,6 +1,7 @@
 """Single-use proposal storage and ordered fleet dispatch."""
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -11,9 +12,10 @@ import redis
 
 from skyhaul_copilot.access import ChatError, Owner, unavailable
 from skyhaul_copilot.snapshot import load_snapshot
-from skyhaul_copilot.steps import PlanUnavailable, Step, plan, waypoint
+from skyhaul_copilot.steps import ALTITUDE_M, PlanUnavailable, Step, plan, waypoint
 
 LIFETIME_S = 60
+MAX_ACTIONS = 10  # actions v2 (ADR 0025); the rules parser writes at most 3.
 ASK_AGAIN = "Things changed. Please ask again."
 BATTERY_WARNING = "Battery may not last the trip"
 
@@ -67,7 +69,7 @@ class Proposals:
             raise unavailable() from None
         if (
             not isinstance(actions, list)
-            or not 1 <= len(actions) <= 3
+            or not 1 <= len(actions) <= MAX_ACTIONS
             or not isinstance(steps, list)
         ):
             raise unavailable()
@@ -89,54 +91,96 @@ class Proposals:
 
 @dataclass(frozen=True)
 class Dispatch:
+    """One fleet API request. A step sends one, or two for a takeoff that arms first."""
+
     path: str
-    body: dict[str, object]
+    body: dict[str, object] | None
     status: int
     mission: bool
     idempotent: bool
+    # The command types the response may hold, in order. A mission start may arm first:
+    # the fleet API decides from the live state at launch.
+    expected: tuple[tuple[str, ...], ...]
+    key_suffix: str = ""
 
 
-def _dispatch(step: Step) -> Dispatch:
-    if step.operation == "abort_return_home":
-        return Dispatch(
-            f"missions/{step.mission_id}/abort", {"action": "RETURN_HOME"}, 202, True, False
-        )
-    if step.operation in ("create_mission", "create_and_start_mission"):
-        return Dispatch(
-            "missions",
-            {
-                "drone_id": step.drone_id,
-                "waypoints": [waypoint(place_id) for place_id in step.place_ids],
-                "start": step.operation == "create_and_start_mission",
-                **(
-                    {"expected_flight_state": "LANDED" if step.arms_drone else "ARMED"}
-                    if step.operation == "create_and_start_mission"
-                    else {}
-                ),
-            },
-            201,
-            True,
-            True,
-        )
-    payload = waypoint(step.place_ids[0]) if step.operation == "goto" else {}
+def _command(step: Step, kind: str, payload: Mapping[str, object], suffix: str = "") -> Dispatch:
     return Dispatch(
         f"drones/{step.drone_id}/commands",
-        {"type": step.operation.upper(), "payload": payload},
+        {"type": kind, "payload": dict(payload)},
         202,
         False,
         True,
+        ((kind,),),
+        suffix,
     )
 
 
+def _dispatches(step: Step) -> tuple[Dispatch, ...]:
+    if step.operation == "abort_return_home":
+        return (
+            Dispatch(
+                f"missions/{step.mission_id}/abort",
+                {"action": "RETURN_HOME"},
+                202,
+                True,
+                False,
+                (("RETURN_HOME",),),
+            ),
+        )
+    if step.operation == "start_mission":
+        # No Idempotency-Key on this endpoint: a repeat is a 409, since only PLANNED starts.
+        return (
+            Dispatch(
+                f"missions/{step.mission_id}/start",
+                None,
+                202,
+                True,
+                False,
+                (("START_MISSION",), ("ARM", "START_MISSION")),
+            ),
+        )
+    if step.operation in ("create_mission", "create_and_start_mission"):
+        start = step.operation == "create_and_start_mission"
+        launch = ("ARM", "START_MISSION") if step.arms_drone else ("START_MISSION",)
+        return (
+            Dispatch(
+                "missions",
+                {
+                    "drone_id": step.drone_id,
+                    "waypoints": [waypoint(place_id) for place_id in step.place_ids],
+                    "start": start,
+                    **(
+                        {"expected_flight_state": "LANDED" if step.arms_drone else "ARMED"}
+                        if start
+                        else {}
+                    ),
+                },
+                201,
+                True,
+                True,
+                (launch if start else (),),
+            ),
+        )
+    if step.operation == "takeoff":
+        takeoff = _command(step, "TAKEOFF", {"altitude_m": ALTITUDE_M})
+        return (_command(step, "ARM", {}, "-arm"), takeoff) if step.arms_drone else (takeoff,)
+    if step.operation == "set_speed":
+        return (_command(step, "SET_SPEED", {"speed_mps": step.speed_mps}),)
+    payload = waypoint(step.place_ids[0]) if step.operation == "goto" else {}
+    return (_command(step, step.operation.upper(), payload),)
+
+
 def _accepted(step: Step, dispatch: Dispatch, response: httpx.Response) -> dict[str, Any]:
+    """The command IDs (and mission ID) of one accepted request, checked against the step."""
     body = response.json()
-    accepted: dict[str, Any] = {"step": step.card(), "status": "accepted"}
+    accepted: dict[str, Any] = {}
     if dispatch.mission:
         mission = body["mission"]
         if mission["drone_id"] != step.drone_id:
             raise ValueError("unexpected mission")
         mission_id = UUID(mission["id"])
-        if step.operation == "abort_return_home" and mission_id != step.mission_id:
+        if step.mission_id is not None and mission_id != step.mission_id:
             raise ValueError("unexpected mission")
         accepted["mission_id"] = str(mission_id)
         commands = body["commands"]
@@ -146,15 +190,7 @@ def _accepted(step: Step, dispatch: Dispatch, response: httpx.Response) -> dict[
         command["drone_id"] != step.drone_id for command in commands
     ):
         raise ValueError("unexpected command")
-    types = tuple(command["type"] for command in commands)
-    expected = {
-        "create_mission": (),
-        "create_and_start_mission": ("ARM", "START_MISSION")
-        if step.arms_drone
-        else ("START_MISSION",),
-        "abort_return_home": ("RETURN_HOME",),
-    }.get(step.operation, (step.operation.upper(),))
-    if types != expected:
+    if tuple(command["type"] for command in commands) not in dispatch.expected:
         raise ValueError("unexpected command")
     accepted["command_ids"] = [str(UUID(command["id"])) for command in commands]
     return accepted
@@ -197,30 +233,57 @@ def _failure(response: httpx.Response, step: Step, *, first: bool) -> dict[str, 
     return failure
 
 
+def _send(
+    fleet: httpx.Client,
+    key: str,
+    step: Step,
+    dispatch: Dispatch,
+    done: dict[str, Any],
+    *,
+    first: bool,
+) -> dict[str, Any] | None:
+    """Post one request. None when Fleet accepted it (its IDs are added to done), else why not."""
+    headers = {"Idempotency-Key": key + dispatch.key_suffix} if dispatch.idempotent else {}
+    try:
+        response = fleet.post(dispatch.path, json=dispatch.body, headers=headers)
+        if response.status_code != dispatch.status:
+            return _failure(response, step, first=first)
+        part = _accepted(step, dispatch, response)
+    except (
+        httpx.RequestError,
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+        RecursionError,
+    ):
+        return {"reason": _UNCERTAIN, "uncertain": True}
+    done["command_ids"].extend(part["command_ids"])
+    if "mission_id" in part:
+        done["mission_id"] = part["mission_id"]
+    return None
+
+
 def execute(fleet: httpx.Client, proposal_id: UUID, steps: tuple[Step, ...]) -> dict[str, Any]:
+    """Run the steps in order and stop at the first failure. Ten actions can mean about twenty
+    requests, within the fleet API's 30 commands a minute per sandbox; a 429 part way is
+    reported like any other failed step, after the accepted ones."""
     accepted: list[dict[str, Any]] = []
     for index, step in enumerate(steps):
-        dispatch = _dispatch(step)
+        done: dict[str, Any] = {"step": step.card(), "status": "accepted", "command_ids": []}
         key = f"copilot-{proposal_id.hex}-{index}"
-        headers = {"Idempotency-Key": key} if dispatch.idempotent else {}
-        try:
-            response = fleet.post(dispatch.path, json=dispatch.body, headers=headers)
-            if response.status_code == dispatch.status:
-                accepted.append(_accepted(step, dispatch, response))
+        for dispatch in _dispatches(step):
+            first = not accepted and not done["command_ids"]
+            failure = _send(fleet, key, step, dispatch, done, first=first)
+            if failure is None:
                 continue
-            failure = _failure(response, step, first=not accepted)
-        except (
-            httpx.RequestError,
-            ValueError,
-            KeyError,
-            TypeError,
-            AttributeError,
-            RecursionError,
-        ):
-            failure = {"reason": _UNCERTAIN, "uncertain": True}
-        return {
-            "text": "Stopped at the first failed step.",
-            "accepted": accepted,
-            "failed": {"step": step.card(), "status": "failed", **failure},
-        }
+            # Commands of this step that Fleet accepted before it failed (ARM before TAKEOFF).
+            if done["command_ids"]:
+                failure["command_ids"] = [*done["command_ids"], *failure.get("command_ids", [])]
+            return {
+                "text": "Stopped at the first failed step.",
+                "accepted": accepted,
+                "failed": {"step": step.card(), "status": "failed", **failure},
+            }
+        accepted.append(done)
     return {"text": "The fleet API accepted the proposal.", "accepted": accepted}

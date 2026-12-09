@@ -1,4 +1,4 @@
-"""Stateless Gemini Interactions provider. Model output remains untrusted data."""
+"""Stateless Gemini Interactions provider for actions v2. Model output remains untrusted data."""
 
 import asyncio
 import json
@@ -21,8 +21,8 @@ DEFAULT_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
 log = logging.getLogger(__name__)
 TIMEOUT_S = 8
-MAX_OUTPUT_TOKENS = 512
-SCHEMA_PATH = Path("contracts/copilot/actions.v1.schema.json")
+MAX_OUTPUT_TOKENS = 1024  # ten actions plus an answer fit with room to spare
+SCHEMA_PATH = Path("contracts/copilot/actions.v2.schema.json")
 
 
 class ProviderError(Exception):
@@ -103,6 +103,13 @@ def _ecma_pattern(
 
 
 StrictValidator = validators.extend(Draft202012Validator, {"pattern": _ecma_pattern})
+
+
+def mixes_clarify(actions: list[dict[str, Any]]) -> bool:
+    """ADR 0025: one clarify at most, and only answers beside it. A schema cannot say this."""
+    kinds = [action["type"] for action in actions]
+    clarifies = kinds.count("clarify")
+    return clarifies > 1 or (clarifies == 1 and any(k not in ("clarify", "answer") for k in kinds))
 
 
 class GeminiProvider:
@@ -215,6 +222,6 @@ class GeminiProvider:
             output = json.loads(text, object_pairs_hook=unique_members)
         except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
             raise ProviderError("invalid_output") from None
-        if not self._validator.is_valid(output):
+        if not self._validator.is_valid(output) or mixes_clarify(output["actions"]):
             raise ProviderError("invalid_output")
         return cast(dict[str, Any], output)

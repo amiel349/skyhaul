@@ -262,7 +262,17 @@ def test_accepted_movement_requires_command_ids(
 
 
 @pytest.mark.parametrize(
-    "operation", ["goto", "land", "return_home", "abort_return_home", "create_and_start_mission"]
+    "operation",
+    [
+        "goto",
+        "land",
+        "return_home",
+        "abort_return_home",
+        "create_and_start_mission",
+        "takeoff",
+        "set_speed",
+        "start_mission",
+    ],
 )
 def test_dispatched_command_must_be_trackable(
     confirm_validator: Draft202012Validator, accepted_abort: dict[str, Any], operation: str

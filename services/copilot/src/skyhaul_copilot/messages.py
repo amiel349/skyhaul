@@ -17,7 +17,7 @@ from skyhaul_copilot.places import PLACE_CHOICES, PLACES
 from skyhaul_copilot.proposals import Proposals
 from skyhaul_copilot.rules import parse_rules
 from skyhaul_copilot.snapshot import Snapshot, load_snapshot, with_missions, with_recent_alerts
-from skyhaul_copilot.steps import ConflictingIntents, PlanUnavailable, plan
+from skyhaul_copilot.steps import ConflictingIntents, PlanUnavailable, UnknownMission, plan
 
 EXAMPLE = "Try: Send drone 1 to Azrieli Towers."
 MISUNDERSTOOD = "I didn't understand. " + EXAMPLE
@@ -124,16 +124,35 @@ class MessageReply:
     proposal: dict[str, Any] | None = None
     # The checked actions behind a proposal, remembered as types and IDs.
     intents: list[dict[str, Any]] = field(default_factory=list)
+    # One question with 2 to 4 choices, shown as buttons. text carries the question too.
+    clarify: dict[str, Any] | None = None
 
     def body(self) -> dict[str, Any]:
-        return {"kind": "text", **(self.proposal or {}), "text": self.text}
+        extra = {"clarify": self.clarify} if self.clarify else {}
+        return {"kind": "text", **(self.proposal or {}), "text": self.text, **extra}
+
+    def remembered(self) -> str:
+        """What memory keeps of the reply. For a question, the choices come first and then the
+        question: memory cuts a reply at 500 characters, and four choices take at most 341, so
+        a clicked choice always reaches the model with the options it answered."""
+        if not self.clarify:
+            return self.text
+        question = self.clarify["question"]
+        answers = self.text.removesuffix(question).rstrip("\n")
+        choices = "Choices: " + " | ".join(self.clarify["choices"])
+        return "\n".join(part for part in (choices, question, answers) if part)
+
+
+NOT_INTENTS = ("answer", "clarify")
+NO_DRONE = ("answer", "clarify", "start_mission", "abort_mission")
 
 
 def action_scope_error(actions: list[dict[str, Any]], snapshot: Snapshot) -> str | None:
-    """Reject the entire action document when a drone or place is outside scope."""
+    """Reject the entire action document when a drone or place is outside scope. A mission
+    action names no drone: planning checks that its mission belongs to this sandbox."""
     ids = {drone.id for drone in snapshot.drones}
     for action in actions:
-        if action["type"] == "answer":
+        if action["type"] in NO_DRONE:
             continue
         if action["drone_id"] not in ids:
             return "unknown_drone"
@@ -161,11 +180,20 @@ def _checked_reply(
     if scope_error == "unknown_place":
         return MessageReply(PLACE_CHOICES, provider, scope_error)
     answers = [action["text"] for action in actions if action["type"] == "answer"]
-    intents = [action for action in actions if action["type"] != "answer"]
+    intents = [action for action in actions if action["type"] not in NOT_INTENTS]
+    if clarify := next((action for action in actions if action["type"] == "clarify"), None):
+        # The provider lets a clarify through only with answers next to it (ADR 0025).
+        question = {"question": clarify["question"], "choices": list(clarify["choices"])}
+        text = "\n".join([*answers, clarify["question"]])
+        return MessageReply(text, provider, "clarify", clarify=question)
     if not intents:
         return MessageReply("\n".join(answers), provider, "answer")
     try:
         steps = plan(fleet, snapshot, intents)
+    except UnknownMission:
+        return MessageReply(
+            "Choose a mission of your running sandbox.", provider, "unknown_mission"
+        )
     except ConflictingIntents:
         return MessageReply(
             "Ask for one movement at a time for each drone.", provider, "conflicting_intents"
@@ -283,5 +311,5 @@ def reply_to_message(
         request_id=request_id,
     ) or _rules_reply(message, snapshot, fleet=fleet, owner=owner, proposals=proposals, busy=True)
     proposed = summary(reply.intents) if reply.proposal else ()
-    conversations.remember(owner, Turn(message.text, reply.text, proposed))
+    conversations.remember(owner, Turn(message.text, reply.remembered(), proposed))
     return reply
