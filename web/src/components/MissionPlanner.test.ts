@@ -1,6 +1,7 @@
 import { droneFaketory, liveStateFaketory, missionFaketory } from "../../tests/faketories";
 import { page, userEvent } from "vitest/browser";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { THEMES, axeViolations, useTheme } from "../../tests/axe";
 import { useConnectionStore } from "../stores/connection";
 import { useFleetStore } from "../stores/fleet";
 import { useMapPickStore } from "../stores/mapPick";
@@ -23,6 +24,7 @@ async function renderPlanner(state = liveStateFaketory.build()) {
   return { pinia, mapPick: useMapPickStore(pinia), missions: useMissionsStore(pinia) };
 }
 
+afterEach(() => page.viewport(1280, 800)); // a narrow test must not leave the next one narrow
 const button = (name: string) => page.getByRole("button", { name, exact: true });
 const latitude = () => page.getByRole("textbox", { name: "Latitude" });
 const longitude = () => page.getByRole("textbox", { name: "Longitude" });
@@ -111,12 +113,95 @@ describe("MissionPlanner", () => {
     await expect.element(page.getByRole("textbox", { name: "Name (optional)" })).toBeInvalid();
   });
 
-  it("explains in one line what each save button does", async () => {
+  it("describes what each save button does in a tooltip, not in a paragraph", async () => {
     await renderPlanner();
     await typeWaypoint();
 
-    await expect.element(button("Save plan")).toHaveAccessibleDescription("Keeps it as PLANNED. Launch it later from the list.");
+    await expect.element(button("Save plan")).toHaveAccessibleDescription("Keeps it as Planned. Launch it later from the list.");
     await expect.element(button("Save and launch")).toHaveAccessibleDescription("Saves it and sends it to the drone now.");
+    await expect.element(page.getByText("Keeps it as Planned. Launch it later from the list.")).not.toBeVisible();
+
+    button("Save plan").element().focus();
+
+    await expect.element(page.getByText("Keeps it as Planned. Launch it later from the list.")).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(page.getByText("Keeps it as Planned. Launch it later from the list.")).not.toBeVisible();
+  });
+
+  it("makes Save and launch the primary button and Save plan the secondary one", async () => {
+    await renderPlanner();
+    await typeWaypoint();
+
+    const plan = getComputedStyle(button("Save plan").element());
+    const launch = getComputedStyle(button("Save and launch").element());
+
+    expect(plan.backgroundColor).toBe("rgba(0, 0, 0, 0)");
+    expect(launch.backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
+  });
+
+  it("lists the stops as compact numbered rows that are edited in place", async () => {
+    await renderPlanner();
+    await userEvent.click(button("Add waypoint"));
+    await userEvent.click(button("Add waypoint"));
+    await userEvent.fill(latitude().nth(0), "32.0483");
+    await userEvent.fill(longitude().nth(0), "34.7925");
+
+    const first = page.getByRole("group", { name: "Waypoint 1" });
+    await expect.element(first).toMatchTextContent("1");
+    await expect.element(first.getByRole("textbox", { name: "Latitude" })).toHaveValue("32.0483");
+    await expect.element(first.getByRole("textbox", { name: "Altitude (m)" })).toHaveValue("30");
+    expect(first.element().getBoundingClientRect().height).toBeLessThanOrEqual(40);
+    await expect.element(page.getByRole("group", { name: "Waypoint 2" })).toBeInTheDocument();
+  });
+
+  it("removes a stop with its × button and numbers the rest again", async () => {
+    await renderPlanner();
+    await userEvent.click(button("Add waypoint"));
+    await userEvent.click(button("Add waypoint"));
+    await userEvent.fill(latitude().nth(1), "32.5");
+
+    await userEvent.click(button("Remove waypoint 1"));
+
+    await expect.element(page.getByRole("group", { name: "Waypoint 2" })).not.toBeInTheDocument();
+    await expect.element(latitude()).toHaveValue("32.5");
+  });
+
+  it("asks for a waypoint in one short line that is gone once a stop exists", async () => {
+    await renderPlanner();
+    await expect.element(page.getByText("Add a waypoint to save")).toBeVisible();
+    await expect.element(page.getByText(/Keeps it as Planned/)).not.toBeVisible();
+
+    await userEvent.click(button("Add waypoint"));
+
+    await expect.element(page.getByText("Add a waypoint to save")).not.toBeInTheDocument();
+  });
+
+  it("puts the name field after the stops, just above the save buttons", async () => {
+    await renderPlanner();
+    await userEvent.click(button("Add waypoint"));
+
+    const stops = page.getByRole("group", { name: "Waypoint 1" }).element();
+    const name = page.getByRole("textbox", { name: "Name (optional)" }).element();
+
+    expect(stops.compareDocumentPosition(name) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it.each(THEMES)("has no accessibility violations with stops and an error in the %s theme", async (theme) => {
+    useTheme(theme);
+    await renderPlanner();
+    await typeWaypoint();
+    await userEvent.fill(latitude(), "91");
+
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("fits a 390 px screen with three stops", async () => {
+    await page.viewport(390, 1100);
+    await renderPlanner();
+    for (let i = 0; i < 3; i++) await userEvent.click(button("Add waypoint"));
+
+    await expect.element(page.getByRole("group", { name: "Waypoint 3" })).toBeVisible();
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
   });
 
   it("asks before replacing a live mission and sends nothing until the dispatcher confirms", async () => {
@@ -127,9 +212,13 @@ describe("MissionPlanner", () => {
 
     await userEvent.click(button("Save and launch"));
 
-    await expect.element(page.getByRole("dialog", { name: "Replace the live mission?" })).toMatchTextContent(
-      'Alpha is flying "Harbour run". Abort it with RETURN_HOME and launch the new plan when it lands?',
+    const dialog = page.getByRole("dialog", { name: "Replace the live mission?" });
+    await expect.element(dialog).toMatchTextContent(
+      "Alpha is flying Harbour run. Abort it with RETURN_HOME and launch the new plan when it lands?",
     );
+    // The drone and the mission are in bold.
+    expect(dialog.getByText("Alpha", { exact: true }).element().tagName).toBe("STRONG");
+    expect(dialog.getByText("Harbour run", { exact: true }).element().tagName).toBe("STRONG");
     expect(fakeDb.missions.requests).toEqual([]);
   });
 
@@ -174,7 +263,7 @@ describe("MissionPlanner", () => {
 
   it("keeps Save disabled without a waypoint or with a coordinate out of range, and says why", async () => {
     await renderPlanner();
-    await expect.element(page.getByText("Add at least one waypoint")).toBeInTheDocument();
+    await expect.element(page.getByText("Add a waypoint to save")).toBeInTheDocument();
     await expect.element(button("Save plan")).toBeDisabled();
     await expect.element(button("Save and launch")).toBeDisabled();
     await typeWaypoint();
@@ -182,7 +271,7 @@ describe("MissionPlanner", () => {
 
     await userEvent.fill(latitude(), "91");
 
-    await expect.element(latitude()).toHaveAccessibleDescription("Must be -90 to 90");
+    await expect.element(latitude()).toHaveAccessibleDescription("Latitude: Must be -90 to 90");
     await expect.element(latitude()).toHaveAttribute("aria-invalid", "true");
     await expect.element(button("Save plan")).toBeDisabled();
     await expect.element(button("Save and launch")).toBeDisabled();
@@ -200,7 +289,7 @@ describe("MissionPlanner", () => {
 
     await userEvent.click(button("Save plan"));
 
-    await expect.element(longitude()).toHaveAccessibleDescription("Outside the service area.");
+    await expect.element(longitude()).toHaveAccessibleDescription("Longitude: Outside the service area.");
     await expect.element(page.getByRole("alert")).toMatchTextContent("The request failed validation.");
     await expect.element(page.getByRole("alert")).toMatchTextContent("drone_id: Unknown.");
     await expect.element(latitude()).toHaveValue("32.01");

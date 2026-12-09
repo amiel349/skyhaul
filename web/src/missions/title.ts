@@ -1,10 +1,12 @@
 // The title of a mission, shared by the store and the components.
 import type { Mission } from "../api/types";
-import { formatPoint } from "../components/format";
 
-/** The name the dispatcher gave, else "Mission to <lat, lon>" of the last waypoint (design note m5b). */
-export function missionTitle({ name, waypoints }: Pick<Mission, "name" | "waypoints">): string {
+/**
+ * The name the dispatcher gave, else "<drone> · <N> stops" ("Sandbox drone 5 · 12 stops"). `droneName`
+ * is the drone's name when the caller knows it; the drone's id stands in until then.
+ */
+export function missionTitle({ name, waypoints, drone_id }: Pick<Mission, "name" | "waypoints" | "drone_id">, droneName?: string): string {
   if (name) return name;
-  const last = waypoints.at(-1);
-  return last ? `Mission to ${formatPoint(last)}` : "Mission";
+  const count = waypoints.length;
+  return `${droneName ?? drone_id} · ${count} ${count === 1 ? "stop" : "stops"}`;
 }

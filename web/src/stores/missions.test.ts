@@ -294,6 +294,21 @@ describe("missions store replacing the live mission", () => {
     expect(store.waiting.has(PLAN)).toBe(true);
   });
 
+  it("stops waiting on request: the plan stays planned and is not launched when the drone lands", async () => {
+    const calls = serve();
+    const { store, setFlight } = setup();
+    await store.replaceLive("d1", WAYPOINTS, null);
+
+    store.stopWaiting(PLAN);
+    store.applyEvent(old({ state: "ABORTED" }));
+    setFlight("LANDED");
+    store.checkWaiting("d1");
+
+    expect(store.waiting.has(PLAN)).toBe(false);
+    expect(store.byId.get(PLAN)?.state).toBe("PLANNED");
+    expect(calls).toEqual(["create", "abort"]);
+  });
+
   it("stops waiting when the plan is launched by hand", async () => {
     serve();
     const { store } = setup();
@@ -676,5 +691,18 @@ describe("missions store live missions for a page", () => {
     await store.loadLive();
 
     expect(store.status.loaded).toBe(false);
+  });
+});
+
+describe("missions store titles", () => {
+  it("titles a mission without a name with its drone's name and stops, and with the drone's id until the drone is known", () => {
+    const store = useMissionsStore();
+    const mission = missionFaketory.build({ name: null, drone_id: "d1", waypoints: missionFaketory.waypoints(12) });
+    expect(store.titleOf(mission)).toBe("d1 · 12 stops");
+
+    useFleetStore().drones.set("d1", { id: "d1", name: "Sandbox drone 5", state: liveStateFaketory.build() });
+
+    expect(store.titleOf(mission)).toBe("Sandbox drone 5 · 12 stops");
+    expect(store.titleOf({ ...mission, name: "Harbour run" })).toBe("Harbour run");
   });
 });

@@ -1,6 +1,7 @@
 <script setup lang="ts">
-// Plan a mission for the selected drone: waypoints from clicks on the map or typed in, then "Save plan"
-// or "Save and launch". The limits are the contract's, the same as for GOTO (commands/payload.ts).
+// Plan a mission for the selected drone: stops from clicks on the map or typed in as compact numbered
+// rows, then "Save plan" or "Save and launch". The limits are the contract's, the same as for GOTO
+// (commands/payload.ts). What each save does is in an info tooltip on its button, not in a paragraph.
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import type { Mission, Waypoint } from "../api/types";
 import { missionBlockedReason } from "../commands/availability";
@@ -11,8 +12,10 @@ import { useMapPickStore } from "../stores/mapPick";
 import { useMissionsStore } from "../stores/missions";
 import { useSelectionStore } from "../stores/selection";
 import AppButton from "./AppButton.vue";
+import AppIcon from "./AppIcon.vue";
+import AppTooltip from "./AppTooltip.vue";
 import ConfirmDialog from "./ConfirmDialog.vue";
-import { missionTitle } from "../missions/title";
+import IconButton from "./IconButton.vue";
 
 /** The contract's limit (MissionCreate.waypoints.maxItems). */
 const MAX_WAYPOINTS = 50;
@@ -21,10 +24,16 @@ const DEFAULT_ALTITUDE_M = "30";
 const MAX_NAME = 80;
 
 const FIELDS = [
-  { name: "lat", label: "Latitude" },
-  { name: "lon", label: "Longitude" },
-  { name: "altitude_m", label: "Altitude (m)" },
+  { name: "lat", label: "Latitude", short: "Lat" },
+  { name: "lon", label: "Longitude", short: "Lon" },
+  { name: "altitude_m", label: "Altitude (m)", short: "m" },
 ] as const;
+const SAVE_HELP = "Keeps it as Planned. Launch it later from the list.";
+const LAUNCH_HELP = "Saves it and sends it to the drone now.";
+
+/** The ids that describe a Save button: what it does (the tooltip) and, while the plan is empty, why it is off. */
+const describedBy = (tooltipId: string | undefined, ...more: (string | false)[]): string =>
+  [...more, tooltipId].filter(Boolean).join(" ");
 type WaypointField = (typeof FIELDS)[number]["name"];
 type Row = { key: number } & Record<WaypointField, string>;
 
@@ -179,6 +188,92 @@ function confirmReplace(): void {
         class="draft"
         :disabled="missions.saving || working"
       >
+        <div class="buttons">
+          <AppButton
+            size="sm"
+            class="add-on-map"
+            :aria-pressed="mapPick.routing ? 'true' : 'false'"
+            :disabled="full"
+            data-testid="mission-add-on-map"
+            @click="mapPick.routing ? mapPick.endRoute() : mapPick.startRoute()"
+          >
+            Add on map
+          </AppButton>
+          <AppButton
+            size="sm"
+            :disabled="full"
+            data-testid="mission-add-waypoint"
+            @click="add()"
+          >
+            Add waypoint
+          </AppButton>
+        </div>
+        <ol
+          v-if="rows.length > 0"
+          class="stops"
+          aria-label="Stops"
+        >
+          <li
+            v-for="(row, index) in rows"
+            :key="row.key"
+          >
+            <div
+              class="stop"
+              role="group"
+              :aria-label="`Waypoint ${index + 1}`"
+              :data-testid="`mission-waypoint-${index + 1}`"
+            >
+              <span
+                class="num"
+                aria-hidden="true"
+              >{{ index + 1 }}</span>
+              <span
+                v-for="field in FIELDS"
+                :key="field.name"
+                class="cell"
+                :class="field.name"
+              >
+                <input
+                  :id="`mission-${row.key}-${field.name}`"
+                  v-model="row[field.name]"
+                  type="text"
+                  inputmode="decimal"
+                  autocomplete="off"
+                  required
+                  :aria-label="field.label"
+                  :placeholder="field.short"
+                  :aria-invalid="fieldError(index, field.name) ? 'true' : 'false'"
+                  :aria-describedby="
+                    fieldError(index, field.name) ? `mission-${row.key}-${field.name}-error` : undefined
+                  "
+                  :data-testid="`mission-waypoint-${index + 1}-${field.name.replace('_', '-')}`"
+                >
+                <span
+                  v-if="field.name === 'altitude_m'"
+                  class="unit"
+                  aria-hidden="true"
+                >m</span>
+              </span>
+              <IconButton
+                icon="close"
+                :label="`Remove waypoint ${index + 1}`"
+                :data-testid="`mission-waypoint-${index + 1}-remove`"
+                @click="rows.splice(index, 1)"
+              />
+            </div>
+            <template
+              v-for="field in FIELDS"
+              :key="field.name"
+            >
+              <span
+                v-if="fieldError(index, field.name)"
+                :id="`mission-${row.key}-${field.name}-error`"
+                class="err"
+                :data-testid="`mission-waypoint-${index + 1}-${field.name.replace('_', '-')}-error`"
+              >{{ field.label }}: {{ fieldError(index, field.name) }}</span>
+            </template>
+          </li>
+        </ol>
         <div class="field">
           <label for="mission-name">Name (optional)</label>
           <input
@@ -198,72 +293,6 @@ function confirmReplace(): void {
             data-testid="mission-name-error"
           >{{ serverFields.name.join(", ") }}</span>
         </div>
-        <div class="buttons">
-          <AppButton
-            size="sm"
-            :variant="mapPick.routing ? 'primary' : 'secondary'"
-            :aria-pressed="mapPick.routing ? 'true' : 'false'"
-            :disabled="full"
-            data-testid="mission-add-on-map"
-            @click="mapPick.routing ? mapPick.endRoute() : mapPick.startRoute()"
-          >
-            Add on map
-          </AppButton>
-          <AppButton
-            size="sm"
-            :disabled="full"
-            data-testid="mission-add-waypoint"
-            @click="add()"
-          >
-            Add waypoint
-          </AppButton>
-        </div>
-        <fieldset
-          v-for="(row, index) in rows"
-          :key="row.key"
-          class="waypoint"
-          :data-testid="`mission-waypoint-${index + 1}`"
-        >
-          <legend>Waypoint {{ index + 1 }}</legend>
-          <div class="inputs">
-            <div
-              v-for="field in FIELDS"
-              :key="field.name"
-              class="field"
-            >
-              <label :for="`mission-${row.key}-${field.name}`">{{ field.label }}</label>
-              <input
-                :id="`mission-${row.key}-${field.name}`"
-                v-model="row[field.name]"
-                type="text"
-                inputmode="decimal"
-                autocomplete="off"
-                required
-                :aria-invalid="fieldError(index, field.name) ? 'true' : 'false'"
-                :aria-describedby="
-                  fieldError(index, field.name) ? `mission-${row.key}-${field.name}-error` : undefined
-                "
-                :data-testid="`mission-waypoint-${index + 1}-${field.name.replace('_', '-')}`"
-              >
-              <span
-                v-if="fieldError(index, field.name)"
-                :id="`mission-${row.key}-${field.name}-error`"
-                class="err"
-                :data-testid="`mission-waypoint-${index + 1}-${field.name.replace('_', '-')}-error`"
-              >{{ fieldError(index, field.name) }}</span>
-            </div>
-          </div>
-          <AppButton
-            size="sm"
-            variant="ghost"
-            class="remove"
-            :aria-label="`Remove waypoint ${index + 1}`"
-            :data-testid="`mission-waypoint-${index + 1}-remove`"
-            @click="rows.splice(index, 1)"
-          >
-            Remove
-          </AppButton>
-        </fieldset>
       </fieldset>
       <p
         v-if="rows.length === 0"
@@ -271,7 +300,7 @@ function confirmReplace(): void {
         class="muted"
         data-testid="mission-no-waypoints"
       >
-        Add at least one waypoint
+        Add a waypoint to save
       </p>
       <p
         v-if="full"
@@ -303,41 +332,51 @@ function confirmReplace(): void {
         Launch is unavailable: {{ blocked }}.
       </p>
       <div class="buttons">
-        <div class="action">
-          <AppButton
-            type="submit"
-            :loading="missions.saving || working"
-            :disabled="!valid"
-            :aria-describedby="rows.length === 0 ? 'mission-no-waypoints mission-save-help' : 'mission-save-help'"
-            data-testid="mission-save"
-          >
-            Save plan
-          </AppButton>
-          <p
-            id="mission-save-help"
-            class="muted"
-          >
-            Keeps it as PLANNED. Launch it later from the list.
-          </p>
-        </div>
-        <div class="action">
-          <AppButton
-            variant="primary"
-            :loading="missions.saving || working"
-            :disabled="!valid || blocked !== null"
-            :aria-describedby="blocked ? 'mission-launch-blocked mission-launch-help' : 'mission-launch-help'"
-            data-testid="mission-save-launch"
-            @click="askOrSave(true)"
-          >
-            Save and launch
-          </AppButton>
-          <p
-            id="mission-launch-help"
-            class="muted"
-          >
-            Saves it and sends it to the drone now.
-          </p>
-        </div>
+        <AppTooltip
+          :text="SAVE_HELP"
+          testid="mission-save-help"
+        >
+          <template #default="{ id }">
+            <span class="action">
+              <AppButton
+                type="submit"
+                :loading="missions.saving || working"
+                :disabled="!valid"
+                :aria-describedby="describedBy(id, rows.length === 0 && 'mission-no-waypoints')"
+                data-testid="mission-save"
+              >
+                Save plan
+              </AppButton>
+              <AppIcon
+                name="info"
+                class="info"
+              />
+            </span>
+          </template>
+        </AppTooltip>
+        <AppTooltip
+          :text="LAUNCH_HELP"
+          testid="mission-launch-help"
+        >
+          <template #default="{ id }">
+            <span class="action">
+              <AppButton
+                variant="primary"
+                :loading="missions.saving || working"
+                :disabled="!valid || blocked !== null"
+                :aria-describedby="describedBy(id, blocked !== null && 'mission-launch-blocked')"
+                data-testid="mission-save-launch"
+                @click="askOrSave(true)"
+              >
+                Save and launch
+              </AppButton>
+              <AppIcon
+                name="info"
+                class="info"
+              />
+            </span>
+          </template>
+        </AppTooltip>
       </div>
     </form>
     <ConfirmDialog
@@ -349,8 +388,8 @@ function confirmReplace(): void {
       @cancel="replacing = null"
     >
       <p v-if="replacing">
-        {{ drone?.name ?? replacing.drone_id }} is flying "{{ missionTitle(replacing) }}". Abort it with RETURN_HOME
-        and launch the new plan when it lands?
+        <strong>{{ drone?.name ?? replacing.drone_id }}</strong> is flying <strong>{{ missions.titleOf(replacing) }}</strong>.
+        Abort it with RETURN_HOME and launch the new plan when it lands?
       </p>
     </ConfirmDialog>
   </section>
@@ -363,15 +402,16 @@ function confirmReplace(): void {
 .field {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-2);
   min-width: 0;
 }
 .field {
-  gap: 4px;
+  gap: var(--space-1);
 }
 h3 {
   margin: 0;
-  font-size: var(--text-md);
+  font-size: var(--text-lg);
+  font-weight: 600;
 }
 p {
   margin: 0;
@@ -382,20 +422,39 @@ fieldset {
   border: 0;
   min-width: 0;
 }
-.waypoint {
-  padding: 4px 10px 8px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
+.stops {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
-legend {
-  padding: 0 4px;
+.stop {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.num {
+  flex: none;
+  width: 20px;
   font-size: var(--text-xs);
+  color: var(--muted);
+  text-align: right;
 }
-.inputs {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  align-items: start;
-  gap: 6px;
+.cell {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.cell.lat,
+.cell.lon {
+  flex: 1 1 0;
+}
+.cell.altitude_m {
+  flex: 0 0 64px;
 }
 label {
   font-size: var(--text-xs);
@@ -408,39 +467,51 @@ input {
   color: var(--ink);
   border: 1px solid var(--control-line);
   border-radius: var(--radius-md);
-  padding: 5px 6px;
+  padding: var(--space-1) var(--space-2);
   font: inherit;
+  font-size: var(--text-sm);
+}
+.stop input {
+  font-family: var(--font-mono);
   font-size: var(--text-xs);
 }
 input[aria-invalid="true"] {
   border-color: var(--crit);
 }
+.unit {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
 .buttons {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
 }
-.remove {
-  margin-top: 4px;
+.add-on-map[aria-pressed="true"] {
+  background: var(--tint-accent);
+  border-color: var(--accent);
 }
 .action {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  max-width: 200px;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.info {
+  color: var(--muted);
 }
 .muted {
   color: var(--muted);
   font-size: var(--text-xs);
 }
 .err {
+  display: block;
   color: var(--crit);
   font-size: var(--text-xs);
   overflow-wrap: anywhere;
 }
 .warn {
-  padding: 8px 10px;
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--warn);
   border-radius: var(--radius-md);
   color: var(--warn);

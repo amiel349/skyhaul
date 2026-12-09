@@ -9,10 +9,11 @@ import { isLive, isRemovable, useMissionsStore, type MissionStateFilter } from "
 import AppButton from "./AppButton.vue";
 import ConfirmDialog from "./ConfirmDialog.vue";
 import AppSelect from "./AppSelect.vue";
-import { formatTimestamp } from "./format";
 import { ABORT_FIRST, REMOVED_ELSEWHERE, removalText } from "../missions/removal";
-import { missionTitle } from "../missions/title";
-import { MISSION_STATES, missionChip, progressText } from "./missionView";
+import MissionRenameDialog from "./MissionRenameDialog.vue";
+import { MISSION_STATES, missionChip, progressText, whenOf } from "./missionView";
+import RelTime from "./RelTime.vue";
+import RowMenu, { type RowMenuItem } from "./RowMenu.vue";
 import StatusChip from "./StatusChip.vue";
 
 const auth = useAuthStore();
@@ -42,6 +43,38 @@ const blockedReason = (mission: Mission): string | null =>
 const deletingId = ref<string | null>(null);
 const deleting = computed(() => (deletingId.value ? missions.byId.get(deletingId.value) : undefined));
 const canRemove = computed(() => auth.can("mission:remove"));
+const canWrite = computed(() => auth.can("mission:write"));
+/** The mission whose Rename was chosen in its ⋯ menu. */
+const renamingId = ref<string | null>(null);
+const renaming = computed(() => (renamingId.value ? missions.byId.get(renamingId.value) : undefined));
+
+/** The ⋯ menu of a row: Open on map, Rename, and Delete with its reason inside while the mission is live. */
+function menuItems(mission: Mission): RowMenuItem[] {
+  const items: RowMenuItem[] = [{ key: "open", label: "Open on map" }];
+  if (canWrite.value) items.push({ key: "rename", label: "Rename" });
+  if (canRemove.value && (isRemovable(mission.state) || isLive(mission.state))) {
+    const live = isLive(mission.state);
+    items.push({
+      key: "delete",
+      label: "Delete",
+      tone: "danger",
+      disabled: live || missions.removing.has(mission.id),
+      reason: live ? ABORT_FIRST : undefined,
+    });
+  }
+  return items;
+}
+
+function onMenu(mission: Mission, key: string): void {
+  if (key === "open") missions.open(mission.id);
+  else if (key === "rename") renamingId.value = mission.id;
+  else if (key === "delete") deletingId.value = mission.id;
+}
+
+async function closeRename(renamed: boolean): Promise<void> {
+  renamingId.value = null;
+  if (renamed) await focusHeading();
+}
 const waitingDrone = (mission: Mission): string | null =>
   missions.waiting.has(mission.id) ? droneName(mission.drone_id) : null;
 
@@ -73,9 +106,8 @@ watch(deleting, (now, before) => {
 });
 
 const summary = (mission: Mission): string => {
-  const count = mission.waypoints.length;
-  const points = `${count} ${count === 1 ? "waypoint" : "waypoints"}`;
-  return mission.state === "ACTIVE" ? `${points}, ${progressText(mission.progress_pct)}` : points;
+  const base = droneName(mission.drone_id);
+  return mission.state === "ACTIVE" && mission.progress_pct !== null ? `${base} · ${progressText(mission.progress_pct)}` : base;
 };
 </script>
 
@@ -135,62 +167,43 @@ const summary = (mission: Mission): string => {
         v-for="mission in missions.visible"
         :key="mission.id"
       >
-        <button
-          type="button"
-          class="row"
-          :data-testid="`mission-row-${mission.id}`"
-          @click="missions.open(mission.id)"
-        >
-          <span class="name">{{ missionTitle(mission) }}</span>
-          <StatusChip v-bind="missionChip(mission.state)" />
-          <span class="meta">{{ droneName(mission.drone_id) }}, {{ summary(mission) }}</span>
-          <span class="meta">{{ formatTimestamp(mission.created_at) }}</span>
-        </button>
-        <template v-if="mission.state === 'PLANNED' && auth.can('mission:write')">
-          <p
-            v-if="blockedReason(mission)"
-            :id="`mission-launch-blocked-${mission.id}`"
-            class="warn"
-            role="status"
-            :data-testid="`mission-launch-blocked-${mission.id}`"
+        <div class="line">
+          <button
+            type="button"
+            class="row"
+            :data-testid="`mission-row-${mission.id}`"
+            @click="missions.open(mission.id)"
           >
-            Launch is unavailable: {{ blockedReason(mission) }}.
-          </p>
+            <span class="name">{{ missions.titleOf(mission) }}</span>
+            <StatusChip v-bind="missionChip(mission.state)" />
+            <span class="meta">
+              {{ summary(mission) }} ·
+              {{ whenOf(mission).verb }}
+              <RelTime
+                :iso="whenOf(mission).iso"
+                :focusable="false"
+              />
+            </span>
+          </button>
           <AppButton
+            v-if="mission.state === 'PLANNED' && canWrite"
             size="sm"
-            variant="primary"
             :loading="missions.pending.get(mission.id) === 'start'"
             :disabled="missions.pending.has(mission.id) || missions.removing.has(mission.id) || blockedReason(mission) !== null"
-            :aria-label="`Launch ${missionTitle(mission)}`"
-            :aria-describedby="blockedReason(mission) ? `mission-launch-blocked-${mission.id}` : undefined"
+            :reason="blockedReason(mission) ? `Launch is unavailable: ${blockedReason(mission)}.` : undefined"
+            :aria-label="`Launch ${missions.titleOf(mission)}`"
             :data-testid="`mission-launch-${mission.id}`"
             @click="void missions.act(mission.id, 'start')"
           >
             Launch
           </AppButton>
-        </template>
-        <template v-if="canRemove && (isRemovable(mission.state) || isLive(mission.state))">
-          <p
-            v-if="isLive(mission.state)"
-            :id="`mission-delete-blocked-${mission.id}`"
-            class="muted"
-            :data-testid="`mission-delete-blocked-${mission.id}`"
-          >
-            {{ ABORT_FIRST }}<span class="sr-only"> for {{ missionTitle(mission) }}</span>
-          </p>
-          <AppButton
-            size="sm"
-            variant="danger"
-            :disabled="missions.removing.has(mission.id)"
-            :aria-disabled="isLive(mission.state) ? 'true' : undefined"
-            :aria-label="`Delete ${missionTitle(mission)}`"
-            :aria-describedby="isLive(mission.state) ? `mission-delete-blocked-${mission.id}` : undefined"
-            :data-testid="`mission-delete-${mission.id}`"
-            @click="!isLive(mission.state) && (deletingId = mission.id)"
-          >
-            Delete
-          </AppButton>
-        </template>
+          <RowMenu
+            :label="`More actions for ${missions.titleOf(mission)}`"
+            :items="menuItems(mission)"
+            :testid="`mission-menu-${mission.id}`"
+            @select="onMenu(mission, $event)"
+          />
+        </div>
         <p
           v-if="missions.removeError.get(mission.id)"
           class="err"
@@ -219,8 +232,12 @@ const summary = (mission: Mission): string => {
       @confirm="removeMission"
       @cancel="deletingId = null"
     >
-      {{ deleting ? removalText(deleting, waitingDrone(deleting)) : "" }}
+      {{ deleting ? removalText(deleting, waitingDrone(deleting), missions.titleOf(deleting)) : "" }}
     </ConfirmDialog>
+    <MissionRenameDialog
+      :mission="renaming"
+      @close="closeRename"
+    />
   </section>
 </template>
 
@@ -228,73 +245,75 @@ const summary = (mission: Mission): string => {
 .list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-2);
   min-width: 0;
 }
 h3 {
   margin: 0;
   font-size: var(--text-md);
+  font-weight: 600;
 }
 .filters {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  gap: var(--space-2);
 }
 li {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
+  gap: var(--space-1);
 }
 ul {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-1);
   list-style: none;
   margin: 0;
   padding: 0;
 }
+.line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
 .row {
   display: flex;
+  flex: 1;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px 10px;
-  width: 100%;
-  padding: 8px 10px;
+  gap: 2px var(--space-2);
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  font: inherit;
+  color: inherit;
   text-align: left;
-  background: var(--panel-2);
-  border: 1px solid var(--line);
+  background: transparent;
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
   cursor: pointer;
 }
 .row:hover {
-  border-color: var(--accent);
+  background: var(--hover);
+}
+.row:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 .name {
   margin-right: auto;
   min-width: 0;
+  font-size: var(--text-sm);
   overflow-wrap: anywhere;
 }
 .meta {
+  flex-basis: 100%;
   font-size: var(--text-xs);
   color: var(--muted);
 }
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
 .muted,
-.err,
-.warn {
+.err {
   margin: 0;
   font-size: var(--text-xs);
-}
-.warn {
-  color: var(--warn);
 }
 .muted {
   color: var(--muted);

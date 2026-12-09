@@ -32,8 +32,6 @@ export function missingTests(vueFiles, exists) {
  * goes when its PR lands; a new entry is not added: use `<RelTime :iso="...">`.
  */
 export const TIMESTAMP_ALLOWED = {
-  "src/components/MissionDetail.vue": "UI-5 (relative timeline)",
-  "src/components/MissionList.vue": "UI-5 (mission rows)",
   "src/views/AlertsView.vue": "UI-7 (alerts table)",
   "src/views/DronesView.vue": "UI-6 (fleet table)",
   // The Logs page keeps an "Exact time" switch, so it stays allowed after UI-8 (which moves the rest to RelTime).

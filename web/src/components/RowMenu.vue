@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, ref, useId, watch } from "vue";
+import AppButton from "./AppButton.vue";
+import AppIcon from "./AppIcon.vue";
 import IconButton from "./IconButton.vue";
 
 // The ⋯ menu of a row: rare and destructive actions (Delete, Remove) live here, not in the row.
+// With `text` the button is a labelled "Abort ▾" instead of the ⋯ icon, for a choice of one action.
 // Keyboard: Enter, Space or ArrowDown on the button opens it on the first item (ArrowUp on the last),
 // arrows, Home and End move, Escape closes and returns focus to the button, Tab closes.
 export interface RowMenuItem {
@@ -20,27 +23,50 @@ const props = withDefaults(
     label: string;
     items: RowMenuItem[];
     testid?: string;
+    /** Draws a labelled button with a chevron instead of the ⋯ icon. `label` stays its accessible name. */
+    text?: string;
+    /** The look of the labelled button. */
+    variant?: "secondary" | "ghost" | "danger";
+    disabled?: boolean;
   }>(),
-  { testid: "row-menu" },
+  { testid: "row-menu", text: undefined, variant: "secondary", disabled: false },
 );
 const emit = defineEmits<{ select: [key: string] }>();
 
 const menuId = useId();
 const open = ref(false);
 const root = ref<HTMLElement | null>(null);
-const trigger = ref<InstanceType<typeof IconButton> | null>(null);
+const trigger = ref<InstanceType<typeof IconButton> | InstanceType<typeof AppButton> | null>(null);
 const itemEls = ref<HTMLButtonElement[]>([]);
+const menuEl = ref<HTMLElement | null>(null);
+/** The menu is drawn `fixed` from the button's box, so a table's or panel's scroll box never clips it. */
+const place = ref<Record<string, string>>({});
+
+function placeMenu(): void {
+  const box = root.value?.getBoundingClientRect();
+  if (!box) return;
+  const height = menuEl.value?.offsetHeight ?? 0;
+  const below = window.innerHeight - box.bottom;
+  const right = `${Math.max(0, window.innerWidth - box.right)}px`;
+  // Under the button, or above it when there is no room below and more above.
+  place.value =
+    below < height + 8 && box.top > below
+      ? { bottom: `${window.innerHeight - box.top + 4}px`, right }
+      : { top: `${box.bottom + 4}px`, right };
+}
+const closeOnScroll = (): void => close(false);
 
 async function openAt(position: "first" | "last"): Promise<void> {
   open.value = true;
   await nextTick();
+  placeMenu();
   const last = itemEls.value.length - 1;
   itemEls.value[position === "first" ? 0 : last]?.focus();
 }
 
 function close(returnFocus: boolean): void {
   open.value = false;
-  if (returnFocus) trigger.value?.focus();
+  if (returnFocus) (trigger.value?.$el as HTMLElement | undefined)?.focus();
 }
 
 function onTriggerClick(): void {
@@ -101,11 +127,16 @@ function choose(item: RowMenuItem): void {
 function onDocumentPointerDown(event: PointerEvent): void {
   if (!root.value?.contains(event.target as Node)) close(false);
 }
-watch(open, (isOpen) => {
-  if (isOpen) document.addEventListener("pointerdown", onDocumentPointerDown, true);
-  else document.removeEventListener("pointerdown", onDocumentPointerDown, true);
-});
-onBeforeUnmount(() => document.removeEventListener("pointerdown", onDocumentPointerDown, true));
+function listen(on: boolean): void {
+  const toggle = on ? document.addEventListener : document.removeEventListener;
+  toggle.call(document, "pointerdown", onDocumentPointerDown as EventListener, true);
+  // A fixed menu would be left behind by a scroll or a resize: close it.
+  const toggleWindow = on ? window.addEventListener : window.removeEventListener;
+  toggleWindow.call(window, "scroll", closeOnScroll, true);
+  toggleWindow.call(window, "resize", closeOnScroll);
+}
+watch(open, listen);
+onBeforeUnmount(() => listen(false));
 </script>
 
 <template>
@@ -113,11 +144,32 @@ onBeforeUnmount(() => document.removeEventListener("pointerdown", onDocumentPoin
     ref="root"
     class="row-menu"
   >
+    <AppButton
+      v-if="text"
+      ref="trigger"
+      size="sm"
+      :variant="variant"
+      :disabled="disabled"
+      :aria-label="label"
+      aria-haspopup="menu"
+      :aria-expanded="open"
+      :aria-controls="open ? menuId : undefined"
+      :data-testid="testid"
+      @click="onTriggerClick"
+      @keydown="onTriggerKeydown"
+    >
+      {{ text }}
+      <template #icon>
+        <AppIcon name="chevron" />
+      </template>
+    </AppButton>
     <IconButton
+      v-else
       ref="trigger"
       icon="more"
       :label="label"
       :tooltip="!open"
+      :disabled="disabled"
       aria-haspopup="menu"
       :aria-expanded="open"
       :aria-controls="open ? menuId : undefined"
@@ -128,7 +180,9 @@ onBeforeUnmount(() => document.removeEventListener("pointerdown", onDocumentPoin
     <div
       v-if="open"
       :id="menuId"
+      ref="menuEl"
       class="menu"
+      :style="place"
       role="menu"
       :aria-label="label"
       :data-testid="`${testid}-list`"
@@ -163,9 +217,7 @@ onBeforeUnmount(() => document.removeEventListener("pointerdown", onDocumentPoin
   display: inline-flex;
 }
 .menu {
-  position: absolute;
-  top: calc(100% + var(--space-1));
-  right: 0;
+  position: fixed;
   z-index: 30;
   display: flex;
   flex-direction: column;

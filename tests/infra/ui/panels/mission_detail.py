@@ -12,7 +12,7 @@ class MissionDetailLocators:
 
     @property
     def title(self) -> Locator:
-        """The mission's name, or "Mission to ..." until it has one."""
+        """The mission's name, or "<drone> · <N> stops" until it has one."""
         return self._root.get_by_role("heading", level=3)
 
     @property
@@ -40,8 +40,9 @@ class MissionDetailLocators:
         return self._root.get_by_role("button", name="Abort", exact=True)
 
     @property
-    def return_home_button(self) -> Locator:
-        return self._root.get_by_role("button", name="Return home", exact=True)
+    def return_home_item(self) -> Locator:
+        """A choice in the menu that "Abort" opens."""
+        return self._root.get_by_role("menuitem", name="Return home", exact=True)
 
 
 class MissionDetail:
@@ -58,7 +59,7 @@ class MissionDetail:
         self.locators.save_name_button.click()
 
     def abort_and_return_home(self) -> None:
-        """Abort, pick "Return home" and confirm. The drone reports the end later."""
+        """Open the Abort menu, pick "Return home" and confirm. The drone reports the end later."""
         self.locators.abort_button.click()
-        self.locators.return_home_button.click()
+        self.locators.return_home_item.click()
         self._abort_dialog.confirm("Abort mission")

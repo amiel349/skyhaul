@@ -4,7 +4,6 @@
 import { computed, watch } from "vue";
 import { useRouter } from "vue-router";
 import { DELAYED } from "../eta/display";
-import { missionTitle } from "../missions/title";
 import { useAuthStore } from "../stores/auth";
 import { useEtaStore } from "../stores/eta";
 import { useFleetStore } from "../stores/fleet";
@@ -58,7 +57,7 @@ watch(
 const mission = computed(() => {
   if (!missionId.value) return NO_DATA;
   const known = missions.byId.get(missionId.value);
-  return known ? missionTitle(known) : `Mission ${missionId.value.slice(0, 8)}`;
+  return known ? missions.titleOf(known) : `Mission ${missionId.value.slice(0, 8)}`;
 });
 
 function backToFleet(): void {

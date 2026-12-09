@@ -1,6 +1,7 @@
 import { droneFaketory, droneStateEventFaketory, liveStateFaketory, missionFaketory } from "../../tests/faketories";
 import { page, userEvent } from "vitest/browser";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { THEMES, axeViolations, useTheme } from "../../tests/axe";
 import type { Mission, User } from "../api/types";
 import { humanize } from "./format";
 import { useFleetStore } from "../stores/fleet";
@@ -22,11 +23,24 @@ async function renderDetail(over: Partial<Mission> = {}, role: User["role"] = "d
   const missions = useMissionsStore(pinia);
   missions.open(mission.id);
   await expect.element(page.getByText("Alpha", { exact: true })).toBeInTheDocument();
-  await expect.element(page.getByText("State", { exact: true })).toBeInTheDocument();
+  await expect.element(page.getByText("Drone", { exact: true })).toBeInTheDocument();
   return { pinia, missions, id: mission.id };
 }
 
+afterEach(() => page.viewport(1280, 800)); // a narrow test must not leave the next one narrow
 const button = (name: string) => page.getByRole("button", { name, exact: true });
+const item = (name: string) => page.getByRole("menuitem", { name, exact: true });
+/** The state chip in the header, found by the enum it stands for (its tooltip): "Planned" is PLANNED. */
+const state = (word: string) => page.getByTitle(word.toUpperCase(), { exact: true });
+/** The outcome line of a finished mission: "Completed 4 min ago". */
+const outcome = (word: string) => page.getByRole("paragraph").filter({ hasText: word });
+/** A time this many minutes before now, so the relative text is stable. */
+const minutesAgo = (minutes: number): string => new Date(Date.now() - minutes * 60_000).toISOString();
+/** The header's ⋯ menu, then Delete mission. */
+async function chooseDelete(): Promise<void> {
+  await userEvent.click(button("More actions for this mission"));
+  await userEvent.click(item("Delete mission"));
+}
 // A fact's value is the <dd> after its <dt>: terms and definitions pair up by position.
 async function fact(label: string) {
   await expect.element(page.getByText(label, { exact: true })).toBeInTheDocument();
@@ -45,10 +59,10 @@ describe("MissionDetail", () => {
 
     await expect.element(button("Launch")).toBeDisabled();
     await expect.element(button("Cancel mission")).toBeDisabled();
-    await expect.element(await fact("State")).toHaveTextContent("Planned");
+    await expect.element(state("Planned")).toBeInTheDocument();
     await expect.poll(writes).toHaveLength(1);
     open();
-    await expect.element(await fact("State")).toHaveTextContent("Dispatching");
+    await expect.element(state("Dispatching")).toBeInTheDocument();
     expect(writes()).toEqual([{ action: "start", id, body: null }]);
   });
 
@@ -57,7 +71,7 @@ describe("MissionDetail", () => {
 
     await userEvent.click(button("Cancel mission"));
 
-    await expect.element(await fact("State")).toHaveTextContent("Cancelled");
+    await expect.element(state("Cancelled")).toBeInTheDocument();
     await expect.element(button("Launch")).not.toBeInTheDocument();
     expect(writes()).toEqual([{ action: "cancel", id, body: null }]);
   });
@@ -68,14 +82,14 @@ describe("MissionDetail", () => {
   ])("asks to confirm, then aborts an active mission with %s", async (choice, action) => {
     const { id } = await renderDetail({ state: "ACTIVE" });
     await userEvent.click(button("Abort"));
-    await userEvent.click(button(choice));
+    await userEvent.click(item(choice));
     await expect.element(page.getByRole("dialog", { name: "Abort the mission?" })).toBeInTheDocument();
     expect(writes()).toEqual([]);
 
     await userEvent.click(button("Abort mission"));
 
     await expect.element(page.getByText("Abort sent. Waiting for the drone.")).toBeInTheDocument();
-    await expect.element(await fact("State")).toHaveTextContent("Active");
+    await expect.element(state("Active")).toBeInTheDocument();
     expect(writes()).toEqual([{ action: "abort", id, body: { action } }]);
   });
 
@@ -124,9 +138,12 @@ describe("MissionDetail", () => {
 
       missions.applyEvent(fakeDb.missions.move(id, state, { failure_reason: state === "FAILED" ? "BATTERY_TOO_LOW" : null }));
 
-      await expect.element(await fact("State")).toHaveTextContent(humanize(state));
-      for (const name of ["Launch", "Cancel mission", "Abort", "Return home", "Land"]) {
+      await expect.element(page.getByTitle(state, { exact: true })).toHaveTextContent(humanize(state));
+      for (const name of ["Launch", "Cancel mission", "Abort"]) {
         await expect.element(button(name)).not.toBeInTheDocument();
+      }
+      for (const name of ["Return home", "Land"]) {
+        await expect.element(item(name)).not.toBeInTheDocument();
       }
       const reason = page.getByText("Failure reason: BATTERY_TOO_LOW");
       if (state === "FAILED") await expect.element(reason).toBeInTheDocument();
@@ -144,7 +161,7 @@ describe("MissionDetail", () => {
       }),
     );
 
-    await expect.element(await fact("Drone link")).toHaveTextContent("Link lost");
+    await expect.element(page.getByText("Drone link lost. This is the last progress received.")).toBeInTheDocument();
     await expect.element(await fact("Progress")).toHaveTextContent("50%");
     await expect.element(await fact("Waypoint")).toHaveTextContent("Waypoint 2 of 2");
   });
@@ -157,13 +174,13 @@ describe("MissionDetail", () => {
     await userEvent.click(button("Launch"));
 
     await expect.element(page.getByRole("alert")).toHaveTextContent("Not allowed while the mission is CANCELLED.");
-    await expect.element(await fact("State")).toHaveTextContent("Cancelled");
+    await expect.element(state("Cancelled")).toBeInTheDocument();
   });
 
-  it("titles the page with the mission's name, or with its last waypoint when it has none", async () => {
+  it("titles the page with the mission's name, or with the drone and the number of stops when it has none", async () => {
     await renderDetail({ name: null });
 
-    await expect.element(page.getByRole("heading", { name: "Mission to 32.02000, 34.80000" })).toBeInTheDocument();
+    await expect.element(page.getByRole("heading", { name: "Alpha · 2 stops" })).toBeInTheDocument();
   });
 
   it("renames the mission inline and shows the new title", async () => {
@@ -186,7 +203,7 @@ describe("MissionDetail", () => {
     await userEvent.fill(page.getByRole("textbox", { name: "Mission name" }), "");
     await userEvent.click(button("Save name"));
 
-    await expect.element(page.getByRole("heading", { name: "Mission to 32.02000, 34.80000" })).toBeInTheDocument();
+    await expect.element(page.getByRole("heading", { name: "Alpha · 2 stops" })).toBeInTheDocument();
     expect(writes()).toEqual([{ action: "rename", id, body: { name: null } }]);
   });
 
@@ -222,35 +239,26 @@ describe("MissionDetail", () => {
   });
 
   it.each(["PLANNED", "COMPLETED", "ABORTED", "FAILED", "CANCELLED"] as const)(
-    "offers Delete on a %s mission",
+    "offers Delete mission in the menu of a %s mission",
     async (state) => {
       await renderDetail({ state });
 
-      await expect.element(button("Delete mission")).toBeInTheDocument();
+      await userEvent.click(button("More actions for this mission"));
+
+      await expect.element(item("Delete mission")).toBeInTheDocument();
     },
   );
 
-  it.each(["DISPATCHING", "ACTIVE"] as const)("disables Delete on a %s mission and says to abort it first", async (state) => {
+  it.each(["DISPATCHING", "ACTIVE"] as const)("hides Delete on a %s mission and repeats no abort-first sentence", async (state) => {
     await renderDetail({ state });
 
-    await expect.element(button("Delete mission")).toHaveAttribute("aria-disabled", "true");
-    await expect.element(button("Delete mission")).toHaveAccessibleDescription("Abort the mission before deleting it");
-    await expect.element(page.getByText("Abort the mission before deleting it")).toBeVisible();
-  });
-
-  it("keeps a disabled Delete reachable by keyboard and opens no dialog when it is pressed", async () => {
-    await renderDetail({ state: "ACTIVE" });
-    button("Delete mission").element().focus();
-
-    await userEvent.keyboard("{Enter}");
-
-    await expect.element(button("Delete mission")).toHaveFocus();
-    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    await expect.element(button("More actions for this mission")).not.toBeInTheDocument();
+    await expect.element(page.getByText(/Abort the mission before deleting it/)).not.toBeInTheDocument();
   });
 
   it("disables the confirm button when the mission went live while the dialog was open", async () => {
     const { id, missions } = await renderDetail({ state: "PLANNED" });
-    await userEvent.click(button("Delete mission"));
+    await chooseDelete();
 
     missions.applyUpdate(missionFaketory.build({ id, state: "ACTIVE" }));
 
@@ -260,7 +268,7 @@ describe("MissionDetail", () => {
 
   it("says to abort it first when the server answers 409 for a mission the page still showed as planned", async () => {
     const { id } = await renderDetail({ state: "PLANNED" });
-    await userEvent.click(button("Delete mission"));
+    await chooseDelete();
     fakeDb.missions.move(id, "ACTIVE");
 
     await userEvent.click(page.getByRole("dialog").getByRole("button", { name: "Delete", exact: true }));
@@ -270,7 +278,7 @@ describe("MissionDetail", () => {
 
   it("closes the dialog and says so when someone else removed the mission meanwhile", async () => {
     const { id, missions } = await renderDetail({ state: "PLANNED" });
-    await userEvent.click(button("Delete mission"));
+    await chooseDelete();
 
     missions.applyRemoved(id);
 
@@ -278,28 +286,27 @@ describe("MissionDetail", () => {
     await expect.element(page.getByText("This mission was already removed")).toBeInTheDocument();
   });
 
-  it("gives the focus back to Delete mission when the delete fails", async () => {
+  it("gives the focus back to the menu button when the delete fails", async () => {
     worker.use(missionEndpoints.respondWith("remove", 403));
     await renderDetail({ state: "PLANNED" });
-    await userEvent.click(button("Delete mission"));
+    await chooseDelete();
 
     await userEvent.click(page.getByRole("dialog").getByRole("button", { name: "Delete", exact: true }));
 
     await expect.element(page.getByRole("alert")).toHaveTextContent("Not allowed");
-    await expect.element(button("Delete mission")).toHaveFocus();
+    await expect.element(button("More actions for this mission")).toHaveFocus();
   });
 
   it("shows a viewer no Delete on a live mission", async () => {
     await renderDetail({ state: "ACTIVE" }, "viewer");
 
-    await expect.element(button("Delete mission")).not.toBeInTheDocument();
-    await expect.element(page.getByText("Abort the mission before deleting it")).not.toBeInTheDocument();
+    await expect.element(button("More actions for this mission")).not.toBeInTheDocument();
   });
 
   it("says a planned mission has not been launched in the confirmation", async () => {
     await renderDetail({ state: "PLANNED", name: "Harbour run" });
 
-    await userEvent.click(button("Delete mission"));
+    await chooseDelete();
 
     await expect.element(page.getByRole("dialog")).toMatchTextContent(
       '"Harbour run" has not been launched. It is removed for everyone and its history is hidden.',
@@ -309,7 +316,7 @@ describe("MissionDetail", () => {
   it("says a finished mission is finished in the confirmation", async () => {
     await renderDetail({ state: "COMPLETED", name: "Harbour run" });
 
-    await userEvent.click(button("Delete mission"));
+    await chooseDelete();
 
     await expect.element(page.getByRole("dialog")).toMatchTextContent(
       '"Harbour run" is finished. It is removed for everyone and its history is hidden.',
@@ -322,7 +329,7 @@ describe("MissionDetail", () => {
     if (!saved?.ok) throw new Error("the plan was not saved");
     missions.open(saved.mission.id);
 
-    await userEvent.click(button("Delete mission"));
+    await chooseDelete();
 
     await expect.element(page.getByRole("dialog")).toMatchTextContent(
       "Deleting it also cancels the launch that waits for Alpha to land.",
@@ -331,7 +338,7 @@ describe("MissionDetail", () => {
 
   it("asks before deleting, and deletes only after the confirmation", async () => {
     const { id, missions } = await renderDetail({ name: "Harbour run" });
-    await userEvent.click(button("Delete mission"));
+    await chooseDelete();
     await expect.element(page.getByRole("dialog", { name: "Delete the mission?" })).toBeInTheDocument();
     expect(writes()).toEqual([]);
 
@@ -343,7 +350,7 @@ describe("MissionDetail", () => {
 
   it("does not delete when the dialog is cancelled", async () => {
     await renderDetail();
-    await userEvent.click(button("Delete mission"));
+    await chooseDelete();
 
     await userEvent.click(button("Cancel"));
 
@@ -354,7 +361,7 @@ describe("MissionDetail", () => {
   it("tells the dispatcher to abort first when the server says the mission is live", async () => {
     worker.use(missionEndpoints.respondWith("remove", 409));
     await renderDetail();
-    await userEvent.click(button("Delete mission"));
+    await chooseDelete();
 
     await userEvent.click(button("Delete"));
 
@@ -364,7 +371,7 @@ describe("MissionDetail", () => {
   it("treats a 404 on delete as already gone", async () => {
     worker.use(missionEndpoints.respondWith("remove", 404));
     const { id, missions } = await renderDetail();
-    await userEvent.click(button("Delete mission"));
+    await chooseDelete();
 
     await userEvent.click(button("Delete"));
 
@@ -387,7 +394,7 @@ describe("MissionDetail", () => {
     await renderDetail({}, "viewer");
 
     await expect.element(button("Rename")).not.toBeInTheDocument();
-    await expect.element(button("Delete mission")).not.toBeInTheDocument();
+    await expect.element(button("More actions for this mission")).not.toBeInTheDocument();
   });
 
   it("announces a successful rename politely and puts the focus back on Rename", async () => {
@@ -425,7 +432,7 @@ describe("MissionDetail", () => {
   it("shows an error and keeps the mission when a delete is refused with 403", async () => {
     worker.use(missionEndpoints.respondWith("remove", 403));
     const { id, missions } = await renderDetail();
-    await userEvent.click(button("Delete mission"));
+    await chooseDelete();
 
     await userEvent.click(button("Delete"));
 
@@ -439,6 +446,7 @@ describe("MissionDetail", () => {
 
     await expect.element(button("Back to missions")).toBeInTheDocument();
     await expect.element(button("Launch")).not.toBeInTheDocument();
+    await expect.element(button("Abort")).not.toBeInTheDocument();
     await expect.element(button("Cancel mission")).not.toBeInTheDocument();
   });
 
@@ -465,5 +473,123 @@ describe("MissionDetail", () => {
     await renderDetail({ state: "PLANNED" });
 
     await expect.element(page.getByText("Next stop in", { exact: true })).not.toBeInTheDocument();
+  });
+
+  it("puts back, title, rename and state in one header", async () => {
+    await renderDetail({ name: "Harbour run" });
+
+    await expect.element(button("Back to missions")).toBeVisible();
+    await expect.element(page.getByRole("heading", { name: "Harbour run" })).toBeVisible();
+    await expect.element(button("Rename")).toBeVisible();
+    await expect.element(state("Planned")).toBeVisible();
+  });
+
+  it("shows the stops of a planned mission and Launch, with no progress and no No data", async () => {
+    await renderDetail({ state: "PLANNED", waypoint_index: null, progress_pct: null, waypoints: [{ lat: 32.0483, lon: 34.7925, altitude_m: 30 }] });
+
+    await expect.element(page.getByRole("list", { name: "Stops" })).toHaveTextContent("1 · 32.0483, 34.7925 · 30 m");
+    await expect.element(button("Launch")).toBeVisible();
+    await expect.element(page.getByText("Progress", { exact: true })).not.toBeInTheDocument();
+    await expect.element(page.getByRole("progressbar")).not.toBeInTheDocument();
+    await expect.element(page.getByText("No data")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["COMPLETED", "Completed"],
+    ["ABORTED", "Aborted"],
+    ["FAILED", "Failed"],
+    ["CANCELLED", "Cancelled"],
+  ] as const)("says at the top how and when a %s mission ended", async (stateName, word) => {
+    await renderDetail({ state: stateName, ended_at: minutesAgo(4) });
+
+    await expect.element(outcome(`${word} 4 min ago`)).toBeVisible();
+  });
+
+  it("shows the exact end time in UTC and local in a tooltip on the outcome line", async () => {
+    await renderDetail({ state: "COMPLETED", ended_at: "2026-03-04T05:06:07Z" });
+    await expect.element(outcome("Completed")).toBeVisible();
+
+    outcome("Completed").getByRole("time").element().focus();
+
+    await expect.element(page.getByRole("tooltip")).toMatchTextContent(/2026-03-04 05:06:07 UTC · local/);
+  });
+
+  it("shows the timeline with relative times", async () => {
+    fakeDb.missions.addEvents(missionFaketory.event({ id: 1, ts: minutesAgo(2) }));
+    await renderDetail({ state: "DISPATCHING" });
+
+    await expect.element(page.getByRole("list", { name: "Timeline" }).getByRole("listitem").first()).toMatchTextContent("2 min ago");
+  });
+
+  it("offers Return home and Land in an Abort menu that the keyboard walks, then asks to confirm", async () => {
+    const { id } = await renderDetail({ state: "ACTIVE" });
+    button("Abort").element().focus();
+
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(item("Return home")).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(item("Land")).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+
+    await expect.element(page.getByRole("dialog", { name: "Abort the mission?" })).toMatchTextContent("Alpha will stop the mission and land where it is.");
+    expect(writes()).toEqual([]);
+    await userEvent.click(button("Abort mission"));
+    await expect.poll(writes).toEqual([{ action: "abort", id, body: { action: "LAND" } }]);
+  });
+
+  it("closes the Abort menu with Escape and gives the focus back to the button", async () => {
+    await renderDetail({ state: "ACTIVE" });
+    await userEvent.click(button("Abort"));
+
+    await userEvent.keyboard("{Escape}");
+
+    await expect.element(item("Land")).not.toBeInTheDocument();
+    await expect.element(button("Abort")).toHaveFocus();
+  });
+
+  it("shows a chip that the plan launches when the drone lands, with Cancel that stops the wait and keeps the plan", async () => {
+    const { missions } = await renderDetail({ state: "ACTIVE" });
+    const saved = await missions.replaceLive("d1", missionFaketory.waypoints(1), null);
+    if (!saved?.ok) throw new Error("the plan was not saved");
+    missions.open(saved.mission.id);
+    await expect.element(page.getByText("Launches when Alpha lands")).toBeVisible();
+
+    await userEvent.click(button("Cancel the launch"));
+
+    await expect.element(page.getByText("Launches when Alpha lands")).not.toBeInTheDocument();
+    await expect.element(state("Planned")).toBeInTheDocument();
+    expect(missions.waiting.has(saved.mission.id)).toBe(false);
+  });
+
+  it("shows no Cancel on the waiting chip to a viewer", async () => {
+    const { missions } = await renderDetail({ state: "ACTIVE" }, "viewer");
+    missions.waiting.set("m-plan", { droneId: "d1", oldId: "x" });
+    fakeDb.missions.add(missionFaketory.build({ id: "m-plan", drone_id: "d1" }));
+    missions.open("m-plan");
+
+    await expect.element(page.getByText("Launches when Alpha lands")).toBeVisible();
+    await expect.element(button("Cancel the launch")).not.toBeInTheDocument();
+  });
+
+  it.each(THEMES)("has no accessibility violations for a planned and an active mission in the %s theme", async (theme) => {
+    useTheme(theme);
+    await renderDetail({ state: "ACTIVE", progress_pct: 40, waypoint_index: 1, started_at: minutesAgo(3) });
+    await userEvent.click(button("Abort"));
+
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("has no accessibility violations for a finished mission with its outcome", async () => {
+    await renderDetail({ state: "FAILED", failure_reason: "BATTERY_TOO_LOW", ended_at: minutesAgo(4) });
+
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("does not overflow a 390 px screen", async () => {
+    await page.viewport(390, 1100);
+    await renderDetail({ state: "PLANNED", name: "A long harbour run to the far north pier and back again" });
+
+    await expect.element(button("Launch")).toBeVisible();
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
   });
 });

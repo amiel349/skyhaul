@@ -3,6 +3,7 @@
 // Controls are hidden by role only; the server decides on every call. Live missions are never deleted
 // from here (they must be aborted first), one at a time or in bulk.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { useRouter } from "vue-router";
 import type { Mission, MissionState } from "../api/types";
 import AppButton from "../components/AppButton.vue";
 import AppSelect from "../components/AppSelect.vue";
@@ -10,12 +11,14 @@ import { runBulk } from "../components/bulkRun";
 import ConfirmDialog from "../components/ConfirmDialog.vue";
 import DataTable from "../components/DataTable.vue";
 import type { Column } from "../components/dataTable";
-import { formatTimestamp } from "../components/format";
-import { MISSION_STATES, missionChip, progressText } from "../components/missionView";
+import MissionRenameDialog from "../components/MissionRenameDialog.vue";
+import { MISSION_STATES, missionChip, progressText, whenOf } from "../components/missionView";
+import RelTime from "../components/RelTime.vue";
+import RowMenu, { type RowMenuItem } from "../components/RowMenu.vue";
+import AppTooltip from "../components/AppTooltip.vue";
 import StatusChip from "../components/StatusChip.vue";
 import { missionBlockedReason } from "../commands/availability";
 import { ABORT_FIRST, REMOVED_ELSEWHERE, removalText } from "../missions/removal";
-import { missionTitle } from "../missions/title";
 import { useAuthStore } from "../stores/auth";
 import { useConnectionStore } from "../stores/connection";
 import { useFleetStore } from "../stores/fleet";
@@ -29,6 +32,7 @@ const fleet = useFleetStore();
 const missions = useMissionsStore();
 const etaStore = useEtaStore();
 const sandbox = useSandboxStore();
+const router = useRouter();
 
 const canLaunch = computed(() => auth.can("mission:write"));
 const canRemove = computed(() => auth.can("mission:remove"));
@@ -60,8 +64,8 @@ watch([stateFilter, droneFilter], () => void missions.loadAll(query()));
 
 const loading = computed(() => !missions.listing.loaded && !missions.listing.failed);
 const droneName = (id: string): string => fleet.drones.get(id)?.name ?? id;
+const titleOf = (mission: Mission): string => missions.titleOf(mission);
 const DASH = "—";
-const timeOf = (iso: string | null): string => (iso ? formatTimestamp(iso) : DASH);
 const progressOf = (mission: Mission): string => (mission.progress_pct === null ? DASH : progressText(mission.progress_pct));
 
 /** Next stop and end of an ACTIVE mission, from the live telemetry of its drone. */
@@ -71,7 +75,7 @@ const etaOf = (mission: Mission): string => {
 };
 
 const columns = computed<Column<Mission>[]>(() => [
-  { key: "title", header: "Mission", sortable: true, cell: missionTitle },
+  { key: "title", header: "Mission", sortable: true, cell: titleOf },
   { key: "drone", header: "Drone", sortable: true, cell: (m) => droneName(m.drone_id) },
   { key: "state", header: "State", sortable: true, cell: (m) => m.state },
   {
@@ -82,9 +86,7 @@ const columns = computed<Column<Mission>[]>(() => [
     sortValue: (m) => m.progress_pct ?? -1,
   },
   { key: "eta", header: "Time left", cell: etaOf },
-  { key: "created", header: "Created", sortable: true, cell: (m) => timeOf(m.created_at), sortValue: (m) => m.created_at },
-  { key: "started", header: "Started", sortable: true, cell: (m) => timeOf(m.started_at), sortValue: (m) => m.started_at ?? "" },
-  { key: "ended", header: "Ended", sortable: true, cell: (m) => timeOf(m.ended_at), sortValue: (m) => m.ended_at ?? "" },
+  { key: "when", header: "When", sortable: true, cell: (m) => `${whenOf(m).verb} ${whenOf(m).iso}`, sortValue: (m) => whenOf(m).iso },
   { key: "actions", header: "Actions" },
 ]);
 
@@ -108,7 +110,7 @@ const rows = computed(() => {
       (m) =>
         (stateFilter.value === "ALL" || m.state === stateFilter.value) &&
         (droneFilter.value === "" || m.drone_id === droneFilter.value) &&
-        (!text || missionTitle(m).toLowerCase().includes(text) || droneName(m.drone_id).toLowerCase().includes(text)),
+        (!text || titleOf(m).toLowerCase().includes(text) || droneName(m.drone_id).toLowerCase().includes(text)),
     )
     .sort(newestFirst);
 });
@@ -119,9 +121,9 @@ const hasMore = computed(
 );
 
 const plural = (count: number): string => (count === 1 ? "mission" : "missions");
-const rowLabel = (mission: Mission): string => `Select ${missionTitle(mission)}`;
+const rowLabel = (mission: Mission): string => `Select ${titleOf(mission)}`;
 /** The table disables the checkbox of a live mission, so it never reaches a bulk delete. */
-const lockedReason = (mission: Mission): string | null => (isLive(mission.state) ? `${ABORT_FIRST} for ${missionTitle(mission)}` : null);
+const lockedReason = (mission: Mission): string | null => (isLive(mission.state) ? `${ABORT_FIRST} for ${titleOf(mission)}` : null);
 
 /** Why a planned mission cannot be launched now (the same reasons as in the mission's page), or null. */
 const blockedReason = (mission: Mission): string | null =>
@@ -131,6 +133,34 @@ const blockedReason = (mission: Mission): string | null =>
 // confirm button change if the mission goes live meanwhile, and it closes if someone else removes it.
 const deletingId = ref<string | null>(null);
 const deleting = computed(() => (deletingId.value ? missions.byId.get(deletingId.value) : undefined));
+/** The ⋯ menu of a row: Open on map, Rename, and Delete with its reason inside while the mission is live. */
+function menuItems(mission: Mission): RowMenuItem[] {
+  const items: RowMenuItem[] = [{ key: "open", label: "Open on map" }];
+  if (canLaunch.value) items.push({ key: "rename", label: "Rename" });
+  if (canRemove.value) {
+    const live = isLive(mission.state);
+    items.push({
+      key: "delete",
+      label: "Delete",
+      tone: "danger",
+      disabled: live || missions.removing.has(mission.id),
+      reason: live ? ABORT_FIRST : undefined,
+    });
+  }
+  return items;
+}
+/** The mission whose Rename was chosen in its ⋯ menu. */
+const renamingId = ref<string | null>(null);
+const renaming = computed(() => (renamingId.value ? missions.byId.get(renamingId.value) : undefined));
+function onMenu(mission: Mission, key: string): void {
+  if (key === "open") void router.push({ name: "drone", params: { id: mission.drone_id } });
+  else if (key === "rename") renamingId.value = mission.id;
+  else if (key === "delete") deletingId.value = mission.id;
+}
+async function closeRename(renamed: boolean): Promise<void> {
+  renamingId.value = null;
+  if (renamed) await focusHeading();
+}
 const waitingDrone = (mission: Mission): string | null =>
   missions.waiting.has(mission.id) ? droneName(mission.drone_id) : null;
 /** After a delete the row (and the button that opened the dialog) is gone: the heading keeps the focus on the page. */
@@ -253,6 +283,7 @@ async function loadMore(): Promise<void> {
         :selectable="canRemove"
         :row-label="rowLabel"
         :row-locked-reason="lockedReason"
+        bulk-replaces-filters
         :loading="loading"
         :error="missions.listing.failed ? 'Could not load the missions' : ''"
         retryable
@@ -310,60 +341,31 @@ async function loadMore(): Promise<void> {
             :testid="`missions-page-state-${row.id}`"
           />
         </template>
+        <template #cell-when="{ row }">
+          {{ whenOf(row).verb }}
+          <RelTime :iso="whenOf(row).iso" />
+        </template>
         <template #cell-actions="{ row }">
           <span class="actions">
-            <RouterLink
-              :to="{ name: 'drone', params: { id: row.drone_id } }"
-              class="open"
-              :aria-label="`Open on map: ${missionTitle(row)}`"
-              :data-testid="`missions-page-open-${row.id}`"
-            >
-              Open on map
-            </RouterLink>
             <AppButton
               v-if="canLaunch && row.state === 'PLANNED'"
               size="sm"
-              variant="primary"
               :loading="missions.pending.get(row.id) === 'start'"
               :disabled="missions.pending.has(row.id) || missions.removing.has(row.id) || blockedReason(row) !== null"
-              :aria-label="`Launch ${missionTitle(row)}`"
-              :aria-describedby="blockedReason(row) ? `missions-page-launch-blocked-${row.id}` : undefined"
+              :reason="blockedReason(row) ? `Launch is unavailable: ${blockedReason(row)}.` : undefined"
+              :aria-label="`Launch ${titleOf(row)}`"
               :data-testid="`missions-page-launch-${row.id}`"
               @click="void missions.act(row.id, 'start')"
             >
               Launch
             </AppButton>
-            <AppButton
-              v-if="canRemove"
-              size="sm"
-              variant="danger"
-              :loading="missions.removing.has(row.id)"
-              :disabled="missions.removing.has(row.id)"
-              :aria-disabled="isLive(row.state) ? 'true' : undefined"
-              :aria-label="`Delete ${missionTitle(row)}`"
-              :aria-describedby="isRemovable(row.state) ? undefined : `missions-page-live-${row.id}`"
-              :data-testid="`missions-page-delete-${row.id}`"
-              @click="!isLive(row.state) && (deletingId = row.id)"
-            >
-              Delete
-            </AppButton>
+            <RowMenu
+              :label="`More actions for ${titleOf(row)}`"
+              :items="menuItems(row)"
+              :testid="`missions-page-menu-${row.id}`"
+              @select="onMenu(row, $event)"
+            />
           </span>
-          <p
-            v-if="canRemove && !isRemovable(row.state)"
-            :id="`missions-page-live-${row.id}`"
-            class="muted"
-            :data-testid="`missions-page-live-${row.id}`"
-          >
-            {{ ABORT_FIRST }}<span class="sr-only"> for {{ missionTitle(row) }}</span>
-          </p>
-          <p
-            v-if="canLaunch && row.state === 'PLANNED' && blockedReason(row)"
-            :id="`missions-page-launch-blocked-${row.id}`"
-            class="warn"
-            role="status"
-          >
-            Launch is unavailable: {{ blockedReason(row) }}.
-          </p>
           <p
             v-if="missions.actionError.get(row.id) && row.state === 'PLANNED'"
             class="err"
@@ -386,7 +388,16 @@ async function loadMore(): Promise<void> {
         role="status"
         data-testid="missions-page-more"
       >
-        More missions exist than the ones loaded. Search, sorting and counts cover only what is loaded.
+        <AppTooltip text="More missions exist than the ones loaded. Search, sorting and counts cover only what is loaded.">
+          <template #default="{ id }">
+            <span
+              tabindex="0"
+              :aria-describedby="id"
+              class="more-text"
+            >Showing {{ rows.length }} of more</span>
+          </template>
+        </AppTooltip>
+        <span aria-hidden="true">·</span>
         <AppButton
           ref="loadMoreButton"
           size="sm"
@@ -415,8 +426,12 @@ async function loadMore(): Promise<void> {
       @confirm="void deleteOne()"
       @cancel="deletingId = null"
     >
-      <p>{{ deleting ? removalText(deleting, waitingDrone(deleting)) : "" }}</p>
+      <p>{{ deleting ? removalText(deleting, waitingDrone(deleting), titleOf(deleting)) : "" }}</p>
     </ConfirmDialog>
+    <MissionRenameDialog
+      :mission="renaming"
+      @close="closeRename"
+    />
     <ConfirmDialog
       :open="confirmingBulk !== null"
       :title="`Delete ${confirmingBulk?.ids.length ?? 0} ${plural(confirmingBulk?.ids.length ?? 0)}?`"
@@ -492,30 +507,11 @@ h1 {
   gap: 6px;
   flex-wrap: wrap;
 }
-.open {
-  color: var(--accent);
-  font-weight: 600;
-}
-.open:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
 p {
   margin: 4px 0 0;
 }
 .muted {
   color: var(--muted);
-}
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-.warn {
-  color: var(--warn);
 }
 .err {
   color: var(--crit);
@@ -526,8 +522,15 @@ p {
 .more {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-2);
   margin: 0;
   color: var(--muted);
+}
+.more-text {
+  border-radius: var(--radius-sm);
+}
+.more-text:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 </style>

@@ -106,4 +106,42 @@ describe("RowMenu", () => {
 
     expect(await axeViolations()).toEqual([]);
   });
+
+  it("draws a labelled button with a chevron when it is given text, and opens like the ⋯ button", async () => {
+    await render({ label: "Abort", text: "Abort", variant: "danger" });
+
+    await expect.element(page.getByRole("button", { name: "Abort" })).toHaveTextContent("Abort");
+    await userEvent.tab();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(item("Open on map")).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+
+    await expect.element(page.getByRole("button", { name: "Abort" })).toHaveFocus();
+  });
+
+  it("does not open when it is disabled", async () => {
+    await render({ disabled: true });
+
+    await userEvent.click(trigger(), { force: true });
+
+    await expect.element(item("Open on map")).not.toBeInTheDocument();
+  });
+
+  it("draws the menu from the button's box, so a scroll box around it cannot clip it", async () => {
+    await render();
+    await userEvent.click(trigger());
+
+    expect(getComputedStyle(page.getByRole("menu").element()).position).toBe("fixed");
+    const box = page.getByRole("menu").element().getBoundingClientRect();
+    expect(box.right).toBeLessThanOrEqual(window.innerWidth);
+  });
+
+  it("closes when the window is resized, so it is not left behind", async () => {
+    await render();
+    await userEvent.click(trigger());
+
+    window.dispatchEvent(new Event("resize"));
+
+    await expect.element(item("Open on map")).not.toBeInTheDocument();
+  });
 });

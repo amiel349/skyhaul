@@ -27,6 +27,8 @@ class DataTableLocators:
         return self.rows.nth(position).and_(self.row(key))
 
     def checkbox(self, key: str) -> Locator:
+        """A row that cannot be selected (a live mission) keeps its box, with ``aria-disabled``
+        and the reason as its description: it is not natively disabled, so a keyboard reaches it."""
         return self._root.get_by_test_id(f"data-table-select-{key}")
 
     @property

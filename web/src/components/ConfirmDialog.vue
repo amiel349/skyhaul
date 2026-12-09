@@ -35,8 +35,10 @@ async function sync(open: boolean): Promise<void> {
     trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     element.showModal();
     await nextTick();
-    // Cancel is the first button: the safe choice has the focus.
-    actions.value?.querySelector("button")?.focus();
+    // Cancel is the first button: the safe choice has the focus. Content may name its own first control
+    // (an `autofocus` input, for a dialog that asks for text).
+    const first = element.querySelector<HTMLElement>("[autofocus]") ?? actions.value?.querySelector("button");
+    first?.focus();
   } else {
     element.close();
     if (trigger?.isConnected) trigger.focus();
