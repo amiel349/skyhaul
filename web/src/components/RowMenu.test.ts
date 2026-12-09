@@ -1,9 +1,10 @@
 import { page, userEvent } from "vitest/browser";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderComponent } from "../../tests/render";
 import { axeViolations, THEMES, useTheme } from "../../tests/axe";
 import RowMenu from "./RowMenu.vue";
 
+afterEach(() => page.viewport(1280, 800)); // a small-viewport test must not leave the next one small
 const ITEMS = [
   { key: "open", label: "Open on map" },
   { key: "rename", label: "Rename" },
@@ -105,5 +106,74 @@ describe("RowMenu", () => {
     await userEvent.click(trigger());
 
     expect(await axeViolations()).toEqual([]);
+  });
+
+  it("draws a labelled button with a chevron when it is given text, and opens like the ⋯ button", async () => {
+    await render({ label: "Abort", text: "Abort", variant: "danger" });
+
+    await expect.element(page.getByRole("button", { name: "Abort" })).toHaveTextContent("Abort");
+    await userEvent.tab();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(item("Open on map")).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+
+    await expect.element(page.getByRole("button", { name: "Abort" })).toHaveFocus();
+  });
+
+  it("does not open when it is disabled", async () => {
+    await render({ disabled: true });
+
+    await userEvent.click(trigger(), { force: true });
+
+    await expect.element(item("Open on map")).not.toBeInTheDocument();
+  });
+
+  it("draws the menu from the button's box, so a scroll box around it cannot clip it", async () => {
+    await render();
+    await userEvent.click(trigger());
+
+    expect(getComputedStyle(page.getByRole("menu").element()).position).toBe("fixed");
+    const box = page.getByRole("menu").element().getBoundingClientRect();
+    expect(box.right).toBeLessThanOrEqual(window.innerWidth);
+  });
+
+  it("closes when the window is resized, so it is not left behind", async () => {
+    await render();
+    await userEvent.click(trigger());
+
+    window.dispatchEvent(new Event("resize"));
+
+    await expect.element(item("Open on map")).not.toBeInTheDocument();
+  });
+
+  it("opens above a button at the bottom edge of a short window, without scrolling the page or closing itself", async () => {
+    await page.viewport(400, 300);
+    await renderComponent(RowMenu, {
+      props: { label: "More actions for Mission 1", items: ITEMS },
+      attrs: { style: "position: absolute; top: 262px; left: 300px" },
+    });
+
+    await userEvent.click(trigger());
+
+    await expect.element(item("Open on map")).toHaveFocus();
+    const box = page.getByRole("menu").element().getBoundingClientRect();
+    expect(box.top).toBeGreaterThanOrEqual(0);
+    expect(box.bottom).toBeLessThanOrEqual(window.innerHeight);
+    expect(window.scrollY).toBe(0);
+  });
+
+  it("keeps a menu with a long item inside the window when its button is at the far left", async () => {
+    await page.viewport(400, 600);
+    const long = "Abort the mission before deleting it ".repeat(8);
+    await renderComponent(RowMenu, {
+      props: { label: "More actions for Mission 1", items: [{ key: "delete", label: "Delete", disabled: true, reason: long }] },
+      attrs: { style: "position: absolute; top: 20px; left: 0" },
+    });
+
+    await userEvent.click(trigger());
+
+    const box = page.getByRole("menu").element().getBoundingClientRect();
+    expect(box.left).toBeGreaterThanOrEqual(0);
+    expect(box.right).toBeLessThanOrEqual(window.innerWidth);
   });
 });

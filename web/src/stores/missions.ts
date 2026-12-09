@@ -529,6 +529,11 @@ export const useMissionsStore = defineStore("missions", () => {
     return { ok: false, message, ...limit };
   }
 
+  /** The mission's title with its drone's name ("Sandbox drone 5 · 12 stops" when it has no name). */
+  function titleOf(mission: Mission): string {
+    return missionTitle(mission, useFleetStore().drones.get(mission.drone_id)?.name);
+  }
+
   /** The live mission of a drone, if we hold one. */
   function liveOf(droneId: string): Mission | undefined {
     return [...byId.values()].find((m) => m.drone_id === droneId && isLive(m.state));
@@ -557,7 +562,7 @@ export const useMissionsStore = defineStore("missions", () => {
       const now = byId.get(old.id);
       if (now && !isFinal(now.state)) {
         const why = actionError.get(old.id) ?? "the abort was not sent";
-        actionError.set(plan.id, `Step 2 failed: could not abort "${missionTitle(old)}" (${why}). The new plan is saved as PLANNED.`);
+        actionError.set(plan.id, `Step 2 failed: could not abort "${titleOf(old)}" (${why}). The new plan is saved as PLANNED.`);
         return saved;
       }
     }
@@ -659,7 +664,10 @@ export const useMissionsStore = defineStore("missions", () => {
     applyRemoved,
     checkWaiting,
     liveOf,
+    titleOf,
     replaceLive,
+    /** Stop waiting for the drone to land: the plan stays PLANNED and is launched by hand. */
+    stopWaiting: endWait,
     rename,
     remove,
     load,

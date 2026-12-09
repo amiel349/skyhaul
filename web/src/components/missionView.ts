@@ -1,5 +1,5 @@
 // How a mission and its history read on screen.
-import type { Mission, MissionEvent, MissionState } from "../api/types";
+import type { Mission, MissionEvent, MissionState, Waypoint } from "../api/types";
 import { humanize, NO_DATA } from "./format";
 import type { ChipView, Tone } from "./status";
 
@@ -45,4 +45,25 @@ export function eventText({ kind, data }: MissionEvent): string {
     case "renamed":
       return detail("Renamed", text("name"));
   }
+}
+
+/** A stop as a short row: "1 · 32.0483, 34.7925 · 30 m". `index` counts from zero. */
+export const stopText = (point: Waypoint, index: number): string =>
+  `${index + 1} · ${point.lat.toFixed(4)}, ${point.lon.toFixed(4)} · ${Math.round(point.altitude_m)} m`;
+
+const OUTCOME: Partial<Record<MissionState, string>> = {
+  COMPLETED: "Completed",
+  ABORTED: "Aborted",
+  FAILED: "Failed",
+  CANCELLED: "Cancelled",
+};
+
+/** The word of the outcome line of a finished mission ("Completed"), or null while it is not finished. */
+export const outcomeWord = (state: MissionState): string | null => OUTCOME[state] ?? null;
+
+/** The one time a mission row shows: when it was created (a plan), started (live) or ended (finished). */
+export function whenOf(mission: Mission): { verb: string; iso: string } {
+  if (mission.state === "PLANNED") return { verb: "Created", iso: mission.created_at };
+  if (mission.state === "DISPATCHING" || mission.state === "ACTIVE") return { verb: "Started", iso: mission.started_at ?? mission.created_at };
+  return { verb: "Ended", iso: mission.ended_at ?? mission.created_at };
 }

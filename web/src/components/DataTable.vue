@@ -5,6 +5,7 @@
 import { computed, ref, useId, watch } from "vue";
 import AppButton from "./AppButton.vue";
 import AppSelect from "./AppSelect.vue";
+import AppTooltip from "./AppTooltip.vue";
 import type { Column } from "./dataTable";
 
 const props = withDefaults(
@@ -29,6 +30,8 @@ const props = withDefaults(
     retryable?: boolean;
     emptyMessage?: string;
     pageSizes?: number[];
+    /** While rows are selected the bulk bar takes the place of the filter row (the filters come back when none is). */
+    bulkReplacesFilters?: boolean;
     /**
      * Changes when the page filters or searches the rows (any string that names that state). The table
      * then goes back to the first page. A row that only arrives or leaves does not.
@@ -45,6 +48,7 @@ const props = withDefaults(
     emptyMessage: "Nothing to show",
     pageSizes: () => [10, 25, 50],
     resetOn: "",
+    bulkReplacesFilters: false,
   },
 );
 const emit = defineEmits<{ retry: []; "update:selected": [keys: string[]] }>();
@@ -164,7 +168,7 @@ const showTable = computed(() => !props.loading && props.rows.length > 0);
     data-testid="data-table"
   >
     <div
-      v-if="$slots.filters"
+      v-if="$slots.filters && !(bulkReplacesFilters && selectable && selected.size > 0)"
       class="filters"
       data-testid="data-table-filters"
     >
@@ -305,21 +309,21 @@ const showTable = computed(() => !props.loading && props.rows.length > 0);
               v-if="selectable"
               class="check"
             >
-              <input
-                type="checkbox"
-                :aria-label="rowLabel(row)"
-                :aria-describedby="rowLockedReason(row) ? `${id}-lock-${rowKey(row)}` : undefined"
-                :title="rowLockedReason(row) ?? undefined"
-                :disabled="rowLockedReason(row) !== null"
-                :checked="selected.has(rowKey(row))"
-                :data-testid="`data-table-select-${rowKey(row)}`"
-                @change="toggleRow(rowKey(row), ($event.target as HTMLInputElement).checked)"
-              >
-              <span
-                v-if="rowLockedReason(row)"
-                :id="`${id}-lock-${rowKey(row)}`"
-                class="sr"
-              >{{ rowLockedReason(row) }}</span>
+              <!-- A locked row keeps the keyboard focus (aria-disabled, no native disabled): its reason is a tooltip on focus too. -->
+              <AppTooltip :text="rowLockedReason(row) ?? ''">
+                <template #default="{ id: reasonId }">
+                  <input
+                    type="checkbox"
+                    :aria-label="rowLabel(row)"
+                    :aria-describedby="reasonId"
+                    :aria-disabled="rowLockedReason(row) !== null ? 'true' : undefined"
+                    :checked="selected.has(rowKey(row))"
+                    :data-testid="`data-table-select-${rowKey(row)}`"
+                    @click="rowLockedReason(row) !== null && $event.preventDefault()"
+                    @change="toggleRow(rowKey(row), ($event.target as HTMLInputElement).checked)"
+                  >
+                </template>
+              </AppTooltip>
             </td>
             <td
               v-for="column in columns"
@@ -436,6 +440,13 @@ th {
 }
 .check {
   width: 1%;
+}
+/* The reason of a locked row opens above its box, aligned to the left edge: the table's scroll box would clip it elsewhere. */
+.check :deep(.tip) {
+  top: auto;
+  bottom: calc(100% + var(--space-1));
+  left: 0;
+  transform: none;
 }
 tbody tr[aria-selected="true"] {
   background: var(--panel-2);

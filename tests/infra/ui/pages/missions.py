@@ -31,8 +31,14 @@ class MissionTableRowLocators:
         return self._root.get_by_test_id(f"missions-page-launch-{self._id}")
 
     @property
-    def delete_button(self) -> Locator:
-        return self._root.get_by_test_id(f"missions-page-delete-{self._id}")
+    def menu_button(self) -> Locator:
+        """The ⋯ button of the row: Open on map, Rename and Delete are in its menu."""
+        return self._root.get_by_test_id(f"missions-page-menu-{self._id}")
+
+    @property
+    def delete_item(self) -> Locator:
+        """Its name carries the reason when the mission is live (the item is then off)."""
+        return self._root.get_by_role("menuitem", name=re.compile(r"^Delete"))
 
 
 class MissionTableRow:
@@ -45,7 +51,8 @@ class MissionTableRow:
 
     def delete(self) -> None:
         """Delete and confirm. The row leaves when the server has removed the mission."""
-        self.locators.delete_button.click()
+        self.locators.menu_button.click()
+        self.locators.delete_item.click()
         self._delete_dialog.confirm("Delete")
 
 

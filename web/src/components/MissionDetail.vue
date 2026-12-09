@@ -1,5 +1,6 @@
 <script setup lang="ts">
-// One mission: state, progress, the drone's link, the actions its state allows, its history and,
+// One mission: its title and state in the header, the outcome of a finished one, progress while it flies,
+// the actions its state allows (Abort is a menu, Delete is in ⋯ and hidden while live), its history and,
 // while this is shown, its route on the map.
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
 import type { MissionAbortAction } from "../api/types";
@@ -11,12 +12,15 @@ import { useFleetStore } from "../stores/fleet";
 import { useMapPickStore } from "../stores/mapPick";
 import { isFinal, useMissionsStore } from "../stores/missions";
 import AppButton from "./AppButton.vue";
+import AppIcon from "./AppIcon.vue";
 import ConfirmDialog from "./ConfirmDialog.vue";
-import { formatTimestamp, NO_DATA } from "./format";
-import { ABORT_FIRST, REMOVED_ELSEWHERE, removalText } from "../missions/removal";
-import { missionTitle } from "../missions/title";
-import { eventText, missionChip, progressText, waypointText } from "./missionView";
-import { linkChip } from "./status";
+import { NO_DATA } from "./format";
+import { REMOVED_ELSEWHERE, removalText } from "../missions/removal";
+import { eventText, missionChip, outcomeWord, progressText, stopText, waypointText } from "./missionView";
+import Disclosure from "./Disclosure.vue";
+import IconButton from "./IconButton.vue";
+import RelTime from "./RelTime.vue";
+import RowMenu from "./RowMenu.vue";
 import StatusChip from "./StatusChip.vue";
 
 const ABORT_CHOICES: Record<MissionAbortAction, { label: string; effect: string }> = {
@@ -35,14 +39,14 @@ const mission = computed(() => (missions.openId ? missions.byId.get(missions.ope
 const eta = computed(() => (mission.value ? etaStore.forMission(mission.value) : null));
 const drone = computed(() => (mission.value ? fleet.drones.get(mission.value.drone_id) : undefined));
 const name = computed(() => drone.value?.name ?? mission.value?.drone_id ?? "");
-const link = computed(() => (drone.value ? linkChip(drone.value) : { state: "NO_DATA", text: "No data", tone: "neutral" as const }));
 const linkLost = computed(() => drone.value?.state?.link === "LOST");
 const history = computed(() => (missions.openId ? (missions.events.get(missions.openId) ?? []) : []));
 const pending = computed(() => (missions.openId ? missions.pending.get(missions.openId) : undefined));
 const actionError = computed(() => (missions.openId ? missions.actionError.get(missions.openId) : undefined));
 const canWrite = computed(() => auth.can("mission:write"));
 const canRemove = computed(() => auth.can("mission:remove"));
-const title = computed(() => (mission.value ? missionTitle(mission.value) : "Mission"));
+const title = computed(() => (mission.value ? missions.titleOf(mission.value) : "Mission"));
+const outcome = computed(() => (mission.value ? outcomeWord(mission.value.state) : null));
 const removeError = computed(() => (missions.openId ? missions.removeError.get(missions.openId) : undefined));
 const removing = computed(() => (missions.openId ? missions.removing.has(missions.openId) : false));
 
@@ -53,14 +57,14 @@ const renameError = ref<string | null>(null);
 const renameBusy = ref(false);
 const nameInput = useTemplateRef<HTMLInputElement>("nameInput");
 const deleting = ref(false);
-const renameButton = useTemplateRef<InstanceType<typeof AppButton>>("renameButton");
+const renameButton = useTemplateRef<InstanceType<typeof IconButton>>("renameButton");
 /** Said politely to screen readers after a rename; plain text. */
 const renameNotice = ref("");
 
 /** Put the focus back on Rename once the editor has left the page. */
 async function focusRename(): Promise<void> {
   await nextTick();
-  (renameButton.value?.$el as HTMLElement | undefined)?.focus();
+  renameButton.value?.focus();
 }
 
 async function startRename(): Promise<void> {
@@ -118,15 +122,19 @@ watch(mission, (now, before) => {
   void focusListHeading();
 });
 const live = computed(() => mission.value?.state === "DISPATCHING" || mission.value?.state === "ACTIVE");
+/** Stops start open for a plan; after that the dispatcher's choice stands (launching does not fold the list). */
+const stopsOpen = ref(false);
+watch(
+  () => mission.value?.id,
+  () => (stopsOpen.value = mission.value?.state === "PLANNED"),
+  { immediate: true },
+);
 const blocked = computed(() => missionBlockedReason(drone.value?.state ?? null, connection.status === "live"));
 
-/** "Abort" was pressed: the two ways to abort are offered. */
-const choosing = ref(false);
 /** The way that was picked and waits for a yes. */
 const confirming = ref<MissionAbortAction | null>(null);
 // Another mission, or one that ended meanwhile, has nothing to confirm.
 watch([() => missions.openId, live], () => {
-  choosing.value = false;
   confirming.value = null;
 });
 watch(
@@ -150,11 +158,13 @@ watch(
 );
 onBeforeUnmount(() => mapPick.setRoute(null));
 
+const abortItems = Object.entries(ABORT_CHOICES).map(([key, { label }]) => ({ key, label }));
+const menuItems = computed(() => [{ key: "delete", label: "Delete mission", tone: "danger" as const, disabled: pending.value !== undefined || removing.value }]);
+
 function abort(): void {
   const id = mission.value?.id;
   const choice = confirming.value;
   confirming.value = null;
-  choosing.value = false;
   if (id && choice) void missions.act(id, "abort", choice);
 }
 </script>
@@ -165,31 +175,46 @@ function abort(): void {
     aria-labelledby="mission-heading"
     data-testid="mission-detail"
   >
-    <AppButton
-      size="sm"
-      class="back"
-      data-testid="mission-back"
-      @click="missions.close()"
-    >
-      Back to missions
-    </AppButton>
-    <div class="title">
+    <header class="head">
+      <AppButton
+        size="sm"
+        variant="ghost"
+        class="back"
+        aria-label="Back to missions"
+        data-testid="mission-back"
+        @click="missions.close()"
+      >
+        <template #icon>
+          <AppIcon name="arrow-left" />
+        </template>
+        Missions
+      </AppButton>
       <h3 id="mission-heading">
         {{ title }}
       </h3>
-      <AppButton
+      <IconButton
         v-if="mission && canWrite && !renaming"
         ref="renameButton"
-        size="sm"
-        variant="ghost"
+        icon="edit"
+        label="Rename"
         data-testid="mission-rename"
         @click="startRename"
-      >
-        Rename
-      </AppButton>
-    </div>
+      />
+      <StatusChip
+        v-if="mission"
+        v-bind="missionChip(mission.state)"
+        testid="mission-state"
+      />
+      <RowMenu
+        v-if="mission && canRemove && !live"
+        label="More actions for this mission"
+        :items="menuItems"
+        testid="mission-menu"
+        @select="deleting = true"
+      />
+    </header>
     <p
-      class="muted"
+      class="sr-only"
       role="status"
       data-testid="mission-rename-notice"
     >
@@ -253,6 +278,45 @@ function abort(): void {
       {{ missions.openError ?? (missions.removedNotice || "Loading...") }}
     </p>
     <template v-else>
+      <p
+        v-if="outcome"
+        class="outcome"
+        data-testid="mission-outcome"
+      >
+        {{ outcome }}
+        <RelTime
+          v-if="mission.ended_at"
+          :iso="mission.ended_at"
+        />
+      </p>
+      <p
+        v-if="mission.state === 'FAILED'"
+        class="warn failed"
+        data-testid="mission-failure-reason"
+      >
+        Failure reason: {{ mission.failure_reason ?? NO_DATA }}
+      </p>
+      <div
+        v-if="missions.waiting.has(mission.id)"
+        class="waiting"
+      >
+        <StatusChip
+          state="WAITING"
+          tone="accent"
+          :text="`Launches when ${name} lands`"
+          testid="mission-waiting"
+        />
+        <AppButton
+          v-if="canWrite"
+          size="sm"
+          variant="ghost"
+          aria-label="Cancel the launch"
+          data-testid="mission-waiting-cancel"
+          @click="missions.stopWaiting(mission.id)"
+        >
+          Cancel
+        </AppButton>
+      </div>
       <dl class="facts">
         <div>
           <dt>Drone</dt>
@@ -260,31 +324,13 @@ function abort(): void {
             {{ name }}
           </dd>
         </div>
-        <div>
-          <dt>State</dt>
-          <dd>
-            <StatusChip
-              v-bind="missionChip(mission.state)"
-              testid="mission-state"
-            />
-          </dd>
-        </div>
-        <div>
-          <dt>Drone link</dt>
-          <dd>
-            <StatusChip
-              v-bind="link"
-              testid="mission-link"
-            />
-          </dd>
-        </div>
-        <div>
+        <div v-if="mission.progress_pct !== null">
           <dt>Progress</dt>
           <dd data-testid="mission-progress">
             {{ progressText(mission.progress_pct) }}
           </dd>
         </div>
-        <div>
+        <div v-if="mission.waypoint_index !== null">
           <dt>Waypoint</dt>
           <dd data-testid="mission-waypoint-index">
             {{ waypointText(mission) }}
@@ -326,21 +372,6 @@ function abort(): void {
         Drone link lost. This is the last progress received.
       </p>
       <p
-        v-if="mission.state === 'FAILED'"
-        class="warn failed"
-        data-testid="mission-failure-reason"
-      >
-        Failure reason: {{ mission.failure_reason ?? NO_DATA }}
-      </p>
-      <p
-        v-if="missions.waiting.has(mission.id)"
-        class="muted"
-        role="status"
-        data-testid="mission-waiting"
-      >
-        Launches when {{ name }} lands
-      </p>
-      <p
         v-if="actionError"
         class="err"
         role="alert"
@@ -356,6 +387,26 @@ function abort(): void {
       >
         {{ removeError }}
       </p>
+      <Disclosure
+        v-model:open="stopsOpen"
+        :label="'Stops'"
+        :count="mission.waypoints.length"
+        testid="mission-stops-disclosure"
+      >
+        <ol
+          class="stops"
+          aria-label="Stops"
+          data-testid="mission-stops"
+        >
+          <li
+            v-for="(point, index) in mission.waypoints"
+            :key="index"
+            :aria-current="mission.state === 'ACTIVE' && mission.waypoint_index === index ? 'step' : undefined"
+          >
+            {{ stopText(point, index) }}
+          </li>
+        </ol>
+      </Disclosure>
       <template v-if="canWrite && !isFinal(mission.state)">
         <template v-if="mission.state === 'PLANNED'">
           <p
@@ -379,6 +430,7 @@ function abort(): void {
               Launch
             </AppButton>
             <AppButton
+              variant="ghost"
               :loading="pending === 'cancel'"
               :disabled="pending !== undefined"
               data-testid="mission-cancel"
@@ -398,50 +450,18 @@ function abort(): void {
             Abort sent. Waiting for the drone.
           </p>
           <div class="buttons">
-            <AppButton
+            <RowMenu
+              label="Abort"
+              text="Abort"
               variant="danger"
-              :loading="pending === 'abort'"
-              :aria-expanded="choosing ? 'true' : 'false'"
-              data-testid="mission-abort"
-              @click="choosing = !choosing"
-            >
-              Abort
-            </AppButton>
-            <template v-if="choosing">
-              <AppButton
-                v-for="(choice, action) in ABORT_CHOICES"
-                :key="action"
-                :disabled="pending !== undefined"
-                :data-testid="`mission-abort-${action.toLowerCase().replace('_', '-')}`"
-                @click="confirming = action"
-              >
-                {{ choice.label }}
-              </AppButton>
-            </template>
+              :items="abortItems"
+              :disabled="pending !== undefined"
+              testid="mission-abort"
+              @select="confirming = $event as MissionAbortAction"
+            />
           </div>
         </template>
       </template>
-      <div
-        v-if="canRemove"
-        class="buttons"
-      >
-        <AppButton
-          variant="danger"
-          :disabled="pending !== undefined || removing"
-          :aria-disabled="live ? 'true' : undefined"
-          :aria-describedby="live ? 'mission-delete-blocked' : undefined"
-          data-testid="mission-delete"
-          @click="!live && (deleting = true)"
-        >
-          Delete mission
-        </AppButton>
-        <span
-          v-if="live"
-          id="mission-delete-blocked"
-          class="muted"
-          data-testid="mission-delete-blocked"
-        >{{ ABORT_FIRST }}</span>
-      </div>
       <h4 id="mission-timeline-heading">
         Timeline
       </h4>
@@ -461,7 +481,7 @@ function abort(): void {
           :key="entry.id"
           :data-kind="entry.kind"
         >
-          <time :datetime="entry.ts">{{ formatTimestamp(entry.ts) }}</time>
+          <RelTime :iso="entry.ts" />
           <span>{{ eventText(entry) }}</span>
         </li>
       </ol>
@@ -486,7 +506,7 @@ function abort(): void {
       @confirm="removeMission"
       @cancel="deleting = false"
     >
-      {{ mission ? removalText(mission, missions.waiting.has(mission.id) ? name : null) : "" }}
+      {{ mission ? removalText(mission, missions.waiting.has(mission.id) ? name : null, title) : "" }}
     </ConfirmDialog>
   </section>
 </template>
@@ -495,22 +515,22 @@ function abort(): void {
 .detail {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--space-3);
   min-width: 0;
 }
-.back {
-  align-self: flex-start;
-}
-.title {
+.head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 10px;
+  gap: var(--space-1) var(--space-2);
+}
+.back {
+  margin-left: calc(-1 * var(--space-2));
 }
 .rename {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
 }
 label {
   font-size: var(--text-xs);
@@ -523,9 +543,9 @@ input {
   color: var(--ink);
   border: 1px solid var(--control-line);
   border-radius: var(--radius-md);
-  padding: 5px 6px;
+  padding: var(--space-1) var(--space-2);
   font: inherit;
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
 }
 input[aria-invalid="true"] {
   border-color: var(--crit);
@@ -536,25 +556,23 @@ h4 {
   overflow-wrap: anywhere;
 }
 h3 {
-  font-size: var(--text-md);
+  font-size: var(--text-lg);
+  font-weight: 600;
 }
 h4 {
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
+  font-weight: 600;
   color: var(--muted);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
 }
 .facts {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px 12px;
+  gap: var(--space-2) var(--space-3);
   margin: 0;
 }
 dt {
   font-size: var(--text-xs);
   color: var(--muted);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
 }
 dd {
   margin: 0;
@@ -567,20 +585,45 @@ progress {
 }
 p {
   margin: 0;
+  font-size: var(--text-sm);
+}
+.outcome {
+  font-weight: 600;
+}
+.waiting {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.stops {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-family: var(--font-mono);
   font-size: var(--text-xs);
+}
+.stops li[aria-current="step"] {
+  color: var(--accent);
+  font-weight: 600;
 }
 .muted {
   color: var(--muted);
+  font-size: var(--text-xs);
 }
 .err {
   color: var(--crit);
   font-size: var(--text-xs);
 }
 .warn {
-  padding: 8px 10px;
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--warn);
   border-radius: var(--radius-md);
   color: var(--warn);
+  font-size: var(--text-xs);
   overflow-wrap: anywhere;
 }
 .failed {
@@ -590,12 +633,12 @@ p {
 .buttons {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-2);
 }
 ol {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-2);
   list-style: none;
   margin: 0;
   padding: 0;
@@ -606,9 +649,12 @@ li {
   flex-direction: column;
   overflow-wrap: anywhere;
 }
-time {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--muted);
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 </style>

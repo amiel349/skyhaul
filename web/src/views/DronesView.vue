@@ -10,7 +10,6 @@ import type { Column } from "../components/dataTable";
 import { formatAgo, formatTimestamp, humanize, NO_DATA } from "../components/format";
 import StatusChip from "../components/StatusChip.vue";
 import { batteryBand, linkChip, type BatteryBand, type Tone } from "../components/status";
-import { missionTitle } from "../missions/title";
 import { useAuthStore } from "../stores/auth";
 import { useEtaStore } from "../stores/eta";
 import { useFleetStore, type FleetDrone } from "../stores/fleet";
@@ -60,9 +59,9 @@ const STATES = ["LANDED", "ARMED", "TAKING_OFF", "HOVERING", "FLYING", "RETURNIN
 const stateOf = (drone: FleetDrone): string => (drone.state?.flight_state ? humanize(drone.state.flight_state) : NO_DATA);
 const missionOf = (drone: FleetDrone): string => {
   const live = missions.liveOf(drone.id);
-  if (live) return missionTitle(live);
+  if (live) return missions.titleOf(live);
   const last = drone.state?.mission_id ? missions.byId.get(drone.state.mission_id) : undefined;
-  return last ? `Last: ${missionTitle(last)}` : "—";
+  return last ? `Last: ${missions.titleOf(last)}` : "—";
 };
 const seenAt = (drone: FleetDrone): string | null => drone.state?.last_seen_at ?? null;
 const batteryOf = (drone: FleetDrone): number | null => drone.state?.battery_pct ?? null;

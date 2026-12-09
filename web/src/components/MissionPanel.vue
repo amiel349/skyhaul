@@ -38,18 +38,15 @@ const missions = useMissionsStore();
 }
 h2 {
   margin: 0;
-  padding: 11px 14px;
-  font-size: var(--text-xs);
+  padding: var(--space-3) var(--space-4);
+  font-size: var(--text-lg);
   font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--muted);
   border-bottom: 1px solid var(--line);
 }
 .body {
   display: flex;
   flex-direction: column;
-  gap: 18px;
-  padding: 14px;
+  gap: var(--space-4);
+  padding: var(--space-4);
 }
 </style>

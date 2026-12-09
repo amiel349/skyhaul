@@ -28,11 +28,13 @@ import {
 import { useAuthStore } from "../stores/auth";
 import { useFleetStore } from "../stores/fleet";
 import { useLogsStore, type CommandQuery, type EventQuery, type LogTab } from "../stores/logs";
+import { useMissionsStore } from "../stores/missions";
 import { useSandboxStore } from "../stores/sandbox";
 
 const auth = useAuthStore();
 const fleet = useFleetStore();
 const logs = useLogsStore();
+const missions = useMissionsStore();
 const sandbox = useSandboxStore();
 
 // Same lifecycle as the other full pages: the drones for the names, the socket that keeps them, a sandbox
@@ -167,7 +169,12 @@ const commandColumns = computed<Column<CommandLogEntry>[]>(() => [
 const openCommands = ref(new Set<string>());
 
 // ---- Mission events table ----
-const missionTitle = (event: MissionEventLogEntry): string => event.mission_name ?? event.mission_id;
+/** The mission's name; else, when the mission is held, "<drone> · N stops" as everywhere; else its id. */
+const missionTitle = (event: MissionEventLogEntry): string => {
+  if (event.mission_name) return event.mission_name;
+  const held = missions.byId.get(event.mission_id);
+  return held ? missions.titleOf(held) : event.mission_id;
+};
 const eventColumns = computed<Column<MissionEventLogEntry>[]>(() => [
   { key: "time", header: "Time", cell: (e) => formatTimestamp(e.ts) },
   { key: "mission", header: "Mission", cell: missionTitle },

@@ -1,5 +1,6 @@
 import { page, userEvent } from "vitest/browser";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { THEMES, axeViolations, useTheme } from "../../tests/axe";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { droneFaketory, liveStateFaketory, missionFaketory } from "../../tests/faketories";
 import { fake } from "../../tests/fake-socket";
 import { fakeDb } from "../../tests/fake-db";
@@ -16,6 +17,7 @@ import MissionsView from "./MissionsView.vue";
 vi.mock("../realtime/socket", async () => await import("../../tests/fake-socket"));
 
 beforeEach(() => fake.reset());
+afterEach(() => page.viewport(1280, 800)); // a narrow test must not leave the next one narrow
 
 const M1 = "00000000-0000-4000-8000-0000000000c1";
 const M2 = "00000000-0000-4000-8000-0000000000c2";
@@ -33,13 +35,20 @@ const button = (name: string) => page.getByRole("button", { name, exact: true })
 const checkbox = (name: string) => page.getByRole("checkbox", { name });
 const cell = (name: string) => page.getByRole("cell", { name, exact: true });
 const confirm = () => page.getByRole("dialog").getByRole("button", { name: "Delete", exact: true });
+const menu = (title: string) => page.getByRole("button", { name: `More actions for ${title}` });
+const item = (name: string | RegExp) => page.getByRole("menuitem", { name });
+/** Open a row's ⋯ menu and pick an action (Delete's name carries its reason when it is off). */
+async function choose(title: string, action: "Open on map" | "Rename" | "Delete"): Promise<void> {
+  await userEvent.click(menu(title));
+  await userEvent.click(item(new RegExp(`^${action}`)));
+}
+/** A time this many minutes before now, so the relative text is stable. */
+const minutesAgo = (minutes: number): string => new Date(Date.now() - minutes * 60_000).toISOString();
 
 describe("MissionsView", () => {
-  it("lists the title, drone name, state, progress and times of a mission", async () => {
+  it("lists the title, drone name, state and progress of a mission with one When column", async () => {
     fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Courier 1" }));
-    fakeDb.missions.add(
-      finished(M1, "Roof delivery", { started_at: "2026-01-01T00:01:00Z", ended_at: "2026-01-01T00:09:00Z" }),
-    );
+    fakeDb.missions.add(finished(M1, "Roof delivery", { started_at: minutesAgo(9), ended_at: minutesAgo(4) }));
 
     await render();
 
@@ -48,9 +57,33 @@ describe("MissionsView", () => {
     await expect.element(cell("Courier 1")).toBeInTheDocument();
     await expect.element(cell("Completed")).toBeInTheDocument();
     await expect.element(cell("100%")).toBeInTheDocument();
-    await expect.element(cell("2026-01-01 00:00:00 UTC")).toBeInTheDocument();
-    await expect.element(cell("2026-01-01 00:01:00 UTC")).toBeInTheDocument();
-    await expect.element(cell("2026-01-01 00:09:00 UTC")).toBeInTheDocument();
+    await expect.element(cell("Ended 4 min ago")).toBeInTheDocument();
+    for (const gone of ["Created", "Started"]) {
+      await expect.element(page.getByRole("columnheader", { name: gone })).not.toBeInTheDocument();
+    }
+    await expect.element(page.getByRole("columnheader", { name: "When" })).toBeInTheDocument();
+  });
+
+  it("says Created for a plan and Started for a live mission in the When column", async () => {
+    fakeDb.missions.add(
+      planned(M1, "Plan A", { created_at: minutesAgo(30) }),
+      live(M2, "Run B", { started_at: minutesAgo(3) }),
+    );
+
+    await render();
+
+    await expect.element(cell("Created 30 min ago")).toBeInTheDocument();
+    await expect.element(cell("Started 3 min ago")).toBeInTheDocument();
+  });
+
+  it("shows the exact time in UTC and local in a tooltip that keyboard focus reaches", async () => {
+    fakeDb.missions.add(live(M1, "Run A", { started_at: "2026-03-04T05:06:07Z" }));
+    await render();
+    await expect.element(cell("Run A")).toBeInTheDocument();
+
+    page.getByRole("cell", { name: /^Started/ }).getByRole("time").element().focus();
+
+    await expect.element(page.getByRole("tooltip")).toMatchTextContent(/2026-03-04 05:06:07 UTC · local/);
   });
 
   it("shows a dash for a mission that has not started and has no progress", async () => {
@@ -62,12 +95,13 @@ describe("MissionsView", () => {
     await expect.element(cell("100%")).not.toBeInTheDocument();
   });
 
-  it("titles a mission with no name by its destination", async () => {
-    fakeDb.missions.add(planned(M1, null));
+  it("titles a mission with no name by its drone and its number of stops, not by coordinates", async () => {
+    fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Sandbox drone 5" }));
+    fakeDb.missions.add(planned(M1, null, { waypoints: missionFaketory.waypoints(12) }));
 
     await render();
 
-    await expect.element(page.getByRole("cell", { name: /^Mission to 32\.02000, 34\.80000$/ })).toBeInTheDocument();
+    await expect.element(page.getByRole("cell", { name: "Sandbox drone 5 · 12 stops", exact: true }).first()).toBeInTheDocument();
   });
 
   it("shows the mission name as plain text, never as HTML", async () => {
@@ -157,11 +191,13 @@ describe("MissionsView", () => {
     expect(titles).toEqual(["Newer", "Older"]);
   });
 
-  it("links Open on map to the page of the mission's drone", async () => {
+  it("opens the page of the mission's drone from Open on map in the row's menu", async () => {
     fakeDb.missions.add(planned(M1, "Roof delivery", { drone_id: "d1" }));
-    await render();
+    const { router } = await render();
 
-    await expect.element(page.getByRole("link", { name: "Open on map: Roof delivery" })).toHaveAttribute("href", "/drones/d1");
+    await choose("Roof delivery", "Open on map");
+
+    await expect.poll(() => router.currentRoute.value.fullPath).toBe("/drones/d1");
   });
 
   it("launches a planned mission from its row", async () => {
@@ -194,10 +230,12 @@ describe("MissionsView", () => {
     // The fake socket never reports its state, and the reasons only apply on a live link.
     useConnectionStore(pinia).set("live");
 
-    await expect.element(button("Launch Roof delivery")).toBeDisabled();
+    await expect.element(button("Launch Roof delivery")).toHaveAttribute("aria-disabled", "true");
     await expect
       .element(button("Launch Roof delivery"))
       .toHaveAccessibleDescription("Launch is unavailable: Battery below 15%.");
+    await userEvent.click(button("Launch Roof delivery"), { force: true });
+    expect(fakeDb.missions.requests).toEqual([]);
   });
 
   it("shows why a launch failed and keeps the row planned", async () => {
@@ -215,7 +253,7 @@ describe("MissionsView", () => {
     fakeDb.missions.add(planned(M1, "Roof delivery"));
     await render();
 
-    await userEvent.click(button("Delete Roof delivery"));
+    await choose("Roof delivery", "Delete");
 
     await expect.element(page.getByRole("dialog", { name: "Delete the mission?" })).toBeInTheDocument();
     await expect.element(page.getByRole("dialog")).toMatchTextContent("has not been launched");
@@ -226,7 +264,7 @@ describe("MissionsView", () => {
     fakeDb.missions.add(finished(M1, "Done A"));
     await render();
 
-    await userEvent.click(button("Delete Done A"));
+    await choose("Done A", "Delete");
     await expect.element(page.getByRole("dialog")).toMatchTextContent("is finished");
     await userEvent.click(confirm());
 
@@ -238,7 +276,7 @@ describe("MissionsView", () => {
     fakeDb.missions.add(planned(M1, "Roof delivery"));
     await render();
 
-    await userEvent.click(button("Delete Roof delivery"));
+    await choose("Roof delivery", "Delete");
     await userEvent.click(page.getByRole("dialog").getByRole("button", { name: "Cancel" }));
 
     await expect.element(cell("Roof delivery")).toBeInTheDocument();
@@ -250,38 +288,58 @@ describe("MissionsView", () => {
     worker.use(missionEndpoints.respondWith("remove", 403));
     await render();
 
-    await userEvent.click(button("Delete Roof delivery"));
+    await choose("Roof delivery", "Delete");
     await userEvent.click(confirm());
 
     await expect.element(page.getByRole("alert")).toMatchTextContent("Not allowed");
     await expect.element(cell("Roof delivery")).toBeInTheDocument();
   });
 
-  it("shows Delete on a live mission as disabled, with the reason naming the mission", async () => {
-    fakeDb.missions.add(live(M1, "Run A"));
-
+  it("keeps the abort-first sentence out of the rows and shows it inside the disabled Delete of the menu", async () => {
+    fakeDb.missions.add(live(M1, "Run A"), live(M2, "Run B"));
     await render();
+    await expect.element(cell("Run A")).toBeInTheDocument();
+    // The locked checkbox's reason is a tooltip: in the page, shown only on hover or focus.
+    const shown = () => page.getByText(/Abort the mission before deleting it/).elements().filter((el) => getComputedStyle(el).display !== "none");
+    expect(shown()).toEqual([]);
 
-    await expect.element(button("Delete Run A")).toHaveAttribute("aria-disabled", "true");
-    await expect.element(button("Delete Run A")).toHaveAccessibleDescription("Abort the mission before deleting it for Run A");
+    await userEvent.click(menu("Run A"));
+
+    await expect.element(item(/^Delete/)).toHaveAttribute("aria-disabled", "true");
+    await expect.element(item(/^Delete/)).toMatchTextContent("Abort the mission before deleting it");
+    expect(shown()).toHaveLength(1);
   });
 
   it("ignores a click on the disabled Delete of a live mission", async () => {
     fakeDb.missions.add(live(M1, "Run A"));
     await render();
+    await userEvent.click(menu("Run A"));
 
-    await expect.element(button("Delete Run A")).toHaveAttribute("aria-disabled", "true");
     // Playwright waits for an enabled element, and aria-disabled is not "disabled": force the click through.
-    await userEvent.click(button("Delete Run A"), { force: true });
+    await userEvent.click(item(/^Delete/), { force: true });
 
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
     expect(fakeDb.missions.requests).toEqual([]);
   });
 
+  it("renames a mission from its menu in a dialog with the name field focused", async () => {
+    fakeDb.missions.add(planned(M1, "Roof delivery"));
+    await render();
+
+    await userEvent.click(menu("Roof delivery"));
+    await userEvent.click(item("Rename"));
+    await expect.element(page.getByRole("textbox", { name: "Mission name" })).toHaveFocus();
+    await userEvent.fill(page.getByRole("textbox", { name: "Mission name" }), "Pier run");
+    await userEvent.click(button("Save name"));
+
+    await expect.element(cell("Pier run")).toBeInTheDocument();
+    expect(fakeDb.missions.requests).toMatchObject([{ action: "rename", id: M1, body: { name: "Pier run" } }]);
+  });
+
   it("disables the confirm button and says the mission is live when it goes live while the dialog is open", async () => {
     fakeDb.missions.add(planned(M1, "Plan A"));
     await render();
-    await userEvent.click(button("Delete Plan A"));
+    await choose("Plan A", "Delete");
 
     fake.handlers?.onMissionUpdated(live(M1, "Plan A"));
 
@@ -292,7 +350,7 @@ describe("MissionsView", () => {
   it("closes the dialog and says so when someone else removed the mission meanwhile", async () => {
     fakeDb.missions.add(planned(M1, "Plan A"));
     await render();
-    await userEvent.click(button("Delete Plan A"));
+    await choose("Plan A", "Delete");
 
     fake.handlers?.onMissionRemoved({ id: M1, drone_id: "d1" });
 
@@ -305,7 +363,7 @@ describe("MissionsView", () => {
     worker.use(missionEndpoints.holdBack("remove", new Promise<void>((resolve) => (release = resolve))));
     fakeDb.missions.add(planned(M1, "Plan A"));
     await render();
-    await userEvent.click(button("Delete Plan A"));
+    await choose("Plan A", "Delete");
 
     await userEvent.click(confirm());
 
@@ -316,7 +374,7 @@ describe("MissionsView", () => {
   it("moves the focus to the page heading after a single delete", async () => {
     fakeDb.missions.add(planned(M1, "Plan A"));
     await render();
-    await userEvent.click(button("Delete Plan A"));
+    await choose("Plan A", "Delete");
 
     await userEvent.click(confirm());
 
@@ -326,7 +384,7 @@ describe("MissionsView", () => {
   it("moves the focus to the page heading when someone else removed the mission meanwhile", async () => {
     fakeDb.missions.add(planned(M1, "Plan A"));
     await render();
-    await userEvent.click(button("Delete Plan A"));
+    await choose("Plan A", "Delete");
 
     fake.handlers?.onMissionRemoved({ id: M1, drone_id: "d1" });
 
@@ -391,7 +449,8 @@ describe("MissionsView", () => {
 
     await expect.element(cell("Plan A")).not.toBeInTheDocument();
     await expect.element(cell("Aborted")).toBeInTheDocument();
-    await expect.element(button("Delete Run B")).not.toHaveAttribute("aria-disabled");
+    await userEvent.click(menu("Run B"));
+    await expect.element(item(/^Delete/)).not.toHaveAttribute("aria-disabled");
   });
 
   it("does not let a live mission be selected, and says why", async () => {
@@ -399,8 +458,35 @@ describe("MissionsView", () => {
 
     await render();
 
-    await expect.element(checkbox("Select Run A")).toBeDisabled();
+    await expect.element(checkbox("Select Run A")).toHaveAttribute("aria-disabled", "true");
     await expect.element(checkbox("Select Run A")).toHaveAccessibleDescription("Abort the mission before deleting it for Run A");
+  });
+
+  it("shows the reason of a locked checkbox when it takes the keyboard focus, and a click does not check it", async () => {
+    fakeDb.missions.add(live(M1, "Run A"));
+    await render();
+    await expect.element(cell("Run A")).toBeInTheDocument();
+
+    checkbox("Select Run A").element().focus();
+
+    await expect.element(checkbox("Select Run A")).toHaveFocus();
+    await expect.element(page.getByRole("tooltip")).toHaveTextContent("Abort the mission before deleting it for Run A");
+    await userEvent.click(checkbox("Select Run A"), { force: true });
+    await expect.element(checkbox("Select Run A")).not.toBeChecked();
+    await expect.element(page.getByRole("region", { name: "Bulk actions" })).not.toBeInTheDocument();
+  });
+
+  it("replaces the filter row with the bulk bar while rows are selected, and brings the filters back after", async () => {
+    fakeDb.missions.add(planned(M1, "Plan A"));
+    await render();
+    await expect.element(page.getByLabelText("Search")).toBeInTheDocument();
+
+    await userEvent.click(checkbox("Select Plan A"));
+
+    await expect.element(page.getByRole("region", { name: "Bulk actions" })).toBeInTheDocument();
+    await expect.element(page.getByLabelText("Search")).not.toBeInTheDocument();
+    await userEvent.click(button("Clear selection"));
+    await expect.element(page.getByLabelText("Search")).toBeInTheDocument();
   });
 
   it("leaves live missions out of the selection made with the header checkbox", async () => {
@@ -503,9 +589,11 @@ describe("MissionsView", () => {
     await render("viewer");
 
     await expect.element(cell("Roof delivery")).toBeInTheDocument();
-    await expect.element(page.getByRole("link", { name: "Open on map: Roof delivery" })).toBeInTheDocument();
+    await userEvent.click(menu("Roof delivery"));
+    await expect.element(item("Open on map")).toBeInTheDocument();
+    await expect.element(item("Rename")).not.toBeInTheDocument();
+    await expect.element(item(/^Delete/)).not.toBeInTheDocument();
     await expect.element(button("Launch Roof delivery")).not.toBeInTheDocument();
-    await expect.element(button("Delete Roof delivery")).not.toBeInTheDocument();
     await expect.element(checkbox("Select all rows on this page")).not.toBeInTheDocument();
   });
 
@@ -515,7 +603,8 @@ describe("MissionsView", () => {
     await render("visitor");
 
     await expect.element(button("Launch Roof delivery")).toBeInTheDocument();
-    await expect.element(button("Delete Roof delivery")).toBeInTheDocument();
+    await userEvent.click(menu("Roof delivery"));
+    await expect.element(item(/^Delete/)).toBeInTheDocument();
   });
 
   it("adds a mission created elsewhere and updates one from live events", async () => {
@@ -544,12 +633,13 @@ describe("MissionsView", () => {
   it("says when more missions exist and loads the next page on request", async () => {
     worker.use(missionEndpoints.pagedList([planned(M1, "Plan A")], [planned(M2, "Plan B")]));
     await render();
-    await expect.element(page.getByText(/More missions exist/)).toBeInTheDocument();
+    await expect.element(page.getByText("Showing 1 of more")).toBeInTheDocument();
+    await expect.element(page.getByText(/Search, sorting and counts cover only what is loaded/)).toBeInTheDocument();
 
     await userEvent.click(button("Load more"));
 
     await expect.element(cell("Plan B")).toBeInTheDocument();
-    await expect.element(page.getByText(/More missions exist/)).not.toBeInTheDocument();
+    await expect.element(page.getByText(/Showing \d+ of more/)).not.toBeInTheDocument();
     expect(fakeDb.missions.listed.at(-1)?.get("cursor")).toBe("page-2");
   });
 
@@ -568,7 +658,7 @@ describe("MissionsView", () => {
     await render();
 
     await expect.element(cell("Plan A")).toBeInTheDocument();
-    await expect.element(page.getByText(/More missions exist/)).not.toBeInTheDocument();
+    await expect.element(page.getByText(/of more/)).not.toBeInTheDocument();
   });
 
   it("shows the time to the next stop and to the end of an active mission, and a dash otherwise", async () => {
@@ -579,5 +669,42 @@ describe("MissionsView", () => {
 
     await expect.element(cell("next about 2 min, end about 4 min")).toBeInTheDocument();
     await expect.element(page.getByRole("columnheader", { name: "Time left" })).toBeInTheDocument();
+  });
+
+  it.each(THEMES)("has no accessibility violations with a menu open and a locked row in the %s theme", async (theme) => {
+    useTheme(theme);
+    fakeDb.missions.add(planned(M1, "Plan A"), live(M2, "Run B", { started_at: minutesAgo(3) }));
+    await render();
+    await expect.element(cell("Run B")).toBeInTheDocument();
+    await userEvent.click(menu("Run B"));
+
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("keeps a row's menu inside a 390 px screen", async () => {
+    await page.viewport(390, 1100);
+    fakeDb.missions.add(planned(M1, "Plan A"));
+    await render();
+    await userEvent.click(menu("Plan A"));
+
+    const box = page.getByRole("menu").element().getBoundingClientRect();
+
+    expect(box.left).toBeGreaterThanOrEqual(0);
+    expect(box.right).toBeLessThanOrEqual(390);
+  });
+
+  it("sorts the When column by one moment per mission: ended, else started, else created", async () => {
+    fakeDb.missions.add(
+      planned(M1, "Plan A", { created_at: "2026-01-03T00:00:00Z" }),
+      finished(M2, "Done B", { created_at: "2026-01-01T00:00:00Z", started_at: "2026-01-01T01:00:00Z", ended_at: "2026-01-04T00:00:00Z" }),
+      live(M3, "Run C", { created_at: "2026-01-01T00:00:00Z", started_at: "2026-01-02T00:00:00Z" }),
+    );
+    await render();
+    await expect.element(cell("Run C")).toBeInTheDocument();
+
+    await userEvent.click(page.getByRole("button", { name: "When" }));
+
+    const titles = page.getByRole("cell", { name: /^(Plan A|Done B|Run C)$/ }).elements().map((c) => c.textContent?.trim());
+    expect(titles).toEqual(["Run C", "Plan A", "Done B"]);
   });
 });

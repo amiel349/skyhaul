@@ -24,6 +24,9 @@ const ICONS = {
   check: [{ d: "M5 12.5l4.5 4.5L19 7.5" }],
   alert: [{ d: "M12 4l9 16H3z" }, { d: "M12 10v4" }, { d: "M12 17h.01" }],
   layers: [{ d: "M12 3l9 5-9 5-9-5 9-5z" }, { d: "M3 13l9 5 9-5" }],
+  // A pencil (rename) and a back arrow (leave a page for its list).
+  edit: [{ d: "M4 20h4L19 9l-4-4L4 16v4z" }, { d: "M13 7l4 4" }],
+  "arrow-left": [{ d: "M19 12H5" }, { d: "M11 6l-6 6 6 6" }],
   crosshair: [{ d: "M12 19a7 7 0 1 0 0-14 7 7 0 0 0 0 14z" }, { d: "M12 2v4M12 18v4M2 12h4M18 12h4" }],
 } satisfies Record<string, Shape[]>;
 

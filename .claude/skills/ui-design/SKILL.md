@@ -32,7 +32,7 @@ A feature composes these. It does not style its own buttons, chips, times, menus
 | Status | `StatusChip` (word, dot, tint) |
 | Any time in a cell or row | `RelTime` |
 | Tooltip | `AppTooltip` (hover, focus, tap; Escape closes) |
-| Rare or destructive row action | `RowMenu` (⋯) |
+| Rare or destructive row action | `RowMenu` (⋯). With `text` it is a labelled "Abort ▾" for a choice between two ways to do one thing. A menu item that is off keeps focus and shows its `reason` inside the item |
 | Nothing here yet | `EmptyState` (icon, one line, the action that fixes it) |
 | Folded section | `Disclosure` |
 | Pick mode on the map | `MapPickBar` |

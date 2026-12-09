@@ -23,6 +23,7 @@ const Host = defineComponent({
     pageSizes: { type: Array as PropType<number[]>, default: undefined },
     resetOn: { type: String, default: "" },
     lockedIds: { type: Array as PropType<string[]>, default: () => [] },
+    bulkReplacesFilters: Boolean,
   },
   setup(props) {
     const retried = ref(0);
@@ -45,6 +46,7 @@ const Host = defineComponent({
             emptyMessage: "No things",
             pageSizes: props.pageSizes,
             resetOn: props.resetOn,
+            bulkReplacesFilters: props.bulkReplacesFilters,
             rowLockedReason: (r: TableRow) => (props.lockedIds.includes(r.id) ? `${r.name} is locked` : null),
             onRetry: () => (retried.value += 1),
           },
@@ -198,12 +200,47 @@ describe("DataTable", () => {
     await expect.element(page.getByRole("region", { name: "Bulk actions" })).not.toBeInTheDocument();
   });
 
-  it("disables the checkbox of a locked row and names the reason", async () => {
+  it("locks the checkbox of a locked row, names the reason and ignores a click", async () => {
     await render({ rows: tableRowFaketory.many(2), selectable: true, lockedIds: ["row-1"] });
 
     const box = page.getByRole("checkbox", { name: "Select Row 1" });
-    await expect.element(box).toBeDisabled();
+    await expect.element(box).toHaveAttribute("aria-disabled", "true");
     await expect.element(box).toHaveAccessibleDescription("Row 1 is locked");
+    await userEvent.click(box, { force: true });
+    await expect.element(box).not.toBeChecked();
+    await expect.element(page.getByRole("region", { name: "Bulk actions" })).not.toBeInTheDocument();
+  });
+
+  it("shows the reason of a locked row in a tooltip when its checkbox takes the keyboard focus", async () => {
+    await render({ rows: tableRowFaketory.many(2), selectable: true, lockedIds: ["row-1"] });
+
+    const box = page.getByRole("checkbox", { name: "Select Row 1" });
+    // Not natively disabled, so it stays in the tab order and can take the focus.
+    expect(box.element().tabIndex).toBe(0);
+    box.element().focus();
+
+    await expect.element(box).toHaveFocus();
+    await expect.element(page.getByRole("tooltip")).toHaveTextContent("Row 1 is locked");
+  });
+
+  it("keeps the filters beside the bulk bar by default", async () => {
+    await render({ rows: tableRowFaketory.many(2), selectable: true });
+
+    await userEvent.click(page.getByRole("checkbox", { name: "Select Row 1" }));
+
+    await expect.element(page.getByText("Filter area")).toBeInTheDocument();
+    await expect.element(page.getByRole("region", { name: "Bulk actions" })).toBeInTheDocument();
+  });
+
+  it("replaces the filter row with the bulk bar while rows are selected when asked to", async () => {
+    await render({ rows: tableRowFaketory.many(2), selectable: true, bulkReplacesFilters: true });
+    await expect.element(page.getByText("Filter area")).toBeInTheDocument();
+
+    await userEvent.click(page.getByRole("checkbox", { name: "Select Row 1" }));
+
+    await expect.element(page.getByText("Filter area")).not.toBeInTheDocument();
+    await userEvent.click(page.getByRole("button", { name: "Clear selection" }));
+    await expect.element(page.getByText("Filter area")).toBeInTheDocument();
   });
 
   it("disables the header checkbox and names the reason when no row on the page can be selected", async () => {
