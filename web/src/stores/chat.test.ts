@@ -1,5 +1,6 @@
 import { createPinia, setActivePinia } from "pinia";
-import { describe, expect, it as base, vi } from "vitest";
+import { afterEach, describe, expect, it as base, vi } from "vitest";
+import { noteServerDate, resetServerClock } from "../api/serverClock";
 import { fakeDb } from "../../tests/fake-db";
 import { chatEndpoints, commandEndpoints } from "../../tests/fake-endpoints";
 import { chatFaketory, commandFaketory } from "../../tests/faketories";
@@ -35,6 +36,8 @@ const it = base.extend<{
     release();
   },
 });
+
+afterEach(resetServerClock);
 
 describe("chat store", () => {
   it("sends only the current message with no consent by default", async ({ chat }) => {
@@ -172,5 +175,41 @@ describe("chat store", () => {
 
     expect(chat.turns[0]?.error).toBe("Chat is unavailable.");
     expect(useMapPickStore().pin).toEqual(point);
+  });
+
+  it("marks a turn refused with 429 with the time to try again", async ({ chat }) => {
+    server.use(chatEndpoints.rejectMessage(429, "Chat limit reached.", 60));
+    const before = Date.now();
+
+    await chat.send(text);
+
+    const until = chat.turns[0]?.limit?.until ?? 0;
+    expect(until).toBeGreaterThanOrEqual(before + 60_000);
+  });
+
+  it("counts the time to try again on the server's clock, not the browser's", async ({ chat }) => {
+    noteServerDate(new Response(null, { headers: { Date: new Date(Date.now() + 600_000).toUTCString() } })); // server 10 min ahead
+    server.use(chatEndpoints.rejectMessage(429, "Chat limit reached.", 60));
+
+    await chat.send(text);
+
+    const until = chat.turns[0]?.limit?.until ?? 0;
+    expect(until).toBeGreaterThanOrEqual(Date.now() + 600_000 + 58_000);
+  });
+
+  it("marks a refusal without Retry-After as a limit with no time", async ({ chat }) => {
+    server.use(chatEndpoints.rejectMessage(429, "Chat limit reached."));
+
+    await chat.send(text);
+
+    expect(chat.turns[0]?.limit).toEqual({ until: null });
+  });
+
+  it("does not mark other failures as a limit", async ({ chat }) => {
+    server.use(chatEndpoints.rejectMessage(503, "Chat is unavailable."));
+
+    await chat.send(text);
+
+    expect(chat.turns[0]?.limit).toBeUndefined();
   });
 });

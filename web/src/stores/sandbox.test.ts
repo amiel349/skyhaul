@@ -240,4 +240,15 @@ describe("sandbox store", () => {
 
     expect(sandbox.sandbox?.state).toBe("RUNNING");
   });
+
+  it("says a run is changing while it starts or stops, and not while it runs or is over", () => {
+    const store = useSandboxStore();
+    const changing = (state: "STARTING" | "RUNNING" | "STOPPING" | "STOPPED") => {
+      store.sandbox = sandboxFaketory.build({ state });
+      return store.changing;
+    };
+
+    expect([changing("STARTING"), changing("RUNNING"), changing("STOPPING"), changing("STOPPED")])
+      .toEqual(["starting", null, "stopping", null]);
+  });
 });

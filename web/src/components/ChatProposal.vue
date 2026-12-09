@@ -3,7 +3,11 @@ import { computed } from "vue";
 import type { components } from "@contracts/api/copilot-api.v1";
 import { formatPlanned } from "../eta/display";
 import { useCommandsStore } from "../stores/commands";
+import { useFleetStore } from "../stores/fleet";
 import AppButton from "./AppButton.vue";
+import AppIcon from "./AppIcon.vue";
+import { humanize } from "./format";
+import StatusChip from "./StatusChip.vue";
 
 const props = defineProps<{
   proposal: components["schemas"]["Proposal"];
@@ -13,6 +17,26 @@ const props = defineProps<{
 }>();
 defineEmits<{ confirm: [] }>();
 const commands = useCommandsStore();
+const fleet = useFleetStore();
+
+/** The action in words. An operation this client does not know yet (the contract adds them) reads humanized. */
+const ACTIONS: Record<string, string> = {
+  goto: "Go to",
+  return_home: "Return home",
+  land: "Land",
+  create_mission: "Plan mission",
+  create_and_start_mission: "Start mission",
+  abort_return_home: "Abort and return home",
+  takeoff: "Take off",
+  set_speed: "Set speed",
+  start_mission: "Launch mission",
+};
+const actionOf = (operation: string): string => ACTIONS[operation] ?? humanize(operation);
+/** The drone's name once the registry answered, else the id without its namespace ("d001"). */
+function droneOf(id: string): string {
+  const name = fleet.drones.get(id)?.name;
+  return name && name !== id ? name : id.split("-").slice(1).join("-") || id;
+}
 
 const rows = computed(() => props.proposal.steps.map((step, index) => {
   const result = props.result;
@@ -34,47 +58,65 @@ const rows = computed(() => props.proposal.steps.map((step, index) => {
     aria-label="Proposed steps"
   >
     <p>{{ proposal.text }}</p>
-    <p
-      v-if="proposal.warning"
-      class="warning"
-      role="note"
-      data-testid="chat-proposal-warning"
-    >
-      Warning: {{ proposal.warning }}
-    </p>
     <ol>
       <li
         v-for="({ step, outcome, commands: tracked }, index) in rows"
         :key="index"
+        class="step"
+        data-testid="chat-proposal-step"
       >
         <strong>{{ step.description }}</strong>
-        <div
-          v-if="step.eta_s !== undefined"
-          class="eta"
-          data-testid="chat-proposal-eta"
-        >
-          <template v-if="step.stop_eta_s?.length">
+        <div class="meta">
+          <span
+            class="drone"
+            data-testid="chat-proposal-drone"
+          >{{ droneOf(step.drone_id) }}</span>
+          <span aria-hidden="true">·</span>
+          <span>{{ actionOf(step.operation) }}</span>
+          <template v-if="step.eta_s !== undefined">
+            <span aria-hidden="true">·</span>
             <span
-              v-for="(stop, stopIndex) in step.stop_eta_s"
-              :key="stopIndex"
-            >Stop {{ stopIndex + 1 }}: {{ formatPlanned(stop).toLowerCase() }}. </span>
-            <span>Total: {{ formatPlanned(step.eta_s).toLowerCase() }}</span>
+              class="eta"
+              data-testid="chat-proposal-eta"
+            >
+              <template v-if="step.stop_eta_s?.length">
+                <span
+                  v-for="(stop, stopIndex) in step.stop_eta_s"
+                  :key="stopIndex"
+                >Stop {{ stopIndex + 1 }}: {{ formatPlanned(stop).toLowerCase() }}. </span>
+                <span>Total: {{ formatPlanned(step.eta_s).toLowerCase() }}</span>
+              </template>
+              <template v-else>{{ formatPlanned(step.eta_s) }}</template>
+            </span>
           </template>
-          <template v-else>
-            {{ formatPlanned(step.eta_s) }}
-          </template>
-        </div>
-        <div v-if="outcome?.status === 'accepted'">
-          Accepted by Fleet
         </div>
         <div
-          v-else-if="outcome?.status === 'failed'"
-          class="failure"
+          v-if="outcome || result"
+          class="result"
         >
-          {{ outcome.uncertain ? "Dispatch uncertain" : "Step failed" }} · {{ outcome.reason }}
-        </div>
-        <div v-else-if="result">
-          Skipped
+          <StatusChip
+            v-if="outcome?.status === 'accepted'"
+            state="ACCEPTED"
+            tone="ok"
+            text="Accepted by Fleet"
+            testid="chat-proposal-result"
+          />
+          <template v-else-if="outcome?.status === 'failed'">
+            <StatusChip
+              :state="outcome.uncertain ? 'UNCERTAIN' : 'FAILED'"
+              tone="crit"
+              :text="outcome.uncertain ? 'Dispatch uncertain' : 'Step failed'"
+              testid="chat-proposal-result"
+            />
+            <span class="reason">{{ outcome.reason }}</span>
+          </template>
+          <StatusChip
+            v-else
+            state="SKIPPED"
+            tone="neutral"
+            text="Skipped"
+            testid="chat-proposal-result"
+          />
         </div>
         <ul
           v-if="tracked.length"
@@ -98,31 +140,49 @@ const rows = computed(() => props.proposal.steps.map((step, index) => {
     <p v-if="result">
       {{ result.text }}
     </p>
-    <AppButton
+    <div
       v-if="!consumed"
-      variant="primary"
-      :disabled="busy"
-      @click="$emit('confirm')"
+      class="actions"
     >
-      Confirm
-    </AppButton>
+      <AppButton
+        variant="primary"
+        size="sm"
+        :disabled="busy"
+        @click="$emit('confirm')"
+      >
+        Confirm
+      </AppButton>
+      <span
+        v-if="proposal.warning"
+        class="warning"
+        role="note"
+        data-testid="chat-proposal-warning"
+      ><AppIcon name="alert" />Warning: {{ proposal.warning }}</span>
+    </div>
   </section>
 </template>
 
 <style scoped>
 .card {
-  padding: 12px;
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-3);
   border: 1px solid var(--line);
-  border-inline-start: 3px solid var(--accent);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--panel-2);
 }
 p { margin: 0; white-space: pre-wrap; }
-ol { margin: 10px 0; padding-inline-start: 22px; }
-ol > li { padding: 3px 0; }
-ul { color: var(--muted); padding-inline-start: 16px; }
+ol { display: grid; gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
+.step { display: grid; gap: var(--space-1); }
+.meta { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); color: var(--muted); font-size: var(--text-xs); }
+.drone { font-family: var(--font-mono); }
+.result { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: var(--text-xs); }
+.reason { color: var(--ink); }
+ul { margin: 0; color: var(--muted); font-size: var(--text-xs); padding-inline-start: var(--space-4); }
 .command { font-family: var(--font-mono); font-size: var(--text-xs); }
-.failure { color: var(--warn); }
-.eta { color: var(--muted); font-size: var(--text-xs); }
-.warning { margin-top: 8px; color: var(--warn); font-weight: 500; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.warning {
+  display: inline-flex; align-items: center; gap: var(--space-1); padding: var(--space-1) var(--space-2);
+  color: var(--warn); background: var(--tint-warn); border-radius: var(--radius-sm); font-size: var(--text-xs);
+}
 </style>

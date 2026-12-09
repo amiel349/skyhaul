@@ -32,7 +32,7 @@ const state = computed<SandboxState | null>(() =>
 );
 const look = computed(() => (state.value ? LOOK[state.value] : { text: "None", tone: "neutral" as Tone }));
 const droneCount = computed(() => (state.value === "RUNNING" ? (sandbox.sandbox?.drone_count ?? null) : null));
-const busy = computed(() => state.value === "STARTING" || state.value === "STOPPING");
+const busy = computed(() => sandbox.changing !== null);
 /** The server refuses a new run while one is starting or stopping (409). */
 const canStop = computed(() => !sandbox.starting && sandbox.joinable);
 const buttonName = computed(
@@ -55,6 +55,9 @@ const root = ref<HTMLElement | null>(null);
 const button = ref<InstanceType<typeof AppButton> | null>(null);
 const popover = usePopover(root, () => button.value?.$el.focus());
 const panelId = useId();
+
+// The chat drawer's empty state opens the same dialog as the menu's New simulation.
+defineExpose({ openNew: (): void => { creating.value = true; } });
 
 function closeCreate(): void {
   creating.value = false;

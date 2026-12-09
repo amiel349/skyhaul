@@ -1,5 +1,6 @@
 import { page, userEvent } from "vitest/browser";
 import { describe, expect, it } from "vitest";
+import { axeViolations, THEMES, useTheme } from "../../tests/axe";
 import { chatFaketory, commandFaketory } from "../../tests/faketories";
 import { renderComponent } from "../../tests/render";
 import { useCommandsStore } from "../stores/commands";
@@ -17,8 +18,8 @@ describe("ChatProposal", () => {
     await renderComponent(ChatProposal, { props: { proposal, consumed: false, busy: false } });
 
     const steps = page.getByRole("listitem");
-    await expect.element(steps.nth(0)).toHaveTextContent("End the patrol and return home.");
-    await expect.element(steps.nth(1)).toHaveTextContent("Fly to Azrieli Towers.");
+    await expect.element(steps.nth(0)).toMatchTextContent("End the patrol and return home.");
+    await expect.element(steps.nth(1)).toMatchTextContent("Fly to Azrieli Towers.");
   });
 
   it("requests confirmation only when the visitor clicks Confirm", async () => {
@@ -42,8 +43,11 @@ describe("ChatProposal", () => {
 
     await renderComponent(ChatProposal, { props: { proposal, result, consumed: true, busy: false } });
 
-    await expect.element(page.getByText("Accepted by Fleet")).toBeInTheDocument();
-    await expect.element(page.getByText(/Step failed · The fleet API denied this step/)).toBeInTheDocument();
+    const chips = page.getByTestId("chat-proposal-result");
+    await expect.element(chips.nth(0)).toHaveAttribute("data-state", "ACCEPTED");
+    await expect.element(chips.nth(0)).toHaveTextContent("Accepted by Fleet");
+    await expect.element(chips.nth(1)).toHaveAttribute("data-state", "FAILED");
+    await expect.element(page.getByText("The fleet API denied this step.")).toBeInTheDocument();
   });
 
   it("shows an uncertain launch with its confirmed command's eventual NACK", async () => {
@@ -61,7 +65,8 @@ describe("ChatProposal", () => {
 
     useCommandsStore(view.pinia).applyUpdate(command);
 
-    await expect.element(page.getByText("Dispatch uncertain · Check the fleet.")).toBeInTheDocument();
+    await expect.element(page.getByTestId("chat-proposal-result")).toHaveAttribute("data-state", "UNCERTAIN");
+    await expect.element(page.getByText("Check the fleet.")).toBeInTheDocument();
     await expect.element(page.getByText("ARM · NACKED")).toBeInTheDocument();
     await expect.element(page.getByText(/INVALID_STATE <b>already armed<\/b>/)).toBeInTheDocument();
   });
@@ -96,8 +101,53 @@ describe("ChatProposal", () => {
 
     await renderComponent(ChatProposal, { props: { proposal, consumed: false, busy: false } });
 
-    await expect.element(page.getByText("Warning: Battery may not last the trip")).toBeInTheDocument();
+    await expect.element(page.getByTestId("chat-proposal-warning")).toHaveTextContent("Warning: Battery may not last the trip");
     await expect.element(page.getByRole("button", { name: "Confirm" })).toBeEnabled();
+  });
+
+  it("shows each step as drone, action and time", async () => {
+    const step = chatFaketory.step({ operation: "return_home", description: "Return Courier 1 home.", eta_s: 240 });
+
+    await renderComponent(ChatProposal, {
+      props: { proposal: chatFaketory.proposal({ steps: [step] }), consumed: false, busy: false },
+    });
+
+    await expect.element(page.getByTestId("chat-proposal-drone")).toHaveTextContent("d001");
+    await expect.element(page.getByTestId("chat-proposal-step")).toMatchTextContent(/d001.*Return home.*About 4 min/);
+  });
+
+  it("marks a step the failure skipped", async () => {
+    const proposal = reviewPatrol();
+    const result = chatFaketory.confirmed({
+      accepted: [], failed: chatFaketory.failed({ step: proposal.steps[0] }),
+    });
+
+    await renderComponent(ChatProposal, { props: { proposal, result, consumed: true, busy: false } });
+
+    await expect.element(page.getByTestId("chat-proposal-result").nth(1)).toHaveAttribute("data-state", "SKIPPED");
+  });
+
+  it("shows model text with markup as plain text", async () => {
+    const proposal = chatFaketory.proposal({ text: "<b>Review</b>", steps: [chatFaketory.step({ description: "<i>Fly</i>" })] });
+
+    await renderComponent(ChatProposal, { props: { proposal, consumed: false, busy: false } });
+
+    await expect.element(page.getByText("<i>Fly</i>")).toBeInTheDocument();
+    await expect.element(page.getByText("<b>Review</b>")).toBeInTheDocument();
+  });
+
+  it.each(THEMES)("has no accessibility violations before and after confirming in the %s theme", async (theme) => {
+    useTheme(theme);
+    const proposal = reviewPatrol();
+    proposal.warning = "Battery may not last the trip";
+    const view = await renderComponent(ChatProposal, { props: { proposal, consumed: false, busy: false } });
+    expect(await axeViolations()).toEqual([]);
+
+    await view.rerender({
+      proposal, consumed: true, busy: false,
+      result: chatFaketory.confirmed({ accepted: [chatFaketory.accepted({ step: proposal.steps[0] })], failed: chatFaketory.failed({ step: proposal.steps[1] }) }),
+    });
+    expect(await axeViolations()).toEqual([]);
   });
 
   it("shows the actions v2 steps with the stop times of a planned mission it starts", async () => {
@@ -115,8 +165,8 @@ describe("ChatProposal", () => {
     });
 
     const items = page.getByRole("listitem");
-    await expect.element(items.nth(0)).toHaveTextContent("Set the cruise speed of Courier 1 to 6 m/s.");
-    await expect.element(items.nth(1)).toHaveTextContent("Arm and take off Courier 2 and hover at 40 m.");
+    await expect.element(items.nth(0)).toMatchTextContent("Set the cruise speed of Courier 1 to 6 m/s.");
+    await expect.element(items.nth(1)).toMatchTextContent("Arm and take off Courier 2 and hover at 40 m.");
     await expect.element(items.nth(2)).toMatchTextContent(/planned mission \(2 stops\).*Stop 1: about 2 min.*Total: about 5 min/);
   });
 });

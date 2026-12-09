@@ -165,6 +165,15 @@ describe("App", () => {
     await expect.element(launcher()).toBeInTheDocument();
   });
 
+  it("opens the chat with keyboard focus on the message field", async () => {
+    fakeDb.sandbox.enable(sandboxFaketory.build());
+    await renderApp("/missions", "visitor");
+
+    await userEvent.click(launcher());
+
+    await expect.element(page.getByRole("textbox", { name: "Message" })).toHaveFocus();
+  });
+
   it("returns keyboard focus to the launcher after Escape", async () => {
     fakeDb.sandbox.enable(sandboxFaketory.build());
     await renderApp("/missions", "visitor");
@@ -180,7 +189,18 @@ describe("App", () => {
 
     await userEvent.click(launcher());
 
-    await expect.element(drawer()).toMatchTextContent("Start one with New simulation");
+    await expect.element(drawer()).toMatchTextContent("Chat works with your own running simulation");
+  });
+
+  it("opens the New simulation dialog from the chat that has no simulation to talk to", async () => {
+    fakeDb.sandbox.enable();
+    await renderApp("/alerts", "admin");
+    await userEvent.click(launcher());
+
+    await userEvent.click(drawer().getByRole("button", { name: "New simulation" }));
+
+    await expect.element(drawer()).not.toBeInTheDocument();
+    await expect.element(page.getByRole("dialog", { name: "New simulation" })).toBeInTheDocument();
   });
 
   it("lets Pick on map work on the Map page only, and says why elsewhere", async () => {

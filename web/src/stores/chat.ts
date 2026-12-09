@@ -15,6 +15,8 @@ export interface ChatTurn {
   reply?: Schemas["MessageReply"];
   result?: Schemas["ConfirmReply"];
   error?: string;
+  /** Set when the server refused with 429: `until` is when to try again (server clock, ms), or null when it did not say. */
+  limit?: { until: number | null };
   consumed: boolean;
 }
 
@@ -22,11 +24,18 @@ const CHANGED = "Things changed. Please ask again.";
 const UNKNOWN = "The launch or command may have been sent. Check the fleet before asking again.";
 const NEW_CHAT_FAILED = "Could not start a new chat. Please try again.";
 
+function limitOf(response: Response): ChatTurn["limit"] {
+  if (response.status !== 429) return undefined;
+  const retry = Number(response.headers.get("Retry-After"));
+  // The server clock, as the status line compares it with: a browser clock that is off would hide or keep the line.
+  return { until: Number.isFinite(retry) && retry > 0 ? serverNow() + retry * 1000 : null };
+}
+
 function messageError(response: Response, error?: Schemas["Error"]): string {
   if (response.status === 429) {
     const retry = Number(response.headers.get("Retry-After"));
     if (Number.isFinite(retry) && retry > 0) {
-      const reset = new Date(Date.now() + retry * 1000);
+      const reset = new Date(serverNow() + retry * 1000);
       return `Chat limit reached. Try again at ${reset.toLocaleString()}.`;
     }
     return "Chat limit reached. Please try again later.";
@@ -63,7 +72,11 @@ export const useChatStore = defineStore("chat", () => {
       if (data) {
         turn.reply = data;
         if (pending && mapPick.pin === pending) mapPick.clearPin();
-      } else turn.error = messageError(response, error);
+      } else {
+        turn.error = messageError(response, error);
+        const limit = limitOf(response);
+        if (limit) turn.limit = limit;
+      }
     } catch {
       if (!signal.aborted) turn.error = "Could not reach SkyhaulAI. Please try again.";
     } finally {
@@ -92,7 +105,11 @@ export const useChatStore = defineStore("chat", () => {
         else if (response.status === 503 && error?.code === "chat_unavailable") {
           turn.error = "Chat is unavailable. Please ask again.";
         } else if (response.status >= 500) turn.error = UNKNOWN;
-        else turn.error = messageError(response, error);
+        else {
+          turn.error = messageError(response, error);
+          const limit = limitOf(response);
+          if (limit) turn.limit = limit;
+        }
         return;
       }
       turn.result = data;
