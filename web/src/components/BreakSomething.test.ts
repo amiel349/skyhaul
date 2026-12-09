@@ -7,6 +7,7 @@ import { sandboxEndpoints } from "../../tests/fake-endpoints";
 import { sandboxFaketory } from "../../tests/faketories";
 import { renderComponent } from "../../tests/render";
 import { worker } from "../../tests/worker";
+import { THEMES, axeViolations, useTheme } from "../../tests/axe";
 import BreakSomething from "./BreakSomething.vue";
 
 const NS = sandboxFaketory.namespace(0);
@@ -21,6 +22,12 @@ async function renderFor(droneId: string, role: User["role"] = "visitor", curren
 
 const section = () => page.getByRole("region", { name: "Break something" });
 const button = (name: string) => page.getByRole("button", { name });
+const disclosure = () => button("Break something (demo)");
+const dialog = () => page.getByRole("dialog", { name: "Drain the battery?" });
+/** The three faults are folded away until the demo tools are opened. */
+async function openTools() {
+  await userEvent.click(disclosure());
+}
 
 describe("BreakSomething", () => {
   it.each([
@@ -29,19 +36,35 @@ describe("BreakSomething", () => {
     ["Drain battery", "BATTERY_DRAIN", "drains 20 times faster for 60 s"],
   ])("%s sends %s for this drone and says what happens", async (name, action, said) => {
     await renderFor(OWN);
+    await openTools();
 
     await userEvent.click(button(name));
+    if (action === "BATTERY_DRAIN") await userEvent.click(dialog().getByRole("button", { name: "Drain battery" }));
 
     await expect.element(page.getByRole("status")).toMatchTextContent(said);
     expect(fakeDb.sandbox.faults).toEqual([{ drone_id: OWN, action }]);
   });
 
-  it("warns, on the drain button too, that the drone may not recover and New simulation gives fresh ones", async () => {
+  it("is folded into a Break something (demo) disclosure, with no permanent warning", async () => {
     await renderFor(OWN, "admin");
 
-    const warning = "Warning: after a battery drain the drone may not recover. New simulation gives you fresh drones.";
-    await expect.element(page.getByText(warning)).toBeVisible();
-    await expect.element(button("Drain battery")).toHaveAccessibleDescription(warning);
+    await expect.element(disclosure()).toHaveAttribute("aria-expanded", "false");
+    expect(button("Reject next command").elements()).toHaveLength(0); // folded away: not in the page's tree
+    await expect.element(page.getByText(/may not recover/)).not.toBeInTheDocument();
+    await openTools();
+    await expect.element(button("Reject next command")).toBeVisible();
+  });
+
+  it("warns, in the confirm of Drain battery, that the drone may not recover, and drains nothing on Cancel", async () => {
+    await renderFor(OWN, "admin");
+    await openTools();
+
+    await userEvent.click(button("Drain battery"));
+
+    await expect.element(dialog()).toMatchTextContent("After a battery drain the drone may not recover. New simulation gives you fresh drones.");
+    await userEvent.click(dialog().getByRole("button", { name: "Cancel" }));
+    await expect.element(dialog()).not.toBeInTheDocument();
+    expect(fakeDb.sandbox.faults).toEqual([]);
   });
 
   it.each([
@@ -50,6 +73,7 @@ describe("BreakSomething", () => {
     [503, "simulator_unavailable", undefined, "The simulator did not take it. Try again."],
   ])("says why on %i and lets the user try again", async (status, code, retryAfter, message) => {
     await renderFor(OWN);
+    await openTools();
     worker.use(sandboxEndpoints.faultRefused(status, code, { retryAfter }));
 
     await userEvent.click(button("Reject next command"));
@@ -66,5 +90,14 @@ describe("BreakSomething", () => {
     await renderFor(droneId, role, sandboxFaketory.build({ state }));
 
     await expect.element(section()).not.toBeInTheDocument();
+  });
+
+  it.each(THEMES)("has no accessibility violations in the %s theme", async (theme) => {
+    useTheme(theme);
+    await renderFor(OWN);
+    await openTools();
+    await expect.element(button("Drain battery")).toBeVisible();
+
+    expect(await axeViolations()).toEqual([]);
   });
 });

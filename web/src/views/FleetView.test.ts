@@ -7,6 +7,7 @@ import { useAuthStore } from "../stores/auth";
 import { useFleetStore } from "../stores/fleet";
 import { useMapPickStore } from "../stores/mapPick";
 import { useSelectionStore } from "../stores/selection";
+import { THEMES, axeViolations, useTheme } from "../../tests/axe";
 import { fake } from "../../tests/fake-socket";
 import { renderComponent } from "../../tests/render";
 import { worker } from "../../tests/worker";
@@ -39,12 +40,11 @@ const SANDBOX_OWNERS: User["role"][] = ["admin", "visitor"];
 /** Every control of the page that changes something, and who is shown it (issue 44). */
 const CONTROLS = [
   { name: "Command form", find: () => page.getByRole("form", { name: "Send a command" }), roles: OPERATORS },
-  { name: "Send", find: () => button("Send"), roles: OPERATORS },
+  { name: "Send", find: () => button(/^Send/), roles: OPERATORS },
   { name: "Pick on map", find: () => button("Pick on map"), roles: OPERATORS },
   { name: "Command log", find: () => page.getByRole("region", { name: "Command log" }), roles: OPERATORS },
   { name: "Acknowledge an alert", find: () => button(/^Acknowledge /), roles: OPERATORS },
-  { name: "Remove an alert", find: () => button(/^Remove LOW_BATTERY /), roles: OPERATORS },
-  { name: "Remove filtered alerts", find: () => button(/^Remove \d+ filtered/), roles: OPERATORS },
+  { name: "Alert actions (Remove)", find: () => button(/^More actions for LOW_BATTERY /), roles: OPERATORS },
   { name: "Go home on a battery alert", find: () => button(/^Go home: /), roles: OPERATORS },
   { name: "Drop link", find: () => button("Drop link for 30 s"), roles: SANDBOX_OWNERS },
   { name: "Reject next command", find: () => button("Reject next command"), roles: SANDBOX_OWNERS },
@@ -55,8 +55,23 @@ const CONTROLS = [
 
 /** The buttons that only change what this user sees (and what GOTO needs: Pick on map is above). */
 const VIEW_ONLY_BUTTONS = [
-  /^Drone view$/,
+  /^Drone$/,
   /^Missions$/,
+  /^(\d+\+? open|No open alerts|Loading alerts)/,
+  /^Layers$/,
+  /^More commands$/,
+  /^Return home$/,
+  /^Land$/,
+  /^Go to/,
+  /^Unavailable commands$/,
+  /^Follow/,
+  /^Details$/,
+  /^Break something/,
+  /^All$/,
+  /^Lost$/,
+  /^TAKEOFF /,
+  /^ARM /,
+  /^LAND /,
   /^Open drone /,
   /^(?!Go home).*Drone one/,
   /^Zoom (in|out)$/,
@@ -107,52 +122,81 @@ describe("FleetView", () => {
   it("says so when there are no drones, and shows the empty alerts placeholder", async () => {
     await renderView();
 
-    await expect.element(page.getByText("No drones yet")).toBeInTheDocument();
-    await expect.element(page.getByText("No alerts", { exact: true })).toBeInTheDocument();
+    await expect.element(page.getByTestId("fleet-empty")).toBeInTheDocument();
+    await expect.element(page.getByTestId("alerts-summary")).toHaveTextContent("No open alerts");
   });
 
-  it("shows the alert count in the Alerts section", async () => {
-    fakeDb.alerts.add(alertFaketory.build({ id: "00000000-0000-4000-8000-0000000000a1" }));
+  it("summarises the open alerts in the tray, which opens for an unacknowledged critical one", async () => {
+    fakeDb.alerts.add(alertFaketory.build({ id: "00000000-0000-4000-8000-0000000000a1", severity: "CRITICAL" }));
     await renderView();
 
-    await expect
-      .element(page.getByRole("region", { name: "Alerts" }).getByRole("status", { name: "1 alert, 1 unread" }))
-      .toBeInTheDocument();
+    await expect.element(page.getByTestId("alerts-summary")).toHaveTextContent("1 open · 1 critical");
+    await expect.element(page.getByTestId("alerts-toggle")).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("keeps the map the largest part of a 1440 px page, and stacks map, list and side panel at 390 px", async () => {
+    fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Courier" }));
+    await renderView();
+    const map = () => page.getByRole("region", { name: "Fleet map" }).element().getBoundingClientRect();
+    const list = () => page.getByRole("heading", { name: /^Fleet \d+$/ }).element().getBoundingClientRect();
+    await expect.element(page.getByRole("heading", { name: /^Fleet \d+$/ })).toBeInTheDocument();
+    // jsdom-free: the viewport is the browser's; the layout is read from the boxes.
+    if (window.innerWidth >= 1100) {
+      expect(map().width).toBeGreaterThan(list().width);
+      expect(list().left).toBeLessThan(map().left);
+    }
+
+    await page.viewport(390, 800);
+    await expect.poll(() => map().width).toBeLessThanOrEqual(390);
+    expect(list().top).toBeGreaterThanOrEqual(map().bottom - 1); // stacked: the list is under the map
+    await page.viewport(1440, 900);
+  });
+
+  it.each(THEMES)("has no accessibility violations in the %s theme", async (theme) => {
+    useTheme(theme);
+    fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Courier" }));
+    fakeDb.alerts.add(alertFaketory.build({ id: "00000000-0000-4000-8000-0000000000a1", drone_id: "d1" }));
+    await renderView("/drones/d1");
+    await expect.element(page.getByTestId("alert-row-00000000-0000-4000-8000-0000000000a1")).toBeInTheDocument();
+    await expect.element(page.getByRole("form", { name: "Send a command" })).toBeInTheDocument();
+
+    expect(await axeViolations()).toEqual([]);
   });
 
   it("says so when the drones cannot be loaded", async () => {
     worker.use(droneEndpoints.respondWith(500));
     await renderView();
 
-    await expect.element(page.getByRole("alert")).toHaveTextContent("Could not load the drones");
+    await expect.element(page.getByTestId("fleet-error")).toHaveTextContent("Could not load the drones");
   });
 
   it("resizes a panel with the keyboard within its limits, and Home, End and Enter jump and reset", async () => {
     await renderView();
     focus("Resize fleet list");
-    await expect.element(bar("Resize fleet list")).toHaveAttribute("aria-valuenow", "270");
+    await expect.element(bar("Resize fleet list")).toHaveAttribute("aria-valuenow", "260");
 
     await userEvent.keyboard("{ArrowRight}");
-    await expect.element(bar("Resize fleet list")).toHaveAttribute("aria-valuenow", "286");
+    await expect.element(bar("Resize fleet list")).toHaveAttribute("aria-valuenow", "276");
     await userEvent.keyboard("{Shift>}{ArrowLeft}{/Shift}");
-    await expect.element(bar("Resize fleet list")).toHaveAttribute("aria-valuenow", "222");
+    await expect.element(bar("Resize fleet list")).toHaveAttribute("aria-valuenow", "212");
     await userEvent.keyboard("{Home}{ArrowLeft}");
     await expect.element(bar("Resize fleet list")).toHaveAttribute("aria-valuenow", "200");
     await userEvent.keyboard("{End}");
     const max = bar("Resize fleet list").element().getAttribute("aria-valuemax") ?? "";
     await expect.element(bar("Resize fleet list")).toHaveAttribute("aria-valuenow", max);
     await userEvent.keyboard("{Enter}");
-    await expect.element(bar("Resize fleet list")).toHaveAttribute("aria-valuenow", "270");
+    await expect.element(bar("Resize fleet list")).toHaveAttribute("aria-valuenow", "260");
 
     // The right panel grows when its divider moves left.
     focus("Resize drone panel");
     await userEvent.keyboard("{ArrowLeft}");
-    await expect.element(bar("Resize drone panel")).toHaveAttribute("aria-valuenow", "346");
+    await expect.element(bar("Resize drone panel")).toHaveAttribute("aria-valuenow", "356");
   });
 
   it("changes the map height with a pointer drag", async () => {
+    fakeDb.alerts.add(alertFaketory.build({ id: "00000000-0000-4000-8000-0000000000a1", severity: "CRITICAL" }));
     await renderView();
-    await expect.element(page.getByText("No drones yet")).toBeInTheDocument(); // the layout has settled
+    await expect.element(page.getByTestId("alerts-toggle")).toHaveAttribute("aria-expanded", "true"); // the divider shows with the open tray
     const handle = bar("Resize map and alerts");
     await expect.element(handle).toHaveAttribute("aria-valuenow", "420");
     const rect = handle.element().getBoundingClientRect();
@@ -174,11 +218,11 @@ describe("FleetView", () => {
     fakeDb.alerts.add(alertFaketory.build({ id: "00000000-0000-4000-8000-0000000000a1", drone_id: id }));
     fakeDb.sandbox.enable(sandboxFaketory.build({ drone_count: 1 }));
     const { pinia } = await renderViewAs(role, `/drones/${id}`);
-    await expect.element(page.getByRole("heading", { name: "Live map" })).toBeInTheDocument();
+    await expect.element(page.getByRole("region", { name: "Fleet map" })).toBeInTheDocument();
     await expect.element(page.getByText("LOW_BATTERY", { exact: true })).toBeInTheDocument();
     await expect.poll(() => useSelectionStore(pinia).selectedId).toBe(id);
-    const picker = page.getByRole("combobox", { name: "Command" });
-    if (OPERATORS.includes(role)) await userEvent.selectOptions(picker, "GOTO");
+    if (SANDBOX_OWNERS.includes(role)) await userEvent.click(button("Break something (demo)"));
+    if (OPERATORS.includes(role)) await userEvent.click(page.getByRole("group", { name: "Quick actions" }).getByRole("button", { name: "Go to…" }));
 
     for (const control of CONTROLS) {
       if (control.roles.includes(role)) await expect.element(control.find(), { message: control.name }).toBeInTheDocument();
@@ -197,13 +241,13 @@ describe("FleetView", () => {
     fakeDb.sandbox.enable();
     await renderViewAs("visitor");
     await expect.element(page.getByRole("heading", { name: "Starting your simulation" })).toBeInTheDocument();
-    await expect.element(page.getByRole("heading", { name: "Live map" })).not.toBeInTheDocument();
+    await expect.element(page.getByRole("region", { name: "Fleet map" })).not.toBeInTheDocument();
     await expect.poll(() => fakeDb.sandbox.current?.state).toBe("STARTING");
     fakeDb.drones.add(droneFaketory.build({ id: `${sandboxFaketory.namespace(1)}-d001`, name: "Sandbox drone 1" }));
 
     fake.handlers?.onSandboxUpdated(fakeDb.sandbox.move({ state: "RUNNING" }));
 
-    await expect.element(page.getByRole("heading", { name: "Live map" })).toBeInTheDocument();
+    await expect.element(page.getByRole("region", { name: "Fleet map" })).toBeInTheDocument();
     await expect.element(button(/Sandbox drone 1/).first()).toBeInTheDocument();
     expect(fakeDb.sandbox.starts).toEqual([{ drone_count: 5, patrols: true }]);
   });
@@ -211,14 +255,14 @@ describe("FleetView", () => {
   it("replaces the visitor's fleet with the stopped screen when the run ends, and keeps the map to pick on", async () => {
     fakeDb.sandbox.enable(sandboxFaketory.build({ drone_count: 1 }));
     const { pinia } = await renderViewAs("visitor");
-    await expect.element(page.getByRole("heading", { name: "Live map" })).toBeInTheDocument();
+    await expect.element(page.getByRole("region", { name: "Fleet map" })).toBeInTheDocument();
 
     fake.handlers?.onSandboxUpdated(fakeDb.sandbox.move({ state: "STOPPED" }));
     await expect.element(page.getByRole("heading", { name: "Simulation stopped" })).toBeInTheDocument();
-    await expect.element(page.getByRole("heading", { name: "Live map" })).not.toBeInTheDocument();
+    await expect.element(page.getByRole("region", { name: "Fleet map" })).not.toBeInTheDocument();
     useMapPickStore(pinia).startPlacing(5); // what the New simulation dialog does, in the header
-    await expect.element(page.getByText(/Click the map to place drone 1 of 5/)).toBeInTheDocument();
-    await expect.element(page.getByRole("heading", { name: "Live map" })).toBeInTheDocument();
+    await expect.element(page.getByRole("group", { name: "Pick on map" })).toBeInTheDocument();
+    await expect.element(page.getByRole("region", { name: "Fleet map" })).toBeInTheDocument();
     await expect.element(page.getByRole("heading", { name: "Simulation stopped" })).not.toBeInTheDocument();
     // Leaflet redraws its canvas on the next frame: let it, before the map goes away again.
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -233,7 +277,7 @@ describe("FleetView", () => {
 
     await renderViewAs("admin");
 
-    await expect.element(page.getByRole("heading", { name: "Live map" })).toBeInTheDocument();
+    await expect.element(page.getByRole("region", { name: "Fleet map" })).toBeInTheDocument();
     await expect.element(button(/Courier/).first()).toBeInTheDocument();
     expect(fakeDb.sandbox.starts).toEqual([]);
   });
@@ -255,13 +299,13 @@ describe("FleetView", () => {
     await renderView();
     await userEvent.click(button("Missions"));
     await expect.element(page.getByRole("button", { name: /Dispatching.*Courier/ })).toBeInTheDocument();
-    await expect.element(page.getByRole("heading", { name: "Live map" })).toBeInTheDocument();
-    await expect.element(page.getByText("Select a drone", { exact: true })).not.toBeInTheDocument();
+    await expect.element(page.getByRole("region", { name: "Fleet map" })).toBeInTheDocument();
+    await expect.element(page.getByText("Select a drone on the map or in the list")).not.toBeInTheDocument();
 
     fake.handlers?.onMissionUpdated(fakeDb.missions.move(missionFaketory.build().id, "ACTIVE"));
 
     await expect.element(page.getByRole("button", { name: /Active.*Courier/ })).toBeInTheDocument();
-    await userEvent.click(button("Drone view"));
-    await expect.element(page.getByRole("region", { name: "Command log" })).toBeInTheDocument();
+    await userEvent.click(button("Drone"));
+    await expect.element(page.getByText("Select a drone on the map or in the list")).toBeInTheDocument();
   });
 });

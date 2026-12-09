@@ -9,7 +9,7 @@ export interface LayoutSizes {
   map: number; // map card height, px
 }
 
-export const DEFAULTS: LayoutSizes = { fleet: 270, panel: 330, map: 420 };
+export const DEFAULTS: LayoutSizes = { fleet: 260, panel: 340, map: 420 };
 export const SIDE_MIN = 200;
 export const SIDE_MAX = 480;
 export const CENTER_MIN = 320;

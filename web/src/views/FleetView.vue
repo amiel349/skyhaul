@@ -2,13 +2,13 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import AlertList from "../components/AlertList.vue";
-import AppButton from "../components/AppButton.vue";
 import DronePanel from "../components/DronePanel.vue";
 import FleetList from "../components/FleetList.vue";
 import FleetMap from "../components/FleetMap.vue";
 import MissionPanel from "../components/MissionPanel.vue";
 import PanelSplitter from "../components/PanelSplitter.vue";
 import SandboxScreen from "../components/SandboxScreen.vue";
+import SegmentedControl, { type SegmentOption } from "../components/SegmentedControl.vue";
 import { useResizable } from "../layout/useResizable";
 import { useAuthStore } from "../stores/auth";
 import { useFleetStore } from "../stores/fleet";
@@ -27,10 +27,12 @@ const mapPick = useMapPickStore();
 
 /** What the right column shows. The page, its socket and the map stay as they are. */
 const side = ref<"drone" | "missions">("drone");
-const SIDES = [
-  { id: "drone", label: "Drone view" },
-  { id: "missions", label: "Missions" },
-] as const;
+const SIDES: SegmentOption<"drone" | "missions">[] = [
+  { value: "drone", label: "Drone", testid: "side-drone" },
+  { value: "missions", label: "Missions", testid: "side-missions" },
+];
+/** The alert tray shows its rows: the map gives it room and the divider appears. Folded, it is one 36 px bar. */
+const trayOpen = ref(false);
 
 // A visitor's fleet is their simulation: without a running one, a screen takes its place. Not while
 // start points are being picked, which needs the map. Staff always see the fleet.
@@ -90,22 +92,6 @@ onBeforeUnmount(() => {
 <template>
   <div class="page">
     <SandboxScreen v-if="showScreen" />
-    <p
-      v-else-if="fleet.loaded.failed"
-      role="alert"
-      class="msg"
-      data-testid="fleet-error"
-    >
-      Could not load the drones
-    </p>
-    <p
-      v-else-if="fleet.loaded.done && fleet.list.length === 0"
-      class="msg"
-      role="status"
-      data-testid="fleet-empty"
-    >
-      No drones yet
-    </p>
     <main
       v-if="!showScreen"
       class="grid"
@@ -123,9 +109,13 @@ onBeforeUnmount(() => {
         @update:model-value="set('fleet', $event)"
         @reset="reset('fleet')"
       />
-      <div class="area-map">
+      <div
+        class="area-map"
+        :class="{ 'tray-open': trayOpen }"
+      >
         <FleetMap />
         <PanelSplitter
+          v-if="trayOpen"
           :model-value="sizes.map"
           :min="limits.map.min"
           :max="limits.map.max"
@@ -135,7 +125,7 @@ onBeforeUnmount(() => {
           @update:model-value="set('map', $event)"
           @reset="reset('map')"
         />
-        <AlertList />
+        <AlertList @expanded="trayOpen = $event" />
       </div>
       <PanelSplitter
         class="split-v"
@@ -149,27 +139,12 @@ onBeforeUnmount(() => {
         @update:model-value="set('panel', $event)"
         @reset="reset('panel')"
       />
-      <div
-        class="side"
-        :class="{ scrolls: side === 'missions' }"
-      >
-        <div
-          class="switch"
-          role="group"
-          aria-label="Side panel"
-        >
-          <AppButton
-            v-for="option in SIDES"
-            :key="option.id"
-            size="sm"
-            :variant="side === option.id ? 'primary' : 'secondary'"
-            :aria-pressed="side === option.id ? 'true' : 'false'"
-            :data-testid="`side-${option.id}`"
-            @click="side = option.id"
-          >
-            {{ option.label }}
-          </AppButton>
-        </div>
+      <div class="side">
+        <SegmentedControl
+          v-model="side"
+          label="Side panel"
+          :options="SIDES"
+        />
         <MissionPanel v-if="side === 'missions'" />
         <DronePanel v-else />
       </div>
@@ -181,19 +156,15 @@ onBeforeUnmount(() => {
 .page {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 12px;
+  gap: var(--space-3);
+  padding: var(--space-3);
   flex: 1;
   min-height: 0;
-}
-.msg {
-  margin: 0;
-  color: var(--muted);
 }
 .grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
+  gap: var(--space-3);
   min-width: 0;
 }
 .area-map {
@@ -202,9 +173,31 @@ onBeforeUnmount(() => {
   min-width: 0;
   min-height: 0;
 }
+/* Phone: the map first, then its alerts bar, then the fleet and the inspector (the page scrolls). */
+.area-map {
+  order: 1;
+}
+.area-list {
+  order: 2;
+}
+.side {
+  order: 3;
+}
+.area-map:not(.tray-open) {
+  gap: var(--space-2);
+}
 .area-map > :first-child {
   flex: none;
+  height: clamp(300px, 60vh, 520px);
+}
+.area-map.tray-open > :first-child {
   height: var(--map-h);
+}
+.area-map > :last-child {
+  flex: none;
+}
+.area-map.tray-open > :last-child {
+  max-height: 45vh;
 }
 .split-v {
   display: none;
@@ -212,34 +205,50 @@ onBeforeUnmount(() => {
 .side {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--space-3);
   min-width: 0;
 }
-.switch {
-  display: flex;
-  gap: 6px;
+.side > :first-child {
+  align-self: flex-start;
 }
-/* Phone: one column, the list above the map (document order). Desktop: three columns. */
+/* Desktop: three columns, rail 260, map, inspector 340. Each column scrolls inside itself. */
 @media (min-width: 1001px) {
   .grid {
     flex: 1;
     min-height: 0;
     gap: 0;
-    grid-template-columns: var(--fleet-w) 12px minmax(0, 1fr) 12px var(--panel-w);
+    grid-template-columns: var(--fleet-w) var(--space-3) minmax(0, 1fr) var(--space-3) var(--panel-w);
+  }
+  .area-map,
+  .area-list,
+  .side {
+    order: 0;
   }
   .split-v {
     display: block;
   }
   .area-list {
+    min-height: 0;
+  }
+  .area-map > :first-child {
+    flex: 1;
+    height: auto;
+  }
+  .area-map.tray-open > :first-child {
+    flex: none;
+    height: var(--map-h);
+  }
+  .area-map.tray-open > :last-child {
+    flex: 1;
+    max-height: none;
+    min-height: 120px;
+  }
+  /* A long form, log or planner scrolls inside the column; the map does not move away. */
+  .side {
     overflow-y: auto;
     min-height: 0;
   }
-  /* A long planner or timeline scrolls inside the column; the map does not move away. */
-  .side.scrolls {
-    overflow-y: auto;
-    min-height: 0;
-  }
-  .side.scrolls > * {
+  .side > * {
     flex: none;
   }
 }

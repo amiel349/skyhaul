@@ -8,6 +8,7 @@ import { renderComponent } from "../../tests/render";
 import { worker } from "../../tests/worker";
 import { useAlertsStore } from "../stores/alerts";
 import { useFleetStore } from "../stores/fleet";
+import { THEMES, axeViolations, useTheme } from "../../tests/axe";
 import RemoveFilteredAlerts from "./RemoveFilteredAlerts.vue";
 
 const A1 = "00000000-0000-4000-8000-0000000000a1";
@@ -15,8 +16,14 @@ const A2 = "00000000-0000-4000-8000-0000000000a2";
 const A3 = "00000000-0000-4000-8000-0000000000a3";
 const acked = { acknowledged_by: "u1", acknowledged_at: "2026-01-01T00:05:00Z" };
 
-const header = (count: number) =>
-  page.getByRole("button", { name: `Remove ${count} filtered ${count === 1 ? "alert" : "alerts"}`, exact: true });
+const trigger = () => page.getByRole("button", { name: "Actions for the filtered alerts" });
+const item = (count: number) =>
+  page.getByRole("menuitem", { name: `Remove ${count} filtered ${count === 1 ? "alert" : "alerts"}`, exact: true });
+/** Open the ⋯ menu and choose Remove N filtered alerts. */
+async function ask(count: number): Promise<void> {
+  await userEvent.click(trigger());
+  await userEvent.click(item(count));
+}
 const dialog = () => page.getByRole("dialog", { name: "Remove filtered alerts?" });
 const confirm = () => dialog().getByRole("button", { name: "Remove", exact: true });
 
@@ -36,15 +43,28 @@ const three = () => [
 ];
 
 describe("RemoveFilteredAlerts", () => {
-  it("labels the button with the number of filtered alerts, follows the filters and is disabled at 0", async () => {
+  it("offers Remove N filtered alerts in a ⋯ menu that follows the filters, and offers nothing at 0", async () => {
     const { alerts } = await renderWith(three());
-    await expect.element(header(3)).toBeEnabled();
+    await userEvent.click(trigger());
+    await expect.element(item(3)).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
 
     alerts.setFilter({ severity: "CRITICAL" });
-    await expect.element(header(2)).toBeEnabled();
+    await userEvent.click(trigger());
+    await expect.element(item(2)).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
     alerts.setFilter({ severity: "INFO" });
 
-    await expect.element(header(0)).toBeDisabled();
+    await expect.element(trigger()).not.toBeInTheDocument();
+  });
+
+  it("opens the menu and its item from the keyboard", async () => {
+    await renderWith(three());
+    (trigger().element() as HTMLElement).focus();
+
+    await userEvent.keyboard("{Enter}{Enter}");
+
+    await expect.element(dialog()).toMatchTextContent("This removes 3 alerts"); // counted: nothing is left in flight
   });
 
   it("always opens a dialog with the exact count, the filters in words and the unacknowledged count", async () => {
@@ -56,7 +76,7 @@ describe("RemoveFilteredAlerts", () => {
     await useFleetStore(pinia).loadAll();
     alerts.setFilter({ severity: "CRITICAL", droneId: "d1" });
 
-    await userEvent.click(header(2));
+    await ask(2);
 
     await expect.element(dialog()).toMatchTextContent("This removes 2 alerts for everyone.");
     await expect.element(dialog()).toMatchTextContent("Filters: severity critical, drone Courier 1, open only.");
@@ -71,7 +91,7 @@ describe("RemoveFilteredAlerts", () => {
     const all = three();
     await renderWith(all, all.slice(0, 2));
 
-    await userEvent.click(header(2));
+    await ask(2);
 
     await expect.element(dialog()).toMatchTextContent("This removes 3 alerts");
     await expect.element(dialog()).toMatchTextContent("how many of them are not acknowledged yet is not known");
@@ -81,12 +101,12 @@ describe("RemoveFilteredAlerts", () => {
   it("on Confirm removes with the same filters and the confirmed count, and the rows leave the table", async () => {
     const { alerts } = await renderWith(three());
     alerts.setFilter({ severity: "CRITICAL" });
-    await userEvent.click(header(2));
+    await ask(2);
     await expect.element(confirm()).toBeEnabled();
 
     await userEvent.click(confirm());
 
-    await expect.element(header(0)).toBeDisabled();
+    await expect.element(trigger()).not.toBeInTheDocument();
     await expect.element(dialog()).not.toBeInTheDocument();
     expect(fakeDb.alerts.bulkRemovals.at(-1)).toEqual({
       filter: { severity: "CRITICAL", open: true },
@@ -98,7 +118,7 @@ describe("RemoveFilteredAlerts", () => {
 
   it("removes nothing on a 409 alerts_changed, counts again and asks again", async () => {
     await renderWith(three());
-    await userEvent.click(header(3));
+    await ask(3);
     await expect.element(dialog()).toMatchTextContent("This removes 3 alerts");
     fakeDb.alerts.add(alertFaketory.build({ id: "00000000-0000-4000-8000-0000000000a4" }));
 
@@ -116,7 +136,7 @@ describe("RemoveFilteredAlerts", () => {
   it("says when only the newest 500 will go, and afterwards that more remain", async () => {
     worker.use(alertEndpoints.previewCapped());
     await renderWith(three());
-    await userEvent.click(header(3));
+    await ask(3);
     await expect.element(dialog()).toMatchTextContent("Only the newest 500 are removed now; the rest remain.");
     // The fake holds 3, so a real removal of "500" is answered by this override.
     worker.use(alertEndpoints.removeCapped());
@@ -125,7 +145,7 @@ describe("RemoveFilteredAlerts", () => {
 
     await expect.element(page.getByRole("status")).toMatchTextContent("Removed 500 alerts. More alerts match");
     await expect.element(dialog()).not.toBeInTheDocument();
-    await expect.element(header(3)).toBeEnabled(); // what the server still lists stays in the table
+    await expect.element(trigger()).toBeInTheDocument(); // what the server still lists stays in the table
   });
 
   it.each([
@@ -133,7 +153,7 @@ describe("RemoveFilteredAlerts", () => {
     [500, "Could not remove the alerts"],
   ])("keeps the rows and says why when the bulk call answers %i, and lets the user try again", async (status, message) => {
     await renderWith(three());
-    await userEvent.click(header(3));
+    await ask(3);
     await expect.element(confirm()).toBeEnabled();
     worker.use(...alertEndpoints.failRemovalWith(status));
 
@@ -141,6 +161,15 @@ describe("RemoveFilteredAlerts", () => {
 
     await expect.element(page.getByRole("alert")).toHaveTextContent(message);
     await expect.element(dialog()).not.toBeInTheDocument();
-    await expect.element(header(3)).toBeEnabled();
+    await expect.element(trigger()).toBeInTheDocument();
+  });
+
+  it.each(THEMES)("has no accessibility violations in the %s theme, with the menu and the dialog open", async (theme) => {
+    useTheme(theme);
+    await renderWith(three());
+    await userEvent.click(trigger());
+    await expect.element(item(3)).toBeInTheDocument();
+
+    expect(await axeViolations()).toEqual([]);
   });
 });

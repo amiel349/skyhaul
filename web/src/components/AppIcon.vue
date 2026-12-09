@@ -23,6 +23,7 @@ const ICONS = {
   plus: [{ d: "M12 5v14M5 12h14" }],
   check: [{ d: "M5 12.5l4.5 4.5L19 7.5" }],
   alert: [{ d: "M12 4l9 16H3z" }, { d: "M12 10v4" }, { d: "M12 17h.01" }],
+  layers: [{ d: "M12 3l9 5-9 5-9-5 9-5z" }, { d: "M3 13l9 5 9-5" }],
   crosshair: [{ d: "M12 19a7 7 0 1 0 0-14 7 7 0 0 0 0 14z" }, { d: "M12 2v4M12 18v4M2 12h4M18 12h4" }],
 } satisfies Record<string, Shape[]>;
 

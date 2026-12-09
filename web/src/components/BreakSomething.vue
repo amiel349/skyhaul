@@ -6,6 +6,8 @@ import type { SandboxFaultAction } from "../api/types";
 import { useAuthStore } from "../stores/auth";
 import { useSandboxStore, type FaultResult } from "../stores/sandbox";
 import AppButton from "./AppButton.vue";
+import ConfirmDialog from "./ConfirmDialog.vue";
+import Disclosure from "./Disclosure.vue";
 
 const props = defineProps<{ droneId: string }>();
 
@@ -27,6 +29,16 @@ watch(
   () => (result.value = null),
 );
 
+// Draining the battery can leave the drone unable to recover: that is said where it is confirmed, not all the time.
+const confirmingDrain = ref(false);
+function askDrain(): void {
+  confirmingDrain.value = true;
+}
+function confirmDrain(): void {
+  confirmingDrain.value = false;
+  void inject("BATTERY_DRAIN");
+}
+
 async function inject(action: SandboxFaultAction): Promise<void> {
   if (pending.value) return;
   const droneId = props.droneId;
@@ -43,50 +55,44 @@ async function inject(action: SandboxFaultAction): Promise<void> {
   <section
     v-if="visible"
     class="break"
-    aria-labelledby="break-heading"
+    aria-label="Break something"
     data-testid="break-something"
   >
-    <h3 id="break-heading">
-      Break something
-    </h3>
-    <div class="buttons">
-      <AppButton
-        size="sm"
-        :loading="pending === 'LINK_LOSS_30S'"
-        :disabled="pending !== null"
-        data-testid="fault-link-loss"
-        @click="void inject('LINK_LOSS_30S')"
-      >
-        Drop link for 30 s
-      </AppButton>
-      <AppButton
-        size="sm"
-        :loading="pending === 'NACK_NEXT'"
-        :disabled="pending !== null"
-        data-testid="fault-nack-next"
-        @click="void inject('NACK_NEXT')"
-      >
-        Reject next command
-      </AppButton>
-      <AppButton
-        size="sm"
-        variant="danger"
-        :loading="pending === 'BATTERY_DRAIN'"
-        :disabled="pending !== null"
-        aria-describedby="fault-drain-warning"
-        data-testid="fault-battery-drain"
-        @click="void inject('BATTERY_DRAIN')"
-      >
-        Drain battery
-      </AppButton>
-    </div>
-    <p
-      id="fault-drain-warning"
-      class="warn"
-      data-testid="fault-drain-warning"
+    <Disclosure
+      label="Break something (demo)"
+      testid="break-disclosure"
     >
-      Warning: after a battery drain the drone may not recover. New simulation gives you fresh drones.
-    </p>
+      <div class="buttons">
+        <AppButton
+          size="sm"
+          :loading="pending === 'LINK_LOSS_30S'"
+          :disabled="pending !== null"
+          data-testid="fault-link-loss"
+          @click="void inject('LINK_LOSS_30S')"
+        >
+          Drop link for 30 s
+        </AppButton>
+        <AppButton
+          size="sm"
+          :loading="pending === 'NACK_NEXT'"
+          :disabled="pending !== null"
+          data-testid="fault-nack-next"
+          @click="void inject('NACK_NEXT')"
+        >
+          Reject next command
+        </AppButton>
+        <AppButton
+          size="sm"
+          variant="danger"
+          :loading="pending === 'BATTERY_DRAIN'"
+          :disabled="pending !== null"
+          data-testid="fault-battery-drain"
+          @click="askDrain"
+        >
+          Drain battery
+        </AppButton>
+      </div>
+    </Disclosure>
     <!-- Always there, so a screen reader hears the text that appears in it. -->
     <p
       class="done"
@@ -103,6 +109,18 @@ async function inject(action: SandboxFaultAction): Promise<void> {
     >
       {{ result.message }}
     </p>
+    <ConfirmDialog
+      :open="confirmingDrain"
+      title="Drain the battery?"
+      confirm-label="Drain battery"
+      testid="fault-drain-dialog"
+      @confirm="confirmDrain"
+      @cancel="confirmingDrain = false"
+    >
+      <p data-testid="fault-drain-warning">
+        After a battery drain the drone may not recover. New simulation gives you fresh drones.
+      </p>
+    </ConfirmDialog>
   </section>
 </template>
 
@@ -110,33 +128,20 @@ async function inject(action: SandboxFaultAction): Promise<void> {
 .break {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
-}
-h3 {
-  margin: 0;
-  font-size: var(--text-xs);
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--muted);
+  gap: var(--space-2);
 }
 .buttons {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-2);
 }
 p {
   margin: 0;
   font-size: var(--text-xs);
 }
-.warn {
-  color: var(--warn);
-}
 .done:empty {
   /* Takes no room until it says something, and stays in the accessibility tree. */
-  margin-top: -8px;
+  display: none;
 }
 .err {
   color: var(--crit);

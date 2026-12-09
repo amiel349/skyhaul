@@ -1,21 +1,33 @@
 <script setup lang="ts">
-import { computed } from "vue";
+// The inspector: the drone's name and its four or five facts that matter (state, battery and minutes left, speed,
+// altitude, target and the time to it), everything else under Details, then the command form and the compact log.
+import { computed, watch } from "vue";
+import { useRouter } from "vue-router";
+import { DELAYED } from "../eta/display";
+import { missionTitle } from "../missions/title";
 import { useAuthStore } from "../stores/auth";
 import { useEtaStore } from "../stores/eta";
 import { useFleetStore } from "../stores/fleet";
+import { useMissionsStore } from "../stores/missions";
 import { useSelectionStore } from "../stores/selection";
+import AppButton from "./AppButton.vue";
 import BatteryBar from "./BatteryBar.vue";
 import BreakSomething from "./BreakSomething.vue";
 import CommandForm from "./CommandForm.vue";
 import CommandList from "./CommandList.vue";
-import { formatDuration, formatPoint, formatTimestamp, humanize, NO_DATA } from "./format";
+import Disclosure from "./Disclosure.vue";
+import EmptyState from "./EmptyState.vue";
+import { formatPoint, NO_DATA } from "./format";
+import IconButton from "./IconButton.vue";
+import RelTime from "./RelTime.vue";
 import StatusChip from "./StatusChip.vue";
-import { linkChip } from "./status";
 
 const auth = useAuthStore();
 const fleet = useFleetStore();
 const etaStore = useEtaStore();
+const missions = useMissionsStore();
 const selection = useSelectionStore();
+const router = useRouter();
 const drone = computed(() => (selection.selectedId ? fleet.drones.get(selection.selectedId) : undefined));
 const state = computed(() => drone.value?.state ?? null);
 // Recomputed with every telemetry message; the store keeps the text steady between refreshes.
@@ -25,144 +37,204 @@ const position = computed(() => state.value?.position ?? null);
 const canCommand = computed(() => auth.can("command:send"));
 const stale = computed(() => state.value?.link === "LOST");
 const armed = computed(() => (state.value?.armed == null ? NO_DATA : state.value.armed ? "Yes" : "No"));
+
+/** Minutes of flight left, in words: "about 12 min left". */
+const remaining = computed(() => {
+  const seconds = state.value?.est_remaining_s;
+  if (seconds == null) return "";
+  return seconds < 60 ? "under 1 min left" : `about ${Math.round(seconds / 60)} min left`;
+});
+const oneDecimal = (value: number): number => Math.round(value * 10) / 10;
+
+// The mission by its title, never by its UUID. The live ones are read when the drone has one we do not hold yet.
+const missionId = computed(() => state.value?.mission_id ?? null);
+watch(
+  missionId,
+  (id) => {
+    if (id && !missions.byId.has(id)) void missions.loadLive();
+  },
+  { immediate: true },
+);
+const mission = computed(() => {
+  if (!missionId.value) return NO_DATA;
+  const known = missions.byId.get(missionId.value);
+  return known ? missionTitle(known) : `Mission ${missionId.value.slice(0, 8)}`;
+});
+
+function backToFleet(): void {
+  selection.select(null);
+  void router.push({ name: "fleet" });
+}
 </script>
 
 <template>
-  <div class="col">
-    <section
-      class="card"
-      aria-labelledby="drone-heading"
-      data-testid="drone-panel"
+  <section
+    class="panel"
+    aria-label="Drone"
+    data-testid="drone-panel"
+  >
+    <EmptyState
+      v-if="!drone && selection.notFoundId"
+      icon="alert"
+      text="Drone not found"
+      role="alert"
+      testid="drone-not-found"
     >
-      <h2 id="drone-heading">
-        Drone
-      </h2>
-      <p
-        v-if="!drone && selection.notFoundId"
-        class="empty"
-        role="alert"
-        data-testid="drone-not-found"
+      <AppButton
+        size="sm"
+        data-testid="drone-back"
+        @click="backToFleet"
       >
-        Drone not found
+        Back to fleet
+      </AppButton>
+    </EmptyState>
+    <EmptyState
+      v-else-if="!drone && selection.notice"
+      icon="alert"
+      :text="selection.notice"
+      role="alert"
+      testid="drone-panel-notice"
+    >
+      <AppButton
+        size="sm"
+        data-testid="drone-back"
+        @click="backToFleet"
+      >
+        Back to fleet
+      </AppButton>
+    </EmptyState>
+    <EmptyState
+      v-else-if="!drone"
+      icon="crosshair"
+      text="Select a drone on the map or in the list"
+      testid="drone-panel-empty"
+    />
+    <div
+      v-else
+      class="detail"
+    >
+      <div class="head">
+        <strong
+          class="name"
+          :title="drone.id"
+          data-testid="drone-panel-name"
+        >{{ drone.name }}</strong>
+        <IconButton
+          icon="crosshair"
+          label="Follow on map"
+          :aria-pressed="selection.follow ? 'true' : 'false'"
+          data-testid="drone-panel-follow"
+          @click="selection.setFollow(!selection.follow)"
+        />
+      </div>
+      <p
+        v-if="stale"
+        class="banner"
+        role="status"
+        data-testid="drone-panel-stale"
+      >
+        Link lost
+        <RelTime
+          :iso="state?.last_seen_at"
+          testid="drone-panel-last-seen"
+        />
+        · values are the last received
       </p>
       <p
-        v-else-if="!drone && selection.notice"
-        class="empty"
-        role="alert"
-        data-testid="drone-panel-notice"
+        v-if="!state"
+        class="muted"
+        data-testid="drone-panel-waiting"
       >
-        {{ selection.notice }}
+        Waiting for telemetry
       </p>
-      <p
-        v-else-if="!drone"
-        class="empty"
-        data-testid="drone-panel-empty"
-      >
-        Select a drone
-      </p>
-      <div
+      <dl
         v-else
-        class="detail"
+        class="facts"
+        :class="{ stale }"
+        :data-stale="stale"
+        data-testid="drone-panel-facts"
       >
-        <div class="head">
-          <strong data-testid="drone-panel-name">{{ drone.name }}</strong>
-          <span
-            class="mono muted"
-            data-testid="drone-panel-id"
-          >{{ drone.id }}</span>
-        </div>
-        <label class="follow">
-          <input
-            type="checkbox"
-            :checked="selection.follow"
-            data-testid="drone-panel-follow"
-            @change="selection.setFollow(($event.target as HTMLInputElement).checked)"
-          >
-          Follow on map
-        </label>
-        <p
-          v-if="stale"
-          class="stale"
-          role="status"
-          data-testid="drone-panel-stale"
-        >
-          Link lost. Last seen
-          <span
-            class="mono"
-            data-testid="drone-panel-last-seen"
-          >{{ formatTimestamp(state?.last_seen_at) }}</span>.
-          Values below may be out of date.
-        </p>
-        <dl
-          class="facts"
-          :class="{ stale }"
-          :data-stale="stale"
-          data-testid="drone-panel-facts"
-        >
-          <div>
-            <dt>Flight state</dt>
-            <dd
-              :data-state="state?.flight_state ?? 'NO_DATA'"
+        <div>
+          <dt>State</dt>
+          <dd>
+            <StatusChip
+              v-if="state.flight_state"
+              :state="state.flight_state"
+              tone="neutral"
+              testid="drone-panel-flight-state"
+            />
+            <span
+              v-else
+              data-state="NO_DATA"
               data-testid="drone-panel-flight-state"
-            >
-              {{ state?.flight_state ? humanize(state.flight_state) : NO_DATA }}
-            </dd>
-          </div>
+            >{{ NO_DATA }}</span>
+          </dd>
+        </div>
+        <div>
+          <dt>Battery</dt>
+          <dd class="battery">
+            <BatteryBar
+              :pct="state.battery_pct"
+              testid="drone-panel-battery"
+            />
+            <span
+              v-if="remaining"
+              class="muted"
+              data-testid="drone-panel-remaining"
+            >{{ remaining }}</span>
+          </dd>
+        </div>
+        <div>
+          <dt>Speed</dt>
+          <dd
+            class="mono"
+            data-testid="drone-panel-speed"
+          >
+            {{ position ? `${oneDecimal(position.ground_speed_mps)} m/s` : NO_DATA }}
+          </dd>
+        </div>
+        <div>
+          <dt>Altitude</dt>
+          <dd
+            class="mono"
+            data-testid="drone-panel-altitude"
+          >
+            {{ position ? `${Math.round(position.altitude_m)} m` : NO_DATA }}
+          </dd>
+        </div>
+        <div v-if="state.target">
+          <dt>Target</dt>
+          <dd
+            class="mono"
+            data-testid="drone-panel-target"
+          >
+            {{ formatPoint(state.target) }}
+          </dd>
+        </div>
+        <div v-if="eta">
+          <dt>Time to target</dt>
+          <dd data-testid="drone-panel-eta">
+            <StatusChip
+              v-if="eta === DELAYED"
+              state="DELAYED"
+              tone="warn"
+              text="Delayed"
+            />
+            <template v-else>
+              {{ eta }}
+            </template>
+          </dd>
+        </div>
+      </dl>
+      <Disclosure
+        label="Details"
+        testid="drone-details"
+      >
+        <dl class="facts details">
           <div>
             <dt>Armed</dt>
             <dd data-testid="drone-panel-armed">
               {{ armed }}
-            </dd>
-          </div>
-          <div>
-            <dt>Battery</dt>
-            <dd>
-              <BatteryBar
-                :pct="state?.battery_pct"
-                testid="drone-panel-battery"
-              />
-            </dd>
-          </div>
-          <div>
-            <dt>Remaining</dt>
-            <dd
-              class="mono"
-              data-testid="drone-panel-remaining"
-            >
-              {{ formatDuration(state?.est_remaining_s) }}
-            </dd>
-          </div>
-          <div>
-            <dt>Link</dt>
-            <dd data-testid="drone-panel-link">
-              <StatusChip v-bind="linkChip(drone)" />
-            </dd>
-          </div>
-          <div>
-            <dt>Last heartbeat</dt>
-            <dd
-              class="mono"
-              data-testid="drone-panel-heartbeat"
-            >
-              {{ formatTimestamp(state?.last_heartbeat_at) }}
-            </dd>
-          </div>
-          <div>
-            <dt>Position</dt>
-            <dd
-              class="mono"
-              data-testid="drone-panel-position"
-            >
-              {{ formatPoint(position) }}
-            </dd>
-          </div>
-          <div>
-            <dt>Altitude</dt>
-            <dd
-              class="mono"
-              data-testid="drone-panel-altitude"
-            >
-              {{ position ? `${position.altitude_m} m` : NO_DATA }}
             </dd>
           </div>
           <div>
@@ -174,139 +246,121 @@ const armed = computed(() => (state.value?.armed == null ? NO_DATA : state.value
               {{ position ? `${Math.round(position.heading_deg) % 360}°` : NO_DATA }}
             </dd>
           </div>
-          <div>
-            <dt>Speed</dt>
+          <div class="wide">
+            <dt>Position</dt>
             <dd
               class="mono"
-              data-testid="drone-panel-speed"
+              data-testid="drone-panel-position"
             >
-              {{ position ? `${position.ground_speed_mps} m/s` : NO_DATA }}
+              {{ formatPoint(position) }}
             </dd>
           </div>
           <div>
-            <dt>Target</dt>
-            <dd
-              class="mono"
-              data-testid="drone-panel-target"
-            >
-              {{ formatPoint(state?.target) }}
-            </dd>
-          </div>
-          <div v-if="eta">
-            <dt>Time to target</dt>
-            <dd
-              class="muted"
-              data-testid="drone-panel-eta"
-            >
-              {{ eta }}
+            <dt>Last heartbeat</dt>
+            <dd data-testid="drone-panel-heartbeat-cell">
+              <RelTime
+                :iso="state?.last_heartbeat_at"
+                testid="drone-panel-heartbeat"
+              />
             </dd>
           </div>
           <div>
             <dt>Mission</dt>
+            <dd data-testid="drone-panel-mission">
+              {{ mission }}
+            </dd>
+          </div>
+          <div class="wide">
+            <dt>ID</dt>
             <dd
               class="mono"
-              data-testid="drone-panel-mission"
+              data-testid="drone-panel-id"
             >
-              {{ state?.mission_id ?? NO_DATA }}
+              {{ drone.id }}
             </dd>
           </div>
         </dl>
-        <div
-          v-if="canCommand"
-          data-testid="drone-panel-commands"
-        >
-          <CommandForm
-            :drone-id="drone.id"
-            :link-lost="stale"
-            :live-state="state"
-          />
-        </div>
-        <BreakSomething :drone-id="drone.id" />
-      </div>
-    </section>
-
-    <section
-      v-if="canCommand"
-      class="card"
-      aria-labelledby="log-heading"
-      data-testid="command-log"
-    >
-      <h2 id="log-heading">
-        Command log
-      </h2>
-      <div class="log">
-        <CommandList
-          v-if="drone"
+      </Disclosure>
+      <div
+        v-if="canCommand"
+        data-testid="drone-panel-commands"
+      >
+        <CommandForm
           :drone-id="drone.id"
+          :link-lost="stale"
+          :live-state="state"
         />
-        <p
-          v-else
-          class="empty"
-          data-testid="command-log-empty"
-        >
-          No commands yet
-        </p>
       </div>
-    </section>
-  </div>
+      <BreakSomething :drone-id="drone.id" />
+      <section
+        v-if="canCommand"
+        class="log"
+        aria-labelledby="log-heading"
+        data-testid="command-log"
+      >
+        <h3 id="log-heading">
+          Command log
+        </h3>
+        <CommandList :drone-id="drone.id" />
+      </section>
+    </div>
+  </section>
 </template>
 
 <style scoped>
-.col {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-}
-.card {
+.panel {
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
   min-width: 0;
 }
-h2 {
-  margin: 0;
-  padding: 11px 14px;
-  font-size: var(--text-xs);
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--muted);
-  border-bottom: 1px solid var(--line);
-}
-.empty,
 .muted {
   color: var(--muted);
   margin: 0;
 }
-.empty {
-  padding: 14px;
-}
 .detail {
-  padding: 14px;
+  padding: var(--space-3);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--space-3);
 }
 .head {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.name {
+  min-width: 0;
+  font-size: var(--text-lg);
+  font-weight: 600;
   overflow-wrap: anywhere;
+}
+/* One banner for a lost link; the facts under it go quiet instead of red. */
+.banner {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-sm);
+  color: var(--crit);
+  background: var(--tint-crit);
+  border: 1px dashed var(--crit);
+  border-radius: var(--radius-md);
 }
 .facts {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px 12px;
+  gap: var(--space-2) var(--space-3);
   margin: 0;
 }
 .facts div {
   min-width: 0;
 }
+.facts .wide {
+  grid-column: 1 / -1;
+}
 dt {
   font-size: var(--text-xs);
   color: var(--muted);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
 }
 dd {
   margin: 0;
@@ -314,27 +368,25 @@ dd {
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
-.follow {
+.battery {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-}
-.stale {
-  margin: 0;
-  padding: 8px 10px;
-  border: 1px solid var(--crit);
-  border-radius: var(--radius-md);
-  color: var(--crit);
+  flex-direction: column;
+  gap: 2px;
 }
 .facts.stale dd {
-  opacity: 0.6;
-  font-style: italic;
+  color: var(--muted);
+}
+.mono {
+  font-family: var(--font-mono);
 }
 .log {
-  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
 }
-.log .empty {
-  padding: 0;
+.log h3 {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
 }
 </style>

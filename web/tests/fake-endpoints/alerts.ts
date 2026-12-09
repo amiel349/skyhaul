@@ -114,6 +114,10 @@ export const alertEndpoints = {
       );
     });
   },
+  /** Override: GET /alerts is never answered, so a screen can be seen while it is still loading. */
+  hangList() {
+    return http.get(apiUrl("/alerts"), () => new Promise<Response>(() => undefined));
+  },
   /** Override: GET /alerts answers `status` with an error body. */
   failListWith(status: number) {
     return http.get(apiUrl("/alerts"), () =>

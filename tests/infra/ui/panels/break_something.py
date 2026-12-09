@@ -8,6 +8,11 @@ class BreakSomethingPanelLocators:
         self._root = root
 
     @property
+    def disclosure(self) -> Locator:
+        """The fold that holds the faults."""
+        return self._root.get_by_test_id("break-disclosure-toggle")
+
+    @property
     def reject_next_command_button(self) -> Locator:
         return self._root.get_by_role("button", name="Reject next command", exact=True)
 
@@ -30,4 +35,6 @@ class BreakSomethingPanel:
 
     def reject_next_command(self) -> None:
         """The drone refuses the next command it is sent, once, with the reason INJECTED."""
+        if self.locators.disclosure.get_attribute("aria-expanded") == "false":
+            self.locators.disclosure.click()
         self.locators.reject_next_command_button.click()

@@ -132,6 +132,7 @@ class TestVisitorSimulation:
         second = visitor.wait_for_simulation(SandboxState.RUNNING, other_than=first.namespace)
         (drone_id,) = second.drone_ids
         fleet_page.fleet_list.row(drone_id).select()
+        fleet_page.drone_panel.show_details()
         expect(fleet_page.locators.live_connection).to_be_visible()
         # The page read "No" over REST (it loads the fleet when the new run is RUNNING and
         # when the socket joins). Nothing reads it again while the run is RUNNING: it only

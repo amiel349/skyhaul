@@ -1,21 +1,28 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, shallowReactive, shallowRef } from "vue";
+// The alert tray under the map: a 36 px bar that says how many alerts are open, and opens to the rows that
+// need someone. It reads every open alert (store `open`), whatever the Alerts page filters say.
+import { computed, nextTick, onMounted, ref, shallowReactive, shallowRef, watch } from "vue";
 import type { Alert, AlertSeverity, Command } from "../api/types";
 import { blockedReason } from "../commands/availability";
-import { useAlertsStore, type SeverityFilter } from "../stores/alerts";
+import { COMMAND_LABEL, commandOutcome, type Outcome } from "../commands/outcome";
+import { useAlertsStore } from "../stores/alerts";
 import { useAuthStore } from "../stores/auth";
 import { useCommandsStore } from "../stores/commands";
 import { useConnectionStore } from "../stores/connection";
 import { useFleetStore } from "../stores/fleet";
 import { useSelectionStore } from "../stores/selection";
-import { formatTimestamp } from "./format";
-import AlertBadge from "./AlertBadge.vue";
 import AppButton from "./AppButton.vue";
-import AppSelect from "./AppSelect.vue";
+import AppIcon from "./AppIcon.vue";
 import ConfirmDialog from "./ConfirmDialog.vue";
-import RemoveFilteredAlerts from "./RemoveFilteredAlerts.vue";
+import RelTime from "./RelTime.vue";
+import RowMenu from "./RowMenu.vue";
 import StatusChip from "./StatusChip.vue";
 import type { Tone } from "./status";
+
+const emit = defineEmits<{
+  /** Whether the rows show. The page makes room for them (and the divider) only then. */
+  expanded: [open: boolean];
+}>();
 
 const alerts = useAlertsStore();
 const auth = useAuthStore();
@@ -24,10 +31,9 @@ const connection = useConnectionStore();
 const fleet = useFleetStore();
 const selection = useSelectionStore();
 
-// The list owns the first load (the page always renders it); a socket reconnect refetches in the fleet store.
+// The tray owns the first load (the page always renders it); a socket reconnect refetches in the fleet store.
 onMounted(() => void alerts.refetch());
 
-const SEVERITIES: SeverityFilter[] = ["ALL", "CRITICAL", "WARNING", "INFO"];
 const TONE: Record<AlertSeverity, Tone> = { CRITICAL: "crit", WARNING: "warn", INFO: "neutral" };
 
 // Without the permission a control is not there at all. The server checks it on every call.
@@ -47,40 +53,20 @@ const goingHome = shallowReactive(new Set<string>());
 /** What came of pressing it on an alert: the command the server took, or why there is none. */
 const homeSent = shallowReactive(new Map<string, { command: Command } | { error: string }>());
 
-interface Outcome {
-  text: string;
-  failed: boolean;
-}
-
-function commandOutcome(command: Command): Outcome {
-  switch (command.status) {
-    case "PENDING":
-    case "SENT":
-      return { text: "Return home sent. Waiting for the drone.", failed: false };
-    case "ACKED":
-      return { text: "The drone accepted Return home.", failed: false };
-    case "NACKED": {
-      const why = [command.nack_reason, command.nack_detail].filter(Boolean).join(": ");
-      return { text: `The drone refused Return home. ${why}`.trim(), failed: true };
-    }
-    case "TIMED_OUT":
-      return { text: "No reply from the drone to Return home.", failed: true };
-    case "FAILED":
-      return { text: "Return home was not sent to the drone.", failed: true };
-  }
-}
-
 /** Follows the command, so a later ACK, NACK or timeout shows on the alert too. */
 function homeOutcome(alert: Alert): Outcome | null {
   const sent = homeSent.get(alert.id);
   if (!sent) return null;
   if ("error" in sent) return { text: sent.error, failed: true };
-  return commandOutcome(commands.forDrone(alert.drone_id).find((row) => row.id === sent.command.id) ?? sent.command);
+  return commandOutcome(
+    commands.forDrone(alert.drone_id).find((row) => row.id === sent.command.id) ?? sent.command,
+    COMMAND_LABEL.RETURN_HOME,
+  );
 }
 
 /** The alerts in the table with what to show about Go home on each. */
 const homeOutcomes = computed(
-  () => new Map(alerts.visible.map((alert) => [alert.id, homeOutcome(alert)] as const)),
+  () => new Map(alerts.open.map((alert) => [alert.id, homeOutcome(alert)] as const)),
 );
 
 async function goHome(alert: Alert): Promise<void> {
@@ -98,34 +84,73 @@ async function goHome(alert: Alert): Promise<void> {
 }
 
 const droneName = (id: string): string => fleet.drones.get(id)?.name ?? id;
-// Every drone that is known or has an alert, so an alert for an unknown drone can still be filtered.
-const droneOptions = computed(() => {
-  const ids = new Set<string>(fleet.drones.keys());
-  for (const alert of alerts.byId.values()) ids.add(alert.drone_id);
-  // The chosen drone stays an option after its last alert is removed.
-  if (alerts.filter.droneId) ids.add(alerts.filter.droneId);
-  return [...ids].sort().map((id) => ({ id, name: droneName(id) }));
-});
-
-const severityOptions = SEVERITIES.map((value) => ({ value, label: value === "ALL" ? "All severities" : value }));
-const OPEN_OPTIONS = [
-  { value: "open", label: "Open only" },
-  { value: "all", label: "All alerts" },
-];
-const droneSelectOptions = computed(() => [
-  { value: "", label: "All drones" },
-  ...droneOptions.value.map((drone) => ({ value: drone.id, label: drone.name })),
-]);
 
 const needsAck = (alert: Alert): boolean => !alert.cleared_at && !alert.acknowledged_at;
 const ackedBy = (alert: Alert): string =>
-  alert.acknowledged_by && alert.acknowledged_by === auth.user?.id ? "you" : (alert.acknowledged_by ?? "unknown");
+  alert.acknowledged_by && alert.acknowledged_by === auth.user?.id ? "you" : "another user";
 
-const heading = ref<HTMLHeadingElement | null>(null);
-/** A removal takes the focused button with it: park the focus on the title, not on the page. */
+// ---- The fold. Open by itself while something is waiting for someone; the dispatcher's own choice wins. ----
+const count = computed(() => alerts.open.length);
+const loading = computed(() => !alerts.openLoaded && !alerts.openFailed);
+const failed = computed(() => alerts.openFailed);
+const canFold = computed(() => alerts.openLoaded && count.value > 0);
+const hasUnacked = computed(() => alerts.open.some(needsAck));
+/** An alert waited for someone: the tray stays open after it is acknowledged (it only dims), until the dispatcher folds it. */
+const wasWaiting = ref(false);
+watch(hasUnacked, (waiting) => waiting && (wasWaiting.value = true), { immediate: true });
+/** The dispatcher's own fold or unfold; null until they touch it. A new critical alert overrides it. */
+const choice = ref<boolean | null>(null);
+const expanded = computed(() => canFold.value && (choice.value ?? wasWaiting.value));
+watch(expanded, (open) => emit("expanded", open), { immediate: true });
+watch(count, (n) => {
+  if (n === 0) {
+    choice.value = null;
+    wasWaiting.value = false;
+  }
+});
+const toggleButton = ref<HTMLButtonElement | null>(null);
+function toggle(): void {
+  choice.value = !expanded.value;
+}
+
+const summary = computed(() => {
+  if (loading.value) return "Loading alerts…";
+  if (!alerts.openLoaded) return "Alerts";
+  if (count.value === 0) return "No open alerts";
+  const open = `${count.value}${alerts.openMore ? "+" : ""} open`;
+  return alerts.openCritical > 0 ? `${open} · ${alerts.openCritical} critical` : open;
+});
+
+// A critical alert that arrives unacknowledged opens the tray and is announced, politely and with no focus
+// move. What was there when the tray first read the alerts is not new.
+const announcement = ref("");
+const seen = new Set<string>();
+let primed = false;
+watch(
+  () => [alerts.openLoaded, alerts.open] as const,
+  ([loaded, open]) => {
+    if (!loaded) return;
+    const fresh = open.filter((alert) => !seen.has(alert.id));
+    for (const alert of fresh) seen.add(alert.id);
+    if (primed) {
+      const critical = fresh.find((alert) => alert.severity === "CRITICAL" && needsAck(alert));
+      if (critical) {
+        choice.value = true;
+        announcement.value = `New critical alert: ${critical.code} on ${droneName(critical.drone_id)}`;
+      }
+    }
+    primed = true;
+  },
+  { immediate: true },
+);
+
+const root = ref<HTMLElement | null>(null);
+/** A removal takes the focused button with it: park the focus on the tray, not on the page. */
 async function keepFocus(): Promise<void> {
   await nextTick();
-  if (document.activeElement === null || document.activeElement === document.body) heading.value?.focus();
+  if (document.activeElement === null || document.activeElement === document.body) {
+    (toggleButton.value ?? root.value)?.focus();
+  }
 }
 
 /** The unacknowledged alert the dialog asks about, as it was when Remove was pressed. */
@@ -149,192 +174,187 @@ function confirmRemoval(): void {
 
 <template>
   <section
-    class="alerts"
-    aria-labelledby="alerts-heading"
+    ref="root"
+    class="tray"
+    aria-label="Alerts"
+    tabindex="-1"
     data-testid="alerts"
   >
-    <div class="head">
-      <h2
-        id="alerts-heading"
-        ref="heading"
-        tabindex="-1"
+    <div class="bar">
+      <button
+        v-if="canFold"
+        ref="toggleButton"
+        type="button"
+        class="toggle"
+        :aria-expanded="expanded"
+        aria-controls="alert-tray-rows"
+        data-testid="alerts-toggle"
+        @click="toggle"
       >
-        Alerts
-      </h2>
-      <AlertBadge
-        class="count"
-        :show-label="false"
-      />
-      <AppSelect
-        id="alerts-severity"
-        label="Severity"
-        :model-value="alerts.filter.severity"
-        :options="severityOptions"
-        data-testid="alerts-filter-severity"
-        @update:model-value="alerts.setFilter({ severity: $event as SeverityFilter })"
-      />
-      <AppSelect
-        id="alerts-drone"
-        label="Drone"
-        :model-value="alerts.filter.droneId"
-        :options="droneSelectOptions"
-        data-testid="alerts-filter-drone"
-        @update:model-value="alerts.setFilter({ droneId: $event })"
-      />
-      <AppSelect
-        id="alerts-open"
-        label="Show"
-        :model-value="alerts.filter.openOnly ? 'open' : 'all'"
-        :options="OPEN_OPTIONS"
-        data-testid="alerts-filter-open"
-        @update:model-value="alerts.setFilter({ openOnly: $event === 'open' })"
-      />
-      <RemoveFilteredAlerts
-        v-if="canRemove"
-        @removed="void keepFocus()"
-      />
+        <AppIcon
+          name="chevron"
+          class="chev"
+          :class="{ open: expanded }"
+        />
+        <span
+          class="summary"
+          :class="{ crit: alerts.openCritical > 0 }"
+          data-testid="alerts-summary"
+        >{{ summary }}</span>
+      </button>
+      <span
+        v-else
+        class="toggle plain"
+        role="status"
+        data-testid="alerts-summary"
+      >{{ summary }}</span>
+      <span
+        v-if="failed"
+        class="failed"
+        role="alert"
+        data-testid="alerts-error"
+      >{{ alerts.stale ? "The alerts may be out of date" : "Could not load the alerts" }}</span>
+      <AppButton
+        v-if="failed"
+        size="sm"
+        data-testid="alerts-retry"
+        @click="void alerts.refetch()"
+      >
+        Retry
+      </AppButton>
     </div>
-    <p
-      v-if="alerts.loadError.failed"
-      class="note err"
-      role="alert"
-      data-testid="alerts-error"
+    <div
+      v-if="expanded"
+      id="alert-tray-rows"
+      class="body"
     >
-      Could not load the alerts
-    </p>
-    <p
-      v-if="alerts.visible.length === 0 && !alerts.loadError.failed"
-      class="note"
-      data-testid="alerts-empty"
-    >
-      No alerts
-    </p>
-    <ul
-      v-if="alerts.visible.length > 0"
-      class="list"
-      aria-label="Alerts"
-      data-testid="alert-list"
-    >
-      <li
-        v-for="alert in alerts.visible"
-        :key="alert.id"
-        class="item"
-        :data-testid="`alert-row-${alert.id}`"
+      <ul
+        class="list"
+        aria-label="Alerts"
+        data-testid="alert-list"
       >
-        <div class="line">
-          <StatusChip
-            :state="alert.severity"
-            :tone="TONE[alert.severity]"
-            :testid="`alert-severity-${alert.id}`"
-          />
-          <strong
-            class="mono"
-            :data-testid="`alert-code-${alert.id}`"
-          >{{ alert.code }}</strong>
-          <button
-            type="button"
-            class="drone"
-            :aria-label="`Open drone ${droneName(alert.drone_id)}`"
-            :data-testid="`alert-drone-${alert.id}`"
-            @click="void selection.open(alert.drone_id)"
+        <li
+          v-for="alert in alerts.open"
+          :key="alert.id"
+          class="item"
+          :class="{ acked: !needsAck(alert) }"
+          :data-testid="`alert-row-${alert.id}`"
+        >
+          <div class="line">
+            <StatusChip
+              :state="alert.severity"
+              :tone="TONE[alert.severity]"
+              :testid="`alert-severity-${alert.id}`"
+            />
+            <strong
+              class="code"
+              :data-testid="`alert-code-${alert.id}`"
+            >{{ alert.code }}</strong>
+            <button
+              type="button"
+              class="drone"
+              :aria-label="`Open drone ${droneName(alert.drone_id)}`"
+              :data-testid="`alert-drone-${alert.id}`"
+              @click="void selection.open(alert.drone_id)"
+            >
+              {{ droneName(alert.drone_id) }}
+            </button>
+            <RelTime
+              class="muted"
+              :iso="alert.raised_at"
+              :testid="`alert-raised-${alert.id}`"
+            />
+            <span class="actions">
+              <AppButton
+                v-if="offersGoHome(alert)"
+                variant="primary"
+                size="sm"
+                :loading="goingHome.has(alert.drone_id)"
+                :disabled="goHomeBlocked(alert) !== null"
+                :reason="goHomeBlocked(alert) ?? undefined"
+                :aria-label="`Go home: ${droneName(alert.drone_id)}, ${alert.code}`"
+                :data-testid="`alert-go-home-${alert.id}`"
+                @click="void goHome(alert)"
+              >
+                Go home
+              </AppButton>
+              <AppButton
+                v-if="canAck && needsAck(alert)"
+                size="sm"
+                :loading="alerts.acking.has(alert.id)"
+                :aria-label="`Acknowledge ${alert.code} on ${droneName(alert.drone_id)}`"
+                :data-testid="`alert-ack-${alert.id}`"
+                @click="void alerts.ack(alert.id)"
+              >
+                Acknowledge
+              </AppButton>
+              <RowMenu
+                v-if="canRemove"
+                :label="`More actions for ${alert.code} on ${droneName(alert.drone_id)}`"
+                :items="[{ key: 'remove', label: 'Remove', tone: 'danger' }]"
+                :testid="`alert-menu-${alert.id}`"
+                @select="askToRemove(alert)"
+              />
+            </span>
+          </div>
+          <!-- Drone text is untrusted: always interpolated, never HTML. -->
+          <div
+            class="message"
+            :data-testid="`alert-message-${alert.id}`"
           >
-            {{ droneName(alert.drone_id) }}
-          </button>
-          <span
-            class="mono muted"
-            :data-testid="`alert-raised-${alert.id}`"
-          >{{ formatTimestamp(alert.raised_at) }}</span>
-          <span class="actions">
-            <AppButton
-              v-if="offersGoHome(alert)"
-              variant="primary"
-              size="sm"
-              :loading="goingHome.has(alert.drone_id)"
-              :disabled="goHomeBlocked(alert) !== null"
-              :aria-label="`Go home: ${droneName(alert.drone_id)}, ${alert.code}`"
-              :aria-describedby="goHomeBlocked(alert) ? `alert-go-home-reason-${alert.id}` : undefined"
-              :data-testid="`alert-go-home-${alert.id}`"
-              @click="void goHome(alert)"
-            >
-              Go home
-            </AppButton>
-            <AppButton
-              v-if="canAck && needsAck(alert)"
-              variant="secondary"
-              size="sm"
-              :loading="alerts.acking.has(alert.id)"
-              :aria-label="`Acknowledge ${alert.code} on ${droneName(alert.drone_id)}`"
-              :data-testid="`alert-ack-${alert.id}`"
-              @click="void alerts.ack(alert.id)"
-            >
-              Acknowledge
-            </AppButton>
-            <AppButton
-              v-if="canRemove"
-              variant="danger"
-              size="sm"
-              :loading="alerts.removing.has(alert.id)"
-              :aria-label="`Remove ${alert.code} on ${droneName(alert.drone_id)}`"
-              :data-testid="`alert-remove-${alert.id}`"
-              @click="askToRemove(alert)"
-            >
-              Remove
-            </AppButton>
-          </span>
-        </div>
-        <!-- Drone text is untrusted: always interpolated, never HTML. -->
-        <div :data-testid="`alert-message-${alert.id}`">
-          {{ alert.message }}
-        </div>
-        <div
-          v-if="alert.acknowledged_at"
-          class="muted"
-          :data-testid="`alert-acked-${alert.id}`"
-        >
-          Acknowledged by {{ ackedBy(alert) }} at {{ formatTimestamp(alert.acknowledged_at) }}
-        </div>
-        <div
-          v-if="alert.cleared_at"
-          class="muted"
-          :data-testid="`alert-cleared-${alert.id}`"
-        >
-          Cleared at {{ formatTimestamp(alert.cleared_at) }}
-        </div>
-        <div
-          v-if="offersGoHome(alert) && goHomeBlocked(alert)"
-          :id="`alert-go-home-reason-${alert.id}`"
-          class="muted"
-          :data-testid="`alert-go-home-reason-${alert.id}`"
-        >
-          Go home is unavailable: {{ goHomeBlocked(alert) }}.
-        </div>
-        <!-- A NACK carries drone text: interpolated like the message. -->
-        <p
-          v-if="homeOutcomes.get(alert.id)"
-          :class="homeOutcomes.get(alert.id)?.failed ? 'err' : 'sent'"
-          :role="homeOutcomes.get(alert.id)?.failed ? 'alert' : 'status'"
-          :data-testid="`alert-go-home-result-${alert.id}`"
-        >
-          {{ homeOutcomes.get(alert.id)?.text }}
-        </p>
-        <p
-          v-if="alerts.ackError.get(alert.id)"
-          class="err"
-          role="alert"
-          :data-testid="`alert-ack-error-${alert.id}`"
-        >
-          {{ alerts.ackError.get(alert.id) }}
-        </p>
-        <p
-          v-if="alerts.removeError.get(alert.id)"
-          class="err"
-          role="alert"
-          :data-testid="`alert-remove-error-${alert.id}`"
-        >
-          {{ alerts.removeError.get(alert.id) }}
-        </p>
-      </li>
-    </ul>
+            {{ alert.message }}
+          </div>
+          <div
+            v-if="alert.acknowledged_at"
+            class="muted"
+            :data-testid="`alert-acked-${alert.id}`"
+          >
+            Acknowledged by {{ ackedBy(alert) }} <RelTime :iso="alert.acknowledged_at" />
+          </div>
+          <div
+            v-if="offersGoHome(alert) && goHomeBlocked(alert)"
+            class="muted"
+            :data-testid="`alert-go-home-reason-${alert.id}`"
+          >
+            Go home is unavailable: {{ goHomeBlocked(alert) }}.
+          </div>
+          <!-- A NACK carries drone text: interpolated like the message. -->
+          <p
+            v-if="homeOutcomes.get(alert.id)"
+            :class="homeOutcomes.get(alert.id)?.failed ? 'err' : 'sent'"
+            :role="homeOutcomes.get(alert.id)?.failed ? 'alert' : 'status'"
+            :data-testid="`alert-go-home-result-${alert.id}`"
+          >
+            {{ homeOutcomes.get(alert.id)?.text }}
+          </p>
+          <p
+            v-if="alerts.ackError.get(alert.id)"
+            class="err"
+            role="alert"
+            :data-testid="`alert-ack-error-${alert.id}`"
+          >
+            {{ alerts.ackError.get(alert.id) }}
+          </p>
+          <p
+            v-if="alerts.removeError.get(alert.id)"
+            class="err"
+            role="alert"
+            :data-testid="`alert-remove-error-${alert.id}`"
+          >
+            {{ alerts.removeError.get(alert.id) }}
+          </p>
+        </li>
+      </ul>
+    </div>
+    <!-- Always there, so a screen reader hears the text that appears in it. -->
+    <p
+      class="sr"
+      role="status"
+      aria-live="polite"
+      data-testid="alerts-announcement"
+    >
+      {{ announcement }}
+    </p>
     <ConfirmDialog
       :open="confirming !== null"
       title="Remove this alert?"
@@ -353,54 +373,75 @@ function confirmRemoval(): void {
 </template>
 
 <style scoped>
-.alerts {
-  flex: 1;
-  min-height: 120px;
-  overflow-y: auto;
+.tray {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
 }
-.head {
-  display: flex;
-  /* The filters have a label above them: controls line up at the bottom, not at the middle. */
-  align-items: flex-end;
-  flex-wrap: wrap;
-  gap: 12px;
-  padding: 8px 14px;
-  border-bottom: 1px solid var(--line);
+.tray:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
-/* As tall as a select, so the title and its count sit level with the controls. */
-.head h2,
-.head > .count {
+/* The folded tray is this bar and nothing else: 36 px. */
+.bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-height: 36px;
+  padding: 0 var(--space-3) 0 var(--space-1);
+}
+.toggle {
   display: inline-flex;
   align-items: center;
-  height: 32px;
-}
-.head h2 {
-  margin: 0;
-  font-size: var(--text-xs);
+  gap: var(--space-1);
+  min-height: 28px;
+  padding: 0 var(--space-2);
+  font: inherit;
+  font-size: var(--text-sm);
   font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  color: var(--ink);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+}
+button.toggle {
+  cursor: pointer;
+}
+button.toggle:hover {
+  background: var(--hover);
+}
+button.toggle:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.toggle.plain {
   color: var(--muted);
+  font-weight: 400;
 }
-.head > .count {
-  margin-right: auto;
-  /* The number is in another font: its words share a baseline, and that line sits in the middle. */
-  flex-wrap: wrap;
-  align-content: center;
-  align-items: baseline;
-  box-sizing: border-box;
-  padding-top: 2px; /* 1 px down: puts that line on the title's */
+.chev {
+  transform: rotate(-90deg);
+  transition: transform 0.12s;
 }
-.head > .field {
-  width: 150px;
+.chev.open {
+  transform: none;
 }
-.note {
-  margin: 0;
-  padding: 14px;
-  color: var(--muted);
+.summary.crit {
+  color: var(--crit);
+}
+.failed {
+  font-size: var(--text-sm);
+  color: var(--crit);
+}
+.body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  border-top: 1px solid var(--line);
 }
 .err {
   color: var(--crit);
@@ -412,27 +453,36 @@ function confirmRemoval(): void {
 .list {
   list-style: none;
   margin: 0;
-  padding: 8px 14px;
+  padding: var(--space-1) var(--space-3);
   display: flex;
   flex-direction: column;
-  gap: 8px;
 }
 .item {
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  padding: 8px 10px;
+  padding: var(--space-2) 0;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 3px;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
   overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--line);
+}
+.item:last-child {
+  border-bottom: 0;
+}
+.item.acked .message {
+  color: var(--muted);
 }
 .line {
   align-self: stretch;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-2);
   flex-wrap: wrap;
+}
+.code {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
 }
 .drone {
   background: none;
@@ -443,19 +493,35 @@ function confirmRemoval(): void {
   cursor: pointer;
   font: inherit;
 }
+.drone:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
 .actions {
   margin-left: auto;
   display: flex;
-  /* A narrow row may have no room for three buttons side by side. */
+  align-items: center;
+  /* A narrow row may have no room for the buttons side by side. */
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 8px;
-}
-.mono {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
+  gap: var(--space-2);
 }
 .muted {
   color: var(--muted);
+  font-size: var(--text-xs);
+}
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@media (prefers-reduced-motion: reduce) {
+  .chev {
+    transition: none;
+  }
 }
 </style>

@@ -1,19 +1,22 @@
 <script setup lang="ts">
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
 import area from "../../../contracts/geo/demo-area.v1.json";
 import { useFleetStore } from "../stores/fleet";
 import { useMapPickStore } from "../stores/mapPick";
 import { useSelectionStore } from "../stores/selection";
 import { token, useThemeStore } from "../theme/theme";
-import AppButton from "./AppButton.vue";
 import AppSelect from "./AppSelect.vue";
+import IconButton from "./IconButton.vue";
+import MapPickBar from "./MapPickBar.vue";
 import { createHomeLayer } from "./homeLayer";
 import { createRouteLayer } from "./routeLayer";
 import { markerLook } from "./markerStyle";
+import { LOW_BATTERY_PCT } from "./status";
 import { DEFAULT_ATTRIBUTION, tileUrlFor } from "./tiles";
 import { createTrailLayer, type TrailMode } from "./trailLayer";
+import { usePopover } from "./usePopover";
 
 /** A UI preference and nothing else. "on" and any unknown value (older versions) mean all. */
 const TRAILS_KEY = "skyhaul.show-trails";
@@ -47,13 +50,13 @@ const trailMode = ref<TrailMode>(readTrailMode());
 const showAllHomes = ref(false);
 const center = ref({ ...area.center });
 const zoom = ref(0);
-// Drones are registered but none has reported a position: the map is empty for a reason worth saying.
-const noLiveData = computed(
-  () => fleet.loaded.done && fleet.list.length > 0 && fleet.list.every((drone) => !drone.state?.position),
-);
-const devHint = import.meta.env.DEV;
 const tileUrlAttr = computed(() => tileUrl() ?? "");
-const tools = ref<HTMLElement | null>(null);
+
+// The Layers button holds what is rarely changed: trails and homes.
+const layersRoot = ref<HTMLElement | null>(null);
+const layersButton = ref<InstanceType<typeof IconButton> | null>(null);
+const layers = usePopover(layersRoot, () => layersButton.value?.focus());
+const layersId = useId();
 
 let map: L.Map | null = null;
 let tiles: L.TileLayer | null = null;
@@ -109,6 +112,19 @@ function labelNode(
   return span;
 }
 
+/**
+ * A name is drawn only where it helps: the selected drone, the one under the pointer, a lost link and a low
+ * battery. The rest are on hover. The label stays in the DOM, hidden, so the marker keeps its data attributes.
+ */
+const hovered = new Set<string>();
+function labelShown(drone: { state?: { link?: string; battery_pct?: number | null } | null }, selected: boolean, id: string): boolean {
+  const battery = drone.state?.battery_pct;
+  return selected || hovered.has(id) || drone.state?.link === "LOST" || (battery != null && battery < LOW_BATTERY_PCT);
+}
+function showLabel(id: string, shown: boolean): void {
+  markers.get(id)?.getTooltip()?.getElement()?.classList.toggle("is-hidden", !shown);
+}
+
 /** What is drawn for each marker, so a change is applied only when something differs. */
 const drawn = new Map<string, string>();
 /** The followed position the map was last centred on; cleared when Follow is off. */
@@ -125,7 +141,8 @@ function sync(force = false): void {
     const selected = selection.selectedId === drone.id;
     const look = markerLook(drone, selected);
     const at = L.latLng(position.lat, position.lon);
-    const signature = `${position.lat}|${position.lon}|${look.label}|${look.lost}|${selected}`;
+    const shown = labelShown(drone, selected, drone.id);
+    const signature = `${position.lat}|${position.lon}|${look.label}|${look.lost}|${selected}|${shown}`;
     const label = (): HTMLElement =>
       labelNode(drone.id, look.label, look.lost, position.lat, position.lon, selected);
     const existing = markers.get(drone.id);
@@ -136,6 +153,7 @@ function sync(force = false): void {
         existing.setRadius(look.radius);
         existing.setTooltipContent(label());
         existing.getTooltip()?.getElement()?.classList.toggle("is-selected", selected);
+        showLabel(drone.id, shown);
         if (selected) existing.bringToFront();
         drawn.set(drone.id, signature);
       }
@@ -162,6 +180,17 @@ function sync(force = false): void {
       });
       markers.set(drone.id, marker);
       drawn.set(drone.id, signature);
+      marker.getTooltip()?.getElement()?.classList.toggle("is-selected", selected);
+      showLabel(drone.id, shown);
+      marker.on("mouseover", () => {
+        hovered.add(drone.id);
+        showLabel(drone.id, true);
+      });
+      marker.on("mouseout", () => {
+        hovered.delete(drone.id);
+        const known = fleet.drones.get(drone.id);
+        showLabel(drone.id, known ? labelShown(known, selection.selectedId === drone.id, drone.id) : false);
+      });
     }
   }
   for (const [id, marker] of markers) {
@@ -169,6 +198,7 @@ function sync(force = false): void {
       marker.remove();
       markers.delete(id);
       drawn.delete(id);
+      hovered.delete(id);
     }
   }
   markerCount.value = markers.size;
@@ -299,16 +329,6 @@ function placeAtCentre(): void {
   if (at) mapPick.pick(at.lat, at.lng);
 }
 
-/** The dialog stepped aside for the map: put the keyboard on the pick controls. */
-async function focusPlacement(): Promise<void> {
-  await nextTick();
-  tools.value?.querySelector("button")?.focus();
-}
-
-function onEscape(event: KeyboardEvent): void {
-  if (event.key === "Escape") mapPick.cancel();
-}
-
 function applyTiles(): void {
   if (!map) return;
   const url = tileUrl();
@@ -343,9 +363,6 @@ onMounted(() => {
   syncPin();
   syncPlacement();
   syncRoute();
-  // The map may be opened for placing (from a screen with no fleet).
-  if (mapPick.active) window.addEventListener("keydown", onEscape);
-  if (mapPick.placing) void focusPlacement();
   // Dragging the map by hand is the dispatcher taking over: Follow turns off.
   map.on("dragstart", () => selection.setFollow(false));
   map.on("move", () => {
@@ -375,9 +392,6 @@ watch(() => mapPick.target, () => syncTarget(), { flush: "post" });
 watch(() => mapPick.route, () => syncRoute(), { flush: "post" });
 watch(() => mapPick.pin, () => syncPin(), { flush: "post" });
 watch(() => [mapPick.positions, mapPick.placing, mapPick.pinning] as const, () => syncPlacement(), { flush: "post" });
-watch(() => mapPick.placing, (on) => {
-  if (on) void focusPlacement();
-}, { flush: "post" });
 watch(showAllHomes, () => syncOverlays(), { flush: "post" });
 watch(trailMode, (mode) => {
   try {
@@ -387,11 +401,7 @@ watch(trailMode, (mode) => {
   }
   syncOverlays();
 }, { flush: "post" });
-watch(() => mapPick.active, (on) => {
-  if (on) window.addEventListener("keydown", onEscape);
-  else window.removeEventListener("keydown", onEscape);
-  sync(); // Follow resumes when pick mode ends
-}, { flush: "post" });
+watch(() => mapPick.active, () => sync(), { flush: "post" }); // Follow resumes when pick mode ends
 // A theme switch changes the CSS tokens; the canvas has to be told to redraw with the new values.
 watch(
   () => theme.resolved,
@@ -406,7 +416,6 @@ watch(
 );
 
 onBeforeUnmount(() => {
-  window.removeEventListener("keydown", onEscape);
   targetMarker = null;
   pinMarker = null;
   placementLayer = null;
@@ -421,36 +430,12 @@ onBeforeUnmount(() => {
   tiles = null;
   markers.clear();
   drawn.clear();
+  hovered.clear();
 });
 </script>
 
 <template>
-  <section
-    class="wrap"
-    aria-labelledby="map-heading"
-  >
-    <header class="head">
-      <h2 id="map-heading">
-        Live map
-      </h2>
-      <AppSelect
-        class="trail-mode"
-        label="Trails"
-        hide-label
-        :model-value="trailMode"
-        :options="TRAIL_OPTIONS"
-        data-testid="map-trail-mode"
-        @update:model-value="trailMode = $event as TrailMode"
-      />
-      <label class="toggle">
-        <input
-          v-model="showAllHomes"
-          type="checkbox"
-          data-testid="map-show-homes"
-        >
-        Show all homes
-      </label>
-    </header>
+  <section class="wrap">
     <div class="stage">
       <div
         ref="container"
@@ -467,111 +452,47 @@ onBeforeUnmount(() => {
         :data-tile-url="tileUrlAttr"
       />
       <div
-        ref="tools"
-        class="tools"
+        ref="layersRoot"
+        class="layers"
+        v-on="layers.handlers"
       >
-        <p
-          v-if="mapPick.routing"
-          class="banner"
-          role="status"
-          data-testid="map-route-banner"
+        <IconButton
+          ref="layersButton"
+          icon="layers"
+          label="Layers"
+          :tooltip="!layers.open.value"
+          :aria-expanded="layers.open.value"
+          :aria-controls="layers.open.value ? layersId : undefined"
+          data-testid="map-layers"
+          @click="layers.toggle()"
+        />
+        <div
+          v-if="layers.open.value"
+          :id="layersId"
+          class="layers-panel"
+          role="group"
+          aria-label="Map layers"
+          data-testid="map-layers-panel"
         >
-          <span>Click the map to add waypoints. Esc finishes.</span>
-          <AppButton
-            size="sm"
-            data-testid="map-route-centre"
-            @click="placeAtCentre"
-          >
-            Add map centre
-          </AppButton>
-          <AppButton
-            size="sm"
-            data-testid="map-route-done"
-            @click="mapPick.endRoute()"
-          >
-            Done
-          </AppButton>
-        </p>
-        <p
-          v-if="mapPick.placing"
-          class="banner"
-          role="status"
-          data-testid="map-place-banner"
-        >
-          <span>Click the map to place drone {{ mapPick.positions.length + 1 }} of {{ mapPick.wanted }}. Esc cancels.</span>
-          <AppButton
-            size="sm"
-            data-testid="map-place-centre"
-            @click="placeAtCentre"
-          >
-            Place at map centre
-          </AppButton>
-          <AppButton
-            size="sm"
-            data-testid="map-place-cancel"
-            @click="mapPick.cancel()"
-          >
-            Cancel
-          </AppButton>
-        </p>
-        <p
-          v-if="mapPick.pinning"
-          class="banner"
-          role="status"
-          data-testid="map-pin-banner"
-        >
-          <span>Click the map to pick a point for SkyhaulAI. Esc cancels.</span>
-          <AppButton
-            size="sm"
-            data-testid="map-pin-cancel"
-            @click="mapPick.cancel()"
-          >
-            Cancel
-          </AppButton>
-        </p>
-        <p
-          v-if="(mapPick.placing || mapPick.pinning) && mapPick.refused"
-          class="banner warn"
-          role="alert"
-          data-testid="map-place-refused"
-        >
-          Pick a point inside the demo area
-        </p>
-        <p
-          v-else-if="mapPick.targeting"
-          class="banner"
-          role="status"
-          data-testid="map-pick-banner"
-        >
-          <span>Click the map to set the target. Esc cancels.</span>
-          <AppButton
-            size="sm"
-            data-testid="map-pick-cancel"
-            @click="mapPick.cancel()"
-          >
-            Cancel
-          </AppButton>
-        </p>
-        <p
-          v-if="mapPick.outsideArea"
-          class="banner warn"
-          role="status"
-          data-testid="map-target-outside-area"
-        >
-          Outside the demo area, the drone may refuse it
-        </p>
+          <AppSelect
+            label="Trails"
+            :model-value="trailMode"
+            :options="TRAIL_OPTIONS"
+            data-testid="map-trail-mode"
+            @update:model-value="trailMode = $event as TrailMode"
+          />
+          <label class="toggle">
+            <input
+              v-model="showAllHomes"
+              type="checkbox"
+              data-testid="map-show-homes"
+            >
+            Show all homes
+          </label>
+        </div>
       </div>
-      <div
-        v-if="noLiveData"
-        class="notice"
-        role="status"
-        data-testid="map-no-live-data"
-      >
-        <strong>No live data yet</strong>
-        <span
-          v-if="devHint"
-          class="mono"
-        >Start the simulator: make sim, then make seed</span>
+      <div class="tools">
+        <MapPickBar @use-centre="placeAtCentre" />
       </div>
     </div>
   </section>
@@ -588,35 +509,16 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-lg);
   overflow: hidden;
 }
-.head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 14px;
-  padding: 8px 14px;
-  border-bottom: 1px solid var(--line);
-}
-h2 {
-  margin: 0 auto 0 0;
-  font-size: var(--text-xs);
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
 .toggle {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-size: var(--text-xs);
+  gap: var(--space-2);
+  font-size: var(--text-sm);
   cursor: pointer;
 }
 .toggle input {
   margin: 0;
   accent-color: var(--accent);
-}
-.trail-mode {
-  min-width: 190px;
 }
 .stage {
   position: relative;
@@ -631,62 +533,41 @@ h2 {
 .map.picking :deep(*) {
   cursor: crosshair !important;
 }
+/* Over the map's corner: no title row above it. Leaflet's own zoom buttons sit at the left. */
+.layers {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+  z-index: 1100;
+}
+.layers > :deep(.icon-btn) {
+  color: var(--ink);
+  background: var(--panel);
+  border-color: var(--control-line);
+}
+.layers-panel {
+  position: absolute;
+  top: calc(100% + var(--space-1));
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: 220px;
+  padding: var(--space-3);
+  background: var(--panel);
+  border: 1px solid var(--control-line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-pop);
+}
 .tools {
   position: absolute;
-  bottom: 14px;
+  bottom: var(--space-4);
   left: 50%;
   transform: translateX(-50%);
   z-index: 1100;
   /* One line where there is room: without it the box is at most half the map wide (it starts at 50%). */
   width: max-content;
   max-width: calc(100% - 24px);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
   pointer-events: none;
-}
-.banner {
-  margin: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 6px 10px;
-  padding: 6px 10px;
-  font-size: var(--text-xs);
-  color: var(--ink);
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  pointer-events: auto;
-}
-.banner.warn {
-  color: var(--warn);
-  border-color: var(--warn);
-}
-.notice {
-  position: absolute;
-  top: 10px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 1100;
-  max-width: calc(100% - 24px);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  padding: 8px 14px;
-  text-align: center;
-  color: var(--ink);
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  pointer-events: none;
-}
-.mono {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--muted);
 }
 </style>

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 
 from playwright.sync_api import Locator
@@ -12,6 +13,11 @@ class CommandFormLocators:
         self._root = root
 
     @property
+    def more_commands(self) -> Locator:
+        """The fold that holds the full list of commands."""
+        return self._root.get_by_test_id("command-more-toggle")
+
+    @property
     def command(self) -> Locator:
         return self._root.get_by_label("Command", exact=True)
 
@@ -21,7 +27,7 @@ class CommandFormLocators:
 
     @property
     def send_button(self) -> Locator:
-        return self._root.get_by_role("button", name="Send", exact=True)
+        return self._root.get_by_role("button", name=re.compile(r"^Send"))
 
 
 class CommandForm:
@@ -32,7 +38,9 @@ class CommandForm:
 
     def send(self, command_type: str, payload: Mapping[str, float] | None = None) -> None:
         """Waits until the form offers the command, which follows the drone's live state."""
-        # The type first: changing it empties the fields.
+        # The type first: changing it empties the fields. The full list is under More commands.
+        if self.locators.more_commands.get_attribute("aria-expanded") == "false":
+            self.locators.more_commands.click()
         Select(self.locators.command).choose(command_type)
         for name, value in (payload or {}).items():
             self.locators.field(name).fill(str(value))

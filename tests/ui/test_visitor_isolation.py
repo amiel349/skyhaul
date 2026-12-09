@@ -99,8 +99,9 @@ class TestVisitorIsolation:
         # while its run is RUNNING (stores/sandbox.ts `schedulePoll`), so a new heartbeat time
         # can only be a `drone.state` event over B's own socket (stores/fleet.ts `applyState`).
         heartbeat = b.page.drone_panel.locators.last_heartbeat
-        last_seen = heartbeat.inner_text()
-        expect(heartbeat).not_to_have_text(last_seen)
+        # The text says "2 s ago"; the moment itself is the time element's datetime.
+        last_seen = heartbeat.get_attribute("datetime")
+        expect(heartbeat).not_to_have_attribute("datetime", last_seen or "")
         expect_live_sightings_of(b.page, b.run.drone_ids)
         expect_no_rows_of(b.page, second.drone_ids)
         expect_no_rows_of(a.page, b.run.drone_ids)

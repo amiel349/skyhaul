@@ -10,6 +10,7 @@ import ConfirmDialog from "../components/ConfirmDialog.vue";
 import DataTable from "../components/DataTable.vue";
 import type { Column } from "../components/dataTable";
 import { formatTimestamp } from "../components/format";
+import RemoveFilteredAlerts from "../components/RemoveFilteredAlerts.vue";
 import StatusChip from "../components/StatusChip.vue";
 import type { Tone } from "../components/status";
 import { useAlertsStore, type SeverityFilter } from "../stores/alerts";
@@ -149,6 +150,11 @@ async function removeSelected(): Promise<void> {
 // there is more to load, else on the first new row's checkbox, else on the page title.
 const loadMoreButton = ref<InstanceType<typeof AppButton> | null>(null);
 const heading = ref<HTMLHeadingElement | null>(null);
+/** A removal takes the focused control with it (the menu goes when nothing matches any more): park the focus on the title. */
+async function keepFocus(): Promise<void> {
+  await nextTick();
+  if (document.activeElement === null || document.activeElement === document.body) heading.value?.focus();
+}
 async function loadMore(): Promise<void> {
   const before = new Set(alerts.byId.keys());
   await alerts.loadMore();
@@ -234,6 +240,11 @@ async function loadMore(): Promise<void> {
               data-testid="alerts-page-search"
             >
           </div>
+          <!-- What the filters match can be removed in one go; the menu is there only while something matches. -->
+          <RemoveFilteredAlerts
+            v-if="canRemove"
+            @removed="void keepFocus()"
+          />
         </template>
 
         <template #bulk="{ keys, clear }">
