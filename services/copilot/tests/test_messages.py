@@ -964,7 +964,21 @@ def test_a_clicked_choice_reaches_the_model_with_the_question_it_answers(chat: C
     chat.post("Palmach Museum", consent=True)
 
     (turn,) = chat.history
-    assert turn.reply == "Which museum?\nChoices: Palmach Museum | Muza"
+    assert turn.reply == "Choices: Palmach Museum | Muza\nWhich museum?"
+
+
+def test_a_long_answer_beside_a_question_cannot_push_its_choices_out_of_memory(
+    chat: Chat,
+) -> None:
+    choices = [f"{n} " + "c" * 78 for n in range(1, 5)]
+    question = {"type": "clarify", "question": "q" * 300, "choices": choices}
+    chat.model.parse.return_value = {"actions": [{"type": "answer", "text": "a" * 1000}, question]}
+    chat.post("Fly drone 1 somewhere nice", consent=True)
+
+    chat.post(choices[2], consent=True)
+
+    (turn,) = chat.history
+    assert turn.reply.startswith("Choices: " + " | ".join(choices) + "\n" + "q")
 
 
 def start_mission(chat: Chat) -> str:

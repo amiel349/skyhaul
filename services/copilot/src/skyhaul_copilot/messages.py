@@ -132,10 +132,15 @@ class MessageReply:
         return {"kind": "text", **(self.proposal or {}), "text": self.text, **extra}
 
     def remembered(self) -> str:
-        """What memory keeps of the reply: the text, and the choices the user could click."""
+        """What memory keeps of the reply. For a question, the choices come first and then the
+        question: memory cuts a reply at 500 characters, and four choices take at most 341, so
+        a clicked choice always reaches the model with the options it answered."""
         if not self.clarify:
             return self.text
-        return f"{self.text}\nChoices: " + " | ".join(self.clarify["choices"])
+        question = self.clarify["question"]
+        answers = self.text.removesuffix(question).rstrip("\n")
+        choices = "Choices: " + " | ".join(self.clarify["choices"])
+        return "\n".join(part for part in (choices, question, answers) if part)
 
 
 NOT_INTENTS = ("answer", "clarify")
