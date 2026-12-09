@@ -7,6 +7,8 @@ import { logEndpoints } from "../../tests/fake-endpoints";
 import { renderComponent } from "../../tests/render";
 import { worker } from "../../tests/worker";
 import { useAuthStore } from "../stores/auth";
+import { useMissionsStore } from "../stores/missions";
+import { missionFaketory } from "../../tests/faketories";
 import LogsView from "./LogsView.vue";
 
 // The live socket is the one thing the page reaches outside itself (it keeps the drone names).
@@ -306,6 +308,20 @@ describe("LogsView", () => {
       await expect.element(eventsTable().getByRole("row").nth(1)).toMatchTextContent("Courier 1");
       await expect.element(eventsTable().getByRole("row").nth(2)).toMatchTextContent("Roof delivery");
       await expect.element(eventsTable().getByRole("row").nth(2)).toMatchTextContent("2026-01-01 00:00:00 UTC");
+    });
+
+    it("titles an unnamed mission it holds by its drone's name and stops, in the cell and in the details label", async () => {
+      fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Courier 1" }));
+      fakeDb.logs.addEvents(event({ id: 1, mission_id: M2, mission_name: null, drone_id: "d1", kind: "state_changed" }));
+      const { pinia } = await render();
+      useMissionsStore(pinia).applyUpdate(
+        missionFaketory.build({ id: M2, drone_id: "d1", name: null, waypoints: missionFaketory.waypoints(3) }),
+      );
+
+      await openEvents();
+
+      await expect.element(eventsTable().getByRole("cell", { name: "Courier 1 · 3 stops", exact: true })).toBeInTheDocument();
+      await expect.element(button(/^Details of state_changed on Courier 1 · 3 stops at /)).toBeInTheDocument();
     });
 
     it("shows a short summary of the data, and all of it in the details", async () => {

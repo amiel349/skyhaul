@@ -388,9 +388,9 @@ function abort(): void {
         {{ removeError }}
       </p>
       <Disclosure
+        v-model:open="stopsOpen"
         :label="'Stops'"
         :count="mission.waypoints.length"
-        v-model:open="stopsOpen"
         testid="mission-stops-disclosure"
       >
         <ol
