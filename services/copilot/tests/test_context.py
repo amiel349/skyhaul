@@ -49,11 +49,13 @@ def test_position_speed_and_battery_minutes_are_rounded_by_the_server() -> None:
     assert (drone_facts["cruise_mps"], drone_facts["battery_minutes_left"]) == (5.0, 25)
 
 
-def test_a_lost_link_gives_no_times() -> None:
+def test_a_lost_link_gives_last_known_values_and_no_times() -> None:
     drone_facts = facts(Snapshot((drone(link="LOST"),)))
 
     assert "to_places" not in drone_facts
     assert "eta" not in json.dumps(drone_facts)
+    assert drone_facts["last_known"] is True
+    assert "ground_speed_mps" not in drone_facts["position"]
 
 
 def test_the_active_mission_has_its_next_stop_and_end_times() -> None:

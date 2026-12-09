@@ -99,12 +99,16 @@ def _drone(drone: Drone, snapshot: Snapshot) -> dict[str, object]:
         "state": drone.state,
     }
     if (flight := drone.flight) is not None:
+        # Without a link the numbers are the last ones received: say so, drop the instant speed.
+        live = drone.state.get("link") == "UP"
+        if not live:
+            facts["last_known"] = True
         position: dict[str, object] = {
             "lat": round(flight.position.lat, 5),
             "lon": round(flight.position.lon, 5),
             "altitude_m": round_half_up(flight.altitude_m),
         }
-        if flight.ground_speed_mps is not None:
+        if live and flight.ground_speed_mps is not None:
             position["ground_speed_mps"] = round(flight.ground_speed_mps, 1)
         if place := _place_at(flight.position, flight.home):
             position["at"] = place

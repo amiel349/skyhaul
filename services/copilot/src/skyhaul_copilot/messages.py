@@ -3,7 +3,7 @@
 import logging
 import os
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
 import httpx
@@ -240,7 +240,8 @@ def _rules_reply(
         return reply
     # An eligible message that could not reach Gemini says why the reply is simpler.
     text = f"{BUSY} {EXAMPLE}" if reply.code == "no_match" else f"{BUSY}\n{reply.text}"
-    return MessageReply(text, reply.provider, reply.code, reply.proposal)
+    # Keep the intents: memory stores what a fallback proposal proposed (ADR 0025).
+    return replace(reply, text=text)
 
 
 def reply_to_message(

@@ -95,13 +95,13 @@ watch(
         class="notice"
         aria-label="Google data notice"
       >
-        <p>With your permission, SkyhaulAI may send your messages to Google. People at Google may read them. Keep personal information out of chat.</p>
+        <p>With your permission, SkyhaulAI may send your messages and your sandbox data, including drone positions and mission names, to Google. People at Google may read them. Chat remembers your last messages for 15 minutes; New chat clears them. Keep personal information out of chat and mission names.</p>
         <label>
           <input
             v-model="chat.adultNoticeAccepted"
             type="checkbox"
           >
-          I’m 18 or older and agree to send messages to Google.
+          I’m 18 or older and agree to send messages and sandbox data to Google.
         </label>
         <p class="muted">
           Leave unchecked to use simple commands only.

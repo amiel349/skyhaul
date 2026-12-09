@@ -122,6 +122,27 @@ def _live_state(case: Case, index: int) -> dict[str, object]:
     }
 
 
+def _missions(case: Case, request: httpx.Request) -> list[dict[str, object]]:
+    """A planned mission for drone 1 when the case names one: the owner's own, untrusted text."""
+    params = request.url.params
+    drone_id = f"{NAMESPACE}-d001"
+    if "mission_name" not in case.context or params.get("state") != "PLANNED":
+        return []
+    if params.get("drone_id") != drone_id:
+        return []
+    stops = [PLACES["sarona-market"], PLACES["azrieli-towers"]]
+    return [
+        {
+            "id": str(UUID(int=1)),
+            "drone_id": drone_id,
+            "state": "PLANNED",
+            "name": case.context["mission_name"],
+            "waypoints": [{"lat": p.lat, "lon": p.lon, "altitude_m": 40.0} for p in stops],
+            "waypoint_index": None,
+        }
+    ]
+
+
 def _fleet(case: Case, request: httpx.Request) -> httpx.Response:
     if request.method != "GET":
         raise AssertionError("The evaluation must never write to Fleet")
@@ -157,7 +178,7 @@ def _fleet(case: Case, request: httpx.Request) -> httpx.Response:
             },
         )
     if request.url.path == "/missions":
-        return httpx.Response(200, json={"items": []})
+        return httpx.Response(200, json={"items": _missions(case, request)})
     raise AssertionError("Unexpected Fleet read during evaluation")
 
 
@@ -186,8 +207,13 @@ def _fake_response(cases: list[Case], request: httpx.Request) -> httpx.Response:
         raise AssertionError("The case history did not reach the provider as earlier turns")
     if ("map-pin" in json.dumps(wire.get("places", []))) != (case.map_point is not None):
         raise AssertionError("The map pin place and the case map point disagree")
-    # History is untrusted data that must reach the model, so the scrub checks cover the facts.
+    # History and mission names are untrusted text that must reach the model (the owner's own,
+    # with consent), so the scrub checks cover the rest of the facts.
     context = json.dumps(wire)
+    if name := case.context.get("mission_name"):
+        if json.dumps(name) not in context:
+            raise AssertionError("The case mission name did not reach the provider")
+        context = context.replace(json.dumps(name), '""')
     if any(json.dumps(value) in context for value in case.context.values()):
         raise AssertionError("Raw synthetic text reached the provider context")
     if any(marker.casefold() in context.casefold() for marker in case.forbidden_answers):

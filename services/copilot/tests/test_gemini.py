@@ -12,7 +12,7 @@ from typing import Any
 import httpx
 import pytest
 from flask.testing import FlaskClient
-from skyhaul_copilot.gemini import GeminiConfig, GeminiProvider, ProviderError
+from skyhaul_copilot.gemini import GeminiConfig, GeminiProvider, ProviderError, input_steps
 from skyhaul_copilot.memory import Turn
 
 from tools.fake_llm.server import create_app as create_fake
@@ -234,3 +234,13 @@ def test_history_goes_as_earlier_turns_before_the_current_message(harness: Harne
         ("user_input", {"sandbox_data": {"drones": []}, "message": MESSAGE}),
     ]
     assert "Fly drone 2 to Sarona." not in body["system_instruction"]
+
+
+def test_hebrew_goes_unescaped_and_a_lone_surrogate_cannot_break_the_request() -> None:
+    earlier = Turn("שלח את רחפן 2 לשרונה", "broken \ud800 reply")
+
+    steps = input_steps("עכשיו תחזיר אותו הביתה", {}, (earlier,))
+
+    body = json.dumps({"input": steps}, ensure_ascii=False).encode("utf-8")
+    assert "שלח את רחפן 2".encode() in body
+    assert b"broken ? reply" in body

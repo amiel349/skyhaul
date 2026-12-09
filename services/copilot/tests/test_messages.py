@@ -907,3 +907,14 @@ def test_new_chat_returns_503_when_redis_is_down(
     monkeypatch.setattr(redis.Redis, "delete", Mock(side_effect=redis.ConnectionError()))
 
     assert chat.new_chat().status_code == 503
+
+
+def test_a_busy_fallback_proposal_is_remembered_with_its_actions(chat: Chat) -> None:
+    chat.model.parse.side_effect = [ProviderError("rate_limited"), {"actions": [ANSWER]}]
+    chat.post("Send drone 1 to Azrieli", consent=True)
+
+    chat.post("Same for drone 2", consent=True)
+
+    (turn,) = chat.history
+    assert turn.reply.startswith(BUSY)
+    assert turn.actions == ({"type": "fly_to", "drone_id": OWN, "place_id": "azrieli-towers"},)

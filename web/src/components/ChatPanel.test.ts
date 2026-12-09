@@ -19,7 +19,10 @@ describe("ChatPanel", () => {
   it("shows the Google data notice before sending and leaves sharing unchecked", async () => {
     await renderPanel();
 
-    await expect.element(page.getByRole("region", { name: "Google data notice" })).toMatchTextContent("People at Google may read them");
+    const notice = page.getByRole("region", { name: "Google data notice" });
+    await expect.element(notice).toMatchTextContent("People at Google may read them");
+    await expect.element(notice).toMatchTextContent("sandbox data, including drone positions and mission names");
+    await expect.element(notice).toMatchTextContent("remembers your last messages for 15 minutes");
     await expect.element(acknowledgement()).not.toBeChecked();
   });
 

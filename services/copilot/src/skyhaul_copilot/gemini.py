@@ -37,7 +37,10 @@ RETRYABLE = frozenset({"timeout", "unavailable", "http_5xx"})
 
 
 def _text_step(kind: str, value: object) -> dict[str, object]:
-    return {"type": kind, "content": [{"type": "text", "text": json.dumps(value)}]}
+    # Unescaped, Hebrew costs about a sixth of its \uXXXX form. A lone surrogate (a model
+    # reply can hold one) cannot be sent as UTF-8, so it becomes "?".
+    text = json.dumps(value, ensure_ascii=False).encode("utf-8", "replace").decode("utf-8")
+    return {"type": kind, "content": [{"type": "text", "text": text}]}
 
 
 def input_steps(
