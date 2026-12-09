@@ -78,6 +78,19 @@ describe("AppButton", () => {
     await expect.element(button()).toBeVisible();
   });
 
+  it.each(THEMES)("keeps the reason readable, with enough contrast, in the %s theme", async (theme) => {
+    useTheme(theme);
+    await renderComponent(AppButton, { props: { variant: "primary", disabled: true, reason: "Select a drone first" }, slots: { default: "Send" } });
+    await renderComponent(AppButton, { props: { variant: "secondary", disabled: true, reason: "Nothing to cancel" }, slots: { default: "Cancel" } });
+    await userEvent.tab();
+    await userEvent.tab();
+
+    await expect.element(page.getByText("Select a drone first")).not.toBeVisible();
+    await expect.element(page.getByText("Nothing to cancel")).toBeVisible();
+    expect(getComputedStyle(page.getByText("Nothing to cancel").element()).opacity).toBe("1");
+    expect(await axeViolations()).toEqual([]);
+  });
+
   it.each(THEMES)("has no accessibility violations in the %s theme", async (theme) => {
     useTheme(theme);
     await renderComponent(AppButton, { props: { variant: "primary" }, slots: { default: "Save" } });

@@ -65,6 +65,17 @@ describe("DronesView", () => {
     await expect.element(page.getByText("5 min ago")).toHaveAttribute("title", expect.stringMatching(/ UTC$/));
   });
 
+  it("shows a last-seen time from an earlier day as a date and clock time, not hours ago", async () => {
+    const earlier = new Date();
+    earlier.setDate(earlier.getDate() - 3);
+    earlier.setHours(14, 5, 0, 0);
+    fakeDb.drones.add(drone(1, { state: liveStateFaketory.build({ last_seen_at: earlier.toISOString() }) }));
+
+    await render();
+
+    await expect.element(page.getByText(/^\d{1,2} [A-Z][a-z]{2}( \d{4})? 14:05$/)).toBeInTheDocument();
+  });
+
   it("shows the exact last-seen time as text too, not only as a tooltip", async () => {
     fakeDb.drones.add(drone(1, { state: liveStateFaketory.build({ last_seen_at: "2026-01-01T00:00:00Z" }) }));
 

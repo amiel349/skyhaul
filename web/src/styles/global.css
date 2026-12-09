@@ -126,7 +126,15 @@ button {
   box-shadow: var(--shadow-pop);
   white-space: normal;
   text-align: left;
-  pointer-events: none;
+  /* Hoverable (WCAG 1.4.13): the pointer can move onto it. The ::before bridges the gap. */
+}
+.tip::before {
+  content: "";
+  position: absolute;
+  top: calc(-1 * var(--space-2));
+  left: 0;
+  right: 0;
+  height: var(--space-2);
 }
 
 /* Leaflet parts that live outside Vue's scoped styles. */

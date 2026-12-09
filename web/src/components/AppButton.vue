@@ -64,17 +64,20 @@ function onClick(event: MouseEvent): void {
     v-on="tip.handlers"
     @click="onClick"
   >
-    <span
-      v-if="loading"
-      class="spin"
-      aria-hidden="true"
-    />
-    <span
-      v-if="$slots.icon"
-      class="icon"
-      aria-hidden="true"
-    ><slot name="icon" /></span>
-    <slot />
+    <!-- Only the content dims when disabled, so the reason bubble below keeps full contrast. -->
+    <span class="content">
+      <span
+        v-if="loading"
+        class="spin"
+        aria-hidden="true"
+      />
+      <span
+        v-if="$slots.icon"
+        class="icon"
+        aria-hidden="true"
+      ><slot name="icon" /></span>
+      <slot />
+    </span>
     <!-- Inside the button but hidden from the name (aria-hidden); it still describes it (aria-describedby). -->
     <span
       v-if="explained"
@@ -121,6 +124,12 @@ function onClick(event: MouseEvent): void {
     right: min(0px, calc((100% - 44px) / 2));
   }
 }
+.content {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+}
 .icon {
   display: inline-flex;
 }
@@ -156,10 +165,23 @@ function onClick(event: MouseEvent): void {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
+/* Dim the face, not the element: opacity on the button would dim the reason bubble and trap it in a stacking context. */
 .btn:disabled,
 .btn[aria-disabled="true"] {
-  opacity: 0.55;
   cursor: not-allowed;
+}
+.btn:disabled .content,
+.btn[aria-disabled="true"] .content {
+  opacity: 0.55;
+}
+.v-primary:disabled,
+.v-primary[aria-disabled="true"] {
+  background: color-mix(in srgb, var(--accent) 55%, transparent);
+  border-color: transparent;
+}
+.v-secondary:disabled,
+.v-secondary[aria-disabled="true"] {
+  border-color: color-mix(in srgb, var(--control-line) 55%, transparent);
 }
 .btn.loading {
   cursor: progress;

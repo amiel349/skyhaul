@@ -24,7 +24,9 @@ class TestCanary:
         fleet_page.fleet_list.row(courier.id).select()
 
         fleet_page.command_form.send("ARM")
-        expect(fleet_page.command_log.latest.status.locators.text).to_have_text("ACKED")
+        expect(fleet_page.command_log.latest.status.locators.text).to_have_attribute(
+            "data-state", "ACKED"
+        )
         dispatcher.api.drones.send(courier.id, "RETURN_HOME")
 
         pytest.fail("canary: this test fails on purpose; check the artifacts it leaves")
