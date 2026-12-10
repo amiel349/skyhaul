@@ -173,11 +173,17 @@ function onClick(event: MouseEvent): void {
   background: var(--crit);
   filter: brightness(1.12);
 }
+/* A faded critical fill drops the label under 2:1 in both themes. The disabled confirm keeps the
+   full fill and an opaque label, which stays at the enabled contrast (about 5.7:1 light, 6.2:1 dark). */
 .v-danger.solid:disabled,
 .v-danger.solid[aria-disabled="true"] {
-  background: color-mix(in srgb, var(--crit) 55%, transparent);
-  border-color: transparent;
+  background: var(--crit);
+  border-color: var(--crit);
   color: var(--on-accent);
+}
+.v-danger.solid:disabled .content,
+.v-danger.solid[aria-disabled="true"] .content {
+  opacity: 1;
 }
 .btn:focus-visible {
   outline: 2px solid var(--focus);

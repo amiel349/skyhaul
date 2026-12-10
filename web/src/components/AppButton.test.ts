@@ -91,6 +91,18 @@ describe("AppButton", () => {
     expect(await axeViolations()).toEqual([]);
   });
 
+  it.each(THEMES)("keeps a solid danger label at full strength when it is disabled, in the %s theme", async (theme) => {
+    useTheme(theme);
+    await render({ variant: "danger", solid: true, disabled: true });
+    const probe = document.body.appendChild(document.createElement("span"));
+    probe.style.backgroundColor = "var(--crit)";
+    const critical = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    const face = button().element();
+    expect(getComputedStyle(face).backgroundColor).toBe(critical);
+    expect(getComputedStyle(face.querySelector(".content") as Element).opacity).toBe("1");
+  });
+
   it.each(THEMES)("has no accessibility violations in the %s theme", async (theme) => {
     useTheme(theme);
     await renderComponent(AppButton, { props: { variant: "primary" }, slots: { default: "Save" } });
@@ -98,6 +110,7 @@ describe("AppButton", () => {
     await renderComponent(AppButton, { props: { variant: "ghost" }, slots: { default: "Later" } });
     await renderComponent(AppButton, { props: { variant: "danger" }, slots: { default: "Remove" } });
     await renderComponent(AppButton, { props: { variant: "danger", solid: true }, slots: { default: "Delete" } });
+    await renderComponent(AppButton, { props: { variant: "danger", solid: true, disabled: true }, slots: { default: "Remove" } });
 
     expect(await axeViolations()).toEqual([]);
   });
