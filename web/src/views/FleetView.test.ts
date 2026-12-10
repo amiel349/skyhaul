@@ -201,12 +201,13 @@ describe("FleetView", () => {
     const menu = page.getByRole("group", { name: "Map layers" });
     await expect.element(menu).toBeVisible();
     const box = menu.element().getBoundingClientRect();
-    for (const [x, y] of [
+    const points: Array<[number, number]> = [
       [box.left + 8, box.top + 8],
       [box.right - 8, box.top + 8],
       [box.left + 8, box.bottom - 8],
       [box.right - 8, box.bottom - 8],
-    ]) {
+    ];
+    for (const [x, y] of points) {
       const hit = document.elementFromPoint(x, y);
       expect(menu.element().contains(hit)).toBe(true);
     }
