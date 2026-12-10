@@ -64,13 +64,19 @@ function withLatestExpiry(known: Sandbox, next: Sandbox): Sandbox {
  * Whether this server has sandboxes on, asked without a session and without creating anything:
  * every /sandbox route answers 404 to everyone while they are off, and 401 to a stranger when on.
  */
-export async function sandboxesEnabled(): Promise<boolean> {
+async function probeAvailability(): Promise<"enabled" | "disabled" | "error"> {
   try {
     const { response } = await anonymousApi.GET("/sandbox");
-    return response.status === 401;
+    if (response.status === 401) return "enabled";
+    if (response.status === 404) return "disabled";
   } catch {
-    return false;
+    return "error";
   }
+  return "error";
+}
+
+export async function sandboxesEnabled(): Promise<boolean> {
+  return (await probeAvailability()) === "enabled";
 }
 
 function startProblem(status: number, code: string | undefined, retryAfterS: number): Problem {
@@ -290,9 +296,12 @@ export const useSandboxStore = defineStore("sandbox", () => {
         available.value = true;
         await start(DEFAULT_START);
       } else if (found === "none") {
-        const enabled = await sandboxesEnabled();
+        const availability = await probeAvailability();
         if (started !== epoch) return;
-        available.value = enabled;
+        available.value = availability === "enabled";
+        if (availability === "error") {
+          problem.value = { kind: "error", message: "Could not reach your simulation", during: "load" };
+        }
       } else if (found === "error" && !sandbox.value) {
         problem.value = { kind: "error", message: "Could not reach your simulation", during: "load" };
       }

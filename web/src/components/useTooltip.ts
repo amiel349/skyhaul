@@ -67,6 +67,19 @@ export function useTooltip(host: Ref<HTMLElement | null>, enabled: () => boolean
     bubble.value.classList.toggle("above", above);
   }
   let visibility: IntersectionObserver | undefined;
+  function onScroll(): void {
+    const trigger = host.value;
+    const box = trigger?.getBoundingClientRect();
+    if (trigger && box) {
+      const hits = document.elementsFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      const top = hits.find((hit) => !bubble.value?.contains(hit));
+      if (hits.includes(trigger) && top && !trigger.contains(top)) {
+        hide();
+        return;
+      }
+    }
+    position();
+  }
   function listen(on: boolean): void {
     if (on) {
       bubble.value?.showPopover();
@@ -78,14 +91,14 @@ export function useTooltip(host: Ref<HTMLElement | null>, enabled: () => boolean
       }
       position();
       window.addEventListener("resize", position);
-      document.addEventListener("scroll", position, true);
+      document.addEventListener("scroll", onScroll, true);
       document.addEventListener("keydown", onDocumentKeydown, true);
       document.addEventListener("pointerdown", onDocumentPointerDown, true);
     } else {
       visibility?.disconnect();
       bubble.value?.hidePopover();
       window.removeEventListener("resize", position);
-      document.removeEventListener("scroll", position, true);
+      document.removeEventListener("scroll", onScroll, true);
       document.removeEventListener("keydown", onDocumentKeydown, true);
       document.removeEventListener("pointerdown", onDocumentPointerDown, true);
     }

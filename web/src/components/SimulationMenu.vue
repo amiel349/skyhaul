@@ -20,6 +20,7 @@ const now = useNow();
 
 const visible = computed(() => auth.can("sandbox:use"));
 const unavailableLabel = computed(() => sandbox.ready ? "Unavailable" : "Checking…");
+const canRetry = computed(() => !sandbox.available && sandbox.problem?.during === "load");
 
 const LOOK: Record<SandboxState, { text: string; tone: Tone }> = {
   STARTING: { text: "Starting", tone: "neutral" },
@@ -92,6 +93,16 @@ async function stop(): Promise<void> {
     v-on="popover.handlers"
   >
     <AppButton
+      v-if="canRetry"
+      class="trigger"
+      aria-label="Retry checking simulation availability"
+      data-testid="sandbox-menu-button"
+      @click="void sandbox.retry()"
+    >
+      Retry simulation
+    </AppButton>
+    <AppButton
+      v-else
       ref="button"
       class="trigger"
       :aria-label="sandbox.available ? buttonName : 'Simulation'"
