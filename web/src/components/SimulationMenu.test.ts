@@ -50,16 +50,18 @@ describe("SimulationMenu", () => {
   });
 
   it("shows checking until the server confirms simulations are available", async () => {
-    const entered = Promise.withResolvers<void>();
-    const response = Promise.withResolvers<void>();
-    worker.use(sandboxEndpoints.holdAvailability(entered.resolve, response.promise));
+    let markEntered = (): void => {};
+    let release = (): void => {};
+    const entered = new Promise<void>((resolve) => { markEntered = resolve; });
+    const response = new Promise<void>((resolve) => { release = resolve; });
+    worker.use(sandboxEndpoints.holdAvailability(markEntered, response));
     const view = await renderComponent(SimulationMenu, { user: { role: "admin" } });
 
     const loading = useSandboxStore(view.pinia).init();
-    await entered.promise;
+    await entered;
     await expect.element(menuButton()).toHaveAccessibleDescription("Checking simulation availability");
     await expect.element(page.getByText("Checking…", { exact: true }).first()).toBeVisible();
-    response.resolve();
+    release();
     await loading;
 
     await expect.element(menuButton()).toHaveAccessibleName("Simulation · None");
