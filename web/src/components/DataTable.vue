@@ -44,6 +44,13 @@ const props = withDefaults(
     openable?: boolean;
     /** Read after the row by screen readers (aria-describedby), so a focused openable row says what Enter does. */
     openHint?: string;
+    /**
+     * A row's group, lower first. Rows keep the page's order or the chosen sort within a group, but
+     * a higher group never comes before a lower one (acknowledged alerts sit below the open ones, whatever the sort).
+     */
+    rowGroup?: (row: Row) => number;
+    /** Draws the row dimmed (the row stays fully usable). */
+    rowDimmed?: (row: Row) => boolean;
   }>(),
   {
     selectable: false,
@@ -58,6 +65,8 @@ const props = withDefaults(
     bulkReplacesFilters: false,
     openable: false,
     openHint: "Press Enter to open",
+    rowGroup: undefined,
+    rowDimmed: undefined,
   },
 );
 const emit = defineEmits<{ retry: []; "update:selected": [keys: string[]]; open: [row: Row] }>();
@@ -85,14 +94,21 @@ function compare(a: string | number, b: string | number): number {
   return String(a).localeCompare(String(b), undefined, { sensitivity: "base", numeric: true });
 }
 
+/** A stable split by group: the order inside a group is untouched. */
+const grouped = (rows: Row[]): Row[] => {
+  const group = props.rowGroup;
+  if (!group) return rows;
+  return rows.map((row, index) => ({ row, index, g: group(row) })).sort((a, b) => a.g - b.g || a.index - b.index).map((x) => x.row);
+};
+
 const sorted = computed(() => {
   const active = sort.value;
   const column = active ? props.columns.find((c) => c.key === active.key) : undefined;
-  if (!active || !column) return props.rows;
+  if (!active || !column) return grouped(props.rows);
   const value = (row: Row): string | number => (column.sortValue ? column.sortValue(row) : textOf(row, column));
   const sign = active.direction === "ascending" ? 1 : -1;
   // Array.prototype.sort is stable: equal rows keep the order the page gave them.
-  return [...props.rows].sort((a, b) => sign * compare(value(a), value(b)));
+  return grouped([...props.rows].sort((a, b) => sign * compare(value(a), value(b))));
 });
 
 const pageCount = computed(() => Math.max(1, Math.ceil(sorted.value.length / pageSize.value)));
@@ -342,7 +358,7 @@ const showTable = computed(() => !props.loading && props.rows.length > 0);
           <tr
             v-for="row in visible"
             :key="rowKey(row)"
-            :class="{ openable }"
+            :class="{ openable, dimmed: rowDimmed?.(row) }"
             :tabindex="openable ? 0 : undefined"
             :aria-describedby="openable ? `${id}-open-hint` : undefined"
             :data-testid="`data-table-row-${rowKey(row)}`"
@@ -491,6 +507,9 @@ th {
   bottom: calc(100% + var(--space-1));
   left: 0;
   transform: none;
+}
+tbody tr.dimmed td {
+  color: var(--muted);
 }
 tbody tr.openable {
   cursor: pointer;
