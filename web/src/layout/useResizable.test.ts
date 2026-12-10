@@ -31,6 +31,21 @@ describe("useResizable", () => {
     expect(api.sizes.fleet).toBe(260);
   });
 
+  it("keeps the automatic tray height after a side resize and restores it after a map reset", async () => {
+    const { api } = host();
+    api.set("fleet", 300);
+    await vi.waitFor(() => expect(readSizes().fleet).toBe(300));
+    expect(host().api.customMap.value).toBe(false);
+
+    api.set("map", 400);
+    await vi.waitFor(() => expect(readSizes().map).toBe(400));
+    expect(host().api.customMap.value).toBe(true);
+
+    api.reset("map");
+    await vi.waitFor(() => expect(readSizes().map).toBe(420));
+    expect(host().api.customMap.value).toBe(false);
+  });
+
   it("saves sizes, restores them, and ignores bad stored data", async () => {
     const first = host();
     first.api.set("map", 404);

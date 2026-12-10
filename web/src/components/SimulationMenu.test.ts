@@ -42,10 +42,11 @@ describe("SimulationMenu", () => {
     await expect.element(menuButton()).not.toBeInTheDocument();
   });
 
-  it("is not there for an admin while sandboxes are off", async () => {
+  it("explains the disabled simulation button to an admin while sandboxes are off", async () => {
     await renderMenu("admin", false);
 
-    await expect.element(menuButton()).not.toBeInTheDocument();
+    await expect.element(menuButton()).toHaveAttribute("aria-disabled", "true");
+    await expect.element(menuButton()).toHaveAccessibleDescription("Simulations are unavailable on this server");
   });
 
   it("opens a menu with the drones, the idle expiry, New simulation and Stop", async () => {

@@ -34,8 +34,8 @@ describe("ChatPanel", () => {
     await renderComponent(ChatPanel, { user: { role: "admin" }, props: { available: false } });
 
     await expect.element(page.getByTestId("chat-unavailable")).toMatchTextContent("Chat works with your own running simulation");
-    await expect.element(page.getByRole("button", { name: "New simulation" })).not.toBeInTheDocument();
-    await expect.element(page.getByRole("button", { name: "Close chat" })).not.toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "New simulation" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Close chat" })).toBeVisible();
     await expect.element(message()).not.toBeInTheDocument();
   });
 
@@ -168,11 +168,12 @@ describe("ChatPanel", () => {
     expect(fakeDb.chat.messages[0]).not.toHaveProperty("map_point");
   });
 
-  it("is titled SkyhaulAI", async () => {
-    await renderPanel();
+  it("closes from the button beside the SkyhaulAI title", async () => {
+    const view = await renderPanel();
 
     await expect.element(page.getByRole("heading", { name: "SkyhaulAI" })).toBeVisible();
-    await expect.element(page.getByRole("button", { name: "Close chat" })).not.toBeInTheDocument();
+    await userEvent.click(page.getByRole("button", { name: "Close chat" }));
+    expect(view.emitted().close).toHaveLength(1);
   });
 
   it("asks to close when Escape is pressed", async () => {

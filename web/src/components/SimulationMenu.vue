@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // The header's view of the caller's own simulation: one button "Simulation · Running · 5" with a state dot.
 // Its menu holds the drone count, the idle expiry, New simulation and Stop (confirmed). Only for roles
-// with sandbox:use (visitor and admin), and only when the server has sandboxes on, on every page.
+// with sandbox:use (visitor and admin). The button explains when the server has no simulations.
 import { computed, ref, useId } from "vue";
 import type { SandboxState } from "../api/types";
 import { useAuthStore } from "../stores/auth";
@@ -18,7 +18,7 @@ const auth = useAuthStore();
 const sandbox = useSandboxStore();
 const now = useNow();
 
-const visible = computed(() => auth.can("sandbox:use") && sandbox.available);
+const visible = computed(() => auth.can("sandbox:use"));
 
 const LOOK: Record<SandboxState, { text: string; tone: Tone }> = {
   STARTING: { text: "Starting", tone: "neutral" },
@@ -57,7 +57,7 @@ const popover = usePopover(root, () => button.value?.$el.focus());
 const panelId = useId();
 
 // The fleet page's empty state opens the same dialog as the menu's New simulation.
-defineExpose({ openNew: (): void => { creating.value = true; } });
+defineExpose({ openNew: (): void => { if (sandbox.available && !busy.value) creating.value = true; } });
 
 function closeCreate(): void {
   creating.value = false;
@@ -93,7 +93,9 @@ async function stop(): Promise<void> {
     <AppButton
       ref="button"
       class="trigger"
-      :aria-label="buttonName"
+      :aria-label="sandbox.available ? buttonName : 'Simulation'"
+      :disabled="!sandbox.available"
+      :reason="sandbox.unavailableReason"
       :aria-expanded="popover.open.value"
       :aria-controls="popover.open.value ? panelId : undefined"
       data-testid="sandbox-menu-button"
@@ -116,7 +118,7 @@ async function stop(): Promise<void> {
         :data-state="state ?? 'NONE'"
         :data-tone="look.tone"
         data-testid="sandbox-state"
-      ><span class="hide-narrow">{{ look.text }}</span></span><span
+      ><span class="hide-narrow">{{ sandbox.available ? look.text : "Unavailable" }}</span></span><span
         v-if="droneCount !== null"
         class="count"
       ><span class="hide-narrow"> · </span><span data-testid="sandbox-drone-count">{{ droneCount }}</span></span></span>

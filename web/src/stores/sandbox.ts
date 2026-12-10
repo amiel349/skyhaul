@@ -330,7 +330,14 @@ export const useSandboxStore = defineStore("sandbox", () => {
     problem.value = null;
   }
 
+  const unavailableReason = computed(() => {
+    if (available.value) return "";
+    if (problem.value?.during === "load") return problem.value.message;
+    return ready.value ? "Simulations are unavailable on this server" : "Checking simulation availability";
+  });
+
   return {
+    unavailableReason,
     sandbox,
     available,
     ready,

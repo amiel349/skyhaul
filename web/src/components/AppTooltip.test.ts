@@ -34,6 +34,19 @@ describe("AppTooltip", () => {
     await expect.element(trigger()).toHaveFocus();
   });
 
+  it.each(["left", "right"])("stays on screen and above an overflow-clipped panel at the %s edge", async (edge) => {
+    const { container } = await render();
+    container.style.cssText = `position:fixed; ${edge}:0; bottom:0; overflow:hidden; width:max-content`;
+    await userEvent.hover(trigger());
+
+    const tip = tooltip().element();
+    const box = tip.getBoundingClientRect();
+    expect(box.left).toBeGreaterThanOrEqual(0);
+    expect(box.right).toBeLessThanOrEqual(document.documentElement.clientWidth);
+    expect(box.bottom).toBeLessThanOrEqual(trigger().element().getBoundingClientRect().top);
+    expect(document.elementFromPoint(box.left + 2, box.top + 2)).toBe(tip);
+  });
+
   it("hides when focus leaves", async () => {
     await render();
 

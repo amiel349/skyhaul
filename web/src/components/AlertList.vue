@@ -16,10 +16,7 @@ import StatusChip from "./StatusChip.vue";
 import type { Tone } from "./status";
 import { useAlertGoHome } from "./useAlertGoHome";
 
-const emit = defineEmits<{
-  /** Whether the rows show. The page makes room for them (and the divider) only then. */
-  expanded: [open: boolean];
-}>();
+const emit = defineEmits<{ expanded: [open: boolean] }>();
 
 const alerts = useAlertsStore();
 const auth = useAuthStore();
@@ -60,6 +57,7 @@ watch(hasUnackedCritical, (waiting) => waiting && (wasWaiting.value = true), { i
 const choice = ref<boolean | null>(null);
 const expanded = computed(() => canFold.value && (choice.value ?? wasWaiting.value));
 watch(expanded, (open) => emit("expanded", open), { immediate: true });
+defineExpose({ showRows: () => { if (canFold.value) choice.value = true; } });
 watch(count, (n) => {
   if (n === 0) {
     choice.value = null;
@@ -344,7 +342,7 @@ function confirmRemoval(): void {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
-/* The folded tray is this bar and nothing else: 36 px. */
+/* The summary stays visible at every tray size. */
 .bar {
   display: flex;
   align-items: center;

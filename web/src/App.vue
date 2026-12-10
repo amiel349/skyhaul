@@ -87,6 +87,8 @@ const showHeader = computed(() => !route.meta.public);
         :available="chatNamespace !== null"
         :can-pick="onMap"
         :changing="sandbox.changing"
+        :simulation-reason="sandbox.unavailableReason"
+        @new-simulation="newSimulation"
         @close="closeChat"
       />
       <!-- A page that has no drones to show can ask for the New simulation dialog. -->
