@@ -18,7 +18,7 @@ import RowMenu, { type RowMenuItem } from "../components/RowMenu.vue";
 import AppTooltip from "../components/AppTooltip.vue";
 import StatusChip from "../components/StatusChip.vue";
 import { missionBlockedReason } from "../commands/availability";
-import { ABORT_FIRST, REMOVED_ELSEWHERE, removalText } from "../missions/removal";
+import { ABORT_FIRST, REMOVED_ELSEWHERE, removalParts } from "../missions/removal";
 import { useAuthStore } from "../stores/auth";
 import { useConnectionStore } from "../stores/connection";
 import { useFleetStore } from "../stores/fleet";
@@ -169,6 +169,9 @@ async function closeRename(renamed: boolean): Promise<void> {
 }
 const waitingDrone = (mission: Mission): string | null =>
   missions.waiting.has(mission.id) ? droneName(mission.drone_id) : null;
+const deleteCopy = computed(() =>
+  deleting.value ? removalParts(deleting.value, waitingDrone(deleting.value), titleOf(deleting.value)) : null,
+);
 /** After a delete the row (and the button that opened the dialog) is gone: the heading keeps the focus on the page. */
 async function focusHeading(): Promise<void> {
   await nextTick();
@@ -432,7 +435,9 @@ async function loadMore(): Promise<void> {
       @confirm="void deleteOne()"
       @cancel="deletingId = null"
     >
-      <p>{{ deleting ? removalText(deleting, waitingDrone(deleting), titleOf(deleting)) : "" }}</p>
+      <p v-if="deleteCopy">
+        <strong>{{ deleteCopy.target }}</strong> {{ deleteCopy.rest }}
+      </p>
     </ConfirmDialog>
     <MissionRenameDialog
       :mission="renaming"
@@ -449,7 +454,7 @@ async function loadMore(): Promise<void> {
       @cancel="confirmingBulk = null"
     >
       <p>
-        {{ confirmingBulk?.ids.length ?? 0 }} selected {{ plural(confirmingBulk?.ids.length ?? 0) }}
+        <strong>{{ confirmingBulk?.ids.length ?? 0 }}</strong> selected {{ plural(confirmingBulk?.ids.length ?? 0) }}
         are deleted for everyone: planned ones were never launched, finished ones are hidden from the lists.
       </p>
       <p v-if="(confirmingBulk?.waitingPlans ?? 0) > 0">

@@ -423,7 +423,8 @@ async function loadMore(): Promise<void> {
       @cancel="confirming = null"
     >
       <p v-if="confirming">
-        {{ confirming.code }} on {{ droneName(confirming.drone_id) }} is removed for everyone. This cannot be undone.
+        <strong>{{ confirming.code }}</strong> on <strong>{{ droneName(confirming.drone_id) }}</strong> is removed for
+        everyone. This cannot be undone.
       </p>
     </ConfirmDialog>
     <ConfirmDialog
@@ -436,7 +437,7 @@ async function loadMore(): Promise<void> {
       @cancel="confirmingBulk = null"
     >
       <p>
-        {{ confirmingBulk?.length ?? 0 }} selected {{ plural(confirmingBulk?.length ?? 0) }}
+        <strong>{{ confirmingBulk?.length ?? 0 }}</strong> selected {{ plural(confirmingBulk?.length ?? 0) }}
         are removed for everyone. This cannot be undone.
       </p>
     </ConfirmDialog>

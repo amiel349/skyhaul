@@ -15,7 +15,7 @@ import AppButton from "./AppButton.vue";
 import AppIcon from "./AppIcon.vue";
 import ConfirmDialog from "./ConfirmDialog.vue";
 import { NO_DATA } from "./format";
-import { REMOVED_ELSEWHERE, removalText } from "../missions/removal";
+import { REMOVED_ELSEWHERE, removalParts } from "../missions/removal";
 import { eventText, missionChip, outcomeWord, progressText, stopText, waypointText } from "./missionView";
 import Disclosure from "./Disclosure.vue";
 import IconButton from "./IconButton.vue";
@@ -46,6 +46,11 @@ const actionError = computed(() => (missions.openId ? missions.actionError.get(m
 const canWrite = computed(() => auth.can("mission:write"));
 const canRemove = computed(() => auth.can("mission:remove"));
 const title = computed(() => (mission.value ? missions.titleOf(mission.value) : "Mission"));
+const deleteCopy = computed(() =>
+  mission.value
+    ? removalParts(mission.value, missions.waiting.has(mission.value.id) ? name.value : null, title.value)
+    : null,
+);
 const outcome = computed(() => (mission.value ? outcomeWord(mission.value.state) : null));
 const removeError = computed(() => (missions.openId ? missions.removeError.get(missions.openId) : undefined));
 const removing = computed(() => (missions.openId ? missions.removing.has(missions.openId) : false));
@@ -494,7 +499,7 @@ function abort(): void {
       @confirm="abort"
       @cancel="confirming = null"
     >
-      {{ name }} will stop the mission and {{ confirming ? ABORT_CHOICES[confirming].effect : "" }}.
+      <strong>{{ name }}</strong> will stop the mission and {{ confirming ? ABORT_CHOICES[confirming].effect : "" }}.
     </ConfirmDialog>
     <ConfirmDialog
       :open="deleting"
@@ -506,7 +511,9 @@ function abort(): void {
       @confirm="removeMission"
       @cancel="deleting = false"
     >
-      {{ mission ? removalText(mission, missions.waiting.has(mission.id) ? name : null, title) : "" }}
+      <template v-if="deleteCopy">
+        <strong>{{ deleteCopy.target }}</strong> {{ deleteCopy.rest }}
+      </template>
     </ConfirmDialog>
   </section>
 </template>

@@ -97,6 +97,7 @@ describe("AppButton", () => {
     await renderComponent(AppButton, { props: { variant: "secondary" }, slots: { default: "Cancel" } });
     await renderComponent(AppButton, { props: { variant: "ghost" }, slots: { default: "Later" } });
     await renderComponent(AppButton, { props: { variant: "danger" }, slots: { default: "Remove" } });
+    await renderComponent(AppButton, { props: { variant: "danger", solid: true }, slots: { default: "Delete" } });
 
     expect(await axeViolations()).toEqual([]);
   });

@@ -9,7 +9,7 @@ import { isLive, isRemovable, useMissionsStore, type MissionStateFilter } from "
 import AppButton from "./AppButton.vue";
 import ConfirmDialog from "./ConfirmDialog.vue";
 import AppSelect from "./AppSelect.vue";
-import { ABORT_FIRST, REMOVED_ELSEWHERE, removalText } from "../missions/removal";
+import { ABORT_FIRST, REMOVED_ELSEWHERE, removalParts } from "../missions/removal";
 import MissionRenameDialog from "./MissionRenameDialog.vue";
 import { MISSION_STATES, missionChip, progressText, whenOf } from "./missionView";
 import RelTime from "./RelTime.vue";
@@ -77,6 +77,9 @@ async function closeRename(renamed: boolean): Promise<void> {
 }
 const waitingDrone = (mission: Mission): string | null =>
   missions.waiting.has(mission.id) ? droneName(mission.drone_id) : null;
+const deleteCopy = computed(() =>
+  deleting.value ? removalParts(deleting.value, waitingDrone(deleting.value), missions.titleOf(deleting.value)) : null,
+);
 
 async function focusHeading(): Promise<void> {
   await nextTick();
@@ -232,7 +235,9 @@ const summary = (mission: Mission): string => {
       @confirm="removeMission"
       @cancel="deletingId = null"
     >
-      {{ deleting ? removalText(deleting, waitingDrone(deleting), missions.titleOf(deleting)) : "" }}
+      <template v-if="deleteCopy">
+        <strong>{{ deleteCopy.target }}</strong> {{ deleteCopy.rest }}
+      </template>
     </ConfirmDialog>
     <MissionRenameDialog
       :mission="renaming"

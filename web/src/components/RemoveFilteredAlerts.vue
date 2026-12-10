@@ -163,8 +163,8 @@ async function confirm(): Promise<void> {
         </p>
         <template v-else>
           <p>
-            This removes {{ question.preview.matched }} {{ plural(question.preview.matched) }} for everyone. It cannot be
-            undone.
+            This removes <strong>{{ question.preview.matched }}</strong> {{ plural(question.preview.matched) }} for
+            everyone. It cannot be undone.
           </p>
           <p v-if="question.preview.capped">
             More than {{ question.preview.matched }} alerts match. Only the newest {{ question.preview.matched }} are

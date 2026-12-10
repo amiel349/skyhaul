@@ -5,6 +5,7 @@ import { computed } from "vue";
 import type { components } from "../api/types";
 import { useSandboxStore, type ScreenKind } from "../stores/sandbox";
 import AppButton from "./AppButton.vue";
+import AppIcon, { type IconName } from "./AppIcon.vue";
 
 const sandbox = useSandboxStore();
 
@@ -20,6 +21,8 @@ const WHY: Record<RunError, string> = {
 interface Look {
   title: string;
   text: string;
+  /** Shown when nothing is in progress. Starting and stopping use the spinner instead. */
+  icon: IconName;
   /** The label of the button that tries or starts again; none while something is under way. */
   action?: string;
   busy?: boolean;
@@ -36,20 +39,31 @@ const look = computed<Look | null>(() => {
       return {
         title: "Starting your simulation",
         text: "Your drones are on the way. This usually takes a few seconds.",
+        icon: "refresh",
         busy: true,
       };
     case "stopping":
-      return { title: "Stopping your simulation", text: "Removing its drones.", busy: true };
+      return { title: "Stopping your simulation", text: "Removing its drones.", icon: "refresh", busy: true };
     case "stopped":
-      return { title: "Simulation stopped", text: error ? WHY[error] : "Nothing is running.", action: "Start again" };
+      return {
+        title: "Simulation stopped",
+        text: error ? WHY[error] : "Nothing is running.",
+        icon: "info",
+        action: "Start again",
+      };
     case "failed":
-      return { title: "Simulation failed", text: error ? WHY[error] : "Something went wrong.", action: "Start again" };
+      return {
+        title: "Simulation failed",
+        text: error ? WHY[error] : "Something went wrong.",
+        icon: "alert",
+        action: "Start again",
+      };
     case "busy":
-      return { title: "The demo is busy", text: message, action: "Try again" };
+      return { title: "The demo is busy", text: message, icon: "alert", action: "Try again" };
     case "daily_limit":
-      return { title: "Daily simulation limit reached", text: message };
+      return { title: "Daily simulation limit reached", text: message, icon: "info" };
     case "error":
-      return { title: "No simulation", text: message, action: "Try again" };
+      return { title: "No simulation", text: message, icon: "alert", action: "Try again" };
   }
   return null;
 });
@@ -69,6 +83,11 @@ const look = computed<Look | null>(() => {
         v-if="look.busy"
         class="spin"
         aria-hidden="true"
+      />
+      <AppIcon
+        v-else
+        :name="look.icon"
+        :size="20"
       />
       <h1>{{ look.title }}</h1>
       <p data-testid="sandbox-screen-text">
@@ -92,14 +111,15 @@ const look = computed<Look | null>(() => {
   display: grid;
   place-items: center;
   min-height: 320px;
+  padding: var(--space-4);
 }
 .card {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-3);
   width: min(440px, 100%);
-  padding: 28px 24px;
+  padding: var(--space-5) var(--space-4);
   text-align: center;
   background: var(--panel);
   border: 1px solid var(--line);
@@ -107,7 +127,8 @@ const look = computed<Look | null>(() => {
 }
 h1 {
   margin: 0;
-  font-size: var(--text-lg);
+  font-size: var(--text-xl);
+  font-weight: 600;
 }
 p {
   margin: 0;

@@ -1,5 +1,6 @@
 import { page, userEvent } from "vitest/browser";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { axeViolations, THEMES, useTheme } from "../../tests/axe";
 import { useAuthStore } from "../stores/auth";
 import { renderComponent } from "../../tests/render";
 import { worker } from "../../tests/worker";
@@ -13,6 +14,8 @@ async function renderLogin(route = "/login") {
   const { pinia, router } = await renderComponent(LoginView, { route });
   return { pinia, router };
 }
+
+afterEach(() => page.viewport(1280, 800));
 
 const submitButton = () => page.getByRole("button", { name: "Sign in" });
 
@@ -95,5 +98,32 @@ describe("LoginView", () => {
     await userEvent.click(page.getByRole("button", { name: "Try the demo" }));
 
     await expect.poll(() => router.currentRoute.value.name).toBe("demo-limit");
+  });
+
+  it("puts Sign in first and Try the demo after an or divider", async () => {
+    fakeDb.sandbox.enable();
+    await renderLogin();
+
+    await expect.element(page.getByText("or", { exact: true })).toBeVisible();
+    const signIn = submitButton().element().compareDocumentPosition(page.getByRole("button", { name: "Try the demo" }).element());
+    expect(signIn & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it.each([390, 1100])("keeps the card inside the page at %i px", async (width) => {
+    await page.viewport(width, 800);
+    fakeDb.sandbox.enable();
+    await renderLogin();
+    await expect.element(page.getByRole("button", { name: "Try the demo" })).toBeVisible();
+
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+  });
+
+  it.each(THEMES)("has no accessibility violations in the %s theme", async (theme) => {
+    useTheme(theme);
+    fakeDb.sandbox.enable();
+    await renderLogin();
+    await expect.element(page.getByRole("button", { name: "Try the demo" })).toBeVisible();
+
+    expect(await axeViolations()).toEqual([]);
   });
 });

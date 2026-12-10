@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { safeNext } from "../auth/safeNext";
+import AppButton from "../components/AppButton.vue";
 import { useAuthStore } from "../stores/auth";
 import { sandboxesEnabled } from "../stores/sandbox";
 
@@ -75,138 +76,167 @@ async function submit(): Promise<void> {
 
 <template>
   <main class="login">
-    <h1>Skyhaul</h1>
-    <p
-      v-if="expired"
-      role="status"
-      data-testid="login-expired"
-    >
-      Session expired. Sign in again.
-    </p>
-    <p
-      v-else-if="auth.notice === 'demo_rate_limited' || auth.notice === 'demo_failed'"
-      role="status"
-      data-testid="login-demo-notice"
-    >
-      {{ auth.notice === "demo_failed" ? "Could not start the demo." : "Too many demo visits. Wait a minute." }}
-    </p>
-    <p
-      v-else-if="auth.notice === 'unreachable'"
-      role="status"
-      data-testid="login-unreachable"
-    >
-      Cannot reach the server.
-    </p>
-    <form
-      novalidate
-      data-testid="login-form"
-      @submit.prevent="submit"
-    >
-      <label for="login-email">Email</label>
-      <input
-        id="login-email"
-        v-model="email"
-        type="email"
-        autocomplete="username"
-        :aria-describedby="describedBy"
-        data-testid="login-email"
-      >
-      <label for="login-password">Password</label>
-      <input
-        id="login-password"
-        v-model="password"
-        type="password"
-        autocomplete="current-password"
-        :aria-describedby="describedBy"
-        data-testid="login-password"
-      >
+    <div class="card">
+      <h1>Skyhaul</h1>
       <p
-        v-if="missing"
-        id="login-missing-msg"
-        role="alert"
-        data-testid="login-missing"
+        v-if="expired"
+        role="status"
+        data-testid="login-expired"
       >
-        Enter email and password
+        Session expired. Sign in again.
       </p>
       <p
-        v-if="error"
-        id="login-error-msg"
-        role="alert"
-        data-testid="login-error"
+        v-else-if="auth.notice === 'demo_rate_limited' || auth.notice === 'demo_failed'"
+        role="status"
+        data-testid="login-demo-notice"
       >
-        {{ error }}
+        {{ auth.notice === "demo_failed" ? "Could not start the demo." : "Too many demo visits. Wait a minute." }}
       </p>
-      <button
-        type="submit"
-        :disabled="busy"
-        data-testid="login-submit"
-      >
-        Sign in
-      </button>
-    </form>
-    <section
-      v-if="demo"
-      class="demo"
-    >
-      <p>No account? Try a simulated fleet of your own.</p>
-      <button
-        type="button"
-        :disabled="demoBusy"
-        data-testid="login-try-demo"
-        @click="void tryDemo()"
-      >
-        Try the demo
-      </button>
       <p
-        v-if="demoError"
-        role="alert"
-        data-testid="login-demo-error"
+        v-else-if="auth.notice === 'unreachable'"
+        role="status"
+        data-testid="login-unreachable"
       >
-        {{ demoError }}
+        Cannot reach the server.
       </p>
-    </section>
+      <form
+        novalidate
+        data-testid="login-form"
+        @submit.prevent="submit"
+      >
+        <label for="login-email">Email</label>
+        <input
+          id="login-email"
+          v-model="email"
+          type="email"
+          autocomplete="username"
+          :aria-describedby="describedBy"
+          data-testid="login-email"
+        >
+        <label for="login-password">Password</label>
+        <input
+          id="login-password"
+          v-model="password"
+          type="password"
+          autocomplete="current-password"
+          :aria-describedby="describedBy"
+          data-testid="login-password"
+        >
+        <p
+          v-if="missing"
+          id="login-missing-msg"
+          role="alert"
+          data-testid="login-missing"
+        >
+          Enter email and password
+        </p>
+        <p
+          v-if="error"
+          id="login-error-msg"
+          role="alert"
+          data-testid="login-error"
+        >
+          {{ error }}
+        </p>
+        <AppButton
+          type="submit"
+          variant="primary"
+          :loading="busy"
+          data-testid="login-submit"
+        >
+          Sign in
+        </AppButton>
+      </form>
+      <template v-if="demo">
+        <p class="or">
+          or
+        </p>
+        <AppButton
+          variant="secondary"
+          :loading="demoBusy"
+          data-testid="login-try-demo"
+          @click="void tryDemo()"
+        >
+          Try the demo
+        </AppButton>
+        <p
+          v-if="demoError"
+          role="alert"
+          data-testid="login-demo-error"
+        >
+          {{ demoError }}
+        </p>
+      </template>
+    </div>
   </main>
 </template>
 
 <style scoped>
 .login {
-  max-width: 22rem;
-  margin: 4rem auto;
-  padding: 0 1rem;
+  flex: 1;
+  display: grid;
+  place-items: center;
+  min-height: 320px;
+  padding: var(--space-4);
+}
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: min(440px, 100%);
+  padding: var(--space-5) var(--space-4);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+}
+h1 {
+  margin: 0;
+  font-size: var(--text-xl);
+  font-weight: 600;
+  text-align: center;
 }
 form {
-  display: grid;
-  gap: 0.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
 }
-input,
-button {
-  padding: 0.5rem;
+label {
+  font-size: var(--text-sm);
+}
+input {
+  height: 32px;
+  padding: 0 var(--space-2);
   font: inherit;
+  font-size: var(--text-sm);
   color: var(--ink);
   background: var(--panel-2);
   border: 1px solid var(--control-line);
   border-radius: var(--radius-md);
 }
-button[type="submit"] {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--on-accent);
-  cursor: pointer;
+input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
-.demo {
-  display: grid;
-  gap: 0.5rem;
-  margin-top: 1.5rem;
-  padding-top: 1rem;
-  border-top: 1px solid var(--line);
+form :deep(.btn),
+.card > :deep(.btn) {
+  width: 100%;
 }
-.demo p {
+.or {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
   margin: 0;
+  color: var(--muted);
+  font-size: var(--text-xs);
 }
-.demo button {
-  cursor: pointer;
+.or::before,
+.or::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line);
 }
-button:disabled {
-  opacity: 0.55;
+p {
+  margin: 0;
 }
 </style>
