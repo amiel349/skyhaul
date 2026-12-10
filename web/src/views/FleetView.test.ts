@@ -262,7 +262,7 @@ describe("FleetView", () => {
     expect(trayHeight()).toBe(172);
   });
 
-  it.each([[844, 390], [800, 700]])("lets the operator enlarge and resize the tray at %i by %i", async (width, height) => {
+  it.each([[844, 390], [800, 700], [1200, 400]])("lets the operator enlarge and resize the tray at %i by %i", async (width, height) => {
     await page.viewport(width, height);
     try {
       fakeDb.alerts.add(alertFaketory.build({ severity: "WARNING" }));

@@ -228,7 +228,7 @@ onBeforeUnmount(() => {
   align-self: flex-start;
 }
 /* Desktop: three columns, rail 260, map, inspector 340. Each column scrolls inside itself. */
-@media (min-width: 1001px) {
+@media (min-width: 1001px) and (min-height: 600px) {
   .grid {
     flex: 1;
     min-height: 0;
