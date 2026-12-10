@@ -138,6 +138,23 @@ describe("LogsView", () => {
       expect(fakeDb.logs.listedCommands).toHaveLength(requests);
     });
 
+    it("clears a namespace choice that the newly loaded rows do not contain", async () => {
+      fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Courier 1" }), droneFaketory.build({ id: "d2", name: "Courier 2" }));
+      fakeDb.logs.addCommands(
+        command({ id: C1, drone_id: "d1", namespace: "default", type: "ARM" }),
+        command({ id: C2, drone_id: "d2", namespace: "sbx-1", type: "LAND", created_at: "2025-12-31T00:00:00Z" }),
+      );
+      await render();
+      await userEvent.click(commandsPanel().getByRole("button", { name: "More filters" }));
+      await userEvent.selectOptions(commandsPanel().getByLabelText("Namespace"), "sbx-1");
+      await expect.element(commandsTable().getByText("LAND", { exact: true })).toBeInTheDocument();
+
+      await userEvent.selectOptions(commandsPanel().getByLabelText("Drone"), "d1");
+
+      await expect.element(commandsTable().getByText("ARM", { exact: true })).toBeInTheDocument();
+      await expect.element(commandsPanel().getByLabelText("Namespace")).not.toBeInTheDocument();
+    });
+
     it("has no namespace column when every command is in one namespace", async () => {
       fakeDb.logs.addCommands(command({ id: C1, namespace: "default" }), command({ id: C2, namespace: "default" }));
 
@@ -315,7 +332,7 @@ describe("LogsView", () => {
 
       await render();
 
-      await expect.element(commandsPanel().getByText("Not allowed to read the logs")).toBeInTheDocument();
+      await expect.element(commandsPanel().getByRole("status")).toHaveTextContent("Not allowed to read the logs");
       await expect.element(commandsTable()).not.toBeInTheDocument();
     });
 
@@ -440,6 +457,23 @@ describe("LogsView", () => {
       await userEvent.click(eventsPanel().getByRole("button", { name: "Roof delivery" }));
 
       await expect.poll(() => fakeDb.logs.listedEvents.at(-1)?.get("mission_id")).toBe(M1);
+    });
+
+    it("drops the mission filter when the title is only partly typed, and stays valid while suggestions show", async () => {
+      fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Courier 1" }));
+      fakeDb.missions.add(missionFaketory.build({ id: M1, drone_id: "d1", name: "Roof delivery" }));
+      await render();
+      await openEvents();
+      await userEvent.fill(eventsPanel().getByLabelText("Mission"), "roof");
+      await userEvent.click(eventsPanel().getByRole("button", { name: "Roof delivery" }));
+      await expect.poll(() => fakeDb.logs.listedEvents.at(-1)?.get("mission_id")).toBe(M1);
+
+      await userEvent.fill(eventsPanel().getByLabelText("Mission"), "roof");
+
+      await expect.element(eventsPanel().getByRole("button", { name: "Roof delivery" })).toBeInTheDocument();
+      await expect.element(eventsPanel().getByText("Not a mission id: the filter is not applied yet")).not.toBeInTheDocument();
+      await expect.element(eventsPanel().getByLabelText("Mission")).not.toHaveAttribute("aria-invalid", "true");
+      await expect.poll(() => fakeDb.logs.listedEvents.at(-1)?.get("mission_id")).toBeNull();
     });
 
     it("asks the server for one drone when the drone filter changes", async () => {

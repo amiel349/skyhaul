@@ -132,27 +132,23 @@ const missionMatches = computed(() => {
 });
 const missionInvalid = computed(() => {
   const text = eMissionDraft.value.trim();
-  if (text === "" || isUuid(text)) return false;
+  if (text === "" || isUuid(text) || missionMatches.value.length > 0) return false;
   return !missionChoices.value.some((mission) => mission.title.toLowerCase() === text.toLowerCase());
 });
-// An empty field, a whole id, or an exact title is a filter. A half-typed id or title is not: the server
-// would answer 400 for a fragment, and a prefix is not one mission.
+// An empty field, a whole id, or one exact title is a filter. Anything else clears it: a fragment would be
+// a 400, and a prefix is not one mission. The clicked suggestion sets its own id after this runs.
 watch(eMissionDraft, (draft) => {
   const text = draft.trim();
-  if (text === "") {
-    eMission.value = "";
-    return;
-  }
   if (isUuid(text)) {
     eMission.value = text;
     return;
   }
-  const match = missionChoices.value.find((mission) => mission.title.toLowerCase() === text.toLowerCase());
-  if (match) eMission.value = match.id;
+  const exact = missionChoices.value.filter((mission) => mission.title.toLowerCase() === text.toLowerCase());
+  eMission.value = exact.length === 1 ? exact[0]!.id : "";
 });
 function pickMission(id: string, title: string): void {
-  eMission.value = id;
   eMissionDraft.value = title;
+  eMission.value = id;
 }
 const eventQuery = computed<EventQuery>(() => ({
   missionId: eMission.value || undefined,
@@ -206,6 +202,14 @@ const commandRows = computed(() =>
 const eventRows = computed(() =>
   eNamespace.value === "" ? logs.events.items : logs.events.items.filter((row) => row.namespace === eNamespace.value),
 );
+// A filter that leaves one namespace removes the select. Drop a choice the loaded rows no longer contain,
+// or the table stays empty with no control left to clear it.
+watch(commandNamespaceOptions, (options) => {
+  if (cNamespace.value !== "" && !options.some((option) => option.value === cNamespace.value)) cNamespace.value = "";
+});
+watch(eventNamespaceOptions, (options) => {
+  if (eNamespace.value !== "" && !options.some((option) => option.value === eNamespace.value)) eNamespace.value = "";
+});
 
 // ---- Commands table ----
 const requestedBy = (id: string): string => (id === auth.user?.id ? "you" : id);
@@ -352,12 +356,14 @@ async function loadMore(which: LogTab): Promise<void> {
           v-if="!canRead"
           icon="info"
           :text="ROLE_LOST"
+          role="status"
           testid="logs-commands-role-lost"
         />
         <EmptyState
           v-else-if="logs.commands.forbidden"
           icon="alert"
           text="Not allowed to read the logs"
+          role="status"
           testid="logs-commands-forbidden"
         />
         <template v-else>
@@ -532,7 +538,7 @@ async function loadMore(which: LogTab): Promise<void> {
             role="status"
             data-testid="logs-commands-more"
           >
-            {{ logs.commands.items.length }} commands shown, more exist.
+            {{ commandRows.length }} commands shown, more exist.
             <AppButton
               ref="moreCommandsButton"
               size="sm"
@@ -566,12 +572,14 @@ async function loadMore(which: LogTab): Promise<void> {
           v-if="!canRead"
           icon="info"
           :text="ROLE_LOST"
+          role="status"
           testid="logs-events-role-lost"
         />
         <EmptyState
           v-else-if="logs.events.forbidden"
           icon="alert"
           text="Not allowed to read the logs"
+          role="status"
           testid="logs-events-forbidden"
         />
         <template v-else>
@@ -742,7 +750,7 @@ async function loadMore(which: LogTab): Promise<void> {
             role="status"
             data-testid="logs-events-more"
           >
-            {{ logs.events.items.length }} events shown, more exist.
+            {{ eventRows.length }} events shown, more exist.
             <AppButton
               ref="moreEventsButton"
               size="sm"
@@ -806,7 +814,7 @@ h1 {
 .exact-switch input {
   accent-color: var(--accent);
 }
-.expander.open {
+.expander.open :deep(svg) {
   transform: rotate(180deg);
 }
 .more-filters {
