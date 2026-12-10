@@ -389,9 +389,9 @@ watch(
 
 <style scoped>
 .drawer {
-  /* Below the 52px header, so Simulation and Ask SkyhaulAI stay outside the drawer and clickable. */
-  position: fixed;
-  top: 52px;
+  /* The shell places this over the page, under the header and the idle banner. */
+  position: absolute;
+  top: 0;
   right: 0;
   bottom: 0;
   left: auto;

@@ -121,6 +121,23 @@ describe("App", () => {
     await expect.element(page.getByRole("button", { name: "Keep going" })).toBeInTheDocument();
   });
 
+  it("keeps Keep going above the open chat drawer", async () => {
+    fakeDb.sandbox.enable(sandboxFaketory.build({ idle_expires_at: new Date(Date.now() + 90_000).toISOString() }));
+    await renderApp("/alerts", "visitor");
+    await userEvent.click(launcher());
+
+    const banner = page.getByRole("region", { name: "Idle warning" });
+    const keep = page.getByRole("button", { name: "Keep going" });
+    await expect.element(banner).toBeVisible();
+    await expect.element(drawer()).toBeVisible();
+    const bannerBox = banner.element().getBoundingClientRect();
+    const drawerBox = drawer().element().getBoundingClientRect();
+    expect(drawerBox.top).toBeGreaterThanOrEqual(bannerBox.bottom - 1);
+    const keepBox = keep.element().getBoundingClientRect();
+    const hit = document.elementFromPoint(keepBox.left + keepBox.width / 2, keepBox.top + keepBox.height / 2);
+    expect(keep.element().contains(hit)).toBe(true);
+  });
+
   it("keeps the conversation when the dispatcher leaves the Map page and comes back", async () => {
     await renderWithConversation("/");
     await userEvent.click(launcher());

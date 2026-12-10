@@ -80,15 +80,18 @@ const showHeader = computed(() => !route.meta.public);
     />
     <!-- Shows only for the owner of a running simulation, shortly before it is stopped. -->
     <IdleBanner v-if="showHeader" />
-    <ChatPanel
-      v-if="showHeader && auth.can('sandbox:use') && chatOpen"
-      :available="chatNamespace !== null"
-      :can-pick="onMap"
-      :changing="sandbox.changing"
-      @close="closeChat"
-    />
-    <!-- A page that has no drones to show can ask for the New simulation dialog. -->
-    <RouterView @new-simulation="newSimulation" />
+    <!-- The drawer is positioned in this box, so it starts under the header and the idle banner. -->
+    <div class="workspace">
+      <ChatPanel
+        v-if="showHeader && auth.can('sandbox:use') && chatOpen"
+        :available="chatNamespace !== null"
+        :can-pick="onMap"
+        :changing="sandbox.changing"
+        @close="closeChat"
+      />
+      <!-- A page that has no drones to show can ask for the New simulation dialog. -->
+      <RouterView @new-simulation="newSimulation" />
+    </div>
   </div>
 </template>
 
@@ -97,6 +100,14 @@ const showHeader = computed(() => !route.meta.public);
   display: flex;
   flex-direction: column;
   min-height: 100vh;
+}
+/* Fills whatever is left under the header and the idle banner. The chat drawer covers this box only. */
+.workspace {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
 }
 /* The map page fills the window and scrolls inside its columns; it only does so where it has columns. */
 @media (min-width: 1001px) {
