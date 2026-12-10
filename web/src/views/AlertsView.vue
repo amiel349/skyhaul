@@ -92,13 +92,16 @@ const droneOptions = computed(() => {
 const rows = computed(() => {
   const text = search.value.trim().toLowerCase();
   if (!text) return alerts.visible;
-  return alerts.visible.filter((a) => a.message.toLowerCase().includes(text) || a.code.toLowerCase().includes(text));
+  // The cell shows the humanised code ("Low battery"), so that spelling is searchable too; the raw code still matches.
+  return alerts.visible.filter((a) =>
+    `${humanize(a.code)} ${a.code} ${a.message}`.toLowerCase().includes(text),
+  );
 });
 
 const plural = (count: number): string => (count === 1 ? "alert" : "alerts");
 const rowLabel = (alert: Alert): string => `Select ${alert.code} on ${droneName(alert.drone_id)}`;
 
-// One alert: Acknowledge goes straight to the server; Remove asks first.
+// One alert: Remove asks first. Acknowledge is below, once the title ref exists to take the focus.
 const confirming = shallowRef<Alert | null>(null);
 async function removeOne(): Promise<void> {
   const alert = confirming.value;
@@ -154,6 +157,17 @@ async function removeSelected(): Promise<void> {
 // there is more to load, else on the first new row's checkbox, else on the page title.
 const loadMoreButton = ref<InstanceType<typeof AppButton> | null>(null);
 const heading = ref<HTMLHeadingElement | null>(null);
+// Acknowledging removes the button and moves the row, so the keyboard focus would otherwise fall to the page.
+// It lands on the next open row's Acknowledge, or the title when this was the last open one.
+async function acknowledge(alert: Alert): Promise<void> {
+  const open = rows.value.filter(needsAck);
+  const next = open[open.findIndex((item) => item.id === alert.id) + 1];
+  const result = await alerts.ack(alert.id);
+  if (!result.ok) return;
+  await nextTick();
+  const button = next ? document.querySelector<HTMLElement>(`[data-testid="alerts-page-ack-${next.id}"]`) : null;
+  (button ?? heading.value)?.focus();
+}
 /** A removal takes the focused control with it (the menu goes when nothing matches any more): park the focus on the title. */
 async function keepFocus(): Promise<void> {
   await nextTick();
@@ -201,7 +215,7 @@ async function loadMore(): Promise<void> {
         caption="Alerts"
         :selectable="canAck || canRemove"
         :row-group="group"
-        :row-dimmed="acked"
+        :row-dimmed="(alert: Alert) => group(alert) > 0"
         :row-label="rowLabel"
         :loading="loading"
         :error="alerts.loadError.failed ? 'Could not load the alerts' : ''"
@@ -346,7 +360,7 @@ async function loadMore(): Promise<void> {
               :loading="alerts.acking.has(row.id)"
               :aria-label="`Acknowledge ${row.code} on ${droneName(row.drone_id)}`"
               :data-testid="`alerts-page-ack-${row.id}`"
-              @click="void alerts.ack(row.id)"
+              @click="void acknowledge(row)"
             >
               Acknowledge
             </AppButton>

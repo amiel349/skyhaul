@@ -87,6 +87,7 @@ describe("AlertsView", () => {
     await userEvent.click(page.getByRole("button", { name: "All", exact: true }));
 
     await expect.element(page.getByRole("cell", { name: /^Cleared / })).toBeInTheDocument();
+    expect(bodyRows().at(0)?.classList.contains("dimmed")).toBe(true);
   });
 
   it("dims acknowledged rows and keeps them below the unacknowledged ones, also when sorted by raised time", async () => {
@@ -190,7 +191,7 @@ describe("AlertsView", () => {
     await expect.element(page.getByRole("cell", { name: /Link lost/ })).toBeInTheDocument();
   });
 
-  it("searches the message and the code of the loaded alerts, without asking the server", async () => {
+  it("searches the words on the page and the raw code, without asking the server", async () => {
     fakeDb.alerts.add(
       alertFaketory.build({ id: A1, code: "LOW_BATTERY", message: "Battery below 20%" }),
       alertFaketory.build({ id: A2, code: "LINK_LOST", message: "No heartbeat" }),
@@ -199,7 +200,12 @@ describe("AlertsView", () => {
     await expect.element(page.getByRole("cell", { name: /Link lost/ })).toBeInTheDocument();
     const requests = fakeDb.alerts.listed.length;
 
-    await userEvent.fill(page.getByLabelText("Search"), "heart");
+    await userEvent.fill(page.getByLabelText("Search"), "low battery");
+
+    await expect.element(page.getByRole("cell", { name: /Low battery/ })).toBeInTheDocument();
+    await expect.element(page.getByRole("cell", { name: /Link lost/ })).not.toBeInTheDocument();
+
+    await userEvent.fill(page.getByLabelText("Search"), "link_lost");
 
     await expect.element(page.getByRole("cell", { name: /Low battery/ })).not.toBeInTheDocument();
     await expect.element(page.getByRole("cell", { name: /Link lost/ })).toBeInTheDocument();
@@ -230,6 +236,19 @@ describe("AlertsView", () => {
     await expect.element(page.getByRole("cell", { name: /Low battery/ })).toBeInTheDocument();
     await expect.element(button("Acknowledge LOW_BATTERY on d1")).not.toBeInTheDocument();
     expect(fakeDb.alerts.deleted).toEqual([]);
+  });
+
+  it("moves the keyboard focus to the next open alert after acknowledging one", async () => {
+    fakeDb.alerts.add(
+      alertFaketory.build({ id: A1, code: "LOW_BATTERY", raised_at: "2026-01-01T00:10:00Z" }),
+      alertFaketory.build({ id: A2, code: "LINK_LOST", raised_at: "2026-01-01T00:01:00Z" }),
+    );
+    await render();
+    await expect.element(button("Acknowledge LINK_LOST on d1")).toBeInTheDocument();
+
+    await userEvent.click(button("Acknowledge LOW_BATTERY on d1"));
+
+    await expect.element(button("Acknowledge LINK_LOST on d1")).toHaveFocus();
   });
 
   it("asks before removing an alert, and removes it on confirm", async () => {
