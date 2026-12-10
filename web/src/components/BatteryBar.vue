@@ -2,14 +2,26 @@
 import { computed } from "vue";
 import { batteryView } from "./status";
 
-const props = defineProps<{ pct: number | null | undefined; testid?: string }>();
+// `remainingS` adds the minutes of flight left after the percentage. `dimmed` quiets the bar: the last
+// battery of a drone whose link is lost (the percentage stays in words, so nothing is lost for a reader).
+const props = defineProps<{
+  pct: number | null | undefined;
+  remainingS?: number | null;
+  dimmed?: boolean;
+  testid?: string;
+}>();
 const view = computed(() => batteryView(props.pct));
+const left = computed(() => {
+  const seconds = props.remainingS;
+  if (seconds == null || Number.isNaN(seconds) || props.pct == null) return "";
+  return seconds < 60 ? "under 1 min left" : `${Math.round(seconds / 60)} min left`;
+});
 </script>
 
 <template>
   <span
     class="battery"
-    :class="{ low: view.low, critical: view.critical }"
+    :class="{ low: view.low, critical: view.critical, dim: dimmed }"
     :data-testid="testid"
     :data-low="view.low"
     :data-critical="view.critical"
@@ -19,6 +31,10 @@ const view = computed(() => batteryView(props.pct));
       aria-hidden="true"
     ><i :style="{ width: `${view.width}%` }" /></span>
     <span class="text mono">{{ view.text }}</span>
+    <span
+      v-if="left"
+      class="left"
+    >{{ left }}</span>
   </span>
 </template>
 
@@ -54,6 +70,14 @@ const view = computed(() => batteryView(props.pct));
 }
 .critical .text {
   color: var(--crit);
+}
+.dim .bar {
+  opacity: 0.5;
+}
+.left {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  white-space: nowrap;
 }
 .text {
   font-family: var(--font-mono);

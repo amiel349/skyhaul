@@ -1,13 +1,18 @@
 <script setup lang="ts">
 // The Fleet page: every drone in a table, from the same store and live socket as the map page.
-// Read-only: the only action is to open a drone on the map.
+// Read-only: the only action is to open a drone on the map, from anywhere on its row.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { useRouter } from "vue-router";
 import type { DroneLiveState } from "../api/types";
+import AppButton from "../components/AppButton.vue";
+import AppIcon from "../components/AppIcon.vue";
 import AppSelect from "../components/AppSelect.vue";
 import BatteryBar from "../components/BatteryBar.vue";
 import DataTable from "../components/DataTable.vue";
 import type { Column } from "../components/dataTable";
-import { formatAgo, formatTimestamp, humanize, NO_DATA } from "../components/format";
+import EmptyState from "../components/EmptyState.vue";
+import { formatAgo, humanize, NO_DATA } from "../components/format";
+import RelTime from "../components/RelTime.vue";
 import StatusChip from "../components/StatusChip.vue";
 import { batteryBand, linkChip, type BatteryBand, type Tone } from "../components/status";
 import { useAuthStore } from "../stores/auth";
@@ -22,10 +27,21 @@ const fleet = useFleetStore();
 const eta = useEtaStore();
 const missions = useMissionsStore();
 const sandbox = useSandboxStore();
+const router = useRouter();
+// The header owns the New simulation dialog: the shell opens it when the page asks (as the chat drawer does).
+const emit = defineEmits<{ newSimulation: [] }>();
 
-const emptyMessage = computed(() =>
-  auth.can("sandbox:use") ? "No drones. Start a simulation with New simulation in the top bar" : "No drones",
+// Only a sandbox user with no drones at all is offered a simulation; a filter that matches nothing is not "no drones".
+const offerSimulation = computed(() => auth.can("sandbox:use") && fleet.list.length === 0);
+const emptyMessage = computed(() => (fleet.list.length > 0 ? "No drones match these filters" : "No drones"));
+const emptyText = computed(() =>
+  sandbox.changing === "starting"
+    ? "Simulation is starting… Drones appear when it is running."
+    : sandbox.changing === "stopping"
+      ? "Simulation is stopping… Start a new one when it has stopped."
+      : "No drones. Start a simulation to see some.",
 );
+const openOnMap = (drone: FleetDrone): void => void router.push({ name: "drone", params: { id: drone.id } });
 
 // Same lifecycle as the map page: load, open the socket, a sandbox for those who have one, stop on leaving.
 onMounted(() => {
@@ -36,7 +52,6 @@ onMounted(() => {
   if (auth.can("sandbox:use")) void sandbox.init();
 });
 onBeforeUnmount(() => {
-  clearInterval(ticker);
   if (!auth.token) return;
   sandbox.leave();
   fleet.stopRealtime();
@@ -49,10 +64,6 @@ watch(
   },
 );
 
-// "Last seen" is relative: it ages while the page is open.
-const now = ref(Date.now());
-const ticker = setInterval(() => (now.value = Date.now()), 10_000);
-
 const loading = computed(() => !fleet.loaded.done && !fleet.loaded.failed);
 
 const STATES = ["LANDED", "ARMED", "TAKING_OFF", "HOVERING", "FLYING", "RETURNING", "LANDING"] as const;
@@ -63,6 +74,10 @@ const missionOf = (drone: FleetDrone): string => {
   const last = drone.state?.mission_id ? missions.byId.get(drone.state.mission_id) : undefined;
   return last ? `Last: ${missions.titleOf(last)}` : "—";
 };
+const lost = (drone: FleetDrone): boolean => drone.state?.link === "LOST";
+const remainingOf = (drone: FleetDrone): number | null => drone.state?.est_remaining_s ?? null;
+const batteryTitle = (drone: FleetDrone): string | undefined =>
+  lost(drone) ? `Last known battery, as of ${formatAgo(seenAt(drone) ?? drone.state?.ts, Date.now())}` : undefined;
 const seenAt = (drone: FleetDrone): string | null => drone.state?.last_seen_at ?? null;
 const batteryOf = (drone: FleetDrone): number | null => drone.state?.battery_pct ?? null;
 const STATE_TONE: Partial<Record<NonNullable<DroneLiveState["flight_state"]>, Tone>> = { LANDED: "neutral", ARMED: "neutral" };
@@ -75,20 +90,18 @@ const manyNamespaces = computed(() => new Set(fleet.list.map((d) => namespaceOf(
 
 const columns = computed<Column<FleetDrone>[]>(() => [
   { key: "name", header: "Name", sortable: true, cell: (d) => d.name },
-  { key: "id", header: "ID", sortable: true, cell: (d) => d.id },
   { key: "state", header: "State", sortable: true, cell: stateOf },
   { key: "battery", header: "Battery", sortable: true, cell: (d) => String(batteryOf(d) ?? ""), sortValue: (d) => batteryOf(d) ?? -1 },
   {
     key: "seen",
     header: "Last seen",
     sortable: true,
-    cell: (d) => formatAgo(seenAt(d), now.value),
+    cell: (d) => seenAt(d) ?? "",
     sortValue: (d) => (seenAt(d) ? Date.parse(seenAt(d)!) : 0),
   },
   { key: "eta", header: "Time to target", cell: (d) => eta.forDrone(d.id) ?? "" },
   { key: "mission", header: "Mission", sortable: true, cell: missionOf },
   ...(manyNamespaces.value ? [{ key: "namespace", header: "Namespace", sortable: true, cell: (d: FleetDrone) => namespaceOf(d.id) }] : []),
-  { key: "actions", header: "Actions" },
 ]);
 
 // Filters: all client-side, over the drones we hold.
@@ -138,8 +151,31 @@ const rows = computed(() => {
         retryable
         :reset-on="[state, band, search].join('|')"
         :empty-message="emptyMessage"
+        openable
+        @open="openOnMap"
         @retry="void fleet.loadAll()"
       >
+        <template
+          v-if="offerSimulation"
+          #empty
+        >
+          <EmptyState
+            icon="spark"
+            :text="emptyText"
+            testid="drones-page-empty"
+          >
+            <AppButton
+              v-if="!sandbox.changing"
+              variant="primary"
+              size="sm"
+              data-testid="drones-page-new-simulation"
+              @click="emit('newSimulation')"
+            >
+              New simulation
+            </AppButton>
+          </EmptyState>
+        </template>
+
         <template #filters>
           <AppSelect
             id="drones-page-state"
@@ -182,28 +218,33 @@ const rows = computed(() => {
             />
           </span>
         </template>
+        <template #cell-name="{ row }">
+          <span class="name">
+            <span class="title">{{ row.name }}</span>
+            <!-- The id is for lookup, not for scanning: shown on hover and focus of the row; it stays in the DOM and is searchable. -->
+            <small
+              class="id mono"
+              :data-testid="`drones-page-id-${row.id}`"
+            >{{ row.id }}</small>
+          </span>
+          <span
+            class="hint"
+            aria-hidden="true"
+          >Open on map <AppIcon
+            name="pin"
+            :size="16"
+          /></span>
+        </template>
         <template #cell-battery="{ row }">
-          <BatteryBar :pct="batteryOf(row)" />
+          <BatteryBar
+            :pct="batteryOf(row)"
+            :remaining-s="remainingOf(row)"
+            :dimmed="lost(row)"
+            :title="batteryTitle(row)"
+          />
         </template>
         <template #cell-seen="{ row }">
-          <time
-            :datetime="seenAt(row) ?? undefined"
-            :title="formatTimestamp(seenAt(row))"
-          >{{ formatAgo(seenAt(row), now) }}</time>
-          <!-- The tooltip is for the mouse; this is the same time for keyboard, touch and screen reader users. -->
-          <span class="sr">, {{ formatTimestamp(seenAt(row)) }}</span>
-        </template>
-        <template #cell-actions="{ row }">
-          <span class="actions">
-            <RouterLink
-              :to="{ name: 'drone', params: { id: row.id } }"
-              class="open"
-              :aria-label="`Open on map: ${row.name}`"
-              :data-testid="`drones-page-open-${row.id}`"
-            >
-              Open on map
-            </RouterLink>
-          </span>
+          <RelTime :iso="seenAt(row)" />
         </template>
       </DataTable>
     </main>
@@ -249,27 +290,50 @@ h1 {
   padding: 0 8px;
   font: inherit;
 }
-.search:focus-visible,
-.open:focus-visible {
+.search:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
-.chips,
-.actions {
+.chips {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
 }
-.open {
-  color: var(--accent);
+.name {
+  display: inline-flex;
+  flex-direction: column;
 }
-.sr {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
+.id {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  opacity: 0;
+}
+.hint {
+  display: none;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: var(--space-2);
+  color: var(--accent);
+  font-size: var(--text-xs);
   white-space: nowrap;
+  opacity: 0;
+}
+/* The id and "Open on map" appear on the row under the mouse or focus; on touch they are always there. */
+:deep(tr:hover) .id,
+:deep(tr:focus-within) .id,
+:deep(tr:hover) .hint,
+:deep(tr:focus-within) .hint {
+  opacity: 1;
+}
+:deep(tr:hover) .hint,
+:deep(tr:focus-within) .hint {
+  display: inline-flex;
+}
+@media (pointer: coarse) {
+  .id,
+  .hint {
+    opacity: 1;
+  }
 }
 </style>

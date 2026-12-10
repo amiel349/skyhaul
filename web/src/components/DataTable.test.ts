@@ -2,6 +2,7 @@ import { page, userEvent } from "vitest/browser";
 import { describe, expect, it } from "vitest";
 import { defineComponent, h, ref, type Component, type PropType } from "vue";
 import { renderComponent } from "../../tests/render";
+import { axeViolations, THEMES, useTheme } from "../../tests/axe";
 import { tableRowFaketory, type TableRow } from "../../tests/faketories";
 import type { Column } from "./dataTable";
 import DataTable from "./DataTable.vue";
@@ -24,10 +25,13 @@ const Host = defineComponent({
     resetOn: { type: String, default: "" },
     lockedIds: { type: Array as PropType<string[]>, default: () => [] },
     bulkReplacesFilters: Boolean,
+    openable: Boolean,
+    emptySlot: Boolean,
   },
   setup(props) {
     const retried = ref(0);
     const done = ref("");
+    const opened = ref("");
     return () =>
       h("div", [
         h(
@@ -48,9 +52,12 @@ const Host = defineComponent({
             resetOn: props.resetOn,
             bulkReplacesFilters: props.bulkReplacesFilters,
             rowLockedReason: (r: TableRow) => (props.lockedIds.includes(r.id) ? `${r.name} is locked` : null),
+            openable: props.openable,
+            onOpen: (r: TableRow) => (opened.value = `opened ${r.name}`),
             onRetry: () => (retried.value += 1),
           },
           {
+            ...(props.emptySlot ? { empty: () => h("button", { type: "button" }, "Fix it") } : {}),
             filters: () => h("span", "Filter area"),
             bulk: ({ count, keys, clear }: { count: number; keys: string[]; clear: (keys?: string[]) => void }) => [
               h(
@@ -71,6 +78,7 @@ const Host = defineComponent({
         ),
         h("p", `retried ${retried.value}`),
         h("p", done.value),
+        h("p", opened.value),
       ]);
   },
 });
@@ -405,5 +413,76 @@ describe("DataTable", () => {
     await userEvent.click(page.getByRole("checkbox", { name: "Select Row 1" }));
 
     await expect.element(page.getByRole("row", { name: /Row 1/ })).not.toHaveAttribute("aria-selected");
+  });
+
+  it("hides the pager when everything fits on one page", async () => {
+    await render({ rows: tableRowFaketory.many(3), pageSizes: [5, 10] });
+
+    await expect.element(page.getByText("Row 1")).toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "Next" })).not.toBeInTheDocument();
+    await expect.element(page.getByLabelText("Rows per page")).not.toBeInTheDocument();
+    // The count is still announced to a screen reader.
+    await expect.element(page.getByRole("status").getByText("Showing 1–3 of 3")).toBeInTheDocument();
+  });
+
+  it("opens a row with a click when the table is openable", async () => {
+    await render({ rows: [tableRowFaketory.build({ name: "Alpha" })], openable: true });
+
+    await userEvent.click(page.getByRole("cell", { name: "Alpha" }));
+
+    await expect.element(page.getByText("opened Alpha")).toBeInTheDocument();
+  });
+
+  it("puts the row in the tab order and opens it with Enter", async () => {
+    await render({ rows: [tableRowFaketory.build({ name: "Alpha" })], openable: true });
+
+    await userEvent.tab();
+    await userEvent.tab();
+    await userEvent.tab(); // the two sort buttons come first, then the row
+
+    await expect.element(page.getByRole("row", { name: /Alpha/ })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText("opened Alpha")).toBeInTheDocument();
+  });
+
+  it("does not open the row on Enter pressed on a control inside it", async () => {
+    await render({ rows: [tableRowFaketory.build({ name: "Alpha" })], openable: true, selectable: true });
+    page.getByRole("checkbox", { name: "Select Alpha" }).element().focus();
+
+    await userEvent.keyboard("{Enter}");
+
+    await expect.element(page.getByText("opened Alpha")).not.toBeInTheDocument();
+  });
+
+  it("leaves a click on a control inside an openable row to that control", async () => {
+    await render({ rows: [tableRowFaketory.build({ name: "Alpha" })], openable: true, selectable: true });
+
+    await userEvent.click(page.getByRole("checkbox", { name: "Select Alpha" }));
+
+    await expect.element(page.getByRole("checkbox", { name: "Select Alpha" })).toBeChecked();
+    await expect.element(page.getByText("opened Alpha")).not.toBeInTheDocument();
+  });
+
+  it("does not make rows focusable or clickable unless asked to", async () => {
+    await render({ rows: [tableRowFaketory.build({ name: "Alpha" })] });
+
+    await expect.element(page.getByRole("row", { name: /Alpha/ })).not.toHaveAttribute("tabindex");
+    await userEvent.click(page.getByRole("cell", { name: "Alpha" }));
+    await expect.element(page.getByText("opened Alpha")).not.toBeInTheDocument();
+  });
+
+  it("shows the empty slot in place of the empty message", async () => {
+    await render({ rows: [], emptySlot: true });
+
+    await expect.element(page.getByRole("button", { name: "Fix it" })).toBeInTheDocument();
+    await expect.element(page.getByText("No things")).not.toBeInTheDocument();
+  });
+
+  it.each(THEMES)("has no accessibility violations with openable rows in the %s theme", async (theme) => {
+    useTheme(theme);
+    await render({ rows: tableRowFaketory.many(2), openable: true });
+    await expect.element(page.getByText("Row 1")).toBeInTheDocument();
+
+    expect(await axeViolations()).toEqual([]);
   });
 });

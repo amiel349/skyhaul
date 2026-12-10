@@ -33,7 +33,6 @@ export function missingTests(vueFiles, exists) {
  */
 export const TIMESTAMP_ALLOWED = {
   "src/views/AlertsView.vue": "UI-7 (alerts table)",
-  "src/views/DronesView.vue": "UI-6 (fleet table)",
   // The Logs page keeps an "Exact time" switch, so it stays allowed after UI-8 (which moves the rest to RelTime).
   "src/views/LogsView.vue": "UI-8 (relative time, exact-time switch stays)",
 };

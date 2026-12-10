@@ -88,7 +88,8 @@ const showHeader = computed(() => !route.meta.public);
       @close="closeChat"
       @new-simulation="newSimulation"
     />
-    <RouterView />
+    <!-- A page that has no drones to show can ask for the New simulation dialog (the chat drawer does the same). -->
+    <RouterView @new-simulation="newSimulation" />
   </div>
 </template>
 
