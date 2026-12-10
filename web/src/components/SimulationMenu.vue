@@ -56,7 +56,7 @@ const button = ref<InstanceType<typeof AppButton> | null>(null);
 const popover = usePopover(root, () => button.value?.$el.focus());
 const panelId = useId();
 
-// The chat drawer's empty state opens the same dialog as the menu's New simulation.
+// The fleet page's empty state opens the same dialog as the menu's New simulation.
 defineExpose({ openNew: (): void => { creating.value = true; } });
 
 function closeCreate(): void {

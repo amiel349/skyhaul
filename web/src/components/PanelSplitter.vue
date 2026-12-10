@@ -83,6 +83,7 @@ function onKeydown(e: KeyboardEvent): void {
 <style scoped>
 .splitter {
   position: relative;
+  z-index: 1;
   flex: none;
   touch-action: none;
   user-select: none;
@@ -93,6 +94,7 @@ function onKeydown(e: KeyboardEvent): void {
 }
 .splitter.horizontal {
   cursor: row-resize;
+  width: 100%;
   height: 12px;
 }
 /* A thin grip line in the middle of the 12px gutter. */

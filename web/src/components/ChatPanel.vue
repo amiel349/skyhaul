@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useChatStore } from "../stores/chat";
 import { useMapPickStore, type Point } from "../stores/mapPick";
 import AppButton from "./AppButton.vue";
@@ -16,7 +16,7 @@ withDefaults(
   defineProps<{ available?: boolean; canPick?: boolean; changing?: "starting" | "stopping" | null }>(),
   { available: true, canPick: true, changing: null },
 );
-defineEmits<{ close: []; newSimulation: [] }>();
+defineEmits<{ close: [] }>();
 const chat = useChatStore();
 const mapPick = useMapPickStore();
 const now = useNow();
@@ -95,23 +95,28 @@ function coordinates({ lat, lon }: Point): string {
   return `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
 }
 
-onMounted(() => {
-  dialog.value?.showModal();
-  input.value?.focus();
-});
-// The modal drawer covers the map: it steps aside while the point is picked, and comes back after.
+// Beside the page, not over it: the header and the map stay usable, including the alerts splitter.
+// It steps aside while a point is picked, and comes back after.
+async function showDrawer(): Promise<void> {
+  const element = dialog.value;
+  if (!element || element.open) return;
+  element.show();
+  await nextTick();
+  (input.value ?? element).focus();
+}
+onMounted(showDrawer);
 watch(
   () => mapPick.pinning,
   (pinning) => {
     if (pinning) dialog.value?.close();
-    else if (dialog.value && !dialog.value.open) {
-      dialog.value.showModal();
-      input.value?.focus();
-    }
+    else showDrawer();
   },
 );
-// Closing chat drops a point that no message carried.
-onBeforeUnmount(() => mapPick.clearPin());
+// close() before the element is removed, so a dialog never leaves the page inert.
+onBeforeUnmount(() => {
+  dialog.value?.close();
+  mapPick.clearPin();
+});
 watch(
   () => [chat.turns.length, chat.busy],
   () => {
@@ -127,7 +132,9 @@ watch(
     ref="dialog"
     class="drawer"
     aria-label="Ask SkyhaulAI"
+    tabindex="-1"
     @cancel.prevent="$emit('close')"
+    @keydown.esc.prevent="$emit('close')"
   >
     <header>
       <div class="title">
@@ -154,13 +161,6 @@ watch(
           </template>
           New chat
         </AppButton>
-        <IconButton
-          icon="close"
-          class="close"
-          label="Close chat"
-          data-testid="chat-close"
-          @click="$emit('close')"
-        />
       </div>
     </header>
     <div
@@ -175,17 +175,7 @@ watch(
             ? 'Simulation is stopping… Start a new one when it has stopped.'
             : 'Chat works with your own running simulation. Start one to ask SkyhaulAI.'"
         testid="chat-unavailable"
-      >
-        <AppButton
-          v-if="!changing"
-          variant="primary"
-          size="sm"
-          data-testid="chat-new-simulation"
-          @click="$emit('newSimulation')"
-        >
-          New simulation
-        </AppButton>
-      </EmptyState>
+      />
     </div>
     <div
       v-else
@@ -399,10 +389,15 @@ watch(
 
 <style scoped>
 .drawer {
-  position: fixed;
-  inset: 0 0 0 auto;
+  /* The shell places this over the page, under the header and the idle banner. */
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: auto;
+  z-index: 1000;
   width: min(100%, 420px);
-  height: 100%;
+  height: auto;
   max-width: none;
   max-height: none;
   margin: 0;
@@ -419,7 +414,6 @@ watch(
   background: var(--panel);
   color: var(--ink);
 }
-.drawer::backdrop { background: var(--scrim); }
 header, form { padding: var(--space-3) var(--space-4); }
 header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); border-bottom: 1px solid var(--line); }
 .title { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
@@ -468,7 +462,5 @@ form { display: flex; flex-direction: column; border-top: 1px solid var(--line);
    the default (centred, below) would be cut off by the drawer's overflow. */
 .pick-blocked :deep(.tip) { top: auto; bottom: calc(100% + var(--space-1)); left: 0; transform: none; }
 .pick-blocked :deep(.tip::before) { top: auto; bottom: calc(-1 * var(--space-2)); }
-/* The close button sits at the drawer's right edge: its label is right-aligned so it stays inside. */
-.close :deep(.tip) { left: auto; right: 0; transform: none; }
 .send { width: 32px; height: 32px; padding: 0; }
 </style>
