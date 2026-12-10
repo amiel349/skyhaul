@@ -42,6 +42,8 @@ const props = withDefaults(
      * A click on a control inside the row (a link, a button, a checkbox) is that control's own and does not open it.
      */
     openable?: boolean;
+    /** Read after the row by screen readers (aria-describedby), so a focused openable row says what Enter does. */
+    openHint?: string;
   }>(),
   {
     selectable: false,
@@ -55,6 +57,7 @@ const props = withDefaults(
     resetOn: "",
     bulkReplacesFilters: false,
     openable: false,
+    openHint: "Press Enter to open",
   },
 );
 const emit = defineEmits<{ retry: []; "update:selected": [keys: string[]]; open: [row: Row] }>();
@@ -169,7 +172,8 @@ function setPageSize(value: string): void {
   setSelected([]);
 }
 
-const INNER_CONTROL = "a, button, input, select, textarea, label, summary, [role='button'], [role='menuitem']";
+// `time[tabindex]` is RelTime: a tap on it opens its tooltip (the only way to read the exact time on touch), not the row.
+const INNER_CONTROL = "a, button, input, select, textarea, label, summary, time[tabindex], [role='button'], [role='menuitem']";
 function openFromClick(event: MouseEvent, row: Row): void {
   if (!props.openable) return;
   const target = event.target as Element | null;
@@ -272,6 +276,11 @@ const showTable = computed(() => !props.loading && props.rows.length > 0);
     >
       {{ showTable ? `Showing ${from}–${to} of ${sorted.length}` : "" }}
     </p>
+    <span
+      v-if="openable"
+      :id="`${id}-open-hint`"
+      class="sr"
+    >{{ openHint }}</span>
     <div
       v-if="showTable"
       class="scroll"
@@ -335,6 +344,7 @@ const showTable = computed(() => !props.loading && props.rows.length > 0);
             :key="rowKey(row)"
             :class="{ openable }"
             :tabindex="openable ? 0 : undefined"
+            :aria-describedby="openable ? `${id}-open-hint` : undefined"
             :data-testid="`data-table-row-${rowKey(row)}`"
             @click="openFromClick($event, row)"
             @keydown.enter="openFromKey($event, row)"

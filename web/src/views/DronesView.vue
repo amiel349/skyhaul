@@ -32,7 +32,8 @@ const router = useRouter();
 const emit = defineEmits<{ newSimulation: [] }>();
 
 // Only a sandbox user with no drones at all is offered a simulation; a filter that matches nothing is not "no drones".
-const offerSimulation = computed(() => auth.can("sandbox:use") && fleet.list.length === 0);
+// Not before the sandbox store has answered: until then a run may be starting or running that it does not know yet.
+const offerSimulation = computed(() => auth.can("sandbox:use") && sandbox.ready && fleet.list.length === 0);
 const emptyMessage = computed(() => (fleet.list.length > 0 ? "No drones match these filters" : "No drones"));
 const emptyText = computed(() =>
   sandbox.changing === "starting"
@@ -152,6 +153,7 @@ const rows = computed(() => {
         :reset-on="[state, band, search].join('|')"
         :empty-message="emptyMessage"
         openable
+        open-hint="Press Enter to open the drone on the map"
         @open="openOnMap"
         @retry="void fleet.loadAll()"
       >
@@ -240,6 +242,7 @@ const rows = computed(() => {
             :pct="batteryOf(row)"
             :remaining-s="remainingOf(row)"
             :dimmed="lost(row)"
+            :last-known="lost(row)"
             :title="batteryTitle(row)"
           />
         </template>

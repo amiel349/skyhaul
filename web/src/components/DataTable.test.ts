@@ -73,7 +73,10 @@ const Host = defineComponent({
               ),
               h("button", { type: "button", onClick: () => clear(keys.slice(0, 1)) }, "Finish first"),
             ],
-            "cell-note": ({ row }: { row: TableRow }) => h("i", `note of ${row.name}`),
+            "cell-note": ({ row }: { row: TableRow }) => [
+              h("i", `note of ${row.name}`),
+              h("time", { tabindex: 0 }, `time of ${row.name}`),
+            ],
           },
         ),
         h("p", `retried ${retried.value}`),
@@ -461,6 +464,23 @@ describe("DataTable", () => {
 
     await expect.element(page.getByRole("checkbox", { name: "Select Alpha" })).toBeChecked();
     await expect.element(page.getByText("opened Alpha")).not.toBeInTheDocument();
+  });
+
+  it("leaves a click on a focusable time (its tooltip) to the time, not the row", async () => {
+    await render({ rows: [tableRowFaketory.build({ name: "Alpha" })], openable: true });
+
+    await userEvent.click(page.getByText("time of Alpha"));
+
+    await expect.element(page.getByText("opened Alpha")).not.toBeInTheDocument();
+  });
+
+  it("describes an openable row for screen readers without changing its name", async () => {
+    await render({ rows: [tableRowFaketory.build({ name: "Alpha" })], openable: true });
+
+    const row = page.getByRole("row", { name: /Alpha/ });
+
+    await expect.element(row).toHaveAccessibleDescription("Press Enter to open");
+    await expect.element(row).toHaveAccessibleName(expect.not.stringContaining("Press Enter"));
   });
 
   it("does not make rows focusable or clickable unless asked to", async () => {

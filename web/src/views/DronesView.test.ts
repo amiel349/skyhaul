@@ -6,6 +6,8 @@ import { fakeDb } from "../../tests/fake-db";
 import { droneEndpoints } from "../../tests/fake-endpoints";
 import { renderComponent } from "../../tests/render";
 import { worker } from "../../tests/worker";
+import { http, HttpResponse } from "msw";
+import { apiUrl } from "../../tests/api";
 import { axeViolations, THEMES, useTheme } from "../../tests/axe";
 import type { Plugin } from "vue";
 import type { Drone, User } from "../api/types";
@@ -192,6 +194,26 @@ describe("DronesView", () => {
     await expect.element(page.getByText("No drones. Start a simulation to see some.", { exact: true })).toBeInTheDocument();
   });
 
+  it("does not offer New simulation before the sandbox has answered", async () => {
+    fakeDb.sandbox.enable(sandboxFaketory.build({ state: "RUNNING", drone_count: 0 }));
+    let answer: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (answer = resolve));
+    worker.use(
+      http.get(apiUrl("/sandbox"), async () => {
+        await gate;
+        return HttpResponse.json(fakeDb.sandbox.current);
+      }),
+    );
+
+    await render("admin");
+
+    await expect.element(page.getByRole("table")).not.toBeInTheDocument();
+    await expect.element(page.getByText("No drones", { exact: true })).toBeInTheDocument();
+    await expect.element(button("New simulation")).not.toBeInTheDocument();
+    answer();
+    await expect.element(button("New simulation")).toBeVisible();
+  });
+
   it("offers no New simulation to a role without a simulation", async () => {
     await render("viewer");
 
@@ -326,6 +348,27 @@ describe("DronesView", () => {
     expect(router.currentRoute.value.fullPath).toBe("/drones/ns-d1");
   });
 
+  it("does not open the drone when the Last seen time is tapped, so its exact time can be read", async () => {
+    const fiveMinutesAgo = new Date(Date.now() - 5 * 60_000 - 5000).toISOString();
+    fakeDb.drones.add(drone(1, { state: liveStateFaketory.build({ last_seen_at: fiveMinutesAgo }) }));
+    const { router } = await render();
+    await expect.element(page.getByText("5 min ago")).toBeInTheDocument();
+
+    await userEvent.click(page.getByText("5 min ago"));
+
+    expect(router.currentRoute.value.fullPath).toBe("/drones");
+  });
+
+  it("tells a screen reader that Enter opens the drone, without changing the row's name", async () => {
+    fakeDb.drones.add(drone(1));
+    await render();
+
+    const row = page.getByRole("row", { name: /Courier 1/ });
+
+    await expect.element(row).toHaveAccessibleDescription("Press Enter to open the drone on the map");
+    await expect.element(row).toHaveAccessibleName(expect.not.stringContaining("Press Enter"));
+  });
+
   it("opens the drone on the map with Enter on its row", async () => {
     fakeDb.drones.add(drone(1));
     const { router } = await render();
@@ -395,6 +438,7 @@ describe("DronesView", () => {
     await render();
 
     await expect.element(page.getByText("64%", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("10 min left, last known", { exact: true })).toBeVisible();
     await expect.element(page.getByTitle(/^Last known battery, as of /)).toBeInTheDocument();
   });
 

@@ -65,9 +65,15 @@ describe("BatteryBar", () => {
     expect(getComputedStyle(bar as Element).opacity).toBe("1");
   });
 
+  it("marks the minutes left as the last known ones", async () => {
+    await renderComponent(BatteryBar, { props: { pct: 64, remainingS: 600, lastKnown: true } });
+
+    await expect.element(page.getByText("10 min left, last known", { exact: true })).toBeVisible();
+  });
+
   it.each(THEMES)("has no accessibility violations, low, dimmed and with minutes left, in the %s theme", async (theme) => {
     useTheme(theme);
-    await renderComponent(BatteryBar, { props: { pct: 12, remainingS: 300, dimmed: true } });
+    await renderComponent(BatteryBar, { props: { pct: 12, remainingS: 300, dimmed: true, lastKnown: true } });
     await expect.element(page.getByText("LOW 12%")).toBeVisible();
 
     expect(await axeViolations()).toEqual([]);

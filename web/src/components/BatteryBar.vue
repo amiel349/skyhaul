@@ -8,13 +8,16 @@ const props = defineProps<{
   pct: number | null | undefined;
   remainingS?: number | null;
   dimmed?: boolean;
+  /** The minutes left are the last ones reported, not live: they say so and are quieter (a lost link). */
+  lastKnown?: boolean;
   testid?: string;
 }>();
 const view = computed(() => batteryView(props.pct));
 const left = computed(() => {
   const seconds = props.remainingS;
   if (seconds == null || Number.isNaN(seconds) || props.pct == null) return "";
-  return seconds < 60 ? "under 1 min left" : `${Math.round(seconds / 60)} min left`;
+  const text = seconds < 60 ? "under 1 min left" : `${Math.round(seconds / 60)} min left`;
+  return props.lastKnown ? `${text}, last known` : text;
 });
 </script>
 
@@ -34,6 +37,7 @@ const left = computed(() => {
     <span
       v-if="left"
       class="left"
+      :class="{ stale: lastKnown }"
     >{{ left }}</span>
   </span>
 </template>
@@ -78,6 +82,10 @@ const left = computed(() => {
   color: var(--muted);
   font-size: var(--text-xs);
   white-space: nowrap;
+}
+/* Quieter by style, not by opacity: faded text would fail the contrast rule in the light theme. */
+.stale {
+  font-style: italic;
 }
 .text {
   font-family: var(--font-mono);

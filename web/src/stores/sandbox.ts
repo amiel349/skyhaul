@@ -333,6 +333,7 @@ export const useSandboxStore = defineStore("sandbox", () => {
   return {
     sandbox,
     available,
+    ready,
     starting,
     stopping,
     problem,
