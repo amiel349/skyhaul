@@ -1,7 +1,7 @@
 // Two checks, no dependencies, plain Node. Run from web/ as `pnpm check:tests`.
 // 1. A .vue file under src/ has no sibling test file (Foo.vue needs Foo.test.ts).
-// 2. A template calls `formatTimestamp(`: a time on screen is `RelTime` (skill ui-design), or the Logs
-//    page's exact-time mode.
+// 2. A template calls `formatTimestamp(`: a time on screen is `RelTime` (skill ui-design). The Logs
+//    exact-time switch formats in script, so the template stays free of it.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -31,10 +31,7 @@ export function missingTests(vueFiles, exists) {
  * Templates that may still call `formatTimestamp(`, each with the PR that moves it to `RelTime`. An entry
  * goes when its PR lands; a new entry is not added: use `<RelTime :iso="...">`.
  */
-export const TIMESTAMP_ALLOWED = {
-  // The Logs page keeps an "Exact time" switch, so it stays allowed after UI-8 (which moves the rest to RelTime).
-  "src/views/LogsView.vue": "UI-8 (relative time, exact-time switch stays)",
-};
+export const TIMESTAMP_ALLOWED = {};
 
 /** The top-level `<template>` block of a single-file component, or "" when it has none. */
 export function templateOf(source) {

@@ -36,7 +36,7 @@ class MissionEventsTabLocators:
 
     @property
     def mission_filter(self) -> Locator:
-        return self._root.get_by_label("Mission id", exact=True)
+        return self._root.get_by_label("Mission", exact=True)
 
 
 class MissionEventsTab:

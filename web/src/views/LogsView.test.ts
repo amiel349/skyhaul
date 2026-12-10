@@ -1,5 +1,6 @@
 import { page, userEvent } from "vitest/browser";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { THEMES, axeViolations, useTheme } from "../../tests/axe";
 import { droneFaketory, logEntryFaketory, userFaketory } from "../../tests/faketories";
 import { fake } from "../../tests/fake-socket";
 import { fakeDb } from "../../tests/fake-db";
@@ -15,6 +16,7 @@ import LogsView from "./LogsView.vue";
 vi.mock("../realtime/socket", async () => await import("../../tests/fake-socket"));
 
 beforeEach(() => fake.reset());
+afterEach(() => page.viewport(1280, 800));
 
 const C1 = "00000000-0000-4000-8000-0000000000c1";
 const C2 = "00000000-0000-4000-8000-0000000000c2";
@@ -91,13 +93,66 @@ describe("LogsView", () => {
       await expect.element(commandsTable().getByRole("cell", { name: other, exact: true })).toBeInTheDocument();
     });
 
-    it("shows the mission id of a command that belongs to a mission, and a dash for the others", async () => {
-      fakeDb.logs.addCommands(command({ id: C1, mission_id: M1, duration_ms: 5 }), command({ id: C2, duration_ms: 5, created_at: "2025-12-31T00:00:00Z" }));
+    it("shows a loaded mission's title, and otherwise a short id with the full id in the tooltip", async () => {
+      fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Courier 1" }));
+      fakeDb.missions.add(missionFaketory.build({ id: M1, drone_id: "d1", name: "Roof delivery" }));
+      fakeDb.logs.addCommands(
+        command({ id: C1, mission_id: M1, duration_ms: 5 }),
+        command({ id: C2, mission_id: M2, duration_ms: 5, created_at: "2025-12-31T00:00:00Z" }),
+      );
 
       await render();
 
-      await expect.element(commandsTable().getByRole("cell", { name: M1, exact: true })).toBeInTheDocument();
-      await expect.element(commandsTable().getByRole("cell", { name: "—", exact: true })).toBeInTheDocument();
+      await expect.element(commandsTable().getByRole("cell", { name: "Roof delivery", exact: true })).toBeInTheDocument();
+      const short = commandsTable().getByText(M2.slice(0, 8), { exact: true });
+      await expect.element(short).toBeInTheDocument();
+      await expect.element(page.getByText(M2, { exact: true })).not.toBeVisible();
+      (short.element() as HTMLElement).focus();
+      await expect.element(page.getByText(M2, { exact: true })).toBeVisible();
+    });
+
+    it("shows a relative time, and the exact UTC time when Exact time is on", async () => {
+      fakeDb.logs.addCommands(command({ id: C1, created_at: "2026-01-01T00:10:00Z" }));
+      await render();
+      await expect.element(commandsTable().getByRole("time")).not.toHaveTextContent("UTC");
+
+      await userEvent.click(page.getByRole("checkbox", { name: "Exact time" }));
+
+      await expect.element(commandsTable().getByRole("cell", { name: "2026-01-01 00:10:00 UTC", exact: true })).toBeInTheDocument();
+    });
+
+    it("filters the loaded commands by namespace from More filters, without asking the server again", async () => {
+      fakeDb.logs.addCommands(
+        command({ id: C1, namespace: "default", type: "ARM" }),
+        command({ id: C2, namespace: "sbx-1", type: "LAND", created_at: "2025-12-31T00:00:00Z" }),
+      );
+      await render();
+      await expect.element(commandsTable().getByText("LAND", { exact: true })).toBeInTheDocument();
+      const requests = fakeDb.logs.listedCommands.length;
+
+      await userEvent.click(commandsPanel().getByRole("button", { name: "More filters" }));
+      await userEvent.selectOptions(commandsPanel().getByLabelText("Namespace"), "sbx-1");
+
+      await expect.element(commandsTable().getByText("ARM", { exact: true })).not.toBeInTheDocument();
+      await expect.element(commandsTable().getByText("LAND", { exact: true })).toBeInTheDocument();
+      expect(fakeDb.logs.listedCommands).toHaveLength(requests);
+    });
+
+    it("clears a namespace choice that the newly loaded rows do not contain", async () => {
+      fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Courier 1" }), droneFaketory.build({ id: "d2", name: "Courier 2" }));
+      fakeDb.logs.addCommands(
+        command({ id: C1, drone_id: "d1", namespace: "default", type: "ARM" }),
+        command({ id: C2, drone_id: "d2", namespace: "sbx-1", type: "LAND", created_at: "2025-12-31T00:00:00Z" }),
+      );
+      await render();
+      await userEvent.click(commandsPanel().getByRole("button", { name: "More filters" }));
+      await userEvent.selectOptions(commandsPanel().getByLabelText("Namespace"), "sbx-1");
+      await expect.element(commandsTable().getByText("LAND", { exact: true })).toBeInTheDocument();
+
+      await userEvent.selectOptions(commandsPanel().getByLabelText("Drone"), "d1");
+
+      await expect.element(commandsTable().getByText("ARM", { exact: true })).toBeInTheDocument();
+      await expect.element(commandsPanel().getByLabelText("Namespace")).not.toBeInTheDocument();
     });
 
     it("has no namespace column when every command is in one namespace", async () => {
@@ -203,14 +258,16 @@ describe("LogsView", () => {
       await expect.poll(() => fakeDb.logs.listedCommands.at(-1)?.get("status")).toBe("TIMED_OUT");
     });
 
-    it("asks for a time range, read as UTC, from the From and To fields", async () => {
+    it("asks for a time range, read as UTC, from the From and To fields behind More filters", async () => {
       await render();
 
+      await userEvent.click(commandsPanel().getByRole("button", { name: "More filters" }));
       await userEvent.fill(commandsPanel().getByLabelText("From (UTC)"), "2026-01-01T10:30");
       await userEvent.fill(commandsPanel().getByLabelText("To (UTC, before)"), "2026-01-02T11:45");
 
       await expect.poll(() => fakeDb.logs.listedCommands.at(-1)?.get("since")).toBe("2026-01-01T10:30:00.000Z");
       await expect.poll(() => fakeDb.logs.listedCommands.at(-1)?.get("until")).toBe("2026-01-02T11:45:00.000Z");
+      await expect.element(commandsPanel().getByRole("button", { name: "More filters (2)" })).toBeInTheDocument();
     });
 
     it("drops the answer of an older filter that arrives after a newer one", async () => {
@@ -275,7 +332,7 @@ describe("LogsView", () => {
 
       await render();
 
-      await expect.element(commandsPanel().getByText("Not allowed")).toBeInTheDocument();
+      await expect.element(commandsPanel().getByRole("status")).toHaveTextContent("Not allowed to read the logs");
       await expect.element(commandsTable()).not.toBeInTheDocument();
     });
 
@@ -303,11 +360,11 @@ describe("LogsView", () => {
 
       await openEvents();
 
-      await expect.element(eventsTable().getByRole("row").nth(1)).toMatchTextContent(M2);
+      await expect.element(eventsTable().getByRole("cell", { name: M2.slice(0, 8), exact: true })).toBeInTheDocument();
       await expect.element(eventsTable().getByRole("row").nth(1)).toMatchTextContent("state_changed");
       await expect.element(eventsTable().getByRole("row").nth(1)).toMatchTextContent("Courier 1");
       await expect.element(eventsTable().getByRole("row").nth(2)).toMatchTextContent("Roof delivery");
-      await expect.element(eventsTable().getByRole("row").nth(2)).toMatchTextContent("2026-01-01 00:00:00 UTC");
+      await expect.element(eventsTable().getByRole("row").nth(2).getByRole("time")).toBeInTheDocument();
     });
 
     it("titles an unnamed mission it holds by its drone's name and stops, in the cell and in the details label", async () => {
@@ -381,12 +438,42 @@ describe("LogsView", () => {
       await openEvents();
       await expect.poll(() => fakeDb.logs.listedEvents.length).toBe(1);
 
-      await userEvent.fill(eventsPanel().getByLabelText("Mission id"), "00000000-0000");
+      await userEvent.fill(eventsPanel().getByLabelText("Mission"), "00000000-0000");
       await expect.element(eventsPanel().getByText("Not a mission id: the filter is not applied yet")).toBeInTheDocument();
       expect(fakeDb.logs.listedEvents).toHaveLength(1);
-      await userEvent.fill(eventsPanel().getByLabelText("Mission id"), M1);
+      await userEvent.fill(eventsPanel().getByLabelText("Mission"), M1);
 
       await expect.poll(() => fakeDb.logs.listedEvents.at(-1)?.get("mission_id")).toBe(M1);
+    });
+
+    it("filters by a mission chosen from its title", async () => {
+      fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Courier 1" }));
+      fakeDb.missions.add(missionFaketory.build({ id: M1, drone_id: "d1", name: "Roof delivery" }));
+      await render();
+      await openEvents();
+      await expect.poll(() => fakeDb.logs.listedEvents.length).toBe(1);
+
+      await userEvent.fill(eventsPanel().getByLabelText("Mission"), "roof");
+      await userEvent.click(eventsPanel().getByRole("button", { name: "Roof delivery" }));
+
+      await expect.poll(() => fakeDb.logs.listedEvents.at(-1)?.get("mission_id")).toBe(M1);
+    });
+
+    it("drops the mission filter when the title is only partly typed, and stays valid while suggestions show", async () => {
+      fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Courier 1" }));
+      fakeDb.missions.add(missionFaketory.build({ id: M1, drone_id: "d1", name: "Roof delivery" }));
+      await render();
+      await openEvents();
+      await userEvent.fill(eventsPanel().getByLabelText("Mission"), "roof");
+      await userEvent.click(eventsPanel().getByRole("button", { name: "Roof delivery" }));
+      await expect.poll(() => fakeDb.logs.listedEvents.at(-1)?.get("mission_id")).toBe(M1);
+
+      await userEvent.fill(eventsPanel().getByLabelText("Mission"), "roof");
+
+      await expect.element(eventsPanel().getByRole("button", { name: "Roof delivery" })).toBeInTheDocument();
+      await expect.element(eventsPanel().getByText("Not a mission id: the filter is not applied yet")).not.toBeInTheDocument();
+      await expect.element(eventsPanel().getByLabelText("Mission")).not.toHaveAttribute("aria-invalid", "true");
+      await expect.poll(() => fakeDb.logs.listedEvents.at(-1)?.get("mission_id")).toBeNull();
     });
 
     it("asks the server for one drone when the drone filter changes", async () => {
@@ -408,10 +495,11 @@ describe("LogsView", () => {
       await expect.poll(() => fakeDb.logs.listedEvents.at(-1)?.get("kind")).toBe("renamed");
     });
 
-    it("asks for a time range, read as UTC, from the From and To fields", async () => {
+    it("asks for a time range, read as UTC, from the From and To fields behind More filters", async () => {
       await render();
       await openEvents();
 
+      await userEvent.click(eventsPanel().getByRole("button", { name: "More filters" }));
       await userEvent.fill(eventsPanel().getByLabelText("From (UTC)"), "2026-01-01T10:30");
       await userEvent.fill(eventsPanel().getByLabelText("To (UTC, before)"), "2026-01-02T11:45");
 
@@ -437,7 +525,7 @@ describe("LogsView", () => {
 
       await openEvents();
 
-      await expect.element(eventsPanel().getByText("Not allowed")).toBeInTheDocument();
+      await expect.element(eventsPanel().getByText("Not allowed to read the logs")).toBeInTheDocument();
     });
 
     it("reads the open tab again on Refresh", async () => {
@@ -553,7 +641,7 @@ describe("LogsView", () => {
 
     await render();
 
-    await expect.element(commandsPanel().getByText("Not allowed")).toBeInTheDocument();
+    await expect.element(commandsPanel().getByText("Not allowed to read the logs")).toBeInTheDocument();
     await expect.element(page.getByText("Your account can no longer read the logs")).not.toBeInTheDocument();
   });
 
@@ -573,6 +661,7 @@ describe("LogsView", () => {
     await render();
     await expect.poll(() => fakeDb.logs.listedCommands.length).toBe(1);
 
+    await userEvent.click(commandsPanel().getByRole("button", { name: "More filters" }));
     await userEvent.fill(commandsPanel().getByLabelText("To (UTC, before)"), "2026-01-01T10:00");
     await expect.poll(() => fakeDb.logs.listedCommands.length).toBe(2);
     await userEvent.fill(commandsPanel().getByLabelText("From (UTC)"), "2026-01-02T10:00");
@@ -586,6 +675,7 @@ describe("LogsView", () => {
     await openEvents();
     await expect.poll(() => fakeDb.logs.listedEvents.length).toBe(1);
 
+    await userEvent.click(eventsPanel().getByRole("button", { name: "More filters" }));
     await userEvent.fill(eventsPanel().getByLabelText("To (UTC, before)"), "2026-01-01T10:00");
     await expect.poll(() => fakeDb.logs.listedEvents.length).toBe(2);
     await userEvent.fill(eventsPanel().getByLabelText("From (UTC)"), "2026-01-02T10:00");
@@ -601,5 +691,23 @@ describe("LogsView", () => {
     await userEvent.click(button(/^Details of ARM/));
 
     await expect.element(page.getByText("The reply came after the timeout")).toBeInTheDocument();
+  });
+
+  it("keeps the filters inside the page at 390 px", async () => {
+    await page.viewport(390, 800);
+    fakeDb.logs.addCommands(command({ id: C1 }));
+    await render();
+    await expect.element(commandsPanel().getByLabelText("Drone")).toBeInTheDocument();
+
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
+  });
+
+  it.each(THEMES)("has no accessibility violations in the %s theme", async (theme) => {
+    useTheme(theme);
+    fakeDb.logs.addCommands(command({ id: C1, mission_id: M2, duration_ms: 5 }));
+    await render();
+    await expect.element(commandsTable().getByText("ARM", { exact: true })).toBeInTheDocument();
+
+    expect(await axeViolations()).toEqual([]);
   });
 });
