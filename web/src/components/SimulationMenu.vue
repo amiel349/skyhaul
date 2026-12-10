@@ -19,6 +19,7 @@ const sandbox = useSandboxStore();
 const now = useNow();
 
 const visible = computed(() => auth.can("sandbox:use"));
+const unavailableLabel = computed(() => sandbox.ready ? "Unavailable" : "Checking…");
 
 const LOOK: Record<SandboxState, { text: string; tone: Tone }> = {
   STARTING: { text: "Starting", tone: "neutral" },
@@ -118,7 +119,7 @@ async function stop(): Promise<void> {
         :data-state="state ?? 'NONE'"
         :data-tone="look.tone"
         data-testid="sandbox-state"
-      ><span class="hide-narrow">{{ sandbox.available ? look.text : "Unavailable" }}</span></span><span
+      ><span class="hide-narrow">{{ sandbox.available ? look.text : unavailableLabel }}</span></span><span
         v-if="droneCount !== null"
         class="count"
       ><span class="hide-narrow"> · </span><span data-testid="sandbox-drone-count">{{ droneCount }}</span></span></span>
@@ -127,7 +128,7 @@ async function stop(): Promise<void> {
     <span
       class="sr"
       role="status"
-    >{{ look.text }}</span>
+    >{{ sandbox.available ? look.text : unavailableLabel }}</span>
     <div
       v-if="popover.open.value"
       :id="panelId"

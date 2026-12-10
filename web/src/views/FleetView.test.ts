@@ -262,6 +262,26 @@ describe("FleetView", () => {
     expect(trayHeight()).toBe(172);
   });
 
+  it.each([[844, 390], [800, 700]])("lets the operator enlarge and resize the tray at %i by %i", async (width, height) => {
+    await page.viewport(width, height);
+    try {
+      fakeDb.alerts.add(alertFaketory.build({ severity: "WARNING" }));
+      await renderView();
+      const toggle = page.getByRole("button", { name: "1 open" });
+      const trayHeight = () => page.getByRole("region", { name: "Alerts" }).element().getBoundingClientRect().height;
+      await expect.poll(trayHeight).toBe(156);
+
+      await userEvent.click(toggle);
+      expect(trayHeight()).toBeGreaterThanOrEqual(220);
+      const expandedHeight = trayHeight();
+      focus("Resize map and alerts");
+      await userEvent.keyboard("{ArrowDown}");
+      expect(trayHeight()).toBe(expandedHeight - 16);
+    } finally {
+      await page.viewport(1280, 800);
+    }
+  });
+
   it.each(ALL_ROLES)("shows a %s exactly the controls the role may use", async (role) => {
     // GOTO shows Pick on map: the drone is hovering, so the form can open on a command it can take.
     const id = `${NS}-d001`;

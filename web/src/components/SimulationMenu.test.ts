@@ -49,6 +49,23 @@ describe("SimulationMenu", () => {
     await expect.element(menuButton()).toHaveAccessibleDescription("Simulations are unavailable on this server");
   });
 
+  it("shows checking until the server confirms simulations are available", async () => {
+    const entered = Promise.withResolvers<void>();
+    const response = Promise.withResolvers<void>();
+    worker.use(sandboxEndpoints.holdAvailability(entered.resolve, response.promise));
+    const view = await renderComponent(SimulationMenu, { user: { role: "admin" } });
+
+    const loading = useSandboxStore(view.pinia).init();
+    await entered.promise;
+    await expect.element(menuButton()).toHaveAccessibleDescription("Checking simulation availability");
+    await expect.element(page.getByText("Checking…", { exact: true }).first()).toBeVisible();
+    response.resolve();
+    await loading;
+
+    await expect.element(menuButton()).toHaveAccessibleName("Simulation · None");
+    await expect.element(menuButton()).toBeEnabled();
+  });
+
   it("opens a menu with the drones, the idle expiry, New simulation and Stop", async () => {
     vi.useFakeTimers({ now: Date.parse("2026-01-01T12:00:00Z"), toFake: ["Date", "setInterval", "clearInterval"] });
     fakeDb.sandbox.enable(sandboxFaketory.build({ drone_count: 5, idle_expires_at: "2026-01-01T12:10:00Z" }));

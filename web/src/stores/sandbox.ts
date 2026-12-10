@@ -285,16 +285,18 @@ export const useSandboxStore = defineStore("sandbox", () => {
       if (problem.value?.during === "load") problem.value = null;
       const found = await refresh();
       if (started !== epoch) return;
-      ready.value = true;
       if (found === "none" && auth.isVisitor) {
+        ready.value = true;
         available.value = true;
         await start(DEFAULT_START);
       } else if (found === "none") {
         const enabled = await sandboxesEnabled();
-        if (started === epoch) available.value = enabled;
+        if (started !== epoch) return;
+        available.value = enabled;
       } else if (found === "error" && !sandbox.value) {
         problem.value = { kind: "error", message: "Could not reach your simulation", during: "load" };
       }
+      if (started === epoch) ready.value = true;
     })().finally(() => {
       initing = null;
     });

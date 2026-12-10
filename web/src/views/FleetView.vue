@@ -30,7 +30,9 @@ const mapHeight = computed(() => {
   const bounds = limits.value.map;
   // Leave 156 px for the empty/folded tray. An expanded tray starts at the normal map height.
   const compact = bounds.max - (156 - ALERTS_MIN);
-  const preferred = customMap.value && !foldedByUser.value ? sizes.map : expanded.value ? DEFAULTS.map : compact;
+  // On a short screen the 420 px map default could leave less room for open rows than for the summary.
+  const open = Math.min(DEFAULTS.map, bounds.max - (220 - ALERTS_MIN));
+  const preferred = customMap.value && !foldedByUser.value ? sizes.map : expanded.value ? open : compact;
   return Math.max(bounds.min, Math.min(bounds.max, preferred));
 });
 function resizeMap(height: number): void {
@@ -192,7 +194,8 @@ onBeforeUnmount(() => {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  height: max(372px, calc(100vh - 150px));
+  /* Stacked pages scroll. Keep room for a 240 px map, the divider and several alert rows. */
+  height: max(492px, calc(100vh - 150px));
 }
 /* Phone: the map first, then its alerts bar, then the fleet and the inspector (the page scrolls). */
 .area-map {

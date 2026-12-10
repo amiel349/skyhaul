@@ -47,6 +47,20 @@ describe("AppTooltip", () => {
     expect(document.elementFromPoint(box.left + 2, box.top + 2)).toBe(tip);
   });
 
+  it("dismisses a focused tooltip when its trigger scrolls out of its panel", async () => {
+    const { container } = await render();
+    container.style.cssText = "height:48px;overflow:auto";
+    const spacer = document.createElement("div");
+    spacer.style.height = "150px";
+    container.append(spacer);
+    (trigger().element() as HTMLElement).focus();
+    await expect.element(tooltip()).toBeVisible();
+
+    container.scrollTop = container.scrollHeight;
+    await expect.element(tooltip()).not.toBeVisible();
+    await expect.element(trigger()).toHaveFocus();
+  });
+
   it("hides when focus leaves", async () => {
     await render();
 

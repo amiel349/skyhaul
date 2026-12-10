@@ -66,15 +66,23 @@ export function useTooltip(host: Ref<HTMLElement | null>, enabled: () => boolean
     bubble.value.style.top = Math.max(topEdge + gap, Math.min(bottomEdge - box.height - gap, top)) + "px";
     bubble.value.classList.toggle("above", above);
   }
+  let visibility: IntersectionObserver | undefined;
   function listen(on: boolean): void {
     if (on) {
       bubble.value?.showPopover();
+      if (host.value) {
+        visibility = new IntersectionObserver(([entry]) => {
+          if (entry && !entry.isIntersecting) hide();
+        });
+        visibility.observe(host.value);
+      }
       position();
       window.addEventListener("resize", position);
       document.addEventListener("scroll", position, true);
       document.addEventListener("keydown", onDocumentKeydown, true);
       document.addEventListener("pointerdown", onDocumentPointerDown, true);
     } else {
+      visibility?.disconnect();
       bubble.value?.hidePopover();
       window.removeEventListener("resize", position);
       document.removeEventListener("scroll", position, true);
