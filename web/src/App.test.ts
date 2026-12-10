@@ -203,6 +203,15 @@ describe("App", () => {
     await expect.element(page.getByRole("dialog", { name: "New simulation" })).toBeInTheDocument();
   });
 
+  it("opens the New simulation dialog from the Fleet page that has no drones", async () => {
+    fakeDb.sandbox.enable();
+    await renderApp("/drones", "admin");
+
+    await userEvent.click(page.getByRole("main").getByRole("button", { name: "New simulation" }));
+
+    await expect.element(page.getByRole("dialog", { name: "New simulation" })).toBeInTheDocument();
+  });
+
   it("lets Pick on map work on the Map page only, and says why elsewhere", async () => {
     fakeDb.sandbox.enable(sandboxFaketory.build());
     const { router } = await renderApp("/", "visitor");

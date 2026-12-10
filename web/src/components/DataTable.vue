@@ -37,6 +37,13 @@ const props = withDefaults(
      * then goes back to the first page. A row that only arrives or leaves does not.
      */
     resetOn?: string;
+    /**
+     * A click on a row, or Enter on the focused row, emits `open` with it. The row is in the tab order.
+     * A click on a control inside the row (a link, a button, a checkbox) is that control's own and does not open it.
+     */
+    openable?: boolean;
+    /** Read after the row by screen readers (aria-describedby), so a focused openable row says what Enter does. */
+    openHint?: string;
   }>(),
   {
     selectable: false,
@@ -49,12 +56,16 @@ const props = withDefaults(
     pageSizes: () => [10, 25, 50],
     resetOn: "",
     bulkReplacesFilters: false,
+    openable: false,
+    openHint: "Press Enter to open",
   },
 );
-const emit = defineEmits<{ retry: []; "update:selected": [keys: string[]] }>();
+const emit = defineEmits<{ retry: []; "update:selected": [keys: string[]]; open: [row: Row] }>();
 defineSlots<{
   /** Controls above the table. */
   filters?(): unknown;
+  /** Replaces the empty message (an icon and an action, for instance). */
+  empty?(): unknown;
   /** The bar that appears while rows are selected. */
   bulk?(props: { count: number; keys: string[]; clear: (keys?: string[]) => void }): unknown;
   [slot: `cell-${string}`]: ((props: { row: Row }) => unknown) | undefined;
@@ -85,6 +96,8 @@ const sorted = computed(() => {
 });
 
 const pageCount = computed(() => Math.max(1, Math.ceil(sorted.value.length / pageSize.value)));
+/** Rows that fit the smallest page size are one page whatever size is chosen: no pager (it would only hide itself when a big size is picked). */
+const showPager = computed(() => sorted.value.length > Math.min(...props.pageSizes));
 // Rows can shrink under us (a removal, a filter): stay on a page that exists.
 const page = computed(() => Math.min(pageIndex.value, pageCount.value - 1));
 const visible = computed(() => sorted.value.slice(page.value * pageSize.value, (page.value + 1) * pageSize.value));
@@ -159,6 +172,20 @@ function setPageSize(value: string): void {
   setSelected([]);
 }
 
+// `time[tabindex]` is RelTime: a tap on it opens its tooltip (the only way to read the exact time on touch), not the row.
+const INNER_CONTROL = "a, button, input, select, textarea, label, summary, time[tabindex], [role='button'], [role='menuitem']";
+function openFromClick(event: MouseEvent, row: Row): void {
+  if (!props.openable) return;
+  const target = event.target as Element | null;
+  // A control inside the row keeps its own click; so does a text selection the user is making.
+  if (target?.closest(INNER_CONTROL) || window.getSelection()?.toString()) return;
+  emit("open", row);
+}
+function openFromKey(event: KeyboardEvent, row: Row): void {
+  // Only the row itself: Enter on a control inside it is that control's.
+  if (props.openable && event.target === event.currentTarget) emit("open", row);
+}
+
 const showTable = computed(() => !props.loading && props.rows.length > 0);
 </script>
 
@@ -225,6 +252,13 @@ const showTable = computed(() => !props.loading && props.rows.length > 0);
     >
       Loading…
     </p>
+    <div
+      v-else-if="rows.length === 0 && !error && $slots.empty"
+      role="status"
+      data-testid="data-table-empty"
+    >
+      <slot name="empty" />
+    </div>
     <p
       v-else-if="rows.length === 0 && !error"
       class="state"
@@ -242,11 +276,16 @@ const showTable = computed(() => !props.loading && props.rows.length > 0);
     >
       {{ showTable ? `Showing ${from}–${to} of ${sorted.length}` : "" }}
     </p>
+    <span
+      v-if="openable"
+      :id="`${id}-open-hint`"
+      class="sr"
+    >{{ openHint }}</span>
     <div
       v-if="showTable"
       class="scroll"
     >
-      <table :aria-describedby="`${id}-range`">
+      <table :aria-describedby="showPager ? `${id}-range` : undefined">
         <caption class="sr">
           {{ caption }}
         </caption>
@@ -303,7 +342,12 @@ const showTable = computed(() => !props.loading && props.rows.length > 0);
           <tr
             v-for="row in visible"
             :key="rowKey(row)"
+            :class="{ openable }"
+            :tabindex="openable ? 0 : undefined"
+            :aria-describedby="openable ? `${id}-open-hint` : undefined"
             :data-testid="`data-table-row-${rowKey(row)}`"
+            @click="openFromClick($event, row)"
+            @keydown.enter="openFromKey($event, row)"
           >
             <td
               v-if="selectable"
@@ -342,7 +386,7 @@ const showTable = computed(() => !props.loading && props.rows.length > 0);
       </table>
     </div>
     <div
-      v-if="showTable"
+      v-if="showTable && showPager"
       class="pager"
     >
       <AppSelect
@@ -447,6 +491,16 @@ th {
   bottom: calc(100% + var(--space-1));
   left: 0;
   transform: none;
+}
+tbody tr.openable {
+  cursor: pointer;
+}
+tbody tr.openable:hover {
+  background: var(--hover);
+}
+tbody tr.openable:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 tbody tr[aria-selected="true"] {
   background: var(--panel-2);
