@@ -38,8 +38,9 @@ defineExpose({ focus: (): void => button.value?.focus() });
   >
     <AppIcon :name="icon" />
     <span
-      v-show="tip.open.value"
       :id="tip.id"
+      :ref="tip.bubble"
+      popover="manual"
       class="tip"
       aria-hidden="true"
     >{{ label }}</span>

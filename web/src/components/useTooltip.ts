@@ -9,6 +9,7 @@ import { onBeforeUnmount, ref, useId, watch, type Ref } from "vue";
 export function useTooltip(host: Ref<HTMLElement | null>, enabled: () => boolean = () => true) {
   const id = useId();
   const open = ref(false);
+  const bubble = ref<HTMLElement | null>(null);
 
   const show = (): void => {
     if (enabled()) open.value = true;
@@ -43,20 +44,70 @@ export function useTooltip(host: Ref<HTMLElement | null>, enabled: () => boolean
   function onDocumentPointerDown(event: PointerEvent): void {
     if (!host.value?.contains(event.target as Node)) hide();
   }
+  // A manual popover stays in the trigger's DOM subtree but paints in the top layer,
+  // outside scrolling panels and above the map. Measure the visible bubble before placing it.
+  function position(): void {
+    const anchor = host.value?.getBoundingClientRect();
+    const dialog = host.value?.closest("dialog")?.getBoundingClientRect();
+    if (!anchor || !bubble.value || !bubble.value.matches(":popover-open")) return;
+    const gap = 4;
+    const width = document.documentElement.clientWidth;
+    const height = document.documentElement.clientHeight;
+    const box = bubble.value.getBoundingClientRect();
+    const rightEdge = Math.min(width, dialog?.right ?? width);
+    const bottomEdge = Math.min(height, dialog?.bottom ?? height);
+    const leftEdge = Math.max(0, Math.min(dialog?.left ?? 0, rightEdge - box.width - 2 * gap));
+    const topEdge = Math.max(0, Math.min(dialog?.top ?? 0, bottomEdge - box.height - 2 * gap));
+    const below = bottomEdge - anchor.bottom;
+    const above = below < box.height + gap && anchor.top - topEdge > below;
+    const left = Math.min(rightEdge - box.width - gap, anchor.left + (anchor.width - box.width) / 2);
+    const top = above ? anchor.top - box.height - gap : anchor.bottom + gap;
+    bubble.value.style.left = Math.max(leftEdge + gap, left) + "px";
+    bubble.value.style.top = Math.max(topEdge + gap, Math.min(bottomEdge - box.height - gap, top)) + "px";
+    bubble.value.classList.toggle("above", above);
+  }
+  let visibility: IntersectionObserver | undefined;
+  function onScroll(): void {
+    const trigger = host.value;
+    const box = trigger?.getBoundingClientRect();
+    if (trigger && box) {
+      const hits = document.elementsFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      const top = hits.find((hit) => !bubble.value?.contains(hit));
+      if (hits.includes(trigger) && top && !trigger.contains(top)) {
+        hide();
+        return;
+      }
+    }
+    position();
+  }
   function listen(on: boolean): void {
     if (on) {
+      bubble.value?.showPopover();
+      if (host.value) {
+        visibility = new IntersectionObserver(([entry]) => {
+          if (entry && !entry.isIntersecting) hide();
+        });
+        visibility.observe(host.value);
+      }
+      position();
+      window.addEventListener("resize", position);
+      document.addEventListener("scroll", onScroll, true);
       document.addEventListener("keydown", onDocumentKeydown, true);
       document.addEventListener("pointerdown", onDocumentPointerDown, true);
     } else {
+      visibility?.disconnect();
+      bubble.value?.hidePopover();
+      window.removeEventListener("resize", position);
+      document.removeEventListener("scroll", onScroll, true);
       document.removeEventListener("keydown", onDocumentKeydown, true);
       document.removeEventListener("pointerdown", onDocumentPointerDown, true);
     }
   }
-  watch(open, listen);
+  watch(open, listen, { flush: "post" });
   watch(enabled, (on) => {
     if (!on) hide();
   });
   onBeforeUnmount(() => listen(false));
 
-  return { id, open, handlers };
+  return { id, bubble, handlers };
 }

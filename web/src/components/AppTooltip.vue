@@ -19,7 +19,7 @@ defineSlots<{
 }>();
 
 const host = ref<HTMLElement | null>(null);
-const { id, open, handlers } = useTooltip(host);
+const { id, bubble, handlers } = useTooltip(host);
 </script>
 
 <template>
@@ -31,8 +31,9 @@ const { id, open, handlers } = useTooltip(host);
   >
     <slot :id="id" />
     <span
-      v-show="open"
       :id="id"
+      ref="bubble"
+      popover="manual"
       class="tip"
       role="tooltip"
       :data-testid="testid"

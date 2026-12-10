@@ -9,7 +9,7 @@ import MissionPanel from "../components/MissionPanel.vue";
 import PanelSplitter from "../components/PanelSplitter.vue";
 import SandboxScreen from "../components/SandboxScreen.vue";
 import SegmentedControl, { type SegmentOption } from "../components/SegmentedControl.vue";
-import { useResizable } from "../layout/useResizable";
+import { ALERTS_MIN, DEFAULTS, useResizable } from "../layout/useResizable";
 import { useAuthStore } from "../stores/auth";
 import { useFleetStore } from "../stores/fleet";
 import { useMapPickStore } from "../stores/mapPick";
@@ -21,7 +21,29 @@ const fleet = useFleetStore();
 const selection = useSelectionStore();
 const route = useRoute();
 const router = useRouter();
-const { sizes, limits, set, reset } = useResizable();
+const mapColumn = ref<HTMLElement | null>(null);
+const tray = ref<InstanceType<typeof AlertList> | null>(null);
+const { sizes, limits, customMap, set, reset } = useResizable(mapColumn);
+const expanded = ref(false);
+const foldedByUser = ref(false);
+const mapHeight = computed(() => {
+  const bounds = limits.value.map;
+  // Leave 156 px for the empty/folded tray. An expanded tray starts at the normal map height.
+  const compact = bounds.max - (156 - ALERTS_MIN);
+  // On a short screen the 420 px map default could leave less room for open rows than for the summary.
+  const open = Math.min(DEFAULTS.map, bounds.max - (220 - ALERTS_MIN));
+  const preferred = customMap.value && !foldedByUser.value ? sizes.map : expanded.value ? open : compact;
+  return Math.max(bounds.min, Math.min(bounds.max, preferred));
+});
+function resizeMap(height: number): void {
+  foldedByUser.value = false;
+  tray.value?.showRows();
+  set("map", height);
+}
+function trayExpanded(open: boolean): void {
+  foldedByUser.value = expanded.value && !open;
+  expanded.value = open;
+}
 const sandbox = useSandboxStore();
 const mapPick = useMapPickStore();
 
@@ -31,8 +53,6 @@ const SIDES: SegmentOption<"drone" | "missions">[] = [
   { value: "drone", label: "Drone", testid: "side-drone" },
   { value: "missions", label: "Missions", testid: "side-missions" },
 ];
-/** The alert tray shows its rows: the map gives it room and the divider appears. Folded, it is one 36 px bar. */
-const trayOpen = ref(false);
 
 // A visitor's fleet is their simulation: without a running one, a screen takes its place. Not while
 // start points are being picked, which needs the map. Staff always see the fleet.
@@ -95,7 +115,7 @@ onBeforeUnmount(() => {
     <main
       v-if="!showScreen"
       class="grid"
-      :style="{ '--fleet-w': sizes.fleet + 'px', '--panel-w': sizes.panel + 'px', '--map-h': sizes.map + 'px' }"
+      :style="{ '--fleet-w': sizes.fleet + 'px', '--panel-w': sizes.panel + 'px', '--map-h': mapHeight + 'px' }"
     >
       <FleetList class="area-list" />
       <PanelSplitter
@@ -110,22 +130,24 @@ onBeforeUnmount(() => {
         @reset="reset('fleet')"
       />
       <div
+        ref="mapColumn"
         class="area-map"
-        :class="{ 'tray-open': trayOpen }"
       >
         <FleetMap />
         <PanelSplitter
-          v-if="trayOpen"
-          :model-value="sizes.map"
+          :model-value="mapHeight"
           :min="limits.map.min"
           :max="limits.map.max"
           orientation="horizontal"
           label="Resize map and alerts"
           testid="splitter-map-alerts"
-          @update:model-value="set('map', $event)"
+          @update:model-value="resizeMap($event)"
           @reset="reset('map')"
         />
-        <AlertList @expanded="trayOpen = $event" />
+        <AlertList
+          ref="tray"
+          @expanded="trayExpanded"
+        />
       </div>
       <PanelSplitter
         class="split-v"
@@ -172,6 +194,8 @@ onBeforeUnmount(() => {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  /* Stacked pages scroll. Keep room for a 240 px map, the divider and several alert rows. */
+  height: max(492px, calc(100vh - 150px));
 }
 /* Phone: the map first, then its alerts bar, then the fleet and the inspector (the page scrolls). */
 .area-map {
@@ -183,21 +207,13 @@ onBeforeUnmount(() => {
 .side {
   order: 3;
 }
-.area-map:not(.tray-open) {
-  gap: var(--space-2);
-}
 .area-map > :first-child {
   flex: none;
-  height: clamp(300px, 60vh, 520px);
-}
-.area-map.tray-open > :first-child {
   height: var(--map-h);
 }
 .area-map > :last-child {
-  flex: none;
-}
-.area-map.tray-open > :last-child {
-  max-height: 45vh;
+  flex: 1;
+  min-height: 120px;
 }
 .split-v {
   display: none;
@@ -212,7 +228,7 @@ onBeforeUnmount(() => {
   align-self: flex-start;
 }
 /* Desktop: three columns, rail 260, map, inspector 340. Each column scrolls inside itself. */
-@media (min-width: 1001px) {
+@media (min-width: 1001px) and (min-height: 600px) {
   .grid {
     flex: 1;
     min-height: 0;
@@ -230,18 +246,10 @@ onBeforeUnmount(() => {
   .area-list {
     min-height: 0;
   }
-  .area-map > :first-child {
-    flex: 1;
+  .area-map {
+    contain: size;
+    min-height: 372px;
     height: auto;
-  }
-  .area-map.tray-open > :first-child {
-    flex: none;
-    height: var(--map-h);
-  }
-  .area-map.tray-open > :last-child {
-    flex: 1;
-    max-height: none;
-    min-height: 120px;
   }
   /* A long form, log or planner scrolls inside the column; the map does not move away. */
   .side {

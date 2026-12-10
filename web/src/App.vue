@@ -87,6 +87,8 @@ const showHeader = computed(() => !route.meta.public);
         :available="chatNamespace !== null"
         :can-pick="onMap"
         :changing="sandbox.changing"
+        :simulation-reason="sandbox.unavailableReason"
+        @new-simulation="newSimulation"
         @close="closeChat"
       />
       <!-- A page that has no drones to show can ask for the New simulation dialog. -->
@@ -109,8 +111,8 @@ const showHeader = computed(() => !route.meta.public);
   flex: 1;
   min-height: 0;
 }
-/* The map page fills the window and scrolls inside its columns; it only does so where it has columns. */
-@media (min-width: 1001px) {
+/* Give sufficiently tall desktop windows fixed-height columns. Short windows scroll the page. */
+@media (min-width: 1001px) and (min-height: 600px) {
   .shell.fill {
     height: 100vh;
   }

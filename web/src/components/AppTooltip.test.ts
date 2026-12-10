@@ -34,6 +34,51 @@ describe("AppTooltip", () => {
     await expect.element(trigger()).toHaveFocus();
   });
 
+  it.each(["left", "right"])("stays on screen and above an overflow-clipped panel at the %s edge", async (edge) => {
+    const { container } = await render();
+    container.style.cssText = `position:fixed; ${edge}:0; bottom:0; overflow:hidden; width:max-content`;
+    await userEvent.hover(trigger());
+
+    const tip = tooltip().element();
+    const box = tip.getBoundingClientRect();
+    expect(box.left).toBeGreaterThanOrEqual(0);
+    expect(box.right).toBeLessThanOrEqual(document.documentElement.clientWidth);
+    expect(box.bottom).toBeLessThanOrEqual(trigger().element().getBoundingClientRect().top);
+    expect(document.elementFromPoint(box.left + 2, box.top + 2)).toBe(tip);
+  });
+
+  it("dismisses a focused tooltip when its trigger scrolls out of its panel", async () => {
+    const { container } = await render();
+    container.style.cssText = "height:48px;overflow:auto";
+    const spacer = document.createElement("div");
+    spacer.style.height = "150px";
+    container.append(spacer);
+    (trigger().element() as HTMLElement).focus();
+    await expect.element(tooltip()).toBeVisible();
+
+    container.scrollTop = container.scrollHeight;
+    await expect.element(tooltip()).not.toBeVisible();
+    await expect.element(trigger()).toHaveFocus();
+  });
+
+  it("dismisses a focused tooltip when the trigger scrolls behind a sticky header", async () => {
+    const { container } = await render();
+    container.style.cssText = "height:180px;overflow:auto";
+    const header = document.createElement("header");
+    header.style.cssText = "position:sticky;top:0;height:48px;z-index:1";
+    const spacer = document.createElement("div");
+    spacer.style.height = "220px";
+    container.prepend(header);
+    container.append(spacer);
+    (trigger().element() as HTMLElement).focus();
+    await expect.element(tooltip()).toBeVisible();
+
+    container.scrollTop = 36;
+
+    await expect.element(tooltip()).not.toBeVisible();
+    await expect.element(trigger()).toHaveFocus();
+  });
+
   it("hides when focus leaves", async () => {
     await render();
 

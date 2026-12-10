@@ -42,10 +42,45 @@ describe("SimulationMenu", () => {
     await expect.element(menuButton()).not.toBeInTheDocument();
   });
 
-  it("is not there for an admin while sandboxes are off", async () => {
+  it("explains the disabled simulation button to an admin while sandboxes are off", async () => {
     await renderMenu("admin", false);
 
-    await expect.element(menuButton()).not.toBeInTheDocument();
+    await expect.element(menuButton()).toHaveAttribute("aria-disabled", "true");
+    await expect.element(menuButton()).toHaveAccessibleDescription("Simulations are unavailable on this server");
+  });
+
+  it("shows checking until the server confirms simulations are available", async () => {
+    let markEntered = (): void => {};
+    let release = (): void => {};
+    const entered = new Promise<void>((resolve) => { markEntered = resolve; });
+    const response = new Promise<void>((resolve) => { release = resolve; });
+    worker.use(sandboxEndpoints.holdAvailability(markEntered, response));
+    const view = await renderComponent(SimulationMenu, { user: { role: "admin" } });
+
+    const loading = useSandboxStore(view.pinia).init();
+    await entered;
+    await expect.element(menuButton()).toHaveAccessibleDescription("Checking simulation availability");
+    await expect.element(page.getByText("Checking…", { exact: true }).first()).toBeVisible();
+    release();
+    await loading;
+
+    await expect.element(menuButton()).toHaveAccessibleName("Simulation · None");
+    await expect.element(menuButton()).toBeEnabled();
+  });
+
+  it("lets an admin retry when the availability check fails", async () => {
+    worker.use(sandboxEndpoints.availabilityFails());
+    const view = await renderComponent(SimulationMenu, { user: { role: "admin" } });
+    await useSandboxStore(view.pinia).init();
+    const retry = page.getByRole("button", { name: "Retry checking simulation availability" });
+    await expect.element(retry).toBeEnabled();
+    worker.resetHandlers();
+    fakeDb.sandbox.enable();
+
+    await userEvent.click(retry);
+
+    await expect.element(menuButton()).toHaveAccessibleName("Simulation · None");
+    await expect.element(menuButton()).toBeEnabled();
   });
 
   it("opens a menu with the drones, the idle expiry, New simulation and Stop", async () => {

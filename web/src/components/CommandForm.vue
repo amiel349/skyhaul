@@ -40,11 +40,12 @@ const QUICK: SegmentOption<DirectCommandType>[] = [
   { value: "LAND", label: "Land", testid: "command-quick-land" },
   { value: "GOTO", label: "Go to…", testid: "command-quick-goto" },
 ];
-// A blocked choice can still be picked: the reason is next to Send, where it matters.
+const quickOptions = computed(() => QUICK.map((option) => ({ ...option, disabled: Boolean(reasons.value.get(option.value)) })));
 const typeOptions = computed(() =>
   COMMAND_TYPES.map((name) => ({
     value: name,
-    label: reasons.value.get(name) ? `${COMMAND_LABEL[name]} (unavailable now)` : COMMAND_LABEL[name],
+    label: COMMAND_LABEL[name],
+    disabled: Boolean(reasons.value.get(name)),
   })),
 );
 // The commands the drone would refuse now, by reason, in the ⓘ popover: not a permanent warning on every drone.
@@ -182,7 +183,7 @@ async function submit(): Promise<void> {
       <SegmentedControl
         :model-value="type"
         label="Quick actions"
-        :options="QUICK"
+        :options="quickOptions"
         @update:model-value="pick"
       />
       <span

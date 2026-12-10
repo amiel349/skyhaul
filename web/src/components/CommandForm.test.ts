@@ -270,22 +270,15 @@ describe("CommandForm", () => {
     await expect.element(list).not.toBeInTheDocument();
   });
 
-  it("says why a blocked choice cannot be sent, next to Send, and keeps Send reachable by the keyboard", async () => {
-    const { view } = await renderFor({ flight_state: "LANDED" });
-    await userEvent.click(quick("Land"));
+  it("disables blocked quick actions and dropdown options while keeping their command names", async () => {
+    await renderFor({ flight_state: "LANDED" });
+    await userEvent.click(more());
 
-    await expect.element(send()).toHaveAttribute("aria-disabled", "true");
-    await expect.element(page.getByRole("status").filter({ hasText: "unavailable" })).toMatchTextContent("Land is unavailable: Arm and take off first.");
-    await expect.element(send()).toHaveAccessibleDescription(expect.stringContaining("Arm and take off first"));
-    (send().element() as HTMLElement).focus();
-    await expect.element(send()).toHaveFocus();
-    await userEvent.keyboard("{Enter}");
-    expect(fakeDb.commands.requests).toHaveLength(0);
-
-    await view.rerender({ liveState: liveStateFaketory.build({ flight_state: "LANDED", battery_pct: 12 }) });
-    await userEvent.click(quick("Return home"));
-    await choose("ARM");
-    await expect.element(page.getByRole("status").filter({ hasText: "unavailable" })).toMatchTextContent("Arm is unavailable: Battery below 15%.");
+    await expect.element(quick("Land")).toBeDisabled();
+    await expect.element(page.getByRole("option", { name: "Take off", exact: true })).toBeDisabled();
+    await expect.element(page.getByRole("option", { name: "Arm", exact: true })).toBeEnabled();
+    await userEvent.selectOptions(type(), "SET_SPEED");
+    await expect.element(page.getByTestId("command-chosen")).toHaveTextContent("Set speed");
   });
 
   it("keeps the picked command when the drone state changes, and only Send is disabled", async () => {

@@ -84,8 +84,9 @@ function onClick(event: MouseEvent): void {
     <!-- Inside the button but hidden from the name (aria-hidden); it still describes it (aria-describedby). -->
     <span
       v-if="explained"
-      v-show="tip.open.value"
       :id="tip.id"
+      :ref="tip.bubble"
+      popover="manual"
       class="tip"
       aria-hidden="true"
     >{{ reason }}</span>

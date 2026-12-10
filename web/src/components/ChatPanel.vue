@@ -13,10 +13,10 @@ import { useNow } from "./useNow";
 // `canPick` is false off the Map page: Pick on map needs the map, so it says why instead of acting.
 // `changing` is set while the simulation starts or stops: a new one cannot be started then (the header menu's rule).
 withDefaults(
-  defineProps<{ available?: boolean; canPick?: boolean; changing?: "starting" | "stopping" | null }>(),
-  { available: true, canPick: true, changing: null },
+  defineProps<{ available?: boolean; canPick?: boolean; changing?: "starting" | "stopping" | null; simulationReason?: string }>(),
+  { available: true, canPick: true, changing: null, simulationReason: "" },
 );
-defineEmits<{ close: [] }>();
+defineEmits<{ close: []; newSimulation: [] }>();
 const chat = useChatStore();
 const mapPick = useMapPickStore();
 const now = useNow();
@@ -161,6 +161,12 @@ watch(
           </template>
           New chat
         </AppButton>
+        <IconButton
+          icon="close"
+          label="Close chat"
+          data-testid="chat-close"
+          @click="$emit('close')"
+        />
       </div>
     </header>
     <div
@@ -173,9 +179,20 @@ watch(
           ? 'Simulation is starting… Chat opens when it is running.'
           : changing === 'stopping'
             ? 'Simulation is stopping… Start a new one when it has stopped.'
-            : 'Chat works with your own running simulation. Start one to ask SkyhaulAI.'"
+            : 'Chat works with your own running simulation.'"
         testid="chat-unavailable"
-      />
+      >
+        <AppButton
+          v-if="!changing"
+          variant="primary"
+          :disabled="Boolean(simulationReason)"
+          :reason="simulationReason"
+          data-testid="chat-new-simulation"
+          @click="$emit('newSimulation')"
+        >
+          New simulation
+        </AppButton>
+      </EmptyState>
     </div>
     <div
       v-else
@@ -458,9 +475,5 @@ form { display: flex; flex-direction: column; border-top: 1px solid var(--line);
 }
 .composer input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .pick-blocked { width: 28px; padding: 0; color: var(--muted); }
-/* The reason bubble opens upward and from the left edge: the button sits at the drawer's bottom-left, where
-   the default (centred, below) would be cut off by the drawer's overflow. */
-.pick-blocked :deep(.tip) { top: auto; bottom: calc(100% + var(--space-1)); left: 0; transform: none; }
-.pick-blocked :deep(.tip::before) { top: auto; bottom: calc(-1 * var(--space-2)); }
 .send { width: 32px; height: 32px; padding: 0; }
 </style>

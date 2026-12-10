@@ -501,13 +501,6 @@ th {
 .check {
   width: 1%;
 }
-/* The reason of a locked row opens above its box, aligned to the left edge: the table's scroll box would clip it elsewhere. */
-.check :deep(.tip) {
-  top: auto;
-  bottom: calc(100% + var(--space-1));
-  left: 0;
-  transform: none;
-}
 tbody tr.dimmed td {
   color: var(--muted);
 }

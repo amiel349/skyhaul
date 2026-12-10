@@ -209,15 +209,13 @@ describe("App", () => {
     await expect.element(drawer()).toMatchTextContent("Chat works with your own running simulation");
   });
 
-  it("opens the New simulation dialog from the header while chat is open", async () => {
+  it("opens the New simulation dialog from the empty chat drawer", async () => {
     fakeDb.sandbox.enable();
     await renderApp("/alerts", "admin");
     await userEvent.click(launcher());
     await expect.element(drawer()).toBeVisible();
-    await expect.element(drawer().getByRole("button", { name: "New simulation" })).not.toBeInTheDocument();
-
-    await userEvent.click(page.getByRole("button", { name: "Simulation · None" }));
-    await userEvent.click(page.getByRole("button", { name: "New simulation" }));
+    await userEvent.click(drawer().getByRole("button", { name: "New simulation" }));
+    await expect.element(drawer()).not.toBeInTheDocument();
 
     await expect.element(page.getByRole("dialog", { name: "New simulation" })).toBeVisible();
   });

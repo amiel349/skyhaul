@@ -21,6 +21,20 @@ function guard(request: Request) {
 }
 
 export const sandboxEndpoints = {
+  availabilityFails() {
+    return http.get(apiUrl("/sandbox"), ({ request }) =>
+      request.headers.get("Authorization") ? refuse(404, "not_found") : refuse(503, "internal_error"),
+    );
+  },
+  /** Hold the anonymous feature probe while allowing the signed-in request to complete. */
+  holdAvailability(entered: () => void, until: Promise<void>) {
+    return http.get(apiUrl("/sandbox"), async ({ request }) => {
+      if (request.headers.get("Authorization")) return refuse(404, "not_found");
+      entered();
+      await until;
+      return refuse(401, "unauthorized");
+    });
+  },
   /** Registered once for every test by the browser setup. */
   happyPath: [
     http.get(apiUrl("/sandbox"), ({ request }) => {

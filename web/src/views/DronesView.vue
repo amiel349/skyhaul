@@ -33,7 +33,7 @@ const emit = defineEmits<{ newSimulation: [] }>();
 
 // Only a sandbox user with no drones at all is offered a simulation; a filter that matches nothing is not "no drones".
 // Not before the sandbox store has answered: until then a run may be starting or running that it does not know yet.
-const offerSimulation = computed(() => auth.can("sandbox:use") && sandbox.ready && fleet.list.length === 0);
+const offerSimulation = computed(() => auth.can("sandbox:use") && sandbox.available && fleet.list.length === 0);
 const emptyMessage = computed(() => (fleet.list.length > 0 ? "No drones match these filters" : "No drones"));
 const emptyText = computed(() =>
   sandbox.changing === "starting"

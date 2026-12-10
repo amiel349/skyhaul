@@ -6,6 +6,7 @@ export interface SegmentOption<V extends string> {
   label: string;
   /** Goes to the button's `data-testid`. */
   testid?: string;
+  disabled?: boolean;
 }
 defineProps<{
   modelValue: T;
@@ -29,6 +30,7 @@ const emit = defineEmits<{ "update:modelValue": [value: T] }>();
       class="segment"
       :aria-pressed="modelValue === option.value ? 'true' : 'false'"
       :data-testid="option.testid"
+      :disabled="option.disabled"
       @click="emit('update:modelValue', option.value)"
     >
       {{ option.label }}
@@ -57,7 +59,11 @@ const emit = defineEmits<{ "update:modelValue": [value: T] }>();
   border-radius: var(--radius-sm);
   cursor: pointer;
 }
-.segment:hover {
+.segment:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.segment:hover:not(:disabled) {
   background: var(--hover);
 }
 .segment[aria-pressed="true"] {

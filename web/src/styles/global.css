@@ -105,16 +105,15 @@ button {
   outline-offset: 2px;
 }
 
-/* The tooltip bubble of AppTooltip, AppButton (a reason) and IconButton (its label). Its parent is
-   position: relative. useTooltip.ts shows and hides it. */
+/* The tooltip bubble of AppTooltip, AppButton (a reason) and IconButton (its label). useTooltip positions it in the top layer. */
 .tip {
-  position: absolute;
-  top: calc(100% + var(--space-1));
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 30;
+  position: fixed;
+  inset: auto;
+  margin: 0;
   width: max-content;
-  max-width: 260px;
+  max-width: min(260px, calc(100vw - 8px));
+  overflow: visible;
+  overflow-wrap: anywhere;
   padding: var(--space-1) var(--space-2);
   font-size: var(--text-xs);
   font-weight: 400;
@@ -135,6 +134,10 @@ button {
   left: 0;
   right: 0;
   height: var(--space-2);
+}
+
+.tip.above::before {
+  top: 100%;
 }
 
 /* Leaflet parts that live outside Vue's scoped styles. */
