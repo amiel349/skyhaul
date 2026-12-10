@@ -1,5 +1,6 @@
 import { page, userEvent } from "vitest/browser";
 import { describe, expect, it } from "vitest";
+import { axeViolations, THEMES, useTheme } from "../../tests/axe";
 import { renderComponent } from "../../tests/render";
 import ConfirmDialog from "./ConfirmDialog.vue";
 
@@ -25,12 +26,15 @@ describe("ConfirmDialog", () => {
     expect(dialog().element().tagName).toBe("DIALOG");
     expect(dialog().element().matches(":modal")).toBe(true);
     await expect.element(page.getByRole("button", { name: "Cancel" })).toHaveFocus();
-    // Danger styled: the confirm button is written in the critical colour of the theme.
+    // The confirm is the one solid critical button. Cancel stays a ghost, with no fill.
     const probe = document.body.appendChild(document.createElement("span"));
-    probe.style.color = "var(--crit)";
-    const critical = getComputedStyle(probe).color;
+    probe.style.backgroundColor = "var(--crit)";
+    const critical = getComputedStyle(probe).backgroundColor;
     probe.remove();
-    expect(getComputedStyle(page.getByRole("button", { name: "Remove" }).element()).color).toBe(critical);
+    const confirm = page.getByRole("button", { name: "Remove" }).element();
+    const cancel = page.getByRole("button", { name: "Cancel" }).element();
+    expect(getComputedStyle(confirm).backgroundColor).toBe(critical);
+    expect(getComputedStyle(cancel).backgroundColor).toBe("rgba(0, 0, 0, 0)");
   });
 
   it("asks to close on Escape and on an outside click, never confirming; a click inside does nothing", async () => {
@@ -71,5 +75,12 @@ describe("ConfirmDialog", () => {
     await expect.element(page.getByRole("button", { name: "Remove" })).toBeDisabled();
     await expect.element(page.getByRole("button", { name: "Cancel" })).toBeDisabled();
     expect(view.emitted("cancel")).toBeUndefined();
+  });
+
+  it.each(THEMES)("has no accessibility violations in the %s theme", async (theme) => {
+    useTheme(theme);
+    await renderOpen();
+
+    expect(await axeViolations()).toEqual([]);
   });
 });

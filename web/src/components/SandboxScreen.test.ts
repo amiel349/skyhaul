@@ -1,5 +1,6 @@
 import { page, userEvent } from "vitest/browser";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { axeViolations, THEMES, useTheme } from "../../tests/axe";
 import { useSandboxStore } from "../stores/sandbox";
 import { fakeDb } from "../../tests/fake-db";
 import { sandboxEndpoints } from "../../tests/fake-endpoints";
@@ -16,6 +17,8 @@ async function renderScreen(current: ReturnType<typeof sandboxFaketory.build> | 
   await sandbox.init();
   return { sandbox };
 }
+
+afterEach(() => page.viewport(1280, 800));
 
 const heading = (name: string) => page.getByRole("heading", { name });
 
@@ -73,5 +76,29 @@ describe("SandboxScreen", () => {
 
     await expect.element(heading("Simulation stopped")).toBeInTheDocument();
     expect(fakeDb.sandbox.starts).toEqual([]);
+  });
+
+  it("shows progress while starting and an icon once the run has stopped", async () => {
+    const { sandbox } = await renderScreen(null);
+    expect(page.getByTestId("sandbox-screen-starting").element().querySelector(".spin")).toBeTruthy();
+
+    sandbox.applyEvent(fakeDb.sandbox.move({ state: "STOPPED", error: "idle_expired" }));
+
+    await expect.element(page.getByTestId("sandbox-screen-stopped")).toBeVisible();
+    expect(page.getByTestId("sandbox-screen-stopped").element().querySelector("[data-icon='info']")).toBeTruthy();
+  });
+
+  it.each([390, 1100])("keeps the card inside the page at %i px", async (width) => {
+    await page.viewport(width, 800);
+    await renderScreen(sandboxFaketory.build({ state: "STOPPED", error: "idle_expired" }));
+
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+  });
+
+  it.each(THEMES)("has no accessibility violations in the %s theme", async (theme) => {
+    useTheme(theme);
+    await renderScreen(sandboxFaketory.build({ state: "FAILED", error: "simulator_error" }));
+
+    expect(await axeViolations()).toEqual([]);
   });
 });

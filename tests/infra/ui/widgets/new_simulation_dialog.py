@@ -3,7 +3,6 @@ from __future__ import annotations
 from playwright.sync_api import Locator
 
 from tests.infra.ui.widgets.confirm_dialog import ConfirmDialog
-from tests.infra.ui.widgets.select import Select
 
 
 class NewSimulationDialogLocators:
@@ -33,6 +32,6 @@ class NewSimulationDialog:
     def start(self, drones: int, *, patrols: bool = True) -> None:
         """Choose the number of drones and start. Ends the current simulation first. Without
         ``patrols`` the drones stay landed until they are commanded."""
-        Select(self.locators.drones).choose(str(drones))
+        self.locators.drones.fill(str(drones))
         self.locators.patrols.set_checked(patrols)
         self._confirm.confirm("Start simulation")

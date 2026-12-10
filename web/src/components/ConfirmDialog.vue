@@ -99,6 +99,7 @@ function onClick(event: MouseEvent): void {
         class="actions"
       >
         <AppButton
+          variant="ghost"
           :disabled="busy"
           :data-testid="`${testid}-cancel`"
           @click="cancel"
@@ -107,6 +108,7 @@ function onClick(event: MouseEvent): void {
         </AppButton>
         <AppButton
           :variant="confirmVariant"
+          :solid="confirmVariant === 'danger'"
           :loading="busy"
           :disabled="confirmDisabled"
           :data-testid="`${testid}-confirm`"

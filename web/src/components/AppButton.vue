@@ -3,12 +3,15 @@ import { computed, ref, useAttrs } from "vue";
 import { useTooltip } from "./useTooltip";
 
 // A feature draws its buttons with this and nothing else (skill ui-design). Variants: primary (one per
-// area, the next action), secondary (outline), ghost (text only) and danger (red text).
+// area, the next action), secondary (outline), ghost (text only) and danger (red text). `solid` fills a
+// danger button; only the final confirm in a dialog uses it.
 defineOptions({ inheritAttrs: false });
 
 const props = withDefaults(
   defineProps<{
     variant?: "primary" | "secondary" | "ghost" | "danger";
+    /** Filled critical colour. Only with `danger`, and only on a dialog's confirm button. */
+    solid?: boolean;
     size?: "sm" | "md";
     loading?: boolean;
     type?: "button" | "submit" | "reset";
@@ -20,7 +23,7 @@ const props = withDefaults(
      */
     reason?: string;
   }>(),
-  { variant: "secondary", size: "md", loading: false, type: "button", disabled: false, reason: undefined },
+  { variant: "secondary", solid: false, size: "md", loading: false, type: "button", disabled: false, reason: undefined },
 );
 const emit = defineEmits<{ click: [event: MouseEvent] }>();
 
@@ -59,7 +62,7 @@ function onClick(event: MouseEvent): void {
     ref="el"
     :type="type"
     class="btn"
-    :class="[`v-${variant}`, `s-${size}`, { loading }]"
+    :class="[`v-${variant}`, `s-${size}`, { loading, solid: solid && variant === 'danger' }]"
     :disabled="nativeDisabled"
     v-on="tip.handlers"
     @click="onClick"
@@ -160,6 +163,27 @@ function onClick(event: MouseEvent): void {
 }
 .v-danger:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--tint-crit);
+}
+.v-danger.solid {
+  background: var(--crit);
+  color: var(--on-accent);
+  border-color: var(--crit);
+}
+.v-danger.solid:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--crit);
+  filter: brightness(1.12);
+}
+/* A faded critical fill drops the label under 2:1 in both themes. The disabled confirm keeps the
+   full fill and an opaque label, which stays at the enabled contrast (about 5.7:1 light, 6.2:1 dark). */
+.v-danger.solid:disabled,
+.v-danger.solid[aria-disabled="true"] {
+  background: var(--crit);
+  border-color: var(--crit);
+  color: var(--on-accent);
+}
+.v-danger.solid:disabled .content,
+.v-danger.solid[aria-disabled="true"] .content {
+  opacity: 1;
 }
 .btn:focus-visible {
   outline: 2px solid var(--focus);

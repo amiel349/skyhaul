@@ -26,7 +26,7 @@ A feature composes these. It does not style its own buttons, chips, times, menus
 
 | Need | Use |
 |---|---|
-| Button | `AppButton` (`primary`, `secondary`, `ghost`, `danger`; `sm` 28 px, `md` 32 px; `icon` slot; `reason` with `disabled`) |
+| Button | `AppButton` (`primary`, `secondary`, `ghost`, `danger`; `solid` fills a danger confirm; `sm` 28 px, `md` 32 px; `icon` slot; `reason` with `disabled`) |
 | Icon-only button | `IconButton` (28 px, `label` is the accessible name and the tooltip) |
 | Icon | `AppIcon` (hand-written SVG set; add an icon there, never a package or inline SVG) |
 | Status | `StatusChip` (word, dot, tint) |
@@ -39,7 +39,7 @@ A feature composes these. It does not style its own buttons, chips, times, menus
 | Choose one of two to five options in place (a filter, a view) | `SegmentedControl` |
 
 - Do: `<AppButton variant="primary">Launch</AppButton>`. Don't: `<button class="launch">` with its own colours.
-- One primary button per area, for the next action. A danger button is red text; only the final confirm in a dialog is a solid red button.
+- One primary button per area, for the next action. A danger button is red text; only the final confirm in a dialog is a solid red button (`<AppButton variant="danger" solid>`).
 - A disabled control that has a reason uses `<AppButton disabled reason="...">` (`aria-disabled`, still focusable), never a native `disabled` that hides the reason from the keyboard. Every disabled action says why, in a tooltip or inline at the point of action.
 - Status is a word, a dot and a tint, never colour alone. The enum stays in `data-state` (E2E and tools read it), the word is sentence case: "Flying", "Link lost". Plain status text (the fleet row's flight state) has `data-state` too.
 - Times are relative with the exact UTC and local time in the tooltip: `<RelTime :iso="..." />`. `formatTimestamp(` in a template is only for `RelTime` and the Logs "Exact time" mode (`pnpm check:tests` fails otherwise).

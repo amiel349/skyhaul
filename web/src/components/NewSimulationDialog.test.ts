@@ -1,5 +1,6 @@
 import { page, userEvent } from "vitest/browser";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { axeViolations, THEMES, useTheme } from "../../tests/axe";
 import area from "../../../contracts/geo/demo-area.v1.json";
 import { useMapPickStore } from "../stores/mapPick";
 import { useSandboxStore } from "../stores/sandbox";
@@ -21,16 +22,18 @@ async function renderDialog(current: ReturnType<typeof sandboxFaketory.build> | 
   return { view, mapPick: useMapPickStore(view.pinia) };
 }
 
+afterEach(() => page.viewport(1280, 800));
+
 const dialog = () => page.getByRole("dialog", { name: "New simulation" });
-const drones = () => page.getByRole("combobox", { name: "Drones" });
-const patrols = () => page.getByRole("checkbox", { name: "Patrol missions" });
+const drones = () => page.getByRole("spinbutton", { name: "Drones" });
+const patrols = () => page.getByRole("switch", { name: "Patrol missions" });
 const submit = () => page.getByRole("button", { name: "Start simulation" });
 const warning = () => page.getByText(/This replaces the current simulation/);
 
 describe("NewSimulationDialog", () => {
   it("starts 5 drones at random points with patrols on by default, then closes", async () => {
     const { view } = await renderDialog();
-    await expect.element(drones()).toHaveValue("5");
+    await expect.element(drones()).toHaveValue(5);
     await expect.element(page.getByRole("radio", { name: "Random" })).toBeChecked();
     await expect.element(patrols()).toBeChecked();
     await expect.element(warning()).not.toBeInTheDocument();
@@ -41,13 +44,18 @@ describe("NewSimulationDialog", () => {
     expect(fakeDb.sandbox.starts).toEqual([{ drone_count: 5, patrols: true }]);
   });
 
-  it("offers 1 to 10 drones and sends the chosen count without patrols", async () => {
+  it("steps from 1 to 10 and sends the chosen count without patrols", async () => {
     await renderDialog();
-    expect([...(drones().element() as HTMLSelectElement).options].map((option) => option.value)).toEqual(
-      ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"],
-    );
+    await expect.element(page.getByRole("button", { name: "Fewer drones" })).toBeEnabled();
+    await expect.element(page.getByRole("button", { name: "More drones" })).toBeEnabled();
 
-    await userEvent.selectOptions(drones(), "10");
+    await userEvent.fill(drones(), "10");
+    await expect.element(page.getByRole("button", { name: "More drones" })).toBeDisabled();
+    await userEvent.fill(drones(), "1");
+    await expect.element(page.getByRole("button", { name: "Fewer drones" })).toBeDisabled();
+    await userEvent.click(page.getByRole("button", { name: "More drones" }));
+    await expect.element(drones()).toHaveValue(2);
+    await userEvent.fill(drones(), "10");
     await userEvent.click(patrols());
     await userEvent.click(submit());
 
@@ -66,7 +74,7 @@ describe("NewSimulationDialog", () => {
 
   it("steps aside while the points are picked on the map and sends one point per drone", async () => {
     const { mapPick } = await renderDialog();
-    await userEvent.selectOptions(drones(), "2");
+    await userEvent.fill(drones(), "2");
     await userEvent.click(page.getByRole("radio", { name: "Pick on the map" }));
     await expect.element(submit()).toBeDisabled();
 
@@ -101,5 +109,19 @@ describe("NewSimulationDialog", () => {
     await expect.element(page.getByRole("alert")).toMatchTextContent("All demo simulators are busy");
     await expect.element(dialog()).toBeInTheDocument();
     expect(view.emitted("close")).toBeUndefined();
+  });
+
+  it.each([390, 1100])("keeps the dialog inside the page at %i px", async (width) => {
+    await page.viewport(width, 800);
+    await renderDialog();
+
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+  });
+
+  it.each(THEMES)("has no accessibility violations in the %s theme", async (theme) => {
+    useTheme(theme);
+    await renderDialog();
+
+    expect(await axeViolations()).toEqual([]);
   });
 });

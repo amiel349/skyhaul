@@ -323,8 +323,8 @@ function confirmRemoval(): void {
       @cancel="confirming = null"
     >
       <p v-if="confirming">
-        {{ confirming.code }} on {{ droneName(confirming.drone_id) }} has not been acknowledged yet. It is removed for
-        everyone and cannot be undone.
+        <strong>{{ confirming.code }}</strong> on <strong>{{ droneName(confirming.drone_id) }}</strong> has not been
+        acknowledged yet. It is removed for everyone and cannot be undone.
       </p>
     </ConfirmDialog>
   </section>
