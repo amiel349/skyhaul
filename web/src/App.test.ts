@@ -5,7 +5,7 @@ import { useAuthStore } from "./stores/auth";
 import { fake } from "../tests/fake-socket";
 import { renderComponent } from "../tests/render";
 import { fakeDb } from "../tests/fake-db";
-import { sandboxFaketory, userFaketory } from "../tests/faketories";
+import { alertFaketory, sandboxFaketory, userFaketory } from "../tests/faketories";
 import type { User } from "./api/types";
 import { useSandboxStore } from "./stores/sandbox";
 
@@ -123,7 +123,7 @@ describe("App", () => {
 
   it("keeps the conversation when the dispatcher leaves the Map page and comes back", async () => {
     await renderWithConversation("/");
-    await userEvent.click(page.getByRole("button", { name: "Close chat" }));
+    await userEvent.click(launcher());
 
     await userEvent.click(page.getByRole("link", { name: "Alerts" }));
     await expect.element(page.getByRole("heading", { name: "Alerts", level: 1 })).toBeInTheDocument();
@@ -134,7 +134,7 @@ describe("App", () => {
 
   it("clears the conversation when the simulation changes on a page that is not the Map", async () => {
     const { pinia } = await renderWithConversation("/alerts");
-    await userEvent.click(page.getByRole("button", { name: "Close chat" }));
+    await userEvent.click(launcher());
 
     useSandboxStore(pinia).applyEvent(sandboxFaketory.build({ namespace: NEXT_NS, state: "STARTING" }));
     useSandboxStore(pinia).applyEvent(sandboxFaketory.build({ namespace: NEXT_NS }));
@@ -146,7 +146,7 @@ describe("App", () => {
 
   it("clears the conversation when another account takes over, on any page", async () => {
     const { pinia } = await renderWithConversation("/missions");
-    await userEvent.click(page.getByRole("button", { name: "Close chat" }));
+    await userEvent.click(launcher());
 
     useAuthStore(pinia).user = userFaketory.build({ id: "00000000-0000-4000-8000-000000000009", role: "visitor" });
     await userEvent.click(launcher());
@@ -192,15 +192,17 @@ describe("App", () => {
     await expect.element(drawer()).toMatchTextContent("Chat works with your own running simulation");
   });
 
-  it("opens the New simulation dialog from the chat that has no simulation to talk to", async () => {
+  it("opens the New simulation dialog from the header while chat is open", async () => {
     fakeDb.sandbox.enable();
     await renderApp("/alerts", "admin");
     await userEvent.click(launcher());
+    await expect.element(drawer()).toBeVisible();
+    await expect.element(drawer().getByRole("button", { name: "New simulation" })).not.toBeInTheDocument();
 
-    await userEvent.click(drawer().getByRole("button", { name: "New simulation" }));
+    await userEvent.click(page.getByRole("button", { name: "Simulation · None" }));
+    await userEvent.click(page.getByRole("button", { name: "New simulation" }));
 
-    await expect.element(drawer()).not.toBeInTheDocument();
-    await expect.element(page.getByRole("dialog", { name: "New simulation" })).toBeInTheDocument();
+    await expect.element(page.getByRole("dialog", { name: "New simulation" })).toBeVisible();
   });
 
   it("opens the New simulation dialog from the Fleet page that has no drones", async () => {
@@ -212,12 +214,35 @@ describe("App", () => {
     await expect.element(page.getByRole("dialog", { name: "New simulation" })).toBeInTheDocument();
   });
 
+  it("drags the alerts splitter while chat is open", async () => {
+    fakeDb.sandbox.enable(sandboxFaketory.build());
+    fakeDb.alerts.add(alertFaketory.build({ id: "00000000-0000-4000-8000-0000000000a1", severity: "CRITICAL" }));
+    await renderApp("/", "admin");
+    await expect.element(page.getByTestId("alerts-toggle")).toHaveAttribute("aria-expanded", "true");
+    await userEvent.click(launcher());
+    await expect.element(drawer()).toBeVisible();
+
+    const handle = page.getByRole("separator", { name: "Resize map and alerts" });
+    await expect.element(handle).toHaveAttribute("aria-valuenow", "420");
+    const rect = handle.element().getBoundingClientRect();
+    const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    expect(handle.element().contains(hit)).toBe(true);
+    const target = document.createElement("div");
+    target.style.cssText = `position: absolute; width: 2px; height: 2px; left: ${rect.left + window.scrollX + rect.width / 2}px; top: ${rect.top + window.scrollY + rect.height / 2 - 51}px`;
+    document.body.append(target);
+
+    await userEvent.dragAndDrop(handle, target);
+    target.remove();
+
+    await expect.element(handle).toHaveAttribute("aria-valuenow", "370");
+  });
+
   it("lets Pick on map work on the Map page only, and says why elsewhere", async () => {
     fakeDb.sandbox.enable(sandboxFaketory.build());
     const { router } = await renderApp("/", "visitor");
     await userEvent.click(launcher());
     await expect.element(page.getByRole("button", { name: "Pick on map" })).not.toHaveAttribute("aria-disabled");
-    await userEvent.click(page.getByRole("button", { name: "Close chat" }));
+    await userEvent.click(launcher());
 
     await router.push("/alerts");
     await userEvent.click(launcher());

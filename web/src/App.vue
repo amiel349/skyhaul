@@ -50,7 +50,7 @@ async function closeChat(): Promise<void> {
   header.value?.focusLauncher();
 }
 
-// The unavailable chat offers New simulation: the drawer makes room, then the header's own dialog opens.
+// An empty fleet page asks for New simulation. The drawer makes room, then the header's own dialog opens.
 async function newSimulation(): Promise<void> {
   chatOpen.value = false;
   await nextTick();
@@ -86,9 +86,8 @@ const showHeader = computed(() => !route.meta.public);
       :can-pick="onMap"
       :changing="sandbox.changing"
       @close="closeChat"
-      @new-simulation="newSimulation"
     />
-    <!-- A page that has no drones to show can ask for the New simulation dialog (the chat drawer does the same). -->
+    <!-- A page that has no drones to show can ask for the New simulation dialog. -->
     <RouterView @new-simulation="newSimulation" />
   </div>
 </template>

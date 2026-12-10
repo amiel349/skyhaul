@@ -34,7 +34,8 @@ describe("ChatPanel", () => {
     await renderComponent(ChatPanel, { user: { role: "admin" }, props: { available: false } });
 
     await expect.element(page.getByTestId("chat-unavailable")).toMatchTextContent("Chat works with your own running simulation");
-    await expect.element(page.getByRole("button", { name: "New simulation" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "New simulation" })).not.toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "Close chat" })).not.toBeInTheDocument();
     await expect.element(message()).not.toBeInTheDocument();
   });
 
@@ -167,17 +168,19 @@ describe("ChatPanel", () => {
     expect(fakeDb.chat.messages[0]).not.toHaveProperty("map_point");
   });
 
-  it("is titled SkyhaulAI and has a Close button", async () => {
+  it("is titled SkyhaulAI", async () => {
     await renderPanel();
 
     await expect.element(page.getByRole("heading", { name: "SkyhaulAI" })).toBeVisible();
-    await expect.element(page.getByRole("button", { name: "Close chat" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Close chat" })).not.toBeInTheDocument();
   });
 
-  it("asks to close from the Close button", async () => {
+  it("asks to close when Escape is pressed", async () => {
     const view = await renderPanel();
+    await expect.element(message()).toHaveFocus();
 
-    await userEvent.click(page.getByRole("button", { name: "Close chat" }));
+    await userEvent.keyboard("{Escape}");
+
     expect(view.emitted().close).toHaveLength(1);
   });
 
@@ -303,7 +306,6 @@ describe("ChatPanel", () => {
   it.each([
     { what: "the reason of a blocked Pick on map", canPick: false, button: "Pick on map", text: "Pick on map works on the Map page" },
     { what: "the label of Pick on map", canPick: true, button: "Pick on map", text: "Pick on map" },
-    { what: "the label of Close", canPick: true, button: "Close chat", text: "Close chat" },
   ])("shows $what fully inside the drawer, not clipped by it", async ({ canPick, button, text }) => {
     await renderComponent(ChatPanel, { user: { role: "visitor" }, props: { canPick } });
 
@@ -317,13 +319,5 @@ describe("ChatPanel", () => {
     expect(tip.right).toBeLessThanOrEqual(drawer.right);
     expect(tip.top).toBeGreaterThanOrEqual(drawer.top);
     expect(tip.bottom).toBeLessThanOrEqual(drawer.bottom);
-  });
-
-  it("asks for New simulation from the unavailable state", async () => {
-    const view = await renderComponent(ChatPanel, { user: { role: "admin" }, props: { available: false } });
-
-    await userEvent.click(page.getByRole("button", { name: "New simulation" }));
-
-    expect(view.emitted().newSimulation).toHaveLength(1);
   });
 });

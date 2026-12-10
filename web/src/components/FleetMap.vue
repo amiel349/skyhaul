@@ -451,48 +451,48 @@ onBeforeUnmount(() => {
         :data-zoom="zoom"
         :data-tile-url="tileUrlAttr"
       />
-      <div
-        ref="layersRoot"
-        class="layers"
-        v-on="layers.handlers"
-      >
-        <IconButton
-          ref="layersButton"
-          icon="layers"
-          label="Layers"
-          :tooltip="!layers.open.value"
-          :aria-expanded="layers.open.value"
-          :aria-controls="layers.open.value ? layersId : undefined"
-          data-testid="map-layers"
-          @click="layers.toggle()"
-        />
-        <div
-          v-if="layers.open.value"
-          :id="layersId"
-          class="layers-panel"
-          role="group"
-          aria-label="Map layers"
-          data-testid="map-layers-panel"
-        >
-          <AppSelect
-            label="Trails"
-            :model-value="trailMode"
-            :options="TRAIL_OPTIONS"
-            data-testid="map-trail-mode"
-            @update:model-value="trailMode = $event as TrailMode"
-          />
-          <label class="toggle">
-            <input
-              v-model="showAllHomes"
-              type="checkbox"
-              data-testid="map-show-homes"
-            >
-            Show all homes
-          </label>
-        </div>
-      </div>
       <div class="tools">
         <MapPickBar @use-centre="placeAtCentre" />
+      </div>
+    </div>
+    <div
+      ref="layersRoot"
+      class="layers"
+      v-on="layers.handlers"
+    >
+      <IconButton
+        ref="layersButton"
+        icon="layers"
+        label="Layers"
+        :tooltip="!layers.open.value"
+        :aria-expanded="layers.open.value"
+        :aria-controls="layers.open.value ? layersId : undefined"
+        data-testid="map-layers"
+        @click="layers.toggle()"
+      />
+      <div
+        v-if="layers.open.value"
+        :id="layersId"
+        class="layers-panel"
+        role="group"
+        aria-label="Map layers"
+        data-testid="map-layers-panel"
+      >
+        <AppSelect
+          label="Trails"
+          :model-value="trailMode"
+          :options="TRAIL_OPTIONS"
+          data-testid="map-trail-mode"
+          @update:model-value="trailMode = $event as TrailMode"
+        />
+        <label class="toggle">
+          <input
+            v-model="showAllHomes"
+            type="checkbox"
+            data-testid="map-show-homes"
+          >
+          Show all homes
+        </label>
       </div>
     </div>
   </section>
@@ -500,6 +500,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .wrap {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -507,7 +508,6 @@ onBeforeUnmount(() => {
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
-  overflow: hidden;
 }
 .toggle {
   display: inline-flex;
@@ -524,6 +524,10 @@ onBeforeUnmount(() => {
   position: relative;
   flex: 1;
   min-height: 0;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  /* Tiles and markers stay under the layers menu, which is a sibling of this box. */
+  isolation: isolate;
 }
 .map {
   position: absolute;
@@ -538,7 +542,8 @@ onBeforeUnmount(() => {
   position: absolute;
   top: var(--space-2);
   right: var(--space-2);
-  z-index: 1100;
+  /* Above the map card and the missions column beside it. The header stays higher (1100). */
+  z-index: 2;
 }
 .layers > :deep(.icon-btn) {
   color: var(--ink);

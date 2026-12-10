@@ -193,13 +193,36 @@ describe("FleetView", () => {
     await expect.element(bar("Resize drone panel")).toHaveAttribute("aria-valuenow", "356");
   });
 
+  it("shows the layers menu above the map and the missions panel", async () => {
+    await renderView();
+    await userEvent.click(button("Missions"));
+    await userEvent.click(button("Layers"));
+
+    const menu = page.getByRole("group", { name: "Map layers" });
+    await expect.element(menu).toBeVisible();
+    const box = menu.element().getBoundingClientRect();
+    for (const [x, y] of [
+      [box.left + 8, box.top + 8],
+      [box.right - 8, box.top + 8],
+      [box.left + 8, box.bottom - 8],
+      [box.right - 8, box.bottom - 8],
+    ]) {
+      const hit = document.elementFromPoint(x, y);
+      expect(menu.element().contains(hit)).toBe(true);
+    }
+  });
+
   it("changes the map height with a pointer drag", async () => {
     fakeDb.alerts.add(alertFaketory.build({ id: "00000000-0000-4000-8000-0000000000a1", severity: "CRITICAL" }));
     await renderView();
     await expect.element(page.getByTestId("alerts-toggle")).toHaveAttribute("aria-expanded", "true"); // the divider shows with the open tray
     const handle = bar("Resize map and alerts");
     await expect.element(handle).toHaveAttribute("aria-valuenow", "420");
+    const mapHeight = () => Math.round(page.getByRole("region", { name: "Fleet map" }).element().getBoundingClientRect().height);
+    const before = mapHeight();
     const rect = handle.element().getBoundingClientRect();
+    const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    expect(handle.element().contains(hit)).toBe(true);
     // A dot 50px above the bar's centre, placed in page coordinates so it stays put if the page scrolls.
     const target = document.createElement("div");
     target.style.cssText = `position: absolute; width: 2px; height: 2px; left: ${rect.left + window.scrollX + rect.width / 2}px; top: ${rect.top + window.scrollY + rect.height / 2 - 51}px`; // the dot is 2px: its centre is 1px below its top
@@ -209,6 +232,8 @@ describe("FleetView", () => {
     target.remove();
 
     await expect.element(handle).toHaveAttribute("aria-valuenow", "370");
+    expect(before - mapHeight()).toBeGreaterThanOrEqual(45);
+    expect(before - mapHeight()).toBeLessThanOrEqual(55);
   });
 
   it.each(ALL_ROLES)("shows a %s exactly the controls the role may use", async (role) => {

@@ -31,10 +31,6 @@ class CopilotPanelLocators:
         proposal = self._root.get_by_role("region", name="Proposed steps", exact=True)
         return proposal.get_by_role("button", name="Confirm", exact=True)
 
-    @property
-    def close(self) -> Locator:
-        return self._root.get_by_role("button", name="Close chat", exact=True)
-
 
 class CopilotPanel:
     """``root`` is the chat drawer, ``launcher`` the top bar's button that opens it."""
@@ -56,4 +52,5 @@ class CopilotPanel:
         self.locators.confirm.click()
 
     def close(self) -> None:
-        self.locators.close.click()
+        """The launcher toggles the drawer. The drawer has no close button of its own."""
+        self.locators.launcher.click()
