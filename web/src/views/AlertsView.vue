@@ -5,14 +5,19 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 
 import type { Alert, AlertSeverity } from "../api/types";
 import AppButton from "../components/AppButton.vue";
 import AppSelect from "../components/AppSelect.vue";
+import AppTooltip from "../components/AppTooltip.vue";
 import { runBulk, type Step } from "../components/bulkRun";
 import ConfirmDialog from "../components/ConfirmDialog.vue";
 import DataTable from "../components/DataTable.vue";
 import type { Column } from "../components/dataTable";
-import { formatTimestamp } from "../components/format";
+import { humanize } from "../components/format";
+import RelTime from "../components/RelTime.vue";
 import RemoveFilteredAlerts from "../components/RemoveFilteredAlerts.vue";
+import RowMenu from "../components/RowMenu.vue";
+import SegmentedControl from "../components/SegmentedControl.vue";
 import StatusChip from "../components/StatusChip.vue";
 import type { Tone } from "../components/status";
+import { useAlertGoHome } from "../components/useAlertGoHome";
 import { useAlertsStore, type SeverityFilter } from "../stores/alerts";
 import { useAuthStore } from "../stores/auth";
 import { useFleetStore } from "../stores/fleet";
@@ -25,6 +30,7 @@ const sandbox = useSandboxStore();
 
 const canAck = computed(() => auth.can("alert:ack"));
 const canRemove = computed(() => auth.can("alert:remove"));
+const canCommand = computed(() => auth.can("command:send"));
 
 // Same lifecycle as the map page: the drones for the names, and the socket for live alert events.
 const loading = ref(alerts.byId.size === 0);
@@ -45,25 +51,23 @@ const TONE: Record<AlertSeverity, Tone> = { CRITICAL: "crit", WARNING: "warn", I
 const SEVERITY_RANK: Record<AlertSeverity, number> = { CRITICAL: 0, WARNING: 1, INFO: 2 };
 const droneName = (id: string): string => fleet.drones.get(id)?.name ?? id;
 const needsAck = (alert: Alert): boolean => !alert.cleared_at && !alert.acknowledged_at;
-const ackedBy = (alert: Alert): string =>
-  alert.acknowledged_by && alert.acknowledged_by === auth.user?.id ? "you" : (alert.acknowledged_by ?? "unknown");
-const acknowledgedText = (alert: Alert): string =>
-  alert.acknowledged_at ? `${ackedBy(alert)} at ${formatTimestamp(alert.acknowledged_at)}` : "No";
+const acked = (alert: Alert): boolean => alert.acknowledged_at !== null;
+const ackedByYou = (alert: Alert): boolean => !!alert.acknowledged_by && alert.acknowledged_by === auth.user?.id;
+/** Open, acknowledged, cleared: the order the rows keep, whatever the sort (client side; the server only filters). */
+const group = (alert: Alert): number => (alert.cleared_at ? 2 : acked(alert) ? 1 : 0);
+const statusText = (alert: Alert): string =>
+  alert.cleared_at ? "Cleared" : acked(alert) ? `Acked by ${ackedByYou(alert) ? "you" : "another user"}` : "Open";
+
+// Go home on open battery alerts: the same composable as the map's alert tray.
+const home = useAlertGoHome(computed(() => alerts.visible));
 
 const columns = computed<Column<Alert>[]>(() => [
   { key: "severity", header: "Severity", sortable: true, cell: (a) => a.severity, sortValue: (a) => SEVERITY_RANK[a.severity] },
-  { key: "code", header: "Code", sortable: true, cell: (a) => a.code },
+  { key: "alert", header: "Alert", sortable: true, cell: (a) => `${humanize(a.code)} ${a.message}`, sortValue: (a) => humanize(a.code) },
   { key: "drone", header: "Drone", sortable: true, cell: (a) => droneName(a.drone_id) },
-  { key: "message", header: "Message", sortable: true, cell: (a) => a.message },
-  { key: "raised", header: "Raised", sortable: true, cell: (a) => formatTimestamp(a.raised_at), sortValue: (a) => a.raised_at },
-  {
-    key: "acknowledged",
-    header: "Acknowledged",
-    sortable: true,
-    cell: acknowledgedText,
-    sortValue: (a) => a.acknowledged_at ?? "",
-  },
-  ...(canAck.value || canRemove.value ? [{ key: "actions", header: "Actions" }] : []),
+  { key: "raised", header: "Raised", sortable: true, cell: (a) => a.raised_at, sortValue: (a) => a.raised_at },
+  { key: "status", header: "Status", sortable: true, cell: statusText, sortValue: group },
+  ...(canAck.value || canRemove.value || canCommand.value ? [{ key: "actions", header: "Actions" }] : []),
 ]);
 
 // Filters. Severity, drone and open/all are the store's (the same ones as the map panel, and what the
@@ -72,9 +76,9 @@ const search = ref("");
 const SEVERITIES: SeverityFilter[] = ["ALL", "CRITICAL", "WARNING", "INFO"];
 const severityOptions = SEVERITIES.map((value) => ({ value, label: value === "ALL" ? "All severities" : value }));
 const openOptions = [
-  { value: "open", label: "Open only" },
-  { value: "all", label: "All alerts" },
-];
+  { value: "open", label: "Open", testid: "alerts-page-filter-open" },
+  { value: "all", label: "All", testid: "alerts-page-filter-all" },
+] as const;
 const droneOptions = computed(() => {
   const ids = new Set<string>(fleet.drones.keys());
   for (const alert of alerts.byId.values()) ids.add(alert.drone_id);
@@ -196,6 +200,8 @@ async function loadMore(): Promise<void> {
         :row-key="(alert: Alert) => alert.id"
         caption="Alerts"
         :selectable="canAck || canRemove"
+        :row-group="group"
+        :row-dimmed="acked"
         :row-label="rowLabel"
         :loading="loading"
         :error="alerts.loadError.failed ? 'Could not load the alerts' : ''"
@@ -213,12 +219,10 @@ async function loadMore(): Promise<void> {
             data-testid="alerts-page-filter-severity"
             @update:model-value="alerts.setFilter({ severity: $event as SeverityFilter })"
           />
-          <AppSelect
-            id="alerts-page-open"
+          <SegmentedControl
             label="Show"
             :model-value="alerts.filter.openOnly ? 'open' : 'all'"
             :options="openOptions"
-            data-testid="alerts-page-filter-open"
             @update:model-value="alerts.setFilter({ openOnly: $event === 'open' })"
           />
           <AppSelect
@@ -277,17 +281,65 @@ async function loadMore(): Promise<void> {
             :tone="TONE[row.severity]"
           />
         </template>
-        <template #cell-raised="{ row }">
-          <span class="mono">{{ formatTimestamp(row.raised_at) }}</span>
-          <div
-            v-if="row.cleared_at"
-            class="muted"
-          >
-            Cleared at {{ formatTimestamp(row.cleared_at) }}
+        <template #cell-alert="{ row }">
+          <strong :data-testid="`alerts-page-code-${row.id}`">{{ humanize(row.code) }}</strong>
+          <div class="message">
+            {{ row.message }}
           </div>
+          <div
+            v-if="home.offers(row) && home.blocked(row)"
+            class="muted"
+            :data-testid="`alerts-page-go-home-reason-${row.id}`"
+          >
+            Go home is unavailable: {{ home.blocked(row) }}.
+          </div>
+          <!-- A NACK carries drone text: interpolated like the message. -->
+          <p
+            v-if="home.outcomes.value.get(row.id)"
+            :class="home.outcomes.value.get(row.id)?.failed ? 'err' : 'sent'"
+            :role="home.outcomes.value.get(row.id)?.failed ? 'alert' : 'status'"
+            :data-testid="`alerts-page-go-home-result-${row.id}`"
+          >
+            {{ home.outcomes.value.get(row.id)?.text }}
+          </p>
+        </template>
+        <template #cell-raised="{ row }">
+          <RelTime :iso="row.raised_at" />
+        </template>
+        <template #cell-status="{ row }">
+          <span :data-testid="`alerts-page-status-${row.id}`">
+            <template v-if="row.cleared_at">
+              Cleared <RelTime :iso="row.cleared_at" />
+            </template>
+            <template v-else-if="row.acknowledged_at">
+              <AppTooltip :text="!ackedByYou(row) && row.acknowledged_by ? `User ${row.acknowledged_by}` : ''">
+                <template #default="{ id }">
+                  <span
+                    :tabindex="!ackedByYou(row) && row.acknowledged_by ? 0 : undefined"
+                    :aria-describedby="id"
+                  >{{ statusText(row) }}</span>
+                </template>
+              </AppTooltip>
+              · <RelTime :iso="row.acknowledged_at" />
+            </template>
+            <template v-else>Open</template>
+          </span>
         </template>
         <template #cell-actions="{ row }">
           <span class="actions">
+            <AppButton
+              v-if="home.offers(row)"
+              variant="primary"
+              size="sm"
+              :loading="home.going(row)"
+              :disabled="home.blocked(row) !== null"
+              :reason="home.blocked(row) ?? undefined"
+              :aria-label="`Go home: ${droneName(row.drone_id)}, ${row.code}`"
+              :data-testid="`alerts-page-go-home-${row.id}`"
+              @click="void home.send(row)"
+            >
+              Go home
+            </AppButton>
             <AppButton
               v-if="canAck && needsAck(row)"
               size="sm"
@@ -298,17 +350,13 @@ async function loadMore(): Promise<void> {
             >
               Acknowledge
             </AppButton>
-            <AppButton
+            <RowMenu
               v-if="canRemove"
-              size="sm"
-              variant="danger"
-              :loading="alerts.removing.has(row.id)"
-              :aria-label="`Remove ${row.code} on ${droneName(row.drone_id)}`"
-              :data-testid="`alerts-page-remove-${row.id}`"
-              @click="confirming = row"
-            >
-              Remove
-            </AppButton>
+              :label="`More actions for ${row.code} on ${droneName(row.drone_id)}`"
+              :items="[{ key: 'remove', label: 'Remove', tone: 'danger', disabled: alerts.removing.has(row.id) }]"
+              :testid="`alerts-page-menu-${row.id}`"
+              @select="confirming = row"
+            />
           </span>
           <p
             v-if="alerts.ackError.get(row.id)"
@@ -426,14 +474,18 @@ h1 {
 }
 .actions {
   display: inline-flex;
+  align-items: center;
   gap: 6px;
   flex-wrap: wrap;
 }
-.mono {
-  font-family: var(--font-mono);
+.message {
+  overflow-wrap: anywhere;
 }
 .muted {
   color: var(--muted);
+}
+.sent {
+  margin: 4px 0 0;
 }
 .err {
   margin: 4px 0 0;

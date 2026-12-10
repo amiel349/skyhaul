@@ -26,6 +26,8 @@ const Host = defineComponent({
     lockedIds: { type: Array as PropType<string[]>, default: () => [] },
     bulkReplacesFilters: Boolean,
     openable: Boolean,
+    // Bravo is in the last group and dimmed.
+    demoteBravo: Boolean,
     emptySlot: Boolean,
   },
   setup(props) {
@@ -53,6 +55,8 @@ const Host = defineComponent({
             bulkReplacesFilters: props.bulkReplacesFilters,
             rowLockedReason: (r: TableRow) => (props.lockedIds.includes(r.id) ? `${r.name} is locked` : null),
             openable: props.openable,
+            rowGroup: props.demoteBravo ? (r: TableRow) => (r.name === "Bravo" ? 1 : 0) : undefined,
+            rowDimmed: props.demoteBravo ? (r: TableRow) => r.name === "Bravo" : undefined,
             onOpen: (r: TableRow) => (opened.value = `opened ${r.name}`),
             onRetry: () => (retried.value += 1),
           },
@@ -136,6 +140,25 @@ describe("DataTable", () => {
     await userEvent.click(page.getByRole("button", { name: "Name" }));
     await expect.element(header("Name")).toHaveAttribute("aria-sort", "none");
     expect(order(NAMES)).toEqual(["Bravo", "Alpha", "Charlie"]);
+  });
+
+  it("keeps a row group below the lower ones whatever the sort, and dims the rows asked to", async () => {
+    await render({
+      demoteBravo: true,
+      rows: [
+        tableRowFaketory.build({ id: "r1", name: "Bravo", size: 2 }),
+        tableRowFaketory.build({ id: "r2", name: "Alpha", size: 3 }),
+        tableRowFaketory.build({ id: "r3", name: "Charlie", size: 1 }),
+      ],
+    });
+    expect(order(NAMES)).toEqual(["Alpha", "Charlie", "Bravo"]);
+    expect(page.getByRole("row", { name: /Bravo/ }).element().classList.contains("dimmed")).toBe(true);
+    expect(page.getByRole("row", { name: /Alpha/ }).element().classList.contains("dimmed")).toBe(false);
+
+    await userEvent.click(page.getByRole("button", { name: "Size" }));
+    expect(order(NAMES)).toEqual(["Charlie", "Alpha", "Bravo"]);
+    await userEvent.click(page.getByRole("button", { name: "Size" }));
+    expect(order(NAMES)).toEqual(["Alpha", "Charlie", "Bravo"]);
   });
 
   it("sorts numbers by value, not as text", async () => {

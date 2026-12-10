@@ -1,14 +1,10 @@
 <script setup lang="ts">
 // The alert tray under the map: a 36 px bar that says how many alerts are open, and opens to the rows that
 // need someone. It reads every open alert (store `open`), whatever the Alerts page filters say.
-import { computed, nextTick, onMounted, ref, shallowReactive, shallowRef, watch } from "vue";
-import type { Alert, AlertSeverity, Command } from "../api/types";
-import { blockedReason } from "../commands/availability";
-import { COMMAND_LABEL, commandOutcome, type Outcome } from "../commands/outcome";
+import { computed, nextTick, onMounted, ref, shallowRef, watch } from "vue";
+import type { Alert, AlertSeverity } from "../api/types";
 import { useAlertsStore } from "../stores/alerts";
 import { useAuthStore } from "../stores/auth";
-import { useCommandsStore } from "../stores/commands";
-import { useConnectionStore } from "../stores/connection";
 import { useFleetStore } from "../stores/fleet";
 import { useSelectionStore } from "../stores/selection";
 import AppButton from "./AppButton.vue";
@@ -18,6 +14,7 @@ import RelTime from "./RelTime.vue";
 import RowMenu from "./RowMenu.vue";
 import StatusChip from "./StatusChip.vue";
 import type { Tone } from "./status";
+import { useAlertGoHome } from "./useAlertGoHome";
 
 const emit = defineEmits<{
   /** Whether the rows show. The page makes room for them (and the divider) only then. */
@@ -26,8 +23,6 @@ const emit = defineEmits<{
 
 const alerts = useAlertsStore();
 const auth = useAuthStore();
-const commands = useCommandsStore();
-const connection = useConnectionStore();
 const fleet = useFleetStore();
 const selection = useSelectionStore();
 
@@ -39,49 +34,10 @@ const TONE: Record<AlertSeverity, Tone> = { CRITICAL: "crit", WARNING: "warn", I
 // Without the permission a control is not there at all. The server checks it on every call.
 const canAck = computed(() => auth.can("alert:ack"));
 const canRemove = computed(() => auth.can("alert:remove"));
-const canCommand = computed(() => auth.can("command:send"));
 
-// "Go home" on an open battery alert sends RETURN_HOME (issue 119). It neither acknowledges nor
-// removes the alert.
-const offersGoHome = (alert: Alert): boolean =>
-  canCommand.value && !alert.cleared_at && (alert.code === "LOW_BATTERY" || alert.code === "CRITICAL_BATTERY");
-const goHomeBlocked = (alert: Alert): string | null =>
-  blockedReason("RETURN_HOME", fleet.drones.get(alert.drone_id)?.state ?? null, connection.status === "live");
-
-/** By drone, not by alert: one drone can have both battery alerts, and one command is enough. */
-const goingHome = shallowReactive(new Set<string>());
-/** What came of pressing it on an alert: the command the server took, or why there is none. */
-const homeSent = shallowReactive(new Map<string, { command: Command } | { error: string }>());
-
-/** Follows the command, so a later ACK, NACK or timeout shows on the alert too. */
-function homeOutcome(alert: Alert): Outcome | null {
-  const sent = homeSent.get(alert.id);
-  if (!sent) return null;
-  if ("error" in sent) return { text: sent.error, failed: true };
-  return commandOutcome(
-    commands.forDrone(alert.drone_id).find((row) => row.id === sent.command.id) ?? sent.command,
-    COMMAND_LABEL.RETURN_HOME,
-  );
-}
-
-/** The alerts in the table with what to show about Go home on each. */
-const homeOutcomes = computed(
-  () => new Map(alerts.open.map((alert) => [alert.id, homeOutcome(alert)] as const)),
-);
-
-async function goHome(alert: Alert): Promise<void> {
-  if (goingHome.has(alert.drone_id) || goHomeBlocked(alert)) return;
-  goingHome.add(alert.drone_id);
-  homeSent.delete(alert.id);
-  const result = await commands.send(alert.drone_id, "RETURN_HOME", {});
-  goingHome.delete(alert.drone_id);
-  if (result.ok) {
-    homeSent.set(alert.id, { command: result.command });
-    return;
-  }
-  const wait = result.retryAfterS ? ` ${result.retryAfterS} s` : "";
-  homeSent.set(alert.id, { error: `Return home failed: ${result.message}${wait}` });
-}
+// "Go home" on an open battery alert: the same action and rules as on the Alerts page.
+const home = useAlertGoHome(computed(() => alerts.open));
+const homeOutcomes = home.outcomes;
 
 const droneName = (id: string): string => fleet.drones.get(id)?.name ?? id;
 
@@ -268,15 +224,15 @@ function confirmRemoval(): void {
             />
             <span class="actions">
               <AppButton
-                v-if="offersGoHome(alert)"
+                v-if="home.offers(alert)"
                 variant="primary"
                 size="sm"
-                :loading="goingHome.has(alert.drone_id)"
-                :disabled="goHomeBlocked(alert) !== null"
-                :reason="goHomeBlocked(alert) ?? undefined"
+                :loading="home.going(alert)"
+                :disabled="home.blocked(alert) !== null"
+                :reason="home.blocked(alert) ?? undefined"
                 :aria-label="`Go home: ${droneName(alert.drone_id)}, ${alert.code}`"
                 :data-testid="`alert-go-home-${alert.id}`"
-                @click="void goHome(alert)"
+                @click="void home.send(alert)"
               >
                 Go home
               </AppButton>
@@ -314,11 +270,11 @@ function confirmRemoval(): void {
             Acknowledged by {{ ackedBy(alert) }} <RelTime :iso="alert.acknowledged_at" />
           </div>
           <div
-            v-if="offersGoHome(alert) && goHomeBlocked(alert)"
+            v-if="home.offers(alert) && home.blocked(alert)"
             class="muted"
             :data-testid="`alert-go-home-reason-${alert.id}`"
           >
-            Go home is unavailable: {{ goHomeBlocked(alert) }}.
+            Go home is unavailable: {{ home.blocked(alert) }}.
           </div>
           <!-- A NACK carries drone text: interpolated like the message. -->
           <p
