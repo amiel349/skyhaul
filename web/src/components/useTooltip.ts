@@ -2,9 +2,10 @@ import { onBeforeUnmount, ref, useId, watch, type Ref } from "vue";
 
 /**
  * The behaviour of a tooltip, shared by AppTooltip (a wrapper), AppButton (a reason) and IconButton (its label):
- * a mouse hovers, a finger taps (toggles), a keyboard focuses, Escape closes any of them. `host` is the
- * element the tooltip belongs to; the handlers go on it with `v-on`. The bubble is `.tip` (global.css),
- * `id` goes on it and in the trigger's `aria-describedby`.
+ * a mouse hovers, a finger taps (toggles), a keyboard focuses, and Escape closes it. Only a focused trigger
+ * keeps that key from what is behind the tooltip (a dialog or a popover). A tooltip that is only hovered
+ * or tapped does not. `host` is the element the tooltip belongs to; the handlers go on it with `v-on`.
+ * The bubble is `.tip` (global.css), `id` goes on it and in the trigger's `aria-describedby`.
  */
 export function useTooltip(host: Ref<HTMLElement | null>, enabled: () => boolean = () => true) {
   const id = useId();
@@ -34,11 +35,14 @@ export function useTooltip(host: Ref<HTMLElement | null>, enabled: () => boolean
     },
   };
 
-  // While open: Escape closes it (before a dialog behind it can react), and a press elsewhere closes it.
+  // While open: Escape closes it. A focused trigger owns that key, so a dialog behind it stays
+  // open. A tooltip that is only hovered must not take the key from the field that has focus.
   function onDocumentKeydown(event: KeyboardEvent): void {
     if (event.key !== "Escape") return;
-    event.preventDefault();
-    event.stopPropagation();
+    if (host.value?.contains(document.activeElement)) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
     hide();
   }
   function onDocumentPointerDown(event: PointerEvent): void {

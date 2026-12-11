@@ -136,6 +136,12 @@ def test_the_bar_fails_when_the_overall_rate_is_under_ninety() -> None:
     assert report.bar(0.89, {"typo": {"rate": 0.9}})["passed"] is False
 
 
+def test_the_bar_fails_when_a_category_was_not_scored() -> None:
+    verdict = report.bar(1.0, {"facts": {"rate": 1.0}}, ["refusal"])
+
+    assert (verdict["passed"], verdict["unmeasured_categories"]) == (False, ["refusal"])
+
+
 def test_the_markdown_reports_the_bar_without_enforcing_it() -> None:
     rates = report.category_rates(results(("typo", False)))
     run = {

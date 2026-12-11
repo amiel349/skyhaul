@@ -47,14 +47,20 @@ def category_rates(results: list[Result]) -> dict[str, dict[str, Any]]:
     }
 
 
-def bar(overall: float, categories: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    """The approved done bar: 90% overall and no category under 80%."""
+def bar(
+    overall: float,
+    categories: dict[str, dict[str, Any]],
+    unmeasured_categories: list[str] | None = None,
+) -> dict[str, Any]:
+    """The approved done bar: 90% overall, no category under 80%, none left unmeasured."""
     below = [name for name, entry in categories.items() if entry["rate"] < CATEGORY_BAR]
+    missing = list(unmeasured_categories or [])
     return {
         "overall_min": OVERALL_BAR,
         "category_min": CATEGORY_BAR,
         "categories_below": below,
-        "passed": overall >= OVERALL_BAR and not below,
+        "unmeasured_categories": missing,
+        "passed": overall >= OVERALL_BAR and not below and not missing,
     }
 
 
@@ -64,8 +70,9 @@ def markdown(report: dict[str, Any]) -> str:
         return "\n".join(
             [
                 *lines,
-                "Not measured: the quota ran out or most provider calls failed "
-                f"({report.get('provider_failures', 0)} provider failures; reasons: "
+                "Not measured: the quota ran out or most calls produced no model output "
+                f"({report.get('provider_failures', 0)} provider failures, "
+                f"{report.get('inconclusive', 0)} inconclusive; reasons: "
                 f"{_reasons(report)}).",
                 "",
             ]
@@ -75,11 +82,16 @@ def markdown(report: dict[str, Any]) -> str:
     lines += ["| Category | Passed | Total | Rate |", "|---|---:|---:|---:|"]
     for name, entry in report["categories"].items():
         lines.append(f"| {name} | {entry['passed']} | {entry['total']} | {entry['rate']:.0%} |")
-    lines.append(
-        f"| **overall** | {report['matched']} | {report['total']} | {report['accuracy']:.0%} |"
-    )
+    scored = report.get("scored", report["total"])
+    lines.append(f"| **overall** | {report['matched']} | {scored} | {report['accuracy']:.0%} |")
     if report.get("provider_failures"):
         lines += ["", f"**{report['provider_failures']} provider failures.** The run is not clean."]
+    if report.get("inconclusive"):
+        lines += [
+            "",
+            f"**{report['inconclusive']} inconclusive** "
+            "(timeout, lost connection or HTTP 5xx after the retry). Excluded from the rates.",
+        ]
     if errors := report.get("provider_errors"):
         reasons = ", ".join(f"{code} {count}" for code, count in errors.items())
         lines += ["", f"Failed provider attempts by reason (retries included): {reasons}."]
@@ -89,7 +101,10 @@ def markdown(report: dict[str, Any]) -> str:
         lines += [
             "",
             f"Done bar (90% overall, no category under 80%): **{verdict}**. "
-            f"Categories below 80%: {below}. Reported only; it does not fail the job yet.",
+            f"Categories below 80%: {below}. "
+            "Unmeasured categories: "
+            f"{', '.join(report['bar'].get('unmeasured_categories') or []) or 'none'}. "
+            "Reported only; it does not fail the job yet.",
         ]
     failed = [case for case in report["cases"] if not case["matched"]]
     if failed:
