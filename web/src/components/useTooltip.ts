@@ -34,11 +34,14 @@ export function useTooltip(host: Ref<HTMLElement | null>, enabled: () => boolean
     },
   };
 
-  // While open: Escape closes it (before a dialog behind it can react), and a press elsewhere closes it.
+  // While open: Escape closes it. A focused trigger owns that key, so a dialog behind it stays
+  // open. A tooltip that is only hovered must not take the key from the field that has focus.
   function onDocumentKeydown(event: KeyboardEvent): void {
     if (event.key !== "Escape") return;
-    event.preventDefault();
-    event.stopPropagation();
+    if (host.value?.contains(document.activeElement)) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
     hide();
   }
   function onDocumentPointerDown(event: PointerEvent): void {
