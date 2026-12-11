@@ -62,4 +62,4 @@ Python: `uv run pytest` (per-package coverage floors: `scripts/coverage_floors.t
 - Conventional commits (`feat:`, `fix:`, `test:`, `ci:`, `docs:`, `chore:`), squash merge.
 - Per task: product writes the issue, architect writes the design note and lands contracts first, backend and frontend implement (in parallel, separate worktrees), automation writes E2E tests from the acceptance criteria, QA verifies, security reviews, then a PR. The human approves the issue and merges every PR.
 - Small tasks skip agents that add nothing.
-- On-demand AI review: comment `/claude-review` on a PR (optionally `/claude-review sonnet`; opus, sonnet or haiku), or run `gh workflow run claude-review.yml -f pr=N -f model=opus`. It follows the `pr-review` skill (`.claude/skills/pr-review/`): one checklist of best practices per area. It is advisory; address or answer its comments before merging. Run `/pr-review` locally to catch the same things earlier.
+- Review a diff with the `pr-review` skill (`.claude/skills/pr-review/`): one checklist of best practices per area. Run `/pr-review` locally before opening a PR. It is advisory; address or answer its comments before merging.
