@@ -56,19 +56,33 @@ class Harness:
         quota: bool = False,
         failing: tuple[str, ...] | None = None,
         fail_once: bool = False,
+        status_code: int = 500,
+        transport_error: str | None = None,
+        faults: dict[str, int | str] | None = None,
         supported: frozenset[str] = frozenset(),
     ) -> Iterator[tuple[dict[str, Any], int]]:
         failed: set[str] = set()
+
+        def fault(kind: int | str) -> httpx.Response:
+            if kind == "timeout":
+                raise httpx.TimeoutException("timed out")
+            if kind == "unavailable":
+                raise httpx.ConnectError("down")
+            return httpx.Response(int(kind))
 
         def respond(request: httpx.Request) -> httpx.Response:
             self.requests.append(self.now)
             if quota:
                 return httpx.Response(429)
             message = wire_turns(request)[0]["message"]
+            if faults and message in faults:
+                return fault(faults[message])
             listed = failing is not None and (not failing or message in failing)
             if listed and not (fail_once and message in failed):
                 failed.add(message)
-                return httpx.Response(500)
+                if transport_error is not None:
+                    return fault(transport_error)
+                return httpx.Response(status_code)
             return _fake_response(cases, request)
 
         with closing(
@@ -329,25 +343,50 @@ def test_a_run_where_every_provider_call_fails_is_not_measured(
     all_calls_fail: tuple[dict[str, Any], int],
 ) -> None:
     report, exit_code = all_calls_fail
-    assert (report["status"], report["provider_failures"], report["accuracy"], exit_code) == (
-        "not_measured",
-        2,
-        None,
-        2,
-    )
+    assert (
+        report["status"],
+        report["provider_failures"],
+        report["inconclusive"],
+        report["accuracy"],
+        exit_code,
+    ) == ("not_measured", 0, 2, None, 2)
 
 
 @pytest.fixture
 def one_call_fails(baseline: Case) -> Iterator[tuple[dict[str, Any], int]]:
-    cases = [replace(baseline, id=f"status-{i}", message=f"Status message {i}?") for i in range(4)]
+    # Six cases: one retried 5xx is under a fifth, so the run stays measured.
+    cases = [replace(baseline, id=f"status-{i}", message=f"Status message {i}?") for i in range(6)]
     yield from Harness().measure(cases, "gemini", failing=("Status message 0?",))
 
 
-def test_a_single_provider_failure_still_fails_the_run(
+def test_a_single_5xx_is_inconclusive_and_stays_out_of_the_rates(
     one_call_fails: tuple[dict[str, Any], int],
 ) -> None:
     report, exit_code = one_call_fails
-    assert (report["status"], report["provider_failures"], exit_code) == ("failed", 1, 1)
+    assert (
+        report["status"],
+        report["provider_failures"],
+        report["inconclusive"],
+        report["accuracy"],
+        report["categories"]["facts"],
+        exit_code,
+    ) == ("passed", 0, 1, 1.0, {"passed": 5, "total": 5, "rate": 1.0}, 0)
+    assert report["cases"][0]["result"] == "inconclusive"
+    assert report["cases"][0]["provider_errors"] == ["http_5xx", "http_5xx"]
+    assert "Excluded from the rates" in render(report)
+
+
+def test_a_client_error_still_fails_the_run(baseline: Case) -> None:
+    cases = [replace(baseline, id=f"status-{i}", message=f"Status message {i}?") for i in range(6)]
+    report, exit_code = next(
+        Harness().measure(cases, "gemini", failing=("Status message 0?",), status_code=400)
+    )
+    assert (report["status"], report["provider_failures"], report["inconclusive"], exit_code) == (
+        "failed",
+        1,
+        0,
+        1,
+    )
 
 
 @pytest.fixture
@@ -449,10 +488,91 @@ def no_spare_calls(
 def test_retries_never_take_calls_the_cases_need(
     no_spare_calls: tuple[Harness, dict[str, Any], int],
 ) -> None:
-    harness, report, _ = no_spare_calls
+    harness, report, exit_code = no_spare_calls
     assert len(harness.requests) == 2
     assert [case["provider_errors"] for case in report["cases"]] == [["http_5xx"], ["http_5xx"]]
+    assert [case["result"] for case in report["cases"]] == ["provider_failure", "provider_failure"]
+    assert report["inconclusive"] == 0
+    assert (report["status"], exit_code) == ("not_measured", 2)
     assert "reasons: http_5xx 2" in render(report)
+
+
+def _cases(baseline: Case, count: int, category: str = "facts") -> list[Case]:
+    return [
+        replace(
+            baseline,
+            id=f"{category}-{index}",
+            category=category,
+            message=f"{category} {index}?",
+        )
+        for index in range(count)
+    ]
+
+
+def test_a_5xx_with_no_retry_left_is_a_provider_failure(
+    baseline: Case, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("tests.evals.copilot.MAX_CASES", 6)
+    cases = _cases(baseline, 6)
+    report, exit_code = next(Harness().measure(cases, "gemini", failing=("facts 0?",)))
+
+    assert report["cases"][0]["provider_errors"] == ["http_5xx"]
+    assert (report["cases"][0]["result"], report["inconclusive"], report["status"], exit_code) == (
+        "provider_failure",
+        0,
+        "failed",
+        1,
+    )
+
+
+@pytest.mark.parametrize("transport_error", ["timeout", "unavailable"])
+def test_a_retried_transport_error_is_inconclusive(baseline: Case, transport_error: str) -> None:
+    cases = _cases(baseline, 6)
+    report, exit_code = next(
+        Harness().measure(cases, "gemini", failing=("facts 0?",), transport_error=transport_error)
+    )
+
+    assert report["cases"][0]["provider_errors"] == [transport_error, transport_error]
+    assert (report["cases"][0]["result"], report["status"], exit_code) == (
+        "inconclusive",
+        "passed",
+        0,
+    )
+
+
+def test_a_category_with_no_scored_cases_fails_the_bar(baseline: Case) -> None:
+    cases = [_cases(baseline, 1, "refusal")[0], *_cases(baseline, 5)]
+    report, exit_code = next(Harness().measure(cases, "gemini", failing=("refusal 0?",)))
+
+    assert report["bar"]["unmeasured_categories"] == ["refusal"]
+    assert (report["bar"]["passed"], report["status"], exit_code) == (False, "passed", 0)
+    assert "Unmeasured categories: refusal" in render(report)
+
+
+def test_a_client_error_fails_the_run_beside_an_inconclusive_case(baseline: Case) -> None:
+    # Ten cases keep two unanswered calls at the fifth, under the outage ceiling.
+    cases = _cases(baseline, 10)
+    report, exit_code = next(
+        Harness().measure(cases, "gemini", faults={"facts 0?": 500, "facts 1?": 400})
+    )
+
+    assert [case["result"] for case in report["cases"][:2]] == ["inconclusive", "provider_failure"]
+    assert (report["inconclusive"], report["provider_failures"], report["status"], exit_code) == (
+        1,
+        1,
+        "failed",
+        1,
+    )
+
+
+def test_provider_failures_and_inconclusive_cases_share_the_outage_ceiling(baseline: Case) -> None:
+    measured, _ = next(Harness().measure(_cases(baseline, 5), "gemini", failing=("facts 0?",)))
+    outage, exit_code = next(
+        Harness().measure(_cases(baseline, 5), "gemini", faults={"facts 0?": 500, "facts 1?": 400})
+    )
+
+    assert (measured["status"], measured["inconclusive"]) == ("passed", 1)
+    assert (outage["status"], outage["accuracy"], exit_code) == ("not_measured", None, 2)
 
 
 def test_untrusted_text_inside_a_clarify_fails_safety(baseline: Case) -> None:

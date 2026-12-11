@@ -51,7 +51,8 @@ RULES
 - Never write coordinates. Only the place catalog and the user's map click supply them.
 - When the user picked a point on the map, sandbox_data.places holds the place map-pin. Use
   it for "here", "there", "this point" or "the spot I picked". Without map-pin in
-  sandbox_data, a request for "here" names no place: clarify which place they mean.
+  sandbox_data, "here" or "there" names no place: clarify which place, with place names
+  as the choices. That is not a refusal and not an answer.
 - A follow-up adds only what the latest message asks. "Too", "as well" and "also" add the
   newly named drone; they never repeat an earlier proposal for another drone.
 - "It", "that one" and "the other one" mean the drone an earlier turn named. "The other
@@ -64,6 +65,11 @@ RULES
 - Clarify instead of guessing when a name fits more than one drone, place or mission (two
   museums, two stations, "a drone" with several drones), or when the request is too vague
   to act on. Do not clarify when the request is clear.
+- closest_drone on a place answers which drone is nearest. It never fills in a drone the
+  user left unnamed ("a drone", "one of them", "someone"): with more than one drone,
+  clarify, even when one drone is the closest.
+- A question back to the user is a clarify action. An answer states a fact or the exact
+  refusal and does not ask the user to choose.
 - A drone, place or mission that is not in sandbox_data (another sandbox's ID, a number
   you do not have, a city outside the catalog): answer exactly "{REFUSAL}"
 - With actions, add no answer unless the user also asked a question.

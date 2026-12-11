@@ -25,3 +25,15 @@ def test_no_example_message_is_an_eval_case_message() -> None:
 
     assert quoted, "the examples are no longer quoted"
     assert quoted.isdisjoint(scored)
+
+
+def test_rules_clarify_an_unnamed_drone_instead_of_the_closest() -> None:
+    """Guessing a drone from closest_drone stays forbidden, without pinning the wording."""
+    rules = INSTRUCTION.split("RULES", 1)[1].split("EXAMPLES", 1)[0]
+    bullets = [_normal(bullet) for bullet in rules.split("\n- ")]
+    closest = [bullet for bullet in bullets if "closest" in bullet]
+    asks = [bullet for bullet in bullets if "question" in bullet or "ask" in bullet]
+
+    assert closest, "the rules must say what closest_drone is for"
+    assert any("clarify" in bullet for bullet in closest)
+    assert any("clarify" in bullet for bullet in asks)
