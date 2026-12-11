@@ -1,20 +1,24 @@
 #!/usr/bin/env python3
 """Regenerate the test-count table in README.md from the suites CI runs.
 
-Counts tests without running them:
-
-- Python unit and contract: ``pytest -m "not integration"`` (services, contracts, scripts)
-- Integration: ``pytest -m integration``
-- Web unit: ``vitest list`` with web/vite.config.ts
-- Web components: ``vitest list`` with web/vitest.browser.config.ts
-- Test infrastructure: ``pytest tests/infra_tests``
+- Python unit and contract: ``pytest -m "not integration"`` (collected, not run)
+- Integration: ``pytest -m integration`` (collected, not run)
+- Web unit: ``vitest run`` with web/vite.config.ts; ``numTotalTests`` (``it.each`` expanded)
+- Web components: ``vitest run`` with web/vitest.browser.config.ts; ``numTotalTests``
+- Test infrastructure: ``pytest tests/infra_tests`` (collected, not run)
 - End to end: ``pytest tests/api tests/ui`` (the canary under tests/canary is left out)
 
-Needs uv, pnpm and installed dependencies (``make setup``). From the repo root:
+``vitest list`` is not used: it counts an ``it.each`` once, and a run counts every case.
+
+Needs uv, pnpm, installed dependencies and the Playwright browser (``make setup``).
+From the repo root:
 
     uv run python scripts/count_tests.py            # print the table
     uv run python scripts/count_tests.py --write    # replace the marked block
     uv run python scripts/count_tests.py --check    # exit 1 when the block is stale
+
+Exit 2 is a tool or README failure (missing markers, a collector that did not run).
+Exit 1 is a stale table.
 """
 
 from __future__ import annotations
@@ -24,6 +28,7 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -32,13 +37,15 @@ README = ROOT / "README.md"
 WEB = ROOT / "web"
 START = "<!-- test-counts:start -->"
 END = "<!-- test-counts:end -->"
+STALE = 1
+FAILURE = 2
 
 # The last summary line. "3/10 tests collected (7 deselected)" counts the 3 that matched.
 _PYTEST_SUMMARY = re.compile(r"(?P<shown>\d+)(?:/\d+)? tests? collected")
 
 
 class CountError(Exception):
-    """A collector did not produce a count. The message names the suite, not its output."""
+    """A collector did not produce a count."""
 
 
 @dataclass(frozen=True)
@@ -77,7 +84,15 @@ SUITES: tuple[Suite, ...] = (
         "Web unit",
         "Stores and logic",
         "Vitest",
-        ("pnpm", "exec", "vitest", "list", "--config", "vite.config.ts", "--json"),
+        (
+            "pnpm",
+            "exec",
+            "vitest",
+            "run",
+            "--config",
+            "vite.config.ts",
+            "--reporter=json",
+        ),
         cwd=WEB,
         kind="vitest",
     ),
@@ -89,10 +104,10 @@ SUITES: tuple[Suite, ...] = (
             "pnpm",
             "exec",
             "vitest",
-            "list",
+            "run",
             "--config",
             "vitest.browser.config.ts",
-            "--json",
+            "--reporter=json",
         ),
         cwd=WEB,
         kind="vitest",
@@ -140,22 +155,48 @@ def parse_pytest_summary(output: str) -> int:
 
 
 def _json_document(text: str) -> object:
-    start = next((index for index, char in enumerate(text) if char in "{["), -1)
-    if start < 0:
+    """The first JSON value whose line starts with ``{`` or ``[`` at column 0.
+
+    A log line such as ``[vite] warn`` also starts with a bracket. ``raw_decode``
+    rejects it, and the next such line is tried. Pretty-printed JSON is read from
+    the opening line through the rest of the text.
+    """
+    decoder = json.JSONDecoder()
+    starts: list[int] = []
+    offset = 0
+    for line in text.splitlines(keepends=True):
+        if line.startswith("{") or line.startswith("["):
+            starts.append(offset)
+        offset += len(line)
+    if not starts:
         raise CountError("vitest did not print JSON")
-    try:
-        data, _ = json.JSONDecoder().raw_decode(text[start:])
-    except json.JSONDecodeError as error:
-        raise CountError("vitest JSON could not be read") from error
-    return data
+    last_error: json.JSONDecodeError | None = None
+    for start in starts:
+        try:
+            data, _end = decoder.raw_decode(text[start:])
+        except json.JSONDecodeError as error:
+            last_error = error
+            continue
+        return data
+    raise CountError("vitest JSON could not be read") from last_error
+
+
+def count_vitest_report(payload: object) -> int:
+    """``numTotalTests`` from ``vitest run --reporter=json``.
+
+    That total expands ``it.each``. ``vitest list`` does not, so a listing is not used.
+    """
+    if isinstance(payload, dict) and isinstance(payload.get("numTotalTests"), int):
+        total = payload["numTotalTests"]
+        return total
+    raise CountError("vitest report has no numTotalTests")
 
 
 def count_vitest(payload: object) -> int:
-    """Count tests in ``vitest list --json`` output.
+    """Count rows in ``vitest list --json``.
 
-    Vitest 5 prints a flat list of rows (``name`` and ``file``). An older or wrapped
-    document is a list of files whose ``tasks`` nest suites and tests; a node counts
-    when its type is ``test``.
+    One ``it.each`` is one row here, however many cases it runs. The README uses
+    :func:`count_vitest_report` instead.
     """
     if isinstance(payload, list):
         return sum(_tests_in(item) for item in payload)
@@ -214,6 +255,13 @@ def extract_marked(text: str) -> str:
     return text[start + len(START) : end].strip()
 
 
+def _last_stderr_line(stderr: str) -> str:
+    for line in reversed(stderr.splitlines()):
+        if line.strip():
+            return line.strip()[:200]
+    return ""
+
+
 def _run(command: tuple[str, ...], cwd: Path) -> str:
     try:
         done = subprocess.run(  # noqa: S603 - fixed argv of uv, pnpm and pytest, no shell
@@ -226,18 +274,40 @@ def _run(command: tuple[str, ...], cwd: Path) -> str:
     except FileNotFoundError as error:
         raise CountError(f"{command[0]} is not on PATH") from error
     if done.returncode != 0:
-        raise CountError(f"{command[0]} exited {done.returncode} while counting")
+        detail = f"{command[0]} exited {done.returncode} while counting"
+        hint = _last_stderr_line(done.stderr)
+        if hint:
+            detail = f"{detail}: {hint}"
+        raise CountError(detail)
     return done.stdout
 
 
-def collect_suite(suite: Suite) -> Layer:
-    output = _run(suite.command, suite.cwd)
+def _vitest_total(suite: Suite) -> int:
+    with tempfile.NamedTemporaryFile(
+        prefix="vitest-count-", suffix=".json", delete=False
+    ) as handle:
+        path = Path(handle.name)
+    try:
+        _run((*suite.command, "--outputFile", str(path)), suite.cwd)
+        report = path.read_text(encoding="utf-8")
+    finally:
+        path.unlink(missing_ok=True)
+    return count_vitest_report(_json_document(report))
+
+
+def _count(suite: Suite) -> int:
     if suite.kind == "vitest":
-        count = count_vitest(_json_document(output))
-    else:
-        count = parse_pytest_summary(output)
+        return _vitest_total(suite)
+    return parse_pytest_summary(_run(suite.command, suite.cwd))
+
+
+def collect_suite(suite: Suite) -> Layer:
+    try:
+        count = _count(suite)
+    except CountError as error:
+        raise CountError(f"{suite.name}: {error}") from error
     if count <= 0:
-        raise CountError(f"{suite.name} collected no tests")
+        raise CountError(f"{suite.name}: collected no tests")
     return Layer(suite.name, suite.proves, suite.tool, count)
 
 
@@ -253,22 +323,27 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         table = render_table(collect())
+        if args.write:
+            README.write_text(
+                replace_marked(README.read_text(encoding="utf-8"), table),
+                encoding="utf-8",
+            )
+            print(f"updated {README}")
+            return 0
+        if args.check:
+            current = extract_marked(README.read_text(encoding="utf-8"))
+            if current != table:
+                print(
+                    "README.md test counts are stale. "
+                    "Run: uv run python scripts/count_tests.py --write",
+                    file=sys.stderr,
+                )
+                return STALE
+            print("README.md test counts match.")
+            return 0
     except CountError as error:
         print(f"count_tests: {error}", file=sys.stderr)
-        return 1
-    if args.write:
-        README.write_text(replace_marked(README.read_text(), table))
-        print(f"updated {README.relative_to(ROOT)}")
-        return 0
-    if args.check:
-        current = extract_marked(README.read_text())
-        if current != table:
-            print(
-                "README.md test counts are stale. Run: uv run python scripts/count_tests.py --write"
-            )
-            return 1
-        print("README.md test counts match.")
-        return 0
+        return FAILURE
     print(table)
     return 0
 

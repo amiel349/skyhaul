@@ -101,3 +101,122 @@ def test_replace_marked_keeps_the_text_around_the_block() -> None:
 def test_replace_marked_fails_when_the_markers_are_missing() -> None:
     with pytest.raises(count_tests.CountError):
         count_tests.replace_marked("# Skyhaul\n", "| x |")
+
+
+def test_a_parametrized_report_counts_every_case() -> None:
+    # eta.test.ts is one it.each row in `vitest list` and 22 cases when it runs.
+    listed = [{"name": "eta > $name", "file": "/web/src/eta/eta.test.ts"}]
+    report = {"numTotalTests": 22, "testResults": [{"name": "eta.test.ts"}]}
+    assert count_tests.count_vitest(listed) == 1
+    assert count_tests.count_vitest_report(report) == 22
+
+
+def test_json_document_skips_a_log_line_that_starts_with_a_bracket() -> None:
+    text = "[vite] warn: something\n" + json.dumps({"numTotalTests": 3}) + "\n"
+    assert count_tests.count_vitest_report(count_tests._json_document(text)) == 3
+
+
+def _layer() -> count_tests.Layer:
+    return count_tests.Layer("Web unit", "Stores and logic", "Vitest", 333)
+
+
+def test_check_returns_1_when_the_table_is_stale(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    readme = tmp_path / "README.md"
+    readme.write_text(f"{count_tests.START}\n| old |\n{count_tests.END}\n", encoding="utf-8")
+    monkeypatch.setattr(count_tests, "README", readme)
+    monkeypatch.setattr(count_tests, "collect", lambda: [_layer()])
+    assert count_tests.main(["--check"]) == 1
+    captured = capsys.readouterr()
+    assert "stale" in captured.err
+    assert "Traceback" not in captured.err
+
+
+def test_check_returns_0_when_the_table_matches(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    readme = tmp_path / "README.md"
+    table = count_tests.render_table([_layer()])
+    readme.write_text(count_tests.marked_block(table) + "\n", encoding="utf-8")
+    monkeypatch.setattr(count_tests, "README", readme)
+    monkeypatch.setattr(count_tests, "collect", lambda: [_layer()])
+    assert count_tests.main(["--check"]) == 0
+
+
+def test_write_changes_only_the_marked_block(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    readme = tmp_path / "README.md"
+    readme.write_text(
+        f"Intro\n{count_tests.START}\n| old |\n{count_tests.END}\nAfter\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(count_tests, "README", readme)
+    monkeypatch.setattr(count_tests, "collect", lambda: [_layer()])
+    assert count_tests.main(["--write"]) == 0
+    text = readme.read_text(encoding="utf-8")
+    assert text.startswith("Intro\n")
+    assert text.endswith("\nAfter\n")
+    assert "| old |" not in text
+    assert "| 333 |" in text
+
+
+def test_missing_markers_exit_2_without_a_traceback(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    readme = tmp_path / "README.md"
+    readme.write_text("# Skyhaul\n", encoding="utf-8")
+    monkeypatch.setattr(count_tests, "README", readme)
+    monkeypatch.setattr(count_tests, "collect", lambda: [_layer()])
+    assert count_tests.main(["--check"]) == 2
+    assert count_tests.main(["--write"]) == 2
+    captured = capsys.readouterr()
+    assert "missing the test-counts markers" in captured.err
+    assert "Traceback" not in captured.err
+
+
+def test_run_appends_the_last_stderr_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Done:
+        returncode = 1
+        stdout = ""
+        stderr = "first\nbrowser missing\n"
+
+    monkeypatch.setattr(count_tests.subprocess, "run", lambda *args, **kwargs: Done())
+    with pytest.raises(count_tests.CountError, match="browser missing"):
+        count_tests._run(("pnpm", "exec", "vitest"), Path("."))
+
+
+def test_collect_suite_names_the_suite_when_the_command_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail(command: tuple[str, ...], cwd: Path) -> str:
+        raise count_tests.CountError("pnpm exited 1 while counting: browser missing")
+
+    monkeypatch.setattr(count_tests, "_run", fail)
+    suite = next(item for item in count_tests.SUITES if item.name == "Web unit")
+    with pytest.raises(count_tests.CountError, match="Web unit: pnpm exited 1"):
+        count_tests.collect_suite(suite)
+
+
+def test_collect_suite_rejects_an_empty_pytest_report(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(count_tests, "_run", lambda command, cwd: "")
+    with pytest.raises(count_tests.CountError, match="did not report"):
+        count_tests.collect_suite(count_tests.SUITES[0])
+
+
+def test_collect_suite_rejects_zero_pytest_tests(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(count_tests, "_run", lambda command, cwd: "0 tests collected in 0.01s\n")
+    with pytest.raises(count_tests.CountError, match="collected no tests"):
+        count_tests.collect_suite(count_tests.SUITES[0])
+
+
+def test_collect_suite_rejects_a_zero_vitest_report(monkeypatch: pytest.MonkeyPatch) -> None:
+    def write_zero(command: tuple[str, ...], cwd: Path) -> str:
+        Path(command[-1]).write_text('{"numTotalTests": 0}\n', encoding="utf-8")
+        return ""
+
+    monkeypatch.setattr(count_tests, "_run", write_zero)
+    suite = next(item for item in count_tests.SUITES if item.name == "Web unit")
+    with pytest.raises(count_tests.CountError, match="collected no tests"):
+        count_tests.collect_suite(suite)

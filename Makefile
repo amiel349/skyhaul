@@ -4,7 +4,7 @@ SKYHAUL_ENV ?= dev
 DEV_ENV_FILE := $(if $(filter dev,$(SKYHAUL_ENV)),$(wildcard .env.dev))
 COMPOSE := docker compose --env-file .env $(addprefix --env-file ,$(DEV_ENV_FILE)) -f deploy/compose.yaml
 
-.PHONY: help setup env up web sim seed down down-volumes logs ps lint typecheck test web-components web-tests-check test-integration test-infra e2e-setup e2e-up e2e e2e-flaky e2e-allure-cli e2e-report e2e-gate e2e-down copilot-eval contracts contracts-check openapi openapi-check migrate check secrets
+.PHONY: help setup env up web sim seed down down-volumes logs ps lint typecheck test web-components web-tests-check test-integration test-infra test-counts e2e-setup e2e-up e2e e2e-flaky e2e-allure-cli e2e-report e2e-gate e2e-down copilot-eval contracts contracts-check openapi openapi-check migrate check secrets
 
 help: ## Show this help
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-17s %s\n", $$1, $$2}'
@@ -135,6 +135,9 @@ e2e-down: ## Stop the E2E stack (FRESH=1 also deletes its database and secrets)
 test-infra: ## Unit-test the E2E framework itself (no stack, no browser)
 	uv run --group e2e pytest tests/infra_tests
 
+test-counts: ## Fail if the README test-count table disagrees with the suites
+	uv run python scripts/count_tests.py --check
+
 copilot-eval: ## Score Copilot against synthetic provider replies
 	uv run --locked python -m tests.evals.copilot --mode fake
 
@@ -160,4 +163,4 @@ migrate: ## Run the database migrations of the local stack
 secrets: ## Scan the whole git history for secrets
 	gitleaks git --redact --no-banner -v
 
-check: lint typecheck test test-infra web-components web-tests-check contracts-check openapi-check secrets copilot-eval ## Run everything CI runs (except integration)
+check: lint typecheck test test-infra test-counts web-components web-tests-check contracts-check openapi-check secrets copilot-eval ## Run everything CI runs (except integration)
