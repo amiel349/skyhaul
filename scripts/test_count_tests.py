@@ -187,6 +187,17 @@ def test_run_appends_the_last_stderr_line(monkeypatch: pytest.MonkeyPatch) -> No
         count_tests._run(("pnpm", "exec", "vitest"), Path("."))
 
 
+def test_run_uses_stdout_when_stderr_is_empty(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Done:
+        returncode = 1
+        stdout = "FAIL ChatPanel\nAssertionError: Target cannot be null\n"
+        stderr = ""
+
+    monkeypatch.setattr(count_tests.subprocess, "run", lambda *args, **kwargs: Done())
+    with pytest.raises(count_tests.CountError, match="Target cannot be null"):
+        count_tests._run(("pnpm", "exec", "vitest"), Path("."))
+
+
 def test_collect_suite_names_the_suite_when_the_command_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

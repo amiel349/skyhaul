@@ -255,8 +255,8 @@ def extract_marked(text: str) -> str:
     return text[start + len(START) : end].strip()
 
 
-def _last_stderr_line(stderr: str) -> str:
-    for line in reversed(stderr.splitlines()):
+def _last_line(text: str) -> str:
+    for line in reversed(text.splitlines()):
         if line.strip():
             return line.strip()[:200]
     return ""
@@ -275,7 +275,8 @@ def _run(command: tuple[str, ...], cwd: Path) -> str:
         raise CountError(f"{command[0]} is not on PATH") from error
     if done.returncode != 0:
         detail = f"{command[0]} exited {done.returncode} while counting"
-        hint = _last_stderr_line(done.stderr)
+        # Vitest prints assertion failures on stdout, so stderr is often empty.
+        hint = _last_line(done.stderr) or _last_line(done.stdout)
         if hint:
             detail = f"{detail}: {hint}"
         raise CountError(detail)
