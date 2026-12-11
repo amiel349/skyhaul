@@ -49,11 +49,11 @@ flowchart LR
 <!-- test-counts:start -->
 | Layer | What it proves | Tool | Tests |
 |---|---|---|---:|
-| Python unit and contract | Rules, message contracts, concurrency in the simulator | pytest | 1,760 |
+| Python unit and contract | Rules, message contracts, concurrency in the simulator | pytest | 1,768 |
 | Integration | Real RabbitMQ, PostgreSQL and Redis | pytest, Testcontainers | 271 |
 | Web unit | Stores and logic | Vitest | 333 |
-| Web components | One test file per component, in a real browser | Vitest browser mode | 937 |
-| Test infrastructure | The E2E framework's own code and CI tools | pytest | 790 |
+| Web components | One test file per component, in a real browser | Vitest browser mode | 940 |
+| Test infrastructure | The E2E framework's own code and CI tools | pytest | 791 |
 | End to end | Critical and happy flows on the whole stack | pytest, Playwright | 45 |
 <!-- test-counts:end -->
 
@@ -90,20 +90,6 @@ Options, the canary and the Allure report: [`tests/README.md`](tests/README.md).
 ## How it's built
 
 A team of Claude Code subagents in [`.claude/agents/`](.claude/agents) (product, architect, backend, frontend, automation, QA and security) and project skills in [`.claude/skills/`](.claude/skills) do the work. The skills for [end-to-end tests](.claude/skills/e2e-tests/SKILL.md), [component tests](.claude/skills/web-component-tests/SKILL.md) and [choosing a test layer](.claude/skills/choosing-tests/SKILL.md) are the rules those agents follow. A human approves every merge. On-demand review uses the `pr-review` skill. Workflow: [`CLAUDE.md`](CLAUDE.md). Decisions: [`docs/adr/`](docs/adr).
-
-## What I designed vs. what AI wrote
-
-<!-- The right-hand column is for the owner to write, in his own words, before this is merged. -->
-
-| Topic | What the record says | Notes |
-|---|---|---|
-| Simulator threading | Three long-lived threads, one jobs-board lock, handlers that do not publish. [ADR 0003](docs/adr/0003-simulator-threading.md) | — |
-| Contract-first messages | JSON Schema is the source of truth. Python and TypeScript are generated. One codec encodes and decodes. [ADR 0002](docs/adr/0002-message-contracts.md), [ADR 0005](docs/adr/0005-contract-versioning.md) | — |
-| Least privilege | Permissions on every endpoint and socket event. A Postgres role and a RabbitMQ user per service. [ADR 0011](docs/adr/0011-auth-and-roles.md), [ADR 0013](docs/adr/0013-least-privilege-infrastructure.md) | — |
-| Visitor sandboxes | One private simulation per visitor, no account. The simulator's control API is not on the public network. [ADR 0019](docs/adr/0019-visitor-sandboxes.md) | — |
-| E2E isolation | One long-running stack. Each test gets a namespace and a reset, not a new environment. [ADR 0004](docs/adr/0004-test-isolation.md), [ADR 0009](docs/adr/0009-reset-epochs.md), [ADR 0021](docs/adr/0021-e2e-framework.md) | — |
-| SkyhaulAI | The model returns data. The server checks it. Nothing flies until Confirm. Gemini, or the rules parser when Gemini is not eligible. [ADR 0022](docs/adr/0022-skyhaul-ai-chat.md), [ADR 0025](docs/adr/0025-skyhaul-ai-v2.md) | — |
-| Where a check lives | The lowest layer that can prove it. [Choosing tests](.claude/skills/choosing-tests/SKILL.md) | — |
 
 ## What you can do in the app
 
