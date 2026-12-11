@@ -10,7 +10,12 @@ repos:
       - id: check-toml
       - id: end-of-file-fixer
       - id: trailing-whitespace
+      # Demo recordings under docs/images/ are animated GIFs of about 1.5–3 MB so the
+      # dispatcher panel stays readable at README width. The default 500 KB cap forced
+      # the previous cut down to 560 px and 4 fps, which GitHub then upscaled. Other
+      # paths keep that cap.
       - id: check-added-large-files
+        exclude: '^docs/images/'
       - id: detect-private-key
       - id: check-merge-conflict
 

@@ -16,9 +16,9 @@ It is built to show three things end to end:
 
 **The problem.** A dispatcher needs a live picture of aircraft they do not operate. Skyhaul is the console in front of a message contract: commands go out, telemetry comes back, and the UI never talks to a drone directly. A simulator stands in for the fleet, so the product and its tests run without aircraft.
 
-**The demo.** A visitor gets a private simulation with no account. The recording drops one drone's link, shows the alert, then asks SkyhaulAI to send a drone across Tel Aviv. The proposal waits for Confirm, and the fleet API accepts the steps once it is pressed. This run is simple mode, the rules parser. Gemini is used when a key is configured and the visitor agrees to send the message to Google ([ADR 0022](docs/adr/0022-skyhaul-ai-chat.md)).
+**The demo.** A visitor gets a private simulation with no account. The recording opens on the selected drone and drops its link: a LINK_LOST alert appears, then the link returns. SkyhaulAI, in simple mode, proposes ending the patrol and flying to Azrieli Towers. After Confirm, the fleet API accepts the steps and the drone flies toward the towers. Gemini is used when a key is configured and the visitor agrees to send the message to Google ([ADR 0022](docs/adr/0022-skyhaul-ai-chat.md)).
 
-![Visitor demo: link loss, the alert, and a confirmed SkyhaulAI flight](docs/images/visitor-demo.gif)
+![Visitor demo: a dropped link, the alert, a confirmed flight, and the drone heading to Azrieli](docs/images/visitor-demo.gif)
 
 **The architecture.** SkyhaulAI is its own service so a slow model call cannot block the fleet API. It holds the model key and a Redis user limited to `copilot:*`. It has no database and no broker credentials. It calls Gemini (`gemini-3.5-flash-lite` by default) only for an eligible request; otherwise the rules parser handles a small set of commands. Either way a flight is a proposal until the visitor presses Confirm ([ADR 0022](docs/adr/0022-skyhaul-ai-chat.md), [ADR 0025](docs/adr/0025-skyhaul-ai-v2.md)).
 
