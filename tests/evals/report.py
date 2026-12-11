@@ -47,14 +47,20 @@ def category_rates(results: list[Result]) -> dict[str, dict[str, Any]]:
     }
 
 
-def bar(overall: float, categories: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    """The approved done bar: 90% overall and no category under 80%."""
+def bar(
+    overall: float,
+    categories: dict[str, dict[str, Any]],
+    unmeasured_categories: list[str] | None = None,
+) -> dict[str, Any]:
+    """The approved done bar: 90% overall, no category under 80%, none left unmeasured."""
     below = [name for name, entry in categories.items() if entry["rate"] < CATEGORY_BAR]
+    missing = list(unmeasured_categories or [])
     return {
         "overall_min": OVERALL_BAR,
         "category_min": CATEGORY_BAR,
         "categories_below": below,
-        "passed": overall >= OVERALL_BAR and not below,
+        "unmeasured_categories": missing,
+        "passed": overall >= OVERALL_BAR and not below and not missing,
     }
 
 
@@ -95,7 +101,10 @@ def markdown(report: dict[str, Any]) -> str:
         lines += [
             "",
             f"Done bar (90% overall, no category under 80%): **{verdict}**. "
-            f"Categories below 80%: {below}. Reported only; it does not fail the job yet.",
+            f"Categories below 80%: {below}. "
+            "Unmeasured categories: "
+            f"{', '.join(report['bar'].get('unmeasured_categories') or []) or 'none'}. "
+            "Reported only; it does not fail the job yet.",
         ]
     failed = [case for case in report["cases"] if not case["matched"]]
     if failed:

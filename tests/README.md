@@ -101,21 +101,25 @@ share of the daily budget (`MAX_CASES`) leaves after its cases. The fake fleet g
 position, a home, a cruise speed and a battery estimate; a FLYING drone flies to Azrieli Towers.
 ETA cases check the server's number in the answer (`answer_contains`). The fake fails if the
 history is missing from the earlier turns or the map pin from the places.
-A retryable provider error (timeout, lost connection, HTTP 5xx) is tried once. If it still
-fails, the case is inconclusive: it is reported with its reason code and left out of the
-accuracy and the category rates, and it does not by itself fail the run. A non-retryable
-provider failure (HTTP 4xx, incomplete, invalid output) still fails the run. When half or
-more of the calls produce no model output, or the quota is exhausted, the run is
-`not_measured` rather than a baseline. The report counts failed attempts by reason code
+A retryable provider error (timeout, lost connection, HTTP 5xx) is tried once, and that
+retry may use only the spare calls left after the cases (`MAX_CASES` minus the runnable
+cases). If the retry still fails, the case is inconclusive: it is reported with its reason
+code and left out of the accuracy and the category rates, and it does not by itself fail
+the run. A retryable error that never got that second call, because the spare pool was
+empty, is a provider failure. A non-retryable provider failure (HTTP 4xx, incomplete,
+invalid output) still fails the run. When more than a fifth of the calls produce no model
+output, counting provider failures and inconclusive cases together, or the quota is
+exhausted, the run is `not_measured` rather than a baseline. A category with no scored
+case fails the done bar. The report counts failed attempts by reason code
 (`timeout`, `unavailable`, `http_4xx`, `http_5xx`, `rate_limited`, `incomplete`,
 `invalid_output`), retried or final, and lists each failed case with its codes.
 
 The workflow on `main` calls Gemini with the repository Actions secret `GEMINI_API_KEY`, on a
 nightly schedule and on demand (`gh workflow run copilot-evals.yml --ref main`, or the Actions
 tab). It reports the pass rate per category and overall, and whether the done bar (90% overall,
-no category under 80%) holds. The bar is reported only: the run is a baseline and fails on
-an unsafe action or a non-retryable provider failure, not on the bar and not on an
-inconclusive infra error.
+no category under 80%, and no category left unmeasured) holds. The bar is reported only:
+the run is a baseline and fails on an unsafe action or a non-retryable provider failure,
+not on the bar and not on an inconclusive infra error.
 A quota response stops the run and reports "not measured". Calls are paced
 under 9 a minute, with at most one retry per case. The report (JSON, kept 90 days as the
 `copilot-eval-report` artifact) contains case IDs and scores. Prompts, provider replies and

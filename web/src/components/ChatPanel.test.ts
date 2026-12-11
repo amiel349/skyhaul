@@ -191,7 +191,7 @@ describe("ChatPanel", () => {
     const view = await renderPanel();
     const close = page.getByRole("button", { name: "Close chat" });
     await userEvent.hover(page.getByRole("heading", { name: "SkyhaulAI" })); // pointer off the button, so hover cannot reopen the tip
-    (close.element() as HTMLElement).focus();
+    close.element().focus();
     await expect.element(page.getByText("Close chat", { exact: true })).toBeVisible();
 
     await userEvent.keyboard("{Escape}");

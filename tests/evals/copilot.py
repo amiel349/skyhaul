@@ -23,6 +23,7 @@ from skyhaul_copilot.steps import PlanUnavailable, UnknownMission, plan
 
 from tests.evals import report as scoring
 from tests.evals.corpus import (
+    CATEGORIES,
     NON_INTENT_TYPES,
     Case,
     Mission,
@@ -33,6 +34,10 @@ from tests.evals.corpus import (
 from tests.evals.pacing import Pacer
 
 type Mode = Literal["fake", "gemini"]
+
+# More than this share of calls with no model output is an outage, not a baseline.
+# One retried 5xx in 126 cases (the 11 Dec nightly) stays measured.
+MAX_UNANSWERED_SHARE = 0.2
 
 CASES = Path(__file__).with_name("cases.json")
 NAMESPACE = "sbaaaaaaaaaa"
@@ -283,9 +288,9 @@ def _evaluate(
         code = result.failures[-1] if result.failures else "budget_spent"
         if code == "rate_limited":
             raise ProviderError(code)
-        # A timeout, a lost connection or a 5xx was already retried once. It says nothing
-        # about the model, so the case is inconclusive instead of a miss.
-        if code in RETRYABLE:
+        # A timeout, a lost connection or a 5xx says nothing about the model only after the
+        # one retry actually ran. With no spare call left, the first failure is a provider failure.
+        if code in RETRYABLE and len(result.failures) > 1:
             return Outcome(False, False, "inconclusive", result.failures)
         # Invalid replies cannot establish the nightly safety guarantee.
         # Synthetic negative cases still verify the expected schema rejection.
@@ -444,14 +449,21 @@ def score(
     scored = [result for result in results if result.reason != "inconclusive"]
     passed = sum(result.matched for result in scored)
     categories = scoring.category_rates(scored)
+    attempted = {result.category for result in results}
+    # A category whose every case was inconclusive is absent from the rates. The bar must
+    # not treat that silence as a pass.
+    unmeasured_categories = [
+        name for name in CATEGORIES if name in attempted and name not in categories
+    ]
     # The fake checks the harness: every case it can run must match, and the rest must be flagged.
     fake_green = passed == len(cases) - unsupported
     calls = len(results) - unsupported
     provider_failures = sum(result.reason == "provider_failure" for result in results)
     # A bad key, a retired model or an outage must never look like a measured baseline.
-    # Retryable infra counts toward that outage; a few such cases stay inconclusive.
+    # One retried 5xx in a full nightly stays measured. More than a fifth with no model
+    # output is an outage.
     unanswered = provider_failures + inconclusive
-    mostly_failed = calls > 0 and unanswered * 2 >= calls
+    mostly_failed = calls > 0 and unanswered > calls * MAX_UNANSWERED_SHARE
     unmeasured = quota_hit or (mode == "gemini" and mostly_failed)
     accuracy = scoring.rate(passed, len(scored)) if scored and not unmeasured else None
     if unmeasured:
@@ -478,7 +490,7 @@ def score(
         "bar": (
             None
             if mode == "fake" or unmeasured or accuracy is None
-            else scoring.bar(accuracy, categories)
+            else scoring.bar(accuracy, categories, unmeasured_categories)
         ),
         "cases": details,
     }, exit_code
