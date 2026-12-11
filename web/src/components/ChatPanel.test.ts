@@ -176,13 +176,29 @@ describe("ChatPanel", () => {
     expect(view.emitted().close).toHaveLength(1);
   });
 
-  it("asks to close when Escape is pressed", async () => {
+  it("asks to close when Escape is pressed, even if a tooltip is open under the pointer", async () => {
     const view = await renderPanel();
     await expect.element(message()).toHaveFocus();
+    await userEvent.hover(page.getByRole("button", { name: "Close chat" }));
+    await expect.element(page.getByText("Close chat", { exact: true })).toBeVisible();
 
     await userEvent.keyboard("{Escape}");
 
     expect(view.emitted().close).toHaveLength(1);
+  });
+
+  it("closes the focused Close tooltip on Escape and leaves the chat open", async () => {
+    const view = await renderPanel();
+    const close = page.getByRole("button", { name: "Close chat" });
+    await userEvent.hover(page.getByRole("heading", { name: "SkyhaulAI" })); // pointer off the button, so hover cannot reopen the tip
+    close.element().focus();
+    await expect.element(page.getByText("Close chat", { exact: true })).toBeVisible();
+
+    await userEvent.keyboard("{Escape}");
+
+    expect(view.emitted().close).toBeUndefined();
+    await expect.element(close).toHaveFocus();
+    await expect.element(page.getByText("Close chat", { exact: true })).not.toBeVisible();
   });
 
   it("folds the consent card to a mode line after Continue, and Change brings it back", async () => {

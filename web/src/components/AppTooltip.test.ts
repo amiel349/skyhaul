@@ -34,6 +34,40 @@ describe("AppTooltip", () => {
     await expect.element(trigger()).toHaveFocus();
   });
 
+  it("lets Escape reach what is behind when the tooltip is only hovered", async () => {
+    const { container } = await render();
+    const field = document.createElement("input");
+    field.setAttribute("aria-label", "Note");
+    container.append(field);
+    field.focus();
+    const received: KeyboardEvent[] = [];
+    container.addEventListener("keydown", (event) => received.push(event));
+
+    await userEvent.hover(trigger());
+    await expect.element(tooltip()).toBeVisible();
+
+    await userEvent.keyboard("{Escape}");
+
+    expect(received.map((event) => event.key)).toEqual(["Escape"]);
+    expect(received[0]?.defaultPrevented).toBe(false);
+    await expect.element(tooltip()).not.toBeVisible();
+  });
+
+  it("keeps Escape when the trigger is focused, so it does not reach what is behind", async () => {
+    const { container } = await render();
+    const received: KeyboardEvent[] = [];
+    container.addEventListener("keydown", (event) => received.push(event));
+
+    await userEvent.tab();
+    await expect.element(tooltip()).toBeVisible();
+
+    await userEvent.keyboard("{Escape}");
+
+    expect(received).toEqual([]);
+    await expect.element(tooltip()).not.toBeVisible();
+    await expect.element(trigger()).toHaveFocus();
+  });
+
   it.each(["left", "right"])("stays on screen and above an overflow-clipped panel at the %s edge", async (edge) => {
     const { container } = await render();
     container.style.cssText = `position:fixed; ${edge}:0; bottom:0; overflow:hidden; width:max-content`;

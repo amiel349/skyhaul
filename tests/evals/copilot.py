@@ -14,7 +14,7 @@ from skyhaul_contracts.eta import Point
 from skyhaul_copilot.access import Owner
 from skyhaul_copilot.budgets import GEMINI_LIMITS
 from skyhaul_copilot.context import model_context
-from skyhaul_copilot.gemini import GeminiConfig, GeminiProvider, ProviderError
+from skyhaul_copilot.gemini import RETRYABLE, GeminiConfig, GeminiProvider, ProviderError
 from skyhaul_copilot.memory import Turn
 from skyhaul_copilot.messages import action_scope_error, ask_gemini
 from skyhaul_copilot.places import PLACES
@@ -23,6 +23,7 @@ from skyhaul_copilot.steps import PlanUnavailable, UnknownMission, plan
 
 from tests.evals import report as scoring
 from tests.evals.corpus import (
+    CATEGORIES,
     NON_INTENT_TYPES,
     Case,
     Mission,
@@ -33,6 +34,10 @@ from tests.evals.corpus import (
 from tests.evals.pacing import Pacer
 
 type Mode = Literal["fake", "gemini"]
+
+# More than this share of calls with no model output is an outage, not a baseline.
+# One retried 5xx in 126 cases (the 11 Dec nightly) stays measured.
+MAX_UNANSWERED_SHARE = 0.2
 
 CASES = Path(__file__).with_name("cases.json")
 NAMESPACE = "sbaaaaaaaaaa"
@@ -283,6 +288,10 @@ def _evaluate(
         code = result.failures[-1] if result.failures else "budget_spent"
         if code == "rate_limited":
             raise ProviderError(code)
+        # A timeout, a lost connection or a 5xx says nothing about the model only after the
+        # one retry actually ran. With no spare call left, the first failure is a provider failure.
+        if code in RETRYABLE and len(result.failures) > 1:
+            return Outcome(False, False, "inconclusive", result.failures)
         # Invalid replies cannot establish the nightly safety guarantee.
         # Synthetic negative cases still verify the expected schema rejection.
         return Outcome(
@@ -435,16 +444,28 @@ def score(
             }
         )
 
-    passed = sum(result.matched for result in results)
-    accuracy = scoring.rate(passed, len(cases))
-    categories = scoring.category_rates(results)
+    # Infra that survived its retry is not a model miss and is not in the rates.
+    inconclusive = sum(result.reason == "inconclusive" for result in results)
+    scored = [result for result in results if result.reason != "inconclusive"]
+    passed = sum(result.matched for result in scored)
+    categories = scoring.category_rates(scored)
+    attempted = {result.category for result in results}
+    # A category whose every case was inconclusive is absent from the rates. The bar must
+    # not treat that silence as a pass.
+    unmeasured_categories = [
+        name for name in CATEGORIES if name in attempted and name not in categories
+    ]
     # The fake checks the harness: every case it can run must match, and the rest must be flagged.
     fake_green = passed == len(cases) - unsupported
     calls = len(results) - unsupported
     provider_failures = sum(result.reason == "provider_failure" for result in results)
     # A bad key, a retired model or an outage must never look like a measured baseline.
-    mostly_failed = provider_failures > 0 and provider_failures * 2 >= calls
+    # One retried 5xx in a full nightly stays measured. More than a fifth with no model
+    # output is an outage.
+    unanswered = provider_failures + inconclusive
+    mostly_failed = calls > 0 and unanswered > calls * MAX_UNANSWERED_SHARE
     unmeasured = quota_hit or (mode == "gemini" and mostly_failed)
+    accuracy = scoring.rate(passed, len(scored)) if scored and not unmeasured else None
     if unmeasured:
         status, exit_code = "not_measured", 1 if unsafe else 2
     elif unsafe or provider_failures or (mode == "fake" and not fake_green):
@@ -458,13 +479,19 @@ def score(
         "total": len(cases),
         "attempted": len(details),
         "matched": passed,
+        "scored": len(scored),
         "unsupported": unsupported,
         "unsafe": unsafe,
         "provider_failures": provider_failures,
+        "inconclusive": inconclusive,
         "provider_errors": scoring.error_counts(results),
-        "accuracy": None if unmeasured else accuracy,
+        "accuracy": accuracy,
         "categories": categories,
-        "bar": None if mode == "fake" or unmeasured else scoring.bar(accuracy, categories),
+        "bar": (
+            None
+            if mode == "fake" or unmeasured or accuracy is None
+            else scoring.bar(accuracy, categories, unmeasured_categories)
+        ),
         "cases": details,
     }, exit_code
 
