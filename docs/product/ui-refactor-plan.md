@@ -65,7 +65,7 @@ The focus ring stays 2 px `--focus`. Every disabled action also says why, in a t
 The repo is the single source of truth: tokens in `global.css`, the shared parts in `web/src/components`, and the rules in a skill. The canvas artifact is a reference only. These land in UI-1.
 
 1. **Shared parts are the only way to draw the common things.** `AppButton`, `IconButton`, `AppIcon`, `StatusChip`, `RelTime`, `RowMenu`, `AppTooltip`, `EmptyState`, `Disclosure` and `MapPickBar`. A feature composes them; it does not style its own buttons, chips or times.
-2. **Skill `.claude/skills/ui-design/`:** the tiers, the visual language and the token table above, written as short rules with do and don't examples. CLAUDE.md gets one line under "Key design rules" pointing to it. The `pr-review` skill's frontend checklist checks UI changes against it, so `/claude-review` and the reviewer session catch drift.
+2. **Skill `.claude/skills/ui-design/`:** the tiers, the visual language and the token table above, written as short rules with do and don't examples. CLAUDE.md gets one line under "Key design rules" pointing to it. The `pr-review` skill's frontend checklist checks UI changes against it, so a local `/pr-review` catches drift.
 3. **Machine checks in `make check`:**
    - Stylelint: no colour literals outside `global.css`, and radius and font size only from tokens. This enforces ADR 0017's "no component hard-codes a colour".
    - `axe` checks in component tests: contrast, names and roles. This is the automated contrast scan deferred to #19.
