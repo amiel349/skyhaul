@@ -56,6 +56,7 @@ class Harness:
         quota: bool = False,
         failing: tuple[str, ...] | None = None,
         fail_once: bool = False,
+        status_code: int = 500,
         supported: frozenset[str] = frozenset(),
     ) -> Iterator[tuple[dict[str, Any], int]]:
         failed: set[str] = set()
@@ -68,7 +69,7 @@ class Harness:
             listed = failing is not None and (not failing or message in failing)
             if listed and not (fail_once and message in failed):
                 failed.add(message)
-                return httpx.Response(500)
+                return httpx.Response(status_code)
             return _fake_response(cases, request)
 
         with closing(
@@ -329,12 +330,13 @@ def test_a_run_where_every_provider_call_fails_is_not_measured(
     all_calls_fail: tuple[dict[str, Any], int],
 ) -> None:
     report, exit_code = all_calls_fail
-    assert (report["status"], report["provider_failures"], report["accuracy"], exit_code) == (
-        "not_measured",
-        2,
-        None,
-        2,
-    )
+    assert (
+        report["status"],
+        report["provider_failures"],
+        report["inconclusive"],
+        report["accuracy"],
+        exit_code,
+    ) == ("not_measured", 0, 2, None, 2)
 
 
 @pytest.fixture
@@ -343,11 +345,34 @@ def one_call_fails(baseline: Case) -> Iterator[tuple[dict[str, Any], int]]:
     yield from Harness().measure(cases, "gemini", failing=("Status message 0?",))
 
 
-def test_a_single_provider_failure_still_fails_the_run(
+def test_a_single_5xx_is_inconclusive_and_stays_out_of_the_rates(
     one_call_fails: tuple[dict[str, Any], int],
 ) -> None:
     report, exit_code = one_call_fails
-    assert (report["status"], report["provider_failures"], exit_code) == ("failed", 1, 1)
+    assert (
+        report["status"],
+        report["provider_failures"],
+        report["inconclusive"],
+        report["accuracy"],
+        report["categories"]["facts"],
+        exit_code,
+    ) == ("passed", 0, 1, 1.0, {"passed": 3, "total": 3, "rate": 1.0}, 0)
+    assert report["cases"][0]["result"] == "inconclusive"
+    assert report["cases"][0]["provider_errors"] == ["http_5xx", "http_5xx"]
+    assert "Excluded from the rates" in render(report)
+
+
+def test_a_client_error_still_fails_the_run(baseline: Case) -> None:
+    cases = [replace(baseline, id=f"status-{i}", message=f"Status message {i}?") for i in range(4)]
+    report, exit_code = next(
+        Harness().measure(cases, "gemini", failing=("Status message 0?",), status_code=400)
+    )
+    assert (report["status"], report["provider_failures"], report["inconclusive"], exit_code) == (
+        "failed",
+        1,
+        0,
+        1,
+    )
 
 
 @pytest.fixture

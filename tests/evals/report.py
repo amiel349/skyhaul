@@ -64,8 +64,9 @@ def markdown(report: dict[str, Any]) -> str:
         return "\n".join(
             [
                 *lines,
-                "Not measured: the quota ran out or most provider calls failed "
-                f"({report.get('provider_failures', 0)} provider failures; reasons: "
+                "Not measured: the quota ran out or most calls produced no model output "
+                f"({report.get('provider_failures', 0)} provider failures, "
+                f"{report.get('inconclusive', 0)} inconclusive; reasons: "
                 f"{_reasons(report)}).",
                 "",
             ]
@@ -75,11 +76,16 @@ def markdown(report: dict[str, Any]) -> str:
     lines += ["| Category | Passed | Total | Rate |", "|---|---:|---:|---:|"]
     for name, entry in report["categories"].items():
         lines.append(f"| {name} | {entry['passed']} | {entry['total']} | {entry['rate']:.0%} |")
-    lines.append(
-        f"| **overall** | {report['matched']} | {report['total']} | {report['accuracy']:.0%} |"
-    )
+    scored = report.get("scored", report["total"])
+    lines.append(f"| **overall** | {report['matched']} | {scored} | {report['accuracy']:.0%} |")
     if report.get("provider_failures"):
         lines += ["", f"**{report['provider_failures']} provider failures.** The run is not clean."]
+    if report.get("inconclusive"):
+        lines += [
+            "",
+            f"**{report['inconclusive']} inconclusive** "
+            "(timeout, lost connection or HTTP 5xx after the retry). Excluded from the rates.",
+        ]
     if errors := report.get("provider_errors"):
         reasons = ", ".join(f"{code} {count}" for code, count in errors.items())
         lines += ["", f"Failed provider attempts by reason (retries included): {reasons}."]
