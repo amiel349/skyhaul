@@ -163,6 +163,8 @@ describe("DronePanel", () => {
     await expect.element(banner).toMatchTextContent("values are the last received");
     await expect.element(banner.getByRole("time")).toHaveAttribute("datetime", "2026-01-01T00:00:05Z");
     expect(document.body.textContent?.match(/Link lost/gi)).toHaveLength(1);
+    await expect.element(await fact("Last known battery")).toBeVisible();
+    await expect.element(page.getByTestId("drone-panel-remaining")).not.toBeInTheDocument();
     const value = (await fact("Speed")).element();
     expect(getComputedStyle(value).fontStyle).toBe("normal");
     // data-stale exists only as a data attribute, so the facts list is found by its test id.

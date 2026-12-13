@@ -170,14 +170,14 @@ function backToFleet(): void {
           </dd>
         </div>
         <div>
-          <dt>Battery</dt>
+          <dt>{{ stale ? "Last known battery" : "Battery" }}</dt>
           <dd class="battery">
             <BatteryBar
               :pct="state.battery_pct"
               testid="drone-panel-battery"
             />
             <span
-              v-if="remaining"
+              v-if="remaining && !stale"
               class="muted"
               data-testid="drone-panel-remaining"
             >{{ remaining }}</span>
