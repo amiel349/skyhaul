@@ -364,6 +364,28 @@ describe("FleetView", () => {
     await expect.element(button(/Courier/).first()).toBeInTheDocument();
   });
 
+  it.each(["Drone", "Missions"])("drops the old mission route after selecting another aircraft on the %s tab", async (tab) => {
+    fakeDb.drones.add(droneFaketory.build({ id: "d3", name: "Alpha" }), droneFaketory.build({ id: "d5", name: "Bravo" }));
+    fakeDb.missions.add(missionFaketory.build({ drone_id: "d3", name: "Harbour run", state: "ABORTED" }));
+    const { router } = await renderView("/drones/d5");
+    const routeLabel = page.getByTestId("map-waypoint-label-1");
+    await expect.element(button(/ID d5\./)).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(button("Missions"));
+    await userEvent.click(button(/Harbour run.*Aborted/));
+
+    await expect.element(button(/ID d3\./)).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(() => router.currentRoute.value.fullPath).toBe("/drones/d3");
+    await expect.element(routeLabel).toBeInTheDocument();
+
+    if (tab === "Drone") await userEvent.click(button("Drone"));
+    await userEvent.click(button(/ID d5\./));
+    if (tab === "Drone") await userEvent.click(button("Missions"));
+
+    await expect.element(page.getByText("For Bravo")).toBeInTheDocument();
+    await expect.element(routeLabel).not.toBeInTheDocument();
+    await expect.poll(() => router.currentRoute.value.fullPath).toBe("/drones/d5");
+  });
+
   it("swaps the right column for the missions, keeps the map, and applies mission.updated", async () => {
     fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Courier" }));
     fakeDb.missions.add(missionFaketory.build({ drone_id: "d1", state: "DISPATCHING" }));

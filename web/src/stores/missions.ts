@@ -1,10 +1,11 @@
 // Missions (issue 41): the list, the open mission and its history. `mission.updated` and REST answers
 // are merged by id in any order; REST is the source of truth after a reconnect or a refused action.
 import { defineStore } from "pinia";
-import { computed, reactive, ref, shallowReactive } from "vue";
+import { computed, reactive, ref, shallowReactive, watch } from "vue";
 import { api } from "../api/client";
 import type { ApiError, Mission, MissionAbortAction, MissionEvent, MissionState, Waypoint } from "../api/types";
 import { missionTitle } from "../missions/title";
+import { useSelectionStore } from "./selection";
 import { useFleetStore } from "./fleet";
 import { namespaceOf, retiredNamespaces } from "./namespace";
 
@@ -313,9 +314,9 @@ export const useMissionsStore = defineStore("missions", () => {
       if (data) {
         applyUpdate(data);
         checkWaiting(data.drone_id);
-      } else if (!byId.has(id)) openError.value = "Could not load the mission";
+      } else if (openId.value === id && !byId.has(id)) openError.value = "Could not load the mission";
     } catch {
-      if (started === epoch && !byId.has(id)) openError.value = UNREACHABLE;
+      if (started === epoch && openId.value === id && !byId.has(id)) openError.value = UNREACHABLE;
     }
   }
 
@@ -347,7 +348,21 @@ export const useMissionsStore = defineStore("missions", () => {
     if (again) await loadEvents(id);
   }
 
+  // Keep this active even when the Drone tab has unmounted the mission inspector.
+  const selection = useSelectionStore();
+  watch(
+    () => selection.selectedId,
+    (owner) => {
+      const id = openId.value;
+      if (id && (!owner || byId.get(id)?.drone_id !== owner)) close();
+    },
+    { flush: "sync" },
+  );
+
   function open(id: string): void {
+    // Both the list and planner have the mission already. History can outlive its aircraft.
+    const owner = byId.get(id)?.drone_id;
+    selection.select(owner && useFleetStore().drones.has(owner) ? owner : null);
     removedNotice.value = "";
     openId.value = id;
     openError.value = null;

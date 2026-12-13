@@ -12,10 +12,11 @@ export const useSelectionStore = defineStore("selection", () => {
   const notice = ref<string | null>(null);
   /** The id from the URL that the API does not know (404). */
   const notFoundId = ref<string | null>(null);
-  /** The id `open` was last asked for; an older request that finishes later is ignored. */
-  let latestOpen: string | null = null;
+  // A direct click or a later URL supersedes a load, even when the same id is opened again.
+  let intent = 0;
 
   function select(id: string | null): void {
+    intent++;
     if (id !== selectedId.value) follow.value = false;
     selectedId.value = id;
     notice.value = null;
@@ -28,11 +29,11 @@ export const useSelectionStore = defineStore("selection", () => {
 
   /** Select a drone by id from the URL; load it first if the list does not have it yet. */
   async function open(id: string): Promise<void> {
-    latestOpen = id;
+    const request = ++intent;
     if (selectedId.value === id) return;
     if (!fleet.drones.has(id)) {
       const result = await fleet.loadOne(id);
-      if (latestOpen !== id) return;
+      if (request !== intent) return;
       if (result !== "ok") {
         select(null);
         if (result === "not_found") notFoundId.value = id;
@@ -45,7 +46,6 @@ export const useSelectionStore = defineStore("selection", () => {
 
   /** Back to nothing selected (sign-out); also drops any open request still in flight. */
   function reset(): void {
-    latestOpen = null;
     select(null);
     notice.value = null;
   }
