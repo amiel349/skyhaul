@@ -16,6 +16,7 @@ from werkzeug.exceptions import RequestEntityTooLarge
 
 from skyhaul_copilot.access import ChatError, sandbox_owner, unauthorized, unavailable
 from skyhaul_copilot.budgets import ChatBudgets
+from skyhaul_copilot.edge import Edge
 from skyhaul_copilot.gemini import GeminiConfig, GeminiProvider
 from skyhaul_copilot.memory import Conversations
 from skyhaul_copilot.messages import Message, MessageConfig, reply_to_message
@@ -33,6 +34,7 @@ def create_app(*, transport: httpx.BaseTransport | None = None) -> Flask:
     gemini = GeminiConfig.from_env()
     provider = GeminiProvider(gemini) if gemini else None
     config = MessageConfig.from_env()
+    edge = Edge.from_env()
     demo_area()  # A missing demo area file fails the start, not the first map click.
     fleet_url = os.environ["FLEET_API_URL"]
     password = os.environ["COPILOT_REDIS_PASSWORD"]
@@ -133,6 +135,7 @@ def create_app(*, transport: httpx.BaseTransport | None = None) -> Flask:
             config=config,
             gemini=provider,
             request_id=g.request_id,
+            country=edge.country(request.headers),
         )
         log.info(
             "chat request_id=%s provider=%s duration_ms=%d code=%s",

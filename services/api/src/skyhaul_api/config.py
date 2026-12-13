@@ -49,6 +49,10 @@ class Config:
     visitor_daily_limit_per_ip: int = 30
     # Feedback per address per day (issue 230). Raised like the above.
     feedback_daily_limit_per_ip: int = 10
+    # The trusted edge of the public demo (ADR 0027): with TRUSTED_EDGE=cloudflare, the client
+    # address comes from nginx's X-Skyhaul-Client-IP, but only with nginx's EDGE_TOKEN beside it.
+    trusted_edge: bool = False
+    edge_token: str = field(default="", repr=False)
     # Not environment settings: tests shorten them.
     sandbox_reaper_s: float = 30.0
     sandbox_heartbeat_timeout_s: float = 15.0
@@ -77,6 +81,7 @@ def load_config() -> Config:
         visitor_daily_limit_per_ip=_limit("VISITOR_DAILY_LIMIT_PER_IP", 30),
         feedback_daily_limit_per_ip=_limit("FEEDBACK_DAILY_LIMIT_PER_IP", 10),
         **_sandbox_settings(),
+        **_edge_settings(),
     )
 
 
@@ -86,6 +91,17 @@ def _limit(name: str, default: int) -> int:
     if value < 1:
         raise SettingsError(f"{name} must be at least 1")
     return value
+
+
+def _edge_settings() -> dict[str, Any]:
+    """``TRUSTED_EDGE``: empty (the socket peer is the client) or ``cloudflare``, which needs
+    ``EDGE_TOKEN``, the secret nginx sends with the headers it vouches for."""
+    edge = os.environ.get("TRUSTED_EDGE", "").strip().lower()
+    if not edge:
+        return {"trusted_edge": False}
+    if edge != "cloudflare":
+        raise SettingsError("TRUSTED_EDGE must be empty or cloudflare")
+    return {"trusted_edge": True, "edge_token": require_secret("EDGE_TOKEN", min_length=32)}
 
 
 def _sandbox_settings() -> dict[str, Any]:

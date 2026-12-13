@@ -26,7 +26,7 @@ The demo must be public at no cost and with no surprise bill. Traffic is unknown
 - Cloudflare sees all traffic (TLS ends there). It is the price of having no open port and free TLS, and it is what makes the country and IP trustworthy.
 - A port published by mistake would expose a service, but could not forge the IP or the country without `EDGE_TOKEN`. A CI check renders the merged production config and fails on any published port.
 - `EDGE_TOKEN` is one more secret on the VM. If it leaked, the worst case is a forged IP (spending someone else's limits) or country (Gemini for an excluded region): rotate it and restart nginx, the API and the copilot.
-- Google's Gemini API terms also limit use to professional or business purposes and exclude services likely to be used by people under 18. Whether a portfolio demo fits is the owner's call before Gemini is switched on; the site works with the rules parser alone.
+- Google's Gemini API terms also limit use to professional or business purposes and exclude services likely to be used by people under 18. The owner judged that the demo fits and decided on 2026-12-13 to use Gemini at launch; the site still works with the rules parser alone if that changes.
 - Rate limits per address become real limits per visitor. Visitors behind one address (an office, a carrier NAT) share them.
 
 ## Alternatives considered

@@ -173,6 +173,9 @@ services:
       SIM_CONTROL_URL: ${SANDBOX_SIM_URL:-http://drone-sim-demo:8100}
       # The sandbox manager is its only reader; empty is refused once sandboxes are on.
       SIM_CONTROL_TOKEN: ${SIM_CONTROL_TOKEN:-}
+      # The public demo's trusted edge (ADR 0027): empty everywhere but the demo host.
+      TRUSTED_EDGE: ${TRUSTED_EDGE:-}
+      EDGE_TOKEN: ${EDGE_TOKEN:-}
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
@@ -197,6 +200,8 @@ services:
     environment:
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       COPILOT_ALLOW_UNKNOWN_COUNTRY: ${COPILOT_ALLOW_UNKNOWN_COUNTRY:-false}
+      TRUSTED_EDGE: ${TRUSTED_EDGE:-}
+      EDGE_TOKEN: ${EDGE_TOKEN:-}
       COPILOT_GEMINI_RPM: ${COPILOT_GEMINI_RPM:-9}
       COPILOT_GEMINI_RPD: ${COPILOT_GEMINI_RPD:-300}
       COPILOT_MODEL: ${COPILOT_MODEL:-gemini-3.5-flash-lite}

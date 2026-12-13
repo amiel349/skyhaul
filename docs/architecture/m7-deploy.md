@@ -14,7 +14,7 @@ api ─▶ postgres, redis, rabbitmq, drone-sim-demo (internal network)      ing
 
 One Compose project, `skyhaul-prod`: `deploy/compose.yaml` plus a new `deploy/compose.prod.yaml` overlay. The overlay:
 
-- adds `web` (the image the E2E stack already builds from `deploy/web/Dockerfile`) and `cloudflared`, on a new `tunnel` network that only the two of them join;
+- adds `web` (the image the E2E stack already builds from `deploy/web/Dockerfile`) and `cloudflared`. nginx vouches for whatever `CF-*` headers reach it, so only `cloudflared` may reach `web`: `web` joins a `tunnel` network shared only with `cloudflared`, and a `proxy` network shared only with `api` and `copilot`, and no other. The ingestor, the simulator and the data stores cannot reach `web`. The merged-config check also asserts these memberships;
 - removes every `ports:` entry with `ports: !reset []` on each service that has one. Leaving `ports:` out of an overlay, or writing `ports: []`, keeps the base file's ports (Compose merges lists); only `!reset` removes them;
 - sets `image:` to `ghcr.io/<owner>/skyhaul-<service>:<tag>` and drops `build:`;
 - turns on the demo: `SANDBOX_ENABLED=true`, the `demo` profile, `SANDBOX_MAX_DRONES_TOTAL=20`, `AUTH_COOKIE_SECURE=true`, `TRUSTED_EDGE=cloudflare`;
@@ -29,8 +29,8 @@ Today `client_ip()` is the socket peer and the copilot treats every country as u
 | Where | What changes |
 |---|---|
 | `deploy/web/nginx.conf` | Every proxied location sets `X-Skyhaul-Client-IP`, `X-Skyhaul-Country` and `X-Skyhaul-Edge` from three variables that are blank by default, so a copy the client sent never passes. The image starts `nginx` directly (no entrypoint script renders templates), so the production values come from a snippet mounted at run time: `make prod-up` writes `/opt/skyhaul/nginx/edge.conf` from `.env` (`set $skyhaul_client_ip $http_cf_connecting_ip;` and so on, with the token), mode 640, readable by nginx's user only. The E2E stack mounts nothing, so the variables stay blank. The `X-Forwarded-*` headers stay blank. |
-| `skyhaul_api/client_ip.py` | Reads `X-Skyhaul-Client-IP` only when the setting is on and `X-Skyhaul-Edge` matches `EDGE_TOKEN` (`hmac.compare_digest`). A wrong or missing token, or a malformed address, gives `None` (the limits' shared "unknown" bucket), never the socket peer. Socket.IO connects use the same function. The setting on without a token is a startup error. |
-| copilot | A `country()` helper reads `X-Skyhaul-Country` under the same two conditions: two capital letters, otherwise unknown. Eligibility for Gemini: a country on Google's available-regions list for the Gemini API, minus the EEA, the UK and Switzerland. The list lives in the copilot as data, with its source URL and the date it was copied. `XX`, `T1` and anything not on the list get rules. `COPILOT_ALLOW_UNKNOWN_COUNTRY` stays for dev and E2E only. |
+| `skyhaul_api/client_ip.py` | Per-address rate limits count an IPv6 client by its /64 and an IPv4-mapped address as its IPv4 address (`client_network()`); the audit log keeps the full address. Reads `X-Skyhaul-Client-IP` only when the setting is on and `X-Skyhaul-Edge` matches `EDGE_TOKEN` (`hmac.compare_digest`). A wrong or missing token, or a malformed address, gives `None` (the limits' shared "unknown" bucket), never the socket peer. Every per-address rate limit and the audit log use this function. The setting on without a token is a startup error. |
+| copilot | A `country()` helper reads `X-Skyhaul-Country` under the same two conditions: two capital letters, otherwise unknown. Eligibility for Gemini: a country on Google's available-regions list for the Gemini API, minus the EEA, the UK and Switzerland. The list lives in the copilot as data, with its source URL and the date it was copied. `XX`, `T1` and anything not on the list get rules. `COPILOT_ALLOW_UNKNOWN_COUNTRY` stays for dev and E2E only: with `TRUSTED_EDGE` set the copilot refuses to start if it is on. The EEA's EU outermost regions (AX, GF, GP, MQ, RE, YT, MF) are excluded with the rest. |
 | CI, the Compose job | Renders the merged production config (`docker compose -f compose.yaml -f compose.prod.yaml --profile demo config --format json`) and fails if any service publishes a port. Reading the overlay file alone would miss the base file's ports. |
 
 Tests: unit tests for both helpers (switch off; switch on with the right token, a wrong token, no token, a malformed value), the copilot's eligibility table (an allowed country, an EEA country, the UK, a country not on Google's list, `XX`, `T1`), and one integration test per service through the real app factory, including a direct request with forged headers and no token. The E2E stack keeps the switch off; no E2E change.
@@ -52,7 +52,7 @@ Nothing secret goes through CI, git or the laptop. A rotated value is edited on 
 
 ## The admin account
 
-`ensure-admin` refuses to run outside the dev profile, on purpose. Production needs one admin, to read feedback. A new CLI command, `flask skyhaul create-admin --email ...`, asks for the password on the terminal (never an argument or an env var), refuses if any admin exists, and writes an audit entry. The owner runs it once over SSH.
+`ensure-admin` refuses to run outside the dev profile, on purpose. Production needs one admin, to read feedback. The existing `flask skyhaul bootstrap --admin-email ...` does it: it reads the password from standard input (never an argument or an env var), refuses an email that exists, checks the password rules (12 to 1024 characters), and writes an audit entry. The owner runs it once over SSH, typing the password at a hidden prompt (`read -s`) piped into the command.
 
 ## Operating it
 
@@ -76,7 +76,7 @@ Cost on the trial: about $25 a month for the VM, disk and snapshots: about $80 o
 | Step | Who | Proves |
 |---|---|---|
 | 1. This note and ADR 0027 | architect | The owner approves the plan |
-| 2. Trusted edge PR: nginx variables and the edge token, `client_ip`, copilot country and the regions list, `EDGE_TOKEN` in `gen-env.sh`, `create-admin`, threat model rows | backend | Unit and integration tests; nothing changes with the switch off |
+| 2. Trusted edge PR: nginx variables and the edge token, `client_ip`, copilot country and the regions list, `EDGE_TOKEN` in `.env.example` (so `gen-env.sh` fills it), threat model rows | backend | Unit and integration tests; nothing changes with the switch off |
 | 3. Production PR: `compose.prod.yaml` (with `!reset` ports and the `tunnel` network), `cloudflared`, `images.yml`, Make targets, runbook, the merged-config port check | automation | `docker compose config` of the overlay in CI; images pushed from `main` |
 | 4. Rehearsal on the laptop with a quick tunnel (`cloudflared tunnel --url http://web:8080`): a temporary `trycloudflare.com` URL, no account, no domain | owner + automation | The whole site from a phone on mobile data: visitor demo, copilot rules, feedback, admin page, the country seen by the server |
 | 5. Open the Google Cloud trial, create the VM, `make prod-up`, a named tunnel | owner + automation | The same checks on the VM; the 90 days start here |
@@ -89,4 +89,4 @@ Steps 2 and 3 can run in parallel. Step 4 needs both.
 1. **Region.** `us-central1` is in the free-trial and always-free lists. A region nearer most visitors would be a little faster; it changes nothing else.
 2. **Who may use Gemini.** The plan follows Google's free-tier terms (not the EEA, UK, Switzerland). A stricter list is a one-line change.
 3. **After 90 days.** Let it stop; or trim the stack to fit the always-free e2-micro (a separate piece of work, decided later).
-4. **Google's terms for Gemini.** They limit the API to professional or business purposes and exclude services likely to be used by people under 18. The visitor already confirms they are 18 or older before Gemini is used. Whether a portfolio demo fits is yours to judge: read the terms before switching Gemini on. Until then the copilot runs on the rules parser, and the rest of the plan does not depend on it.
+4. **Google's terms for Gemini.** They limit the API to professional or business purposes and exclude services likely to be used by people under 18. The visitor already confirms they are 18 or older before Gemini is used. *Decided by the owner on 2026-12-13: use Gemini at launch.*
