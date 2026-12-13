@@ -233,7 +233,7 @@ describe("CommandForm", () => {
     const id = fakeDb.commands.forDrone("d1")[0]!.id;
     const commands = useCommandsStore();
     commands.applyUpdate(commandFaketory.build({ id, type: "GOTO", status: "NACKED", nack_reason: "MISSION_ACTIVE" }));
-    await expect.element(page.getByRole("alert")).toMatchTextContent("MISSION_ACTIVE");
+    await expect.element(page.getByRole("alert")).toMatchTextContent("Mission active");
     await expect.element(field("Altitude (m)")).toHaveValue("30");
     expect(pick.target).toEqual({ lat: 32.1, lon: 34.8 });
 
@@ -381,7 +381,7 @@ describe("CommandForm", () => {
     await expect.element(page.getByText("Return home sent. Waiting for the drone.")).toBeInTheDocument();
     const id = fakeDb.commands.forDrone("d1")[0]!.id;
     useCommandsStore(pinia).applyUpdate(commandFaketory.build({ id, drone_id: "d1", type: "RETURN_HOME", status: "NACKED", nack_reason: "INVALID_STATE", nack_detail: "not flying" }));
-    await expect.element(page.getByRole("alert")).toMatchTextContent("The drone refused Return home. INVALID_STATE: not flying");
+    await expect.element(page.getByRole("alert")).toMatchTextContent("The drone refused Return home. Invalid flight state: not flying");
   });
 
   it.each(THEMES)("has no accessibility violations in the %s theme", async (theme) => {

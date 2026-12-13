@@ -116,8 +116,8 @@ describe("MissionDetail", () => {
     );
     const { missions, id } = await renderDetail({ state: "DISPATCHING" });
     const entries = () => page.getByRole("list", { name: "Timeline" }).getByRole("listitem");
-    await expect.element(entries().nth(0)).toMatchTextContent("Created: PLANNED");
-    await expect.element(entries().nth(1)).toMatchTextContent("Command: START_MISSION");
+    await expect.element(entries().nth(0)).toMatchTextContent("Mission created: Planned");
+    await expect.element(entries().nth(1)).toMatchTextContent("Start mission requested");
     fakeDb.missions.addEvents(
       entry({ id: 3, ts: "2026-01-01T00:00:07Z", kind: "state_changed", data: data({ state: "ACTIVE" }) }),
       entry({ id: 4, ts: "2026-01-01T00:00:08Z", kind: "status", data: data({ state: "ACTIVE" }) }),
@@ -125,8 +125,8 @@ describe("MissionDetail", () => {
 
     missions.applyEvent(fakeDb.missions.move(id, "ACTIVE"));
 
-    await expect.element(entries().nth(2)).toMatchTextContent("State changed: ACTIVE");
-    await expect.element(entries().nth(3)).toMatchTextContent("Drone status: ACTIVE");
+    await expect.element(entries().nth(2)).toMatchTextContent("State changed: Active");
+    await expect.element(entries().nth(3)).toMatchTextContent("Drone reported: Active");
     expect(entries().elements()).toHaveLength(4);
   });
 

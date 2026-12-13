@@ -1,5 +1,7 @@
 // How a mission and its history read on screen.
-import type { Mission, MissionEvent, MissionState, Waypoint } from "../api/types";
+import type { Mission, MissionEvent, MissionEventKind, MissionState, Waypoint } from "../api/types";
+import { commandLabel } from "../commands/outcome";
+import type { CommandType } from "../api/types";
 import { humanize, NO_DATA } from "./format";
 import type { ChipView, Tone } from "./status";
 
@@ -26,7 +28,15 @@ export function waypointText({ waypoint_index, waypoints }: Mission): string {
 export const progressText = (pct: number | null): string => (pct === null ? NO_DATA : `${Math.round(pct)}%`);
 
 /** `data` is untyped in the contract: only strings and numbers are shown, as text. */
-export function eventText({ kind, data }: MissionEvent): string {
+export const MISSION_EVENT_LABEL: Record<MissionEventKind, string> = {
+  created: "Created",
+  command: "Command requested",
+  state_changed: "State changed",
+  status: "Drone reported",
+  renamed: "Renamed",
+};
+
+export function eventText({ kind, data }: Pick<MissionEvent, "kind" | "data">): string {
   const values = data as Record<string, unknown>;
   const text = (key: string): string => {
     const value = values[key];
@@ -35,13 +45,15 @@ export function eventText({ kind, data }: MissionEvent): string {
   const detail = (head: string, value: string): string => (value ? `${head}: ${value}` : head);
   switch (kind) {
     case "created":
-      return detail("Created", text("state"));
+      return detail("Mission created", humanize(text("state")));
     case "command":
-      return detail("Command", text("type"));
+      const type = text("type");
+      const label = commandLabel(type as CommandType) ?? humanize(type);
+      return label ? `${label} requested` : "Command requested";
     case "state_changed":
-      return detail("State changed", [text("state"), text("reason")].filter(Boolean).join(", "));
+      return detail("State changed", humanize(text("to") || text("state")));
     case "status":
-      return detail("Drone status", text("state"));
+      return detail("Drone reported", humanize(text("state")));
     case "renamed":
       return detail("Renamed", text("name"));
   }

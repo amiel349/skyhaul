@@ -1,3 +1,4 @@
+import { alertTitle } from "../components/alertView";
 import { page, userEvent } from "vitest/browser";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { THEMES, axeViolations, useTheme } from "../../tests/axe";
@@ -26,7 +27,7 @@ const ME = "00000000-0000-4000-8000-000000000001";
 const acked = { acknowledged_by: "u1", acknowledged_at: "2026-01-01T00:05:00Z" };
 const ackedByMe = { acknowledged_by: ME, acknowledged_at: "2026-01-01T00:05:00Z" };
 const minutesAgo = (n: number): string => new Date(Date.now() - n * 60_000).toISOString();
-const menu = (code = "LOW_BATTERY") => page.getByRole("button", { name: `More actions for ${code} on d1` });
+const menu = (code = "LOW_BATTERY") => page.getByRole("button", { name: `More actions for ${alertTitle(code)} on d1` });
 const bodyRows = () => page.getByRole("row").elements().filter((row) => row.querySelector("td"));
 
 // Renders only the Alerts page (its real table, filters and dialogs) on the app's router.
@@ -61,21 +62,21 @@ describe("AlertsView", () => {
     await expect.element(page.getByRole("tooltip")).toMatchTextContent(/2026-01-01 00:00:00 UTC · local/);
   });
 
-  it("says Acked by you with how long ago for your own acknowledgement", async () => {
+  it("says Acknowledged by you with how long ago for your own acknowledgement", async () => {
     fakeDb.alerts.add(alertFaketory.build({ id: A1, acknowledged_by: ME, acknowledged_at: minutesAgo(2) }));
 
     await render();
 
-    await expect.element(page.getByRole("cell", { name: /^Acked by you · 2 min ago/ })).toBeInTheDocument();
+    await expect.element(page.getByRole("cell", { name: /^Acknowledged by you · 2 min ago/ })).toBeInTheDocument();
   });
 
-  it("says Acked by another user, with their id in the tooltip only", async () => {
+  it("says Acknowledged by another user, with their id in the tooltip only", async () => {
     fakeDb.alerts.add(alertFaketory.build({ id: A1, ...acked }));
     await render();
 
-    await expect.element(page.getByRole("cell", { name: /^Acked by another user · / })).toBeInTheDocument();
+    await expect.element(page.getByRole("cell", { name: /^Acknowledged by another user · / })).toBeInTheDocument();
     await expect.element(page.getByText("User u1", { exact: true })).not.toBeVisible();
-    (page.getByText("Acked by another user", { exact: true }).element() as HTMLElement).focus();
+    (page.getByText("Acknowledged by another user", { exact: true }).element() as HTMLElement).focus();
 
     await expect.element(page.getByText("User u1", { exact: true })).toBeVisible();
   });
@@ -117,7 +118,7 @@ describe("AlertsView", () => {
     await render();
     await expect.element(page.getByRole("cell", { name: /First/ })).toBeInTheDocument();
 
-    await userEvent.click(button("Acknowledge LOW_BATTERY on d1").first());
+    await userEvent.click(button("Acknowledge Low battery on d1").first());
 
     await vi.waitFor(() => expect(bodyRows().map((r) => /First|Second/.exec(r.textContent ?? "")?.[0])).toEqual(["Second", "First"]));
     expect(fakeDb.alerts.deleted).toEqual([]);
@@ -146,7 +147,7 @@ describe("AlertsView", () => {
 
     await userEvent.click(button("Retry"));
 
-    await expect.element(page.getByRole("cell", { name: /Low battery/ })).toBeInTheDocument();
+    await expect.element(page.getByRole("cell", { name: /^Low battery/ })).toBeInTheDocument();
   });
 
   it("filters by severity on the server and in the table", async () => {
@@ -155,24 +156,24 @@ describe("AlertsView", () => {
       alertFaketory.build({ id: A2, severity: "CRITICAL", code: "LINK_LOST" }),
     );
     await render();
-    await expect.element(page.getByRole("cell", { name: /Low battery/ })).toBeInTheDocument();
+    await expect.element(page.getByRole("cell", { name: /^Low battery/ })).toBeInTheDocument();
 
     await userEvent.selectOptions(page.getByLabelText("Severity"), "CRITICAL");
 
-    await expect.element(page.getByRole("cell", { name: /Low battery/ })).not.toBeInTheDocument();
-    await expect.element(page.getByRole("cell", { name: /Link lost/ })).toBeInTheDocument();
+    await expect.element(page.getByRole("cell", { name: /^Low battery/ })).not.toBeInTheDocument();
+    await expect.element(page.getByRole("cell", { name: /^Link lost/ })).toBeInTheDocument();
     await vi.waitFor(() => expect(fakeDb.alerts.listed.at(-1)?.get("severity")).toBe("CRITICAL"));
   });
 
   it("shows cleared alerts too with the All segment, asking the server for them", async () => {
     fakeDb.alerts.add(alertFaketory.build({ id: A1, code: "LINK_LOST", cleared_at: "2026-01-01T00:06:00Z" }));
     await render();
-    await expect.element(page.getByRole("cell", { name: /Link lost/ })).not.toBeInTheDocument();
+    await expect.element(page.getByRole("cell", { name: /^Link lost/ })).not.toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Open", exact: true })).toHaveAttribute("aria-pressed", "true");
 
     await userEvent.click(page.getByRole("button", { name: "All", exact: true }));
 
-    await expect.element(page.getByRole("cell", { name: /Link lost/ })).toBeInTheDocument();
+    await expect.element(page.getByRole("cell", { name: /^Link lost/ })).toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "All", exact: true })).toHaveAttribute("aria-pressed", "true");
     await vi.waitFor(() => expect(fakeDb.alerts.listed.at(-1)?.get("open")).toBeNull());
   });
@@ -183,12 +184,12 @@ describe("AlertsView", () => {
       alertFaketory.build({ id: A2, drone_id: "d2", code: "LINK_LOST" }),
     );
     await render();
-    await expect.element(page.getByRole("cell", { name: /Link lost/ })).toBeInTheDocument();
+    await expect.element(page.getByRole("cell", { name: /^Link lost/ })).toBeInTheDocument();
 
     await userEvent.selectOptions(page.getByLabelText("Drone"), "d2");
 
-    await expect.element(page.getByRole("cell", { name: /Low battery/ })).not.toBeInTheDocument();
-    await expect.element(page.getByRole("cell", { name: /Link lost/ })).toBeInTheDocument();
+    await expect.element(page.getByRole("cell", { name: /^Low battery/ })).not.toBeInTheDocument();
+    await expect.element(page.getByRole("cell", { name: /^Link lost/ })).toBeInTheDocument();
   });
 
   it("searches the words on the page and the raw code, without asking the server", async () => {
@@ -197,18 +198,18 @@ describe("AlertsView", () => {
       alertFaketory.build({ id: A2, code: "LINK_LOST", message: "No heartbeat" }),
     );
     await render();
-    await expect.element(page.getByRole("cell", { name: /Link lost/ })).toBeInTheDocument();
+    await expect.element(page.getByRole("cell", { name: /^Link lost/ })).toBeInTheDocument();
     const requests = fakeDb.alerts.listed.length;
 
     await userEvent.fill(page.getByLabelText("Search"), "low battery");
 
-    await expect.element(page.getByRole("cell", { name: /Low battery/ })).toBeInTheDocument();
-    await expect.element(page.getByRole("cell", { name: /Link lost/ })).not.toBeInTheDocument();
+    await expect.element(page.getByRole("cell", { name: /^Low battery/ })).toBeInTheDocument();
+    await expect.element(page.getByRole("cell", { name: /^Link lost/ })).not.toBeInTheDocument();
 
     await userEvent.fill(page.getByLabelText("Search"), "link_lost");
 
-    await expect.element(page.getByRole("cell", { name: /Low battery/ })).not.toBeInTheDocument();
-    await expect.element(page.getByRole("cell", { name: /Link lost/ })).toBeInTheDocument();
+    await expect.element(page.getByRole("cell", { name: /^Low battery/ })).not.toBeInTheDocument();
+    await expect.element(page.getByRole("cell", { name: /^Link lost/ })).toBeInTheDocument();
     expect(fakeDb.alerts.listed).toHaveLength(requests);
   });
 
@@ -218,7 +219,7 @@ describe("AlertsView", () => {
       alertFaketory.build({ id: A2, severity: "CRITICAL", code: "CRITICAL_BATTERY" }),
     );
     await render();
-    await expect.element(page.getByRole("cell", { name: /Link restored/ })).toBeInTheDocument();
+    await expect.element(page.getByRole("cell", { name: /^Link restored/ })).toBeInTheDocument();
 
     await userEvent.click(page.getByRole("button", { name: "Severity" }));
 
@@ -230,11 +231,11 @@ describe("AlertsView", () => {
     fakeDb.alerts.add(alertFaketory.build({ id: A1 }));
     await render();
 
-    await userEvent.click(button("Acknowledge LOW_BATTERY on d1"));
+    await userEvent.click(button("Acknowledge Low battery on d1"));
 
-    await expect.element(page.getByRole("cell", { name: /^Acked by you · / })).toBeInTheDocument();
-    await expect.element(page.getByRole("cell", { name: /Low battery/ })).toBeInTheDocument();
-    await expect.element(button("Acknowledge LOW_BATTERY on d1")).not.toBeInTheDocument();
+    await expect.element(page.getByRole("cell", { name: /^Acknowledged by you · / })).toBeInTheDocument();
+    await expect.element(page.getByRole("cell", { name: /^Low battery/ })).toBeInTheDocument();
+    await expect.element(button("Acknowledge Low battery on d1")).not.toBeInTheDocument();
     expect(fakeDb.alerts.deleted).toEqual([]);
   });
 
@@ -244,11 +245,11 @@ describe("AlertsView", () => {
       alertFaketory.build({ id: A2, code: "LINK_LOST", raised_at: "2026-01-01T00:01:00Z" }),
     );
     await render();
-    await expect.element(button("Acknowledge LINK_LOST on d1")).toBeInTheDocument();
+    await expect.element(button("Acknowledge Link lost on d1")).toBeInTheDocument();
 
-    await userEvent.click(button("Acknowledge LOW_BATTERY on d1"));
+    await userEvent.click(button("Acknowledge Low battery on d1"));
 
-    await expect.element(button("Acknowledge LINK_LOST on d1")).toHaveFocus();
+    await expect.element(button("Acknowledge Link lost on d1")).toHaveFocus();
   });
 
   it("asks before removing an alert, and removes it on confirm", async () => {
@@ -260,7 +261,7 @@ describe("AlertsView", () => {
     await expect.element(page.getByRole("dialog", { name: "Remove this alert?" })).toBeInTheDocument();
     await userEvent.click(page.getByRole("dialog").getByRole("button", { name: "Remove" }));
 
-    await expect.element(page.getByRole("cell", { name: /Low battery/ })).not.toBeInTheDocument();
+    await expect.element(page.getByRole("cell", { name: /^Low battery/ })).not.toBeInTheDocument();
     expect(fakeDb.alerts.deleted).toEqual([A1]);
   });
 
@@ -272,7 +273,7 @@ describe("AlertsView", () => {
     await userEvent.click(page.getByRole("menuitem", { name: "Remove" }));
     await userEvent.click(page.getByRole("dialog").getByRole("button", { name: "Cancel" }));
 
-    await expect.element(page.getByRole("cell", { name: /Low battery/ })).toBeInTheDocument();
+    await expect.element(page.getByRole("cell", { name: /^Low battery/ })).toBeInTheDocument();
     expect(fakeDb.alerts.deleted).toEqual([]);
   });
 
@@ -286,7 +287,7 @@ describe("AlertsView", () => {
     await userEvent.click(page.getByRole("dialog").getByRole("button", { name: "Remove" }));
 
     await expect.element(page.getByRole("alert")).toMatchTextContent("Not allowed");
-    await expect.element(page.getByRole("cell", { name: /Low battery/ })).toBeInTheDocument();
+    await expect.element(page.getByRole("cell", { name: /^Low battery/ })).toBeInTheDocument();
   });
 
   it("acknowledges the selected alerts in one action", async () => {
@@ -309,27 +310,27 @@ describe("AlertsView", () => {
       alertFaketory.build({ id: A3, code: "GEOFENCE_BREACH" }),
     );
     await render();
-    await userEvent.click(checkbox("Select LOW_BATTERY on d1"));
-    await userEvent.click(checkbox("Select LINK_LOST on d1"));
+    await userEvent.click(checkbox("Select Low battery on d1"));
+    await userEvent.click(checkbox("Select Link lost on d1"));
 
     await userEvent.click(button("Remove selected"));
     await expect.element(page.getByRole("dialog", { name: "Remove 2 alerts?" })).toBeInTheDocument();
     await userEvent.click(page.getByRole("dialog").getByRole("button", { name: "Remove" }));
 
     await expect.element(page.getByText("Removed 2 alerts.")).toBeInTheDocument();
-    await expect.element(page.getByRole("cell", { name: /Geofence breach/ })).toBeInTheDocument();
+    await expect.element(page.getByRole("cell", { name: /^Geofence breach/ })).toBeInTheDocument();
     expect(fakeDb.alerts.deleted.sort()).toEqual([A1, A2]);
   });
 
   it("removes nothing when the bulk confirmation is cancelled", async () => {
     fakeDb.alerts.add(alertFaketory.build({ id: A1 }));
     await render();
-    await userEvent.click(checkbox("Select LOW_BATTERY on d1"));
+    await userEvent.click(checkbox("Select Low battery on d1"));
 
     await userEvent.click(button("Remove selected"));
     await userEvent.click(page.getByRole("dialog").getByRole("button", { name: "Cancel" }));
 
-    await expect.element(page.getByRole("cell", { name: /Low battery/ })).toBeInTheDocument();
+    await expect.element(page.getByRole("cell", { name: /^Low battery/ })).toBeInTheDocument();
     expect(fakeDb.alerts.deleted).toEqual([]);
   });
 
@@ -356,7 +357,7 @@ describe("AlertsView", () => {
 
     await expect.element(page.getByText("Removed 1 of 2 alerts. Could not remove 1: Not allowed.")).toBeInTheDocument();
     await expect.element(page.getByText("1 selected")).toBeInTheDocument();
-    await expect.element(checkbox("Select LOW_BATTERY on d1")).toBeChecked();
+    await expect.element(checkbox("Select Low battery on d1")).toBeChecked();
   });
 
   it("stops a bulk removal at the first 429 and says how many were not attempted and how long to wait", async () => {
@@ -383,8 +384,8 @@ describe("AlertsView", () => {
 
     await render("viewer");
 
-    await expect.element(page.getByRole("cell", { name: /Low battery/ })).toBeInTheDocument();
-    await expect.element(button("Acknowledge LOW_BATTERY on d1")).not.toBeInTheDocument();
+    await expect.element(page.getByRole("cell", { name: /^Low battery/ })).toBeInTheDocument();
+    await expect.element(button("Acknowledge Low battery on d1")).not.toBeInTheDocument();
     await expect.element(menu()).not.toBeInTheDocument();
     await expect.element(checkbox("Select all rows on this page")).not.toBeInTheDocument();
   });
@@ -392,26 +393,26 @@ describe("AlertsView", () => {
   it("adds an alert raised live, and updates and removes alerts from live events", async () => {
     fakeDb.alerts.add(alertFaketory.build({ id: A1 }));
     await render();
-    await expect.element(page.getByRole("cell", { name: /Low battery/ })).toBeInTheDocument();
+    await expect.element(page.getByRole("cell", { name: /^Low battery/ })).toBeInTheDocument();
 
     fake.handlers?.onAlertRaised(alertFaketory.build({ id: A2, code: "LINK_LOST" }));
-    await expect.element(page.getByRole("cell", { name: /Link lost/ })).toBeInTheDocument();
+    await expect.element(page.getByRole("cell", { name: /^Link lost/ })).toBeInTheDocument();
     fake.handlers?.onAlertUpdated(alertFaketory.build({ id: A1, ...acked }));
-    await expect.element(page.getByRole("cell", { name: /^Acked by another user/ })).toBeInTheDocument();
+    await expect.element(page.getByRole("cell", { name: /^Acknowledged by another user/ })).toBeInTheDocument();
     fake.handlers?.onAlertRemoved({ ids: [A1] });
 
-    await expect.element(page.getByRole("cell", { name: /Low battery/ })).not.toBeInTheDocument();
+    await expect.element(page.getByRole("cell", { name: /^Low battery/ })).not.toBeInTheDocument();
   });
 
   it("does not bring back a removed alert when a late event for it arrives", async () => {
     fakeDb.alerts.add(alertFaketory.build({ id: A1 }));
     await render();
-    await expect.element(page.getByRole("cell", { name: /Low battery/ })).toBeInTheDocument();
+    await expect.element(page.getByRole("cell", { name: /^Low battery/ })).toBeInTheDocument();
     fake.handlers?.onAlertRemoved({ ids: [A1] });
 
     fake.handlers?.onAlertUpdated(alertFaketory.build({ id: A1 }));
 
-    await expect.element(page.getByRole("cell", { name: /Low battery/ })).not.toBeInTheDocument();
+    await expect.element(page.getByRole("cell", { name: /^Low battery/ })).not.toBeInTheDocument();
   });
 
   it("says when more alerts exist and loads the next page on request", async () => {
@@ -426,7 +427,7 @@ describe("AlertsView", () => {
 
     await userEvent.click(button("Load more"));
 
-    await expect.element(page.getByRole("cell", { name: /Link lost/ })).toBeInTheDocument();
+    await expect.element(page.getByRole("cell", { name: /^Link lost/ })).toBeInTheDocument();
     await expect.element(page.getByText(/More alerts exist/)).not.toBeInTheDocument();
     expect(fakeDb.alerts.listed.at(-1)?.get("cursor")).toBe("page-2");
   });
@@ -442,7 +443,7 @@ describe("AlertsView", () => {
 
     await userEvent.click(button("Load more"));
 
-    await expect.element(checkbox("Select LINK_LOST on d1")).toHaveFocus();
+    await expect.element(checkbox("Select Link lost on d1")).toHaveFocus();
   });
 
   it("shows a failed Load more without the table's error, and puts the focus back on Load more", async () => {
@@ -478,7 +479,7 @@ describe("AlertsView", () => {
 
     await render();
 
-    await expect.element(page.getByRole("cell", { name: /Low battery/ })).toBeInTheDocument();
+    await expect.element(page.getByRole("cell", { name: /^Low battery/ })).toBeInTheDocument();
     await expect.element(page.getByText(/More alerts exist/)).not.toBeInTheDocument();
   });
 
@@ -493,13 +494,13 @@ describe("AlertsView", () => {
       );
       await render();
       await userEvent.selectOptions(page.getByLabelText("Drone"), "d1");
-      await expect.element(page.getByRole("cell", { name: /Link lost/ })).toBeInTheDocument();
+      await expect.element(page.getByRole("cell", { name: /^Link lost/ })).toBeInTheDocument();
 
       await userEvent.click(actions());
       await userEvent.click(page.getByRole("menuitem", { name: "Remove 2 filtered alerts" }));
       await userEvent.click(page.getByRole("dialog", { name: "Remove filtered alerts?" }).getByRole("button", { name: "Remove", exact: true }));
 
-      await expect.element(page.getByRole("cell", { name: /Link lost/ })).not.toBeInTheDocument();
+      await expect.element(page.getByRole("cell", { name: /^Link lost/ })).not.toBeInTheDocument();
       expect(fakeDb.alerts.alerts.map((a) => a.id)).toEqual([A3]);
       // Nothing matches any more: nothing to offer, and the keyboard is not left on a button that is gone.
       await expect.element(actions()).not.toBeInTheDocument();
@@ -518,13 +519,13 @@ describe("AlertsView", () => {
 
       await render("viewer");
 
-      await expect.element(page.getByRole("cell", { name: /Low battery/ })).toBeInTheDocument();
+      await expect.element(page.getByRole("cell", { name: /^Low battery/ })).toBeInTheDocument();
       await expect.element(actions()).not.toBeInTheDocument();
     });
   });
 
   describe("Go home", () => {
-    const goHome = (code = "LOW_BATTERY") => page.getByRole("button", { name: `Go home: d1, ${code}` });
+    const goHome = (code = "LOW_BATTERY") => page.getByRole("button", { name: `Go home: d1, ${alertTitle(code)}` });
 
     it("is offered on open battery alerts only, also on an acknowledged one", async () => {
       fakeDb.alerts.add(
@@ -533,7 +534,7 @@ describe("AlertsView", () => {
         alertFaketory.build({ id: A3, code: "LINK_LOST" }),
       );
       await render();
-      await expect.element(page.getByRole("cell", { name: /Link lost/ })).toBeInTheDocument();
+      await expect.element(page.getByRole("cell", { name: /^Link lost/ })).toBeInTheDocument();
 
       await expect.element(goHome()).toBeInTheDocument();
       await expect.element(goHome("CRITICAL_BATTERY")).toBeInTheDocument();
@@ -555,14 +556,14 @@ describe("AlertsView", () => {
 
       await userEvent.click(goHome());
 
-      await expect.element(page.getByText("Return home sent. Waiting for the drone.")).toBeInTheDocument();
+      await expect.element(page.getByText("Go home sent. Waiting for the drone.")).toBeInTheDocument();
       expect(fakeDb.commands.requests.map((r) => [r.droneId, r.body])).toEqual([["d1", { type: "RETURN_HOME", payload: {} }]]);
       useCommandsStore(pinia).applyUpdate(
         commandFaketory.build({ id: "cmd-1", drone_id: "d1", type: "RETURN_HOME", status: "ACKED" }),
       );
-      await expect.element(page.getByText("The drone accepted Return home.")).toBeInTheDocument();
+      await expect.element(page.getByText("The drone accepted Go home.")).toBeInTheDocument();
       await expect.element(goHome()).toBeEnabled();
-      await expect.element(button("Acknowledge LOW_BATTERY on d1")).toBeInTheDocument();
+      await expect.element(button("Acknowledge Low battery on d1")).toBeInTheDocument();
       expect(fakeDb.alerts.acked).toEqual([]);
       expect(fakeDb.alerts.deleted).toEqual([]);
     });
@@ -572,17 +573,17 @@ describe("AlertsView", () => {
       const { pinia } = await render();
 
       await userEvent.click(goHome());
-      await expect.element(page.getByText("Return home sent. Waiting for the drone.")).toBeInTheDocument();
+      await expect.element(page.getByText("Go home sent. Waiting for the drone.")).toBeInTheDocument();
       await expect.element(goHome()).toHaveAttribute("aria-busy", "true");
       await expect.element(goHome("CRITICAL_BATTERY")).toHaveAttribute("aria-busy", "true");
       useCommandsStore(pinia).applyUpdate(
         commandFaketory.build({ id: "cmd-1", type: "RETURN_HOME", status: "NACKED", nack_reason: "INVALID_STATE" }),
       );
 
-      await expect.element(page.getByText("The drone refused Return home. INVALID_STATE")).toBeInTheDocument();
+      await expect.element(page.getByText("The drone refused Go home. Invalid flight state")).toBeInTheDocument();
       await userEvent.click(goHome("CRITICAL_BATTERY"));
-      await expect.element(page.getByText("Return home sent. Waiting for the drone.")).toBeInTheDocument();
-      await expect.element(page.getByText("The drone refused Return home. INVALID_STATE")).toBeInTheDocument();
+      await expect.element(page.getByText("Go home sent. Waiting for the drone.")).toBeInTheDocument();
+      await expect.element(page.getByText("The drone refused Go home. Invalid flight state")).toBeInTheDocument();
       expect(fakeDb.commands.requests).toHaveLength(2);
     });
 
@@ -607,7 +608,7 @@ describe("AlertsView", () => {
 
       await userEvent.click(goHome());
 
-      await expect.element(page.getByRole("alert")).toHaveTextContent("Return home failed: Too many commands, wait 12 s");
+      await expect.element(page.getByRole("alert")).toHaveTextContent("Go home failed: Too many commands, wait 12 s");
       await expect.element(goHome()).toBeEnabled();
     });
 
@@ -633,7 +634,7 @@ describe("AlertsView", () => {
 
       await userEvent.keyboard("{Enter}");
 
-      await expect.element(page.getByText("Return home sent. Waiting for the drone.")).toBeInTheDocument();
+      await expect.element(page.getByText("Go home sent. Waiting for the drone.")).toBeInTheDocument();
     });
   });
 
@@ -641,13 +642,13 @@ describe("AlertsView", () => {
     it("acknowledges with Enter on the focused button", async () => {
       fakeDb.alerts.add(alertFaketory.build({ id: A1 }));
       await render();
-      const ack = button("Acknowledge LOW_BATTERY on d1");
+      const ack = button("Acknowledge Low battery on d1");
       await expect.element(ack).toBeInTheDocument();
       (ack.element() as HTMLElement).focus();
 
       await userEvent.keyboard("{Enter}");
 
-      await expect.element(page.getByRole("cell", { name: /^Acked by you/ })).toBeInTheDocument();
+      await expect.element(page.getByRole("cell", { name: /^Acknowledged by you/ })).toBeInTheDocument();
       expect(fakeDb.alerts.acked).toEqual([A1]);
     });
 
@@ -683,10 +684,10 @@ describe("AlertsView", () => {
 
       await render(role);
 
-      await expect.element(page.getByRole("cell", { name: /Low battery/ })).toBeInTheDocument();
+      await expect.element(page.getByRole("cell", { name: /^Low battery/ })).toBeInTheDocument();
       const present = [
-        page.getByRole("button", { name: "Go home: d1, LOW_BATTERY" }),
-        button("Acknowledge LOW_BATTERY on d1"),
+        page.getByRole("button", { name: "Go home: d1, Low battery" }),
+        button("Acknowledge Low battery on d1"),
         menu(),
       ];
       for (const control of present) {

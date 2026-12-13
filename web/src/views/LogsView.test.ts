@@ -50,10 +50,10 @@ describe("LogsView", () => {
       await render();
 
       await expect.element(page.getByRole("row").nth(1)).toMatchTextContent("2026-01-01 00:10:00 UTC");
-      await expect.element(page.getByRole("row").nth(1)).toMatchTextContent("LAND");
+      await expect.element(page.getByRole("row").nth(1)).toMatchTextContent("Land");
       await expect.element(page.getByRole("row").nth(1)).toMatchTextContent("Courier 1");
-      await expect.element(page.getByRole("row").nth(2)).toMatchTextContent("TAKEOFF");
-      await expect.element(page.getByRole("row").nth(3)).toMatchTextContent("ARM");
+      await expect.element(page.getByRole("row").nth(2)).toMatchTextContent("Take off");
+      await expect.element(page.getByRole("row").nth(3)).toMatchTextContent("Arm");
     });
 
     it("shows the duration in milliseconds, or a dash before a reply", async () => {
@@ -77,9 +77,9 @@ describe("LogsView", () => {
 
       await render();
 
-      await expect.element(commandsTable().getByText("Timed out", { exact: true })).toBeInTheDocument();
-      await expect.element(commandsTable().getByText("Nacked", { exact: true })).toBeInTheDocument();
-      await expect.element(commandsTable().getByText("Failed", { exact: true })).toBeInTheDocument();
+      await expect.element(commandsTable().getByText("No response", { exact: true })).toBeInTheDocument();
+      await expect.element(commandsTable().getByText("Rejected", { exact: true })).toBeInTheDocument();
+      await expect.element(commandsTable().getByText("Not sent", { exact: true })).toBeInTheDocument();
       await expect.element(commandsTable().getByText("Late reply", { exact: true })).toBeInTheDocument();
     });
 
@@ -127,14 +127,14 @@ describe("LogsView", () => {
         command({ id: C2, namespace: "sbx-1", type: "LAND", created_at: "2025-12-31T00:00:00Z" }),
       );
       await render();
-      await expect.element(commandsTable().getByText("LAND", { exact: true })).toBeInTheDocument();
+      await expect.element(commandsTable().getByText("Land", { exact: true })).toBeInTheDocument();
       const requests = fakeDb.logs.listedCommands.length;
 
       await userEvent.click(commandsPanel().getByRole("button", { name: "More filters" }));
       await userEvent.selectOptions(commandsPanel().getByLabelText("Namespace"), "sbx-1");
 
-      await expect.element(commandsTable().getByText("ARM", { exact: true })).not.toBeInTheDocument();
-      await expect.element(commandsTable().getByText("LAND", { exact: true })).toBeInTheDocument();
+      await expect.element(commandsTable().getByText("Arm", { exact: true })).not.toBeInTheDocument();
+      await expect.element(commandsTable().getByText("Land", { exact: true })).toBeInTheDocument();
       expect(fakeDb.logs.listedCommands).toHaveLength(requests);
     });
 
@@ -147,11 +147,11 @@ describe("LogsView", () => {
       await render();
       await userEvent.click(commandsPanel().getByRole("button", { name: "More filters" }));
       await userEvent.selectOptions(commandsPanel().getByLabelText("Namespace"), "sbx-1");
-      await expect.element(commandsTable().getByText("LAND", { exact: true })).toBeInTheDocument();
+      await expect.element(commandsTable().getByText("Land", { exact: true })).toBeInTheDocument();
 
       await userEvent.selectOptions(commandsPanel().getByLabelText("Drone"), "d1");
 
-      await expect.element(commandsTable().getByText("ARM", { exact: true })).toBeInTheDocument();
+      await expect.element(commandsTable().getByText("Arm", { exact: true })).toBeInTheDocument();
       await expect.element(commandsPanel().getByLabelText("Namespace")).not.toBeInTheDocument();
     });
 
@@ -187,7 +187,7 @@ describe("LogsView", () => {
         }),
       );
       await render();
-      const toggle = button(/^Details of ARM to Courier 1/);
+      const toggle = button(/^Details of Arm to Courier 1/);
       await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
 
       await userEvent.click(toggle);
@@ -204,7 +204,7 @@ describe("LogsView", () => {
     it("closes the details again", async () => {
       fakeDb.logs.addCommands(command({ id: C1, correlation_id: "00000000-0000-4000-8000-0000000000e9" }));
       await render();
-      const toggle = button(/^Details of ARM/);
+      const toggle = button(/^Details of Arm/);
       await userEvent.click(toggle);
 
       await userEvent.click(toggle);
@@ -234,12 +234,12 @@ describe("LogsView", () => {
         command({ id: C2, drone_id: "d2", type: "LAND", created_at: "2025-12-31T00:00:00Z" }),
       );
       await render();
-      await expect.element(commandsTable().getByText("LAND", { exact: true })).toBeInTheDocument();
+      await expect.element(commandsTable().getByText("Land", { exact: true })).toBeInTheDocument();
 
       await userEvent.selectOptions(commandsPanel().getByLabelText("Drone"), "d2");
 
       await expect.poll(() => fakeDb.logs.listedCommands.at(-1)?.get("drone_id")).toBe("d2");
-      await expect.element(commandsTable().getByText("ARM", { exact: true })).not.toBeInTheDocument();
+      await expect.element(commandsTable().getByText("Arm", { exact: true })).not.toBeInTheDocument();
     });
 
     it("asks the server for one type when the type filter changes", async () => {
@@ -279,7 +279,7 @@ describe("LogsView", () => {
       const slow = logEndpoints.slowCommandsOf("d2");
       worker.use(slow.handler);
       await render();
-      await expect.element(commandsTable().getByText("ARM", { exact: true })).toBeInTheDocument();
+      await expect.element(commandsTable().getByText("Arm", { exact: true })).toBeInTheDocument();
 
       await userEvent.selectOptions(commandsPanel().getByLabelText("Drone"), "d2");
       await userEvent.selectOptions(commandsPanel().getByLabelText("Drone"), "d1");
@@ -289,8 +289,8 @@ describe("LogsView", () => {
       // Let the browser deliver the sent answer and the page draw it, before looking for it.
       await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
 
-      await expect.element(commandsTable().getByText("LAND", { exact: true })).not.toBeInTheDocument();
-      await expect.element(commandsTable().getByText("ARM", { exact: true })).toBeInTheDocument();
+      await expect.element(commandsTable().getByText("Land", { exact: true })).not.toBeInTheDocument();
+      await expect.element(commandsTable().getByText("Arm", { exact: true })).toBeInTheDocument();
     });
 
     it("loads the next page on Load more, with a note that more exist", async () => {
@@ -300,8 +300,8 @@ describe("LogsView", () => {
 
       await userEvent.click(button("Load more"));
 
-      await expect.element(commandsTable().getByText("LAND", { exact: true })).toBeInTheDocument();
-      await expect.element(commandsTable().getByText("ARM", { exact: true })).toBeInTheDocument();
+      await expect.element(commandsTable().getByText("Land", { exact: true })).toBeInTheDocument();
+      await expect.element(commandsTable().getByText("Arm", { exact: true })).toBeInTheDocument();
       await expect.element(button("Load more")).not.toBeInTheDocument();
     });
 
@@ -312,19 +312,19 @@ describe("LogsView", () => {
       await userEvent.click(button("Load more"));
 
       await expect.element(page.getByRole("alert")).toHaveTextContent("Could not load more commands");
-      await expect.element(commandsTable().getByText("ARM", { exact: true })).toBeInTheDocument();
+      await expect.element(commandsTable().getByText("Arm", { exact: true })).toBeInTheDocument();
       await expect.element(button("Load more")).toBeInTheDocument();
     });
 
     it("reads the first page again on Refresh and shows what is new", async () => {
       fakeDb.logs.addCommands(command({ id: C1, type: "ARM" }));
       await render();
-      await expect.element(commandsTable().getByText("ARM", { exact: true })).toBeInTheDocument();
+      await expect.element(commandsTable().getByText("Arm", { exact: true })).toBeInTheDocument();
       fakeDb.logs.addCommands(command({ id: C2, type: "LAND", created_at: "2026-02-01T00:00:00Z" }));
 
       await userEvent.click(button("Refresh"));
 
-      await expect.element(commandsTable().getByText("LAND", { exact: true })).toBeInTheDocument();
+      await expect.element(commandsTable().getByText("Land", { exact: true })).toBeInTheDocument();
     });
 
     it("says Not allowed when the server answers 403", async () => {
@@ -345,7 +345,7 @@ describe("LogsView", () => {
 
       await userEvent.click(button("Retry"));
 
-      await expect.element(commandsTable().getByText("ARM", { exact: true })).toBeInTheDocument();
+      await expect.element(commandsTable().getByText("Arm", { exact: true })).toBeInTheDocument();
     });
   });
 
@@ -361,7 +361,7 @@ describe("LogsView", () => {
       await openEvents();
 
       await expect.element(eventsTable().getByRole("cell", { name: M2.slice(0, 8), exact: true })).toBeInTheDocument();
-      await expect.element(eventsTable().getByRole("row").nth(1)).toMatchTextContent("state_changed");
+      await expect.element(eventsTable().getByRole("row").nth(1)).toMatchTextContent("State changed");
       await expect.element(eventsTable().getByRole("row").nth(1)).toMatchTextContent("Courier 1");
       await expect.element(eventsTable().getByRole("row").nth(2)).toMatchTextContent("Roof delivery");
       await expect.element(eventsTable().getByRole("row").nth(2).getByRole("time")).toBeInTheDocument();
@@ -378,17 +378,17 @@ describe("LogsView", () => {
       await openEvents();
 
       await expect.element(eventsTable().getByRole("cell", { name: "Courier 1 · 3 stops", exact: true })).toBeInTheDocument();
-      await expect.element(button(/^Details of state_changed on Courier 1 · 3 stops at /)).toBeInTheDocument();
+      await expect.element(button(/^Details of State changed on Courier 1 · 3 stops at /)).toBeInTheDocument();
     });
 
-    it("shows a short summary of the data, and all of it in the details", async () => {
+    it("shows the observed state, and preserves the original data in details", async () => {
       const data = { from: "ACTIVE", to: "COMPLETED", reason: "x".repeat(100) };
       fakeDb.logs.addEvents(event({ id: 1, kind: "state_changed", data }));
       await render();
       await openEvents();
-      await expect.element(eventsTable().getByText(/^from ACTIVE, to COMPLETED, reason x+…$/)).toBeInTheDocument();
+      await expect.element(eventsTable().getByText("State changed: Completed", { exact: true })).toBeInTheDocument();
 
-      await userEvent.click(button(/^Details of state_changed/));
+      await userEvent.click(button(/^Details of State changed/));
 
       await expect.element(eventsPanel().getByText(`from ACTIVE, to COMPLETED, reason ${"x".repeat(100)}`, { exact: true })).toBeInTheDocument();
     });
@@ -400,7 +400,8 @@ describe("LogsView", () => {
       await openEvents();
 
       await expect.element(eventsTable().getByRole("cell", { name: "<b>bold</b>", exact: true })).toBeInTheDocument();
-      await expect.element(eventsTable().getByRole("cell", { name: "note <i>x</i>", exact: true })).toBeInTheDocument();
+      await userEvent.click(button(/^Details of /));
+    await expect.element(eventsTable().getByText("note <i>x</i>", { exact: true })).toBeInTheDocument();
     });
 
     it("has no namespace column for one namespace and shows it for several", async () => {
@@ -515,8 +516,8 @@ describe("LogsView", () => {
 
       await userEvent.click(eventsPanel().getByRole("button", { name: "Load more" }));
 
-      await expect.element(eventsTable().getByText("renamed", { exact: true })).toBeInTheDocument();
-      await expect.element(eventsTable().getByText("created", { exact: true })).toBeInTheDocument();
+      await expect.element(eventsTable().getByRole("cell", { name: "Renamed", exact: true }).first()).toBeInTheDocument();
+      await expect.element(eventsTable().getByText("Created", { exact: true })).toBeInTheDocument();
     });
 
     it("says Not allowed when the server answers 403", async () => {
@@ -549,7 +550,7 @@ describe("LogsView", () => {
       await userEvent.click(tab("Commands"));
 
       await expect.element(commandsPanel().getByLabelText("Type")).toHaveValue("ARM");
-      await expect.element(commandsTable().getByText("ARM", { exact: true }).first()).toBeInTheDocument();
+      await expect.element(commandsTable().getByText("Arm", { exact: true }).first()).toBeInTheDocument();
       expect(fakeDb.logs.listedCommands).toHaveLength(2);
     });
   });
@@ -653,7 +654,7 @@ describe("LogsView", () => {
     await userEvent.click(button("Refresh"));
 
     await expect.element(page.getByRole("alert")).toMatchTextContent("Could not load the commands");
-    await expect.element(commandsTable().getByText("ARM", { exact: true })).toBeInTheDocument();
+    await expect.element(commandsTable().getByText("Arm", { exact: true })).toBeInTheDocument();
     await expect.element(button("Load more")).toBeInTheDocument();
   });
 
@@ -688,7 +689,7 @@ describe("LogsView", () => {
     fakeDb.logs.addCommands(command({ id: C1, status: "ACKED", late: true }));
     await render();
 
-    await userEvent.click(button(/^Details of ARM/));
+    await userEvent.click(button(/^Details of Arm/));
 
     await expect.element(page.getByText("The reply came after the timeout")).toBeInTheDocument();
   });
@@ -706,7 +707,7 @@ describe("LogsView", () => {
     useTheme(theme);
     fakeDb.logs.addCommands(command({ id: C1, mission_id: M2, duration_ms: 5 }));
     await render();
-    await expect.element(commandsTable().getByText("ARM", { exact: true })).toBeInTheDocument();
+    await expect.element(commandsTable().getByText("Arm", { exact: true })).toBeInTheDocument();
 
     expect(await axeViolations()).toEqual([]);
   });

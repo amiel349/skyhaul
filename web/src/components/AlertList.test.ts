@@ -1,3 +1,4 @@
+import { alertTitle } from "./alertView";
 import { page, userEvent } from "vitest/browser";
 import { describe, expect, it } from "vitest";
 import { alertFaketory, commandFaketory, droneFaketory, liveStateFaketory } from "../../tests/faketories";
@@ -23,7 +24,7 @@ const render = (role: "dispatcher" | "viewer" = "dispatcher") => renderComponent
 const rows = () => page.getByRole("listitem");
 const tray = () => page.getByRole("region", { name: "Alerts" });
 const toggle = () => page.getByRole("button", { name: /open|critical/ });
-const menu = (code: string) => page.getByRole("button", { name: `More actions for ${code} on d1` });
+const menu = (code: string) => page.getByRole("button", { name: `More actions for ${alertTitle(code)} on d1` });
 const dialog = () => page.getByRole("dialog", { name: "Remove this alert?" });
 const acked = { acknowledged_by: "u1", acknowledged_at: "2026-01-01T00:05:00Z" };
 
@@ -111,7 +112,7 @@ describe("AlertList", () => {
     await render();
 
     await expect.element(page.getByText("Critical", { exact: true })).toBeInTheDocument();
-    await expect.element(page.getByText("LOW_BATTERY", { exact: true })).toBeInTheDocument();
+    await expect.element(page.getByText("Low battery", { exact: true })).toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Open drone d1" })).toBeInTheDocument();
     await expect.element(page.getByText("Battery below 20%")).toBeInTheDocument();
     await expect.element(rows().first().getByRole("time")).toBeInTheDocument();
@@ -164,8 +165,8 @@ describe("AlertList", () => {
     );
 
     await expect.element(page.getByText("Outside the area")).toBeInTheDocument();
-    await expect.element(page.getByText("New critical alert: GEOFENCE_BREACH on d1")).toBeInTheDocument();
-    expect(page.getByText("New critical alert: GEOFENCE_BREACH on d1").element().closest("[aria-live]")?.getAttribute("aria-live")).toBe("polite");
+    await expect.element(page.getByText("New critical alert: Geofence breach on d1")).toBeInTheDocument();
+    expect(page.getByText("New critical alert: Geofence breach on d1").element().closest("[aria-live]")?.getAttribute("aria-live")).toBe("polite");
     expect(document.activeElement).toBe(button);
   });
 
@@ -178,6 +179,14 @@ describe("AlertList", () => {
     await expect.element(toggle()).toHaveAccessibleName("1 open · Low battery on Courier 1");
     await expect.element(toggle()).toHaveAttribute("aria-expanded", "false");
     await expect.element(page.getByText("Battery below 20%")).not.toBeInTheDocument();
+  });
+
+  it("replaces a duplicate battery message with the measured percentage", async () => {
+    fakeDb.alerts.add(alertOf({ id: A1, message: "battery low", value: 13 }));
+    await render();
+
+    await expect.element(page.getByText("Battery at 13%", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("battery low", { exact: true })).not.toBeInTheDocument();
   });
 
   it("prioritizes a still-open critical alert over a newer unacknowledged warning", async () => {
@@ -219,7 +228,7 @@ describe("AlertList", () => {
     await render();
     await expect.element(rows().first()).toMatchTextContent("First");
 
-    await userEvent.click(page.getByRole("button", { name: /Acknowledge LOW_BATTERY on d1/ }).first());
+    await userEvent.click(page.getByRole("button", { name: /Acknowledge Low battery on d1/ }).first());
 
     await expect.element(rows().first()).toMatchTextContent("Second");
     await expect.element(rows().nth(1)).toMatchTextContent("First");
@@ -232,7 +241,7 @@ describe("AlertList", () => {
 
     await render("viewer");
 
-    await expect.element(page.getByText("LOW_BATTERY", { exact: true })).toBeInTheDocument();
+    await expect.element(page.getByText("Low battery", { exact: true })).toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: /Acknowledge/ })).not.toBeInTheDocument();
     await expect.element(menu("LOW_BATTERY")).not.toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: /Go home/ })).not.toBeInTheDocument();
@@ -243,7 +252,7 @@ describe("AlertList", () => {
     worker.use(alertEndpoints.respondWith(409, { acknowledgedBy: "dispatcher-two" }));
     await render();
 
-    await userEvent.click(page.getByRole("button", { name: /Acknowledge LOW_BATTERY/ }));
+    await userEvent.click(page.getByRole("button", { name: /Acknowledge Low battery/ }));
 
     await expect.element(page.getByText(/Acknowledged by another user/)).toBeInTheDocument();
     await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
@@ -254,7 +263,7 @@ describe("AlertList", () => {
     worker.use(alertEndpoints.respondWith(403));
     await render();
 
-    await userEvent.click(page.getByRole("button", { name: /Acknowledge LOW_BATTERY/ }));
+    await userEvent.click(page.getByRole("button", { name: /Acknowledge Low battery/ }));
 
     await expect.element(page.getByRole("alert")).toHaveTextContent("Not allowed");
   });
@@ -335,7 +344,7 @@ describe("AlertList", () => {
     expect(document.querySelector("img[src='x']")).toBeNull();
   });
 
-  const goHome = (code = "LOW_BATTERY") => page.getByRole("button", { name: `Go home: d1, ${code}` });
+  const goHome = (code = "LOW_BATTERY") => page.getByRole("button", { name: `Go home: d1, ${alertTitle(code)}` });
 
   it("offers Go home on open battery alerts only, also on an acknowledged one", async () => {
     fakeDb.alerts.add(
@@ -357,15 +366,15 @@ describe("AlertList", () => {
 
     await userEvent.click(goHome());
 
-    await expect.element(page.getByText("Return home sent. Waiting for the drone.")).toBeInTheDocument();
+    await expect.element(page.getByText("Go home sent. Waiting for the drone.")).toBeInTheDocument();
     expect(fakeDb.commands.requests.map((r) => [r.droneId, r.body])).toEqual([["d1", { type: "RETURN_HOME", payload: {} }]]);
     // What command.updated does.
     useCommandsStore(pinia).applyUpdate(
       commandFaketory.build({ id: "cmd-1", drone_id: "d1", type: "RETURN_HOME", status: "ACKED" }),
     );
-    await expect.element(page.getByText("The drone accepted Return home.")).toBeInTheDocument();
+    await expect.element(page.getByText("The drone accepted Go home.")).toBeInTheDocument();
     await expect.element(goHome()).toBeEnabled();
-    await expect.element(page.getByRole("button", { name: /Acknowledge LOW_BATTERY/ })).toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: /Acknowledge Low battery/ })).toBeInTheDocument();
     expect(fakeDb.alerts.acked).toEqual([]);
     expect(fakeDb.alerts.deleted).toEqual([]);
   });
@@ -375,17 +384,17 @@ describe("AlertList", () => {
     const { pinia } = await render();
 
     await userEvent.click(goHome());
-    await expect.element(page.getByText("Return home sent. Waiting for the drone.")).toBeInTheDocument();
+    await expect.element(page.getByText("Go home sent. Waiting for the drone.")).toBeInTheDocument();
     await expect.element(goHome()).toHaveAttribute("aria-busy", "true");
     await expect.element(goHome("CRITICAL_BATTERY")).toHaveAttribute("aria-busy", "true");
     useCommandsStore(pinia).applyUpdate(
       commandFaketory.build({ id: "cmd-1", type: "RETURN_HOME", status: "NACKED", nack_reason: "INVALID_STATE" }),
     );
 
-    await expect.element(page.getByText("The drone refused Return home. INVALID_STATE")).toBeInTheDocument();
+    await expect.element(page.getByText("The drone refused Go home. Invalid flight state")).toBeInTheDocument();
     await userEvent.click(goHome("CRITICAL_BATTERY"));
-    await expect.element(page.getByText("Return home sent. Waiting for the drone.")).toBeInTheDocument();
-    await expect.element(page.getByText("The drone refused Return home. INVALID_STATE")).toBeInTheDocument();
+    await expect.element(page.getByText("Go home sent. Waiting for the drone.")).toBeInTheDocument();
+    await expect.element(page.getByText("The drone refused Go home. Invalid flight state")).toBeInTheDocument();
     expect(fakeDb.commands.requests).toHaveLength(2);
   });
 
@@ -410,7 +419,7 @@ describe("AlertList", () => {
 
     await userEvent.click(goHome());
 
-    await expect.element(rows().first().getByRole("alert")).toHaveTextContent("Return home failed: Too many commands, wait 12 s");
+    await expect.element(rows().first().getByRole("alert")).toHaveTextContent("Go home failed: Too many commands, wait 12 s");
     await expect.element(goHome()).toBeEnabled();
   });
 
@@ -433,7 +442,7 @@ describe("AlertList", () => {
 
     await render("viewer");
 
-    await expect.element(page.getByText("LOW_BATTERY", { exact: true })).toBeInTheDocument();
+    await expect.element(page.getByText("Low battery", { exact: true })).toBeInTheDocument();
     await expect.element(goHome()).not.toBeInTheDocument();
   });
 

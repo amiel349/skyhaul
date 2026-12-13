@@ -46,7 +46,7 @@ const CONTROLS = [
   { name: "Cancel map pick", find: () => page.getByRole("group", { name: "Pick on map" }).getByRole("button", { name: "Cancel" }), roles: OPERATORS },
   { name: "Command log", find: () => page.getByRole("region", { name: "Command log" }), roles: OPERATORS },
   { name: "Acknowledge an alert", find: () => button(/^Acknowledge /), roles: OPERATORS },
-  { name: "Alert actions (Remove)", find: () => button(/^More actions for LOW_BATTERY /), roles: OPERATORS },
+  { name: "Alert actions (Remove)", find: () => button(/^More actions for Low battery /), roles: OPERATORS },
   { name: "Go home on a battery alert", find: () => button(/^Go home: /), roles: OPERATORS },
   { name: "Drop link", find: () => button("Drop link for 30 s"), roles: SANDBOX_OWNERS },
   { name: "Reject next command", find: () => button("Reject next command"), roles: SANDBOX_OWNERS },
@@ -316,7 +316,7 @@ describe("FleetView", () => {
     fakeDb.sandbox.enable(sandboxFaketory.build({ drone_count: 1 }));
     const { pinia } = await renderViewAs(role, `/drones/${id}`);
     await expect.element(page.getByRole("region", { name: "Fleet map" })).toBeInTheDocument();
-    await expect.element(page.getByText("LOW_BATTERY", { exact: true })).toBeInTheDocument();
+    await expect.element(page.getByText("Low battery", { exact: true })).toBeInTheDocument();
     await expect.poll(() => useSelectionStore(pinia).selectedId).toBe(id);
     if (SANDBOX_OWNERS.includes(role)) await userEvent.click(button("Break something (demo)"));
     if (OPERATORS.includes(role)) await userEvent.click(page.getByRole("group", { name: "Quick actions" }).getByRole("button", { name: "Go to…" }));
