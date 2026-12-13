@@ -613,7 +613,7 @@ def test_a_test_failing_in_3_runs_gets_one_issue_and_the_file_stays(tmp_path: Pa
 
     assert scene.github.writes == ["create_issue"]
     (issue,) = scene.github.issues
-    assert "not quarantined" in (issue.body or "")
+    assert "does not quarantine it" in (issue.body or "")
     assert "ERROR-TEXT" not in scene.everything_written
 
 
@@ -659,6 +659,36 @@ def test_a_dry_run_names_the_issue_of_a_failing_test_and_opens_none(tmp_path: Pa
 
     assert f"DECISION issue only: {ONE} (failed in 3 runs of main" in log
     assert scene.github.writes == []
+
+
+def test_failing_tests_past_the_cap_get_their_issues_in_the_next_run(tmp_path: Path) -> None:
+    cases = [f"{CASE_A.partition('[')[0]}[{n:02}]" for n in range(23)]
+    scene = Scene(tmp_path)
+    scene.github.tested({case: "failed" for case in cases}, 1, 2, 3)
+
+    scene.run(known=cases)
+    assert len(scene.github.issues) == 20
+    scene.run(known=cases)
+
+    assert len(scene.github.issues) == 23
+
+
+def test_a_test_at_both_thresholds_gets_one_issue(tmp_path: Path) -> None:
+    scene = Scene(tmp_path)
+    scene.github.tested({ONE: "flaky"}, 1, 2, 3)
+    scene.github.tested({ONE: "failed"}, 4, 5, 6)
+
+    scene.run()
+
+    assert scene.github.writes.count("create_issue") == 1
+
+
+def test_a_dry_run_names_the_issue_a_failing_test_already_has(tmp_path: Path) -> None:
+    scene = Scene(tmp_path)
+    scene.github.tested({ONE: "failed"}, 1, 2, 3)
+    scene.github.add_issue(8, f"E2E test to investigate: {ONE}")
+
+    assert "keeps issue #8" in scene.run(dry_run=True)
 
 
 # --- between the job that decides and the job that writes ------------------------------------

@@ -12,7 +12,7 @@ from pathlib import Path
 from tests.infra.policy.quarantine import QuarantineError, load_quarantine
 from tools.quarantine_bot import evidence, messages
 from tools.quarantine_bot.decision import WINDOW_DAYS, Decision, encode
-from tools.quarantine_bot.delivery import Proposal, open_bot_pull_request
+from tools.quarantine_bot.delivery import Proposal, existing_issue, open_bot_pull_request
 from tools.quarantine_bot.errors import BotError
 from tools.quarantine_bot.github import GitHub
 from tools.quarantine_bot.history import QUARANTINE_PATH, GitHistory
@@ -74,13 +74,20 @@ class QuarantineBot:
         return encode(decision, history.head)
 
     def _report(self, decision: Decision) -> None:
+        wanted = decision.additions or decision.failing
+        issues = self.github.bot_issues() if wanted else []
+
+        def issue_of(test: str) -> str:
+            found = existing_issue(issues, test, self.now.date(), WINDOW_DAYS)
+            return f"keeps issue #{found.number}" if found else "needs an issue"
+
         for note in decision.notes:
             self.log(note)
         for added in decision.additions:
             runs = ", ".join(map(str, added.runs))
             self.log(
                 f"DECISION main -> flaky: {added.test} "
-                f"(flaky in {added.run_count} runs; newest: {runs}; needs an issue)"
+                f"(flaky in {added.run_count} runs; newest: {runs}; {issue_of(added.test)})"
             )
         for move in decision.moves:
             runs = ", ".join(map(str, move.runs))
@@ -93,7 +100,8 @@ class QuarantineBot:
             runs = ", ".join(map(str, failing.runs))
             self.log(
                 f"DECISION issue only: {failing.test} "
-                f"(failed in {failing.run_count} runs of main; newest: {runs}; needs an issue)"
+                f"(failed in {failing.run_count} runs of main; newest: {runs}; "
+                f"{issue_of(failing.test)})"
             )
         if not decision:
             self.log("DECISION: no change")

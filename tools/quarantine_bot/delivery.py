@@ -36,7 +36,7 @@ from pathlib import Path
 
 from tests.infra.policy.quarantine import QuarantineError, load_quarantine
 from tools.quarantine_bot import invariant, messages
-from tools.quarantine_bot.decision import Decision, Move
+from tools.quarantine_bot.decision import MAX_CHANGES, Decision, Move
 from tools.quarantine_bot.editor import NewEntry, SkipMove, edit
 from tools.quarantine_bot.errors import BotError
 from tools.quarantine_bot.github import (
@@ -140,7 +140,7 @@ def deliver(github: GitHub, proposal: Proposal, branch: str) -> Delivered:
 
     issues, closed_issues = _issues(github, proposal)
     new = proposal.new_content(old.text, issues)
-    failing = tuple(issues[f.test] for f in proposal.decision.failing)
+    failing = tuple(issues[f.test] for f in proposal.decision.failing if f.test in issues)
     if not (proposal.decision.additions or proposal.decision.moves):
         return Delivered(None, failing)
     github.create_branch(branch, sha=proposal.base_sha)
@@ -206,6 +206,15 @@ def _not_opened(error: GitHubError, why: str, branch: str) -> BotError:
     )
 
 
+def existing_issue(
+    issues: list[Issue], test: str, today: datetime.date, window_days: int
+) -> Issue | None:
+    """The bot's issue that a new finding about ``test`` would use. One closed before the
+    window says nothing about the runs in it."""
+    since = today - datetime.timedelta(days=window_days)
+    return _preferred([i for i in issues if messages.is_issue_of(i, test)], since)
+
+
 def _issues(github: GitHub, proposal: Proposal) -> tuple[dict[str, str], set[str]]:
     """The issue of every test of the decision, and the tests whose issue is closed. Everything
     is read before the first issue is opened."""
@@ -214,11 +223,13 @@ def _issues(github: GitHub, proposal: Proposal) -> tuple[dict[str, str], set[str
     links: dict[str, str] = {}
     closed: set[str] = set()
     needing: list[_Wanted] = [
-        _Wanted(a.test, messages.flaky_finding(a.test, a.run_count), a.runs, _recent(proposal))
+        _Wanted(a.test, messages.flaky_finding(a.test, a.run_count), a.runs, recent=True)
         for a in decision.additions
     ]
     needing += [
-        _Wanted(f.test, messages.failing_finding(f.test, f.run_count), f.runs, _recent(proposal))
+        _Wanted(
+            f.test, messages.failing_finding(f.test, f.run_count), f.runs, recent=True, capped=True
+        )
         for f in decision.failing
     ]
     for move in decision.moves:
@@ -231,13 +242,19 @@ def _issues(github: GitHub, proposal: Proposal) -> tuple[dict[str, str], set[str
             links[move.test] = move.issue
         else:
             finding = messages.skip_finding(move.test, move.run_count)
-            needing.append(_Wanted(move.test, finding, move.runs, None))
+            needing.append(_Wanted(move.test, finding, move.runs))
     existing = github.bot_issues() if needing else []
+    left = MAX_CHANGES
     for wanted in needing:
-        found = _preferred(
-            [i for i in existing if messages.is_issue_of(i, wanted.test)], wanted.closed_after
-        )
+        if wanted.recent:
+            found = existing_issue(existing, wanted.test, proposal.today, proposal.window_days)
+        else:
+            found = _preferred([i for i in existing if messages.is_issue_of(i, wanted.test)])
         if found is None:
+            # Counted here, after the look-up: tests that have an issue take no place.
+            if wanted.capped and not left:
+                continue
+            left -= wanted.capped
             body = messages.issue_body(
                 name,
                 wanted.test,
@@ -258,13 +275,10 @@ class _Wanted:
     test: str
     finding: tuple[str, str]
     runs: tuple[int, ...]
-    closed_after: datetime.date | None
-    """A closed issue is used again only if it was closed on or after this day. None: always."""
-
-
-def _recent(proposal: Proposal) -> datetime.date:
-    """An issue closed before the window says nothing about the runs in it."""
-    return proposal.today - datetime.timedelta(days=proposal.window_days)
+    recent: bool = False
+    """A closed issue is used again only if it was closed within the window."""
+    capped: bool = False
+    """A failing test: at most MAX_CHANGES issues are opened for them in one run."""
 
 
 def _own_issue(move: Move, repository: str) -> tuple[str, int] | None:
@@ -274,7 +288,7 @@ def _own_issue(move: Move, repository: str) -> tuple[str, int] | None:
     return next(((m[0], int(m[1])) for m in matches if m), None)
 
 
-def _preferred(issues: list[Issue], closed_after: datetime.date | None) -> Issue | None:
+def _preferred(issues: list[Issue], closed_after: datetime.date | None = None) -> Issue | None:
     """An open one before a closed one, then the newest."""
     usable = [
         i

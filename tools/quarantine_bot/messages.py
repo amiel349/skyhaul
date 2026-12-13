@@ -70,8 +70,8 @@ def flaky_finding(test: str, runs: int) -> tuple[str, str]:
 def failing_finding(test: str, runs: int) -> tuple[str, str]:
     return (
         f"The test `{test}` failed every attempt in {runs} runs of E2E main",
-        "It is not quarantined: it stays in the main job and keeps it red. Check whether the "
-        "product or the test is broken.",
+        "This finding does not quarantine it: it stays in the main job and keeps it red. "
+        "Check whether the product or the test is broken.",
     )
 
 

@@ -27,6 +27,9 @@ WINDOW_DAYS: Final = 7
 MAX_CHANGES: Final = 20
 """Of one proposal. More is more than a person reviews at once: the rest waits."""
 MAX_RUN_LINKS: Final = 5
+MAX_FAILING: Final = 100
+"""Failing tests of one decision. Most have an issue already; the writer opens at most
+MAX_CHANGES new ones."""
 MAX_RUN_COUNT: Final = 10_000
 MAX_TEST_ID_LENGTH: Final = 300
 MAX_ENCODED_LENGTH: Final = 64_000
@@ -124,12 +127,13 @@ class EncodedDecision(_Strict):
     """The commit of main the decision was made for."""
     additions: tuple[_Added, ...] = Field(max_length=MAX_CHANGES)
     moves: tuple[_Change, ...] = Field(max_length=MAX_CHANGES)
-    failing: tuple[_Change, ...] = Field(max_length=MAX_CHANGES)
+    failing: tuple[_Change, ...] = Field(max_length=MAX_FAILING)
 
     @model_validator(mode="after")
     def _bounded_and_without_repeats(self) -> EncodedDecision:
         tests = [change.test for change in (*self.additions, *self.moves, *self.failing)]
-        if not 0 < len(tests) <= MAX_CHANGES or len(set(tests)) != len(tests):
+        changes = len(self.additions) + len(self.moves)
+        if not tests or changes > MAX_CHANGES or len(set(tests)) != len(tests):
             raise ValueError("no change, too many changes or a test twice")
         return self
 

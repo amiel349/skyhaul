@@ -17,6 +17,7 @@ from tests.infra.policy.results import Outcome, ResultEntry
 from tests.infra.policy.selection import RunSet
 from tools.quarantine_bot.decision import (
     MAX_CHANGES,
+    MAX_FAILING,
     MAX_RUN_LINKS,
     Addition,
     Decision,
@@ -54,9 +55,10 @@ def decide(
     notes = [*_ignored(observations, accepted), *main_notes, *flaky_notes]
     kept_moves = moves[:MAX_CHANGES]
     kept_additions = additions[: MAX_CHANGES - len(kept_moves)]
-    kept_failing = failing[: MAX_CHANGES - len(kept_moves) - len(kept_additions)]
-    found = len(moves) + len(additions) + len(failing)
-    if waiting := found - len(kept_moves) - len(kept_additions) - len(kept_failing):
+    kept_failing = failing[:MAX_FAILING]
+    if unread := len(failing) - len(kept_failing):
+        notes.append(f"{unread} more failing test(s) are left out of this decision")
+    if waiting := len(moves) + len(additions) - len(kept_moves) - len(kept_additions):
         notes.append(f"{waiting} more change(s) wait: one proposal holds {MAX_CHANGES}")
     return Decision(tuple(kept_additions), tuple(kept_moves), tuple(notes), tuple(kept_failing))
 
