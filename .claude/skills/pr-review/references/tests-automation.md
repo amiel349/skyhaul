@@ -40,6 +40,7 @@ Applies to `tests/**`, `**/tests/**`, `web/**/*.spec.ts` and `web/**/*.test.ts`.
 ## Evidence and flakiness
 - On failure: trace, screenshot and logs filtered by `correlation_id` are attached to the report.
 - Evidence is scrubbed of auth headers, cookies and tokens before upload. Unscrubbed evidence is blocking.
+- A fix of a flaky test, or a removal from quarantine, links a green stress run (`make stress`, or the `Stress test` workflow). Missing is should-fix.
 - A test that passes on rerun is recorded as flaky. Retries that hide failures without recording them are blocking.
 - Skipped tests carry a reason and a linked issue. A new `skip` without one is should-fix.
 

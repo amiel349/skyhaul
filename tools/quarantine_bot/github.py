@@ -86,6 +86,7 @@ class Issue(BaseModel):
     state: str
     title: str
     body: str | None
+    closed_at: datetime.datetime | None = None
 
 
 class Head(BaseModel):

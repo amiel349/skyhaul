@@ -53,7 +53,7 @@ flowchart LR
 | Integration | Real RabbitMQ, PostgreSQL and Redis | pytest, Testcontainers | 290 |
 | Web unit | Stores and logic | Vitest | 340 |
 | Web components | One test file per component, in a real browser | Vitest browser mode | 953 |
-| Test infrastructure | The E2E framework's own code and CI tools | pytest | 798 |
+| Test infrastructure | The E2E framework's own code and CI tools | pytest | 832 |
 | End to end | Critical and happy flows on the whole stack | pytest, Playwright | 47 |
 <!-- test-counts:end -->
 

@@ -57,7 +57,8 @@ def add_options(parser: pytest.Parser) -> None:
         "--skyhaul-set",
         choices=[s.value for s in RunSet],
         default=RunSet.MAIN.value,
-        help="main: everything not quarantined. flaky: only the tests quarantined as flaky.",
+        help="main: everything not quarantined. flaky: only the tests quarantined as flaky. "
+        "all: nothing is left out.",
     )
     group.addoption(
         "--skyhaul-retries",
