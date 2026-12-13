@@ -9,7 +9,7 @@ run-name: >-
 # Uses no repository secret and uploads nothing.
 #
 # A label runs the pull request's own code, these checks included: read the diff of a pull
-# request from a fork before labelling it.
+# request from a fork before labelling it, and check that its newest commit is the one you read.
 
 on:
   pull_request:
@@ -52,13 +52,17 @@ jobs:
         run: |
           case "$TEST_INPUT$RUNS_INPUT" in *[$'\n\r']*) echo "one line each" >&2; exit 1 ;; esac
           printf 'TEST=%s\nRUNS=%s\n' "$TEST_INPUT" "$RUNS_INPUT" >> "$GITHUB_ENV"
-      - name: Take the test from the pull request's comments
+      # Fetching and parsing are two steps: the parser is the pull request's code and gets no token.
+      - name: Read the pull request's comments
         if: github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
           NUMBER: ${{ github.event.number }}
         run: |
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/issues/$NUMBER/comments" > "$RUNNER_TEMP/comments.json"
+      - name: Take the test from those comments
+        if: github.event_name == 'pull_request'
+        run: |
           python3 -m tools.stress_request < "$RUNNER_TEMP/comments.json" >> "$GITHUB_ENV"
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:

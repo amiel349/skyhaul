@@ -8,7 +8,7 @@ name: Label runs
 # for a required check. Uses no repository secret and uploads nothing.
 #
 # A label runs the pull request's own code, these checks included: read the diff of a pull
-# request from a fork before labelling it.
+# request from a fork before labelling it, and check that its newest commit is the one you read.
 
 on:
   pull_request:

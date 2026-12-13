@@ -28,8 +28,11 @@ def find_request(comments: Iterable[dict[str, Any]]) -> tuple[str, str] | None:
     for comment in comments:
         if comment.get("author_association") not in TRUSTED:
             continue
+        fenced = False
         for line in str(comment.get("body") or "").splitlines():
-            if match := REQUEST.fullmatch(line):
+            if line.lstrip().startswith(("```", "~~~")):
+                fenced = not fenced  # an example in a code block is not a request
+            elif not fenced and (match := REQUEST.fullmatch(line)):
                 found = match[2], match[1]
     return found
 

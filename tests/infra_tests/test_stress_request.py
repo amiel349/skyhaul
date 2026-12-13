@@ -24,5 +24,6 @@ def test_a_request_of_someone_without_write_access_is_ignored(association: str) 
     assert find_request(comments) == ("a.py", "")
 
 
-def test_text_that_only_mentions_a_request_is_not_one() -> None:
-    assert find_request([_comment("write `Stress: a.py` in a comment")]) is None
+@pytest.mark.parametrize("body", ["write `Stress: a.py` in a comment", "```\nStress: a.py\n```"])
+def test_text_that_only_mentions_a_request_is_not_one(body: str) -> None:
+    assert find_request([_comment(body)]) is None
