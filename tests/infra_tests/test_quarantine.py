@@ -171,6 +171,18 @@ def test_markers_written_on_a_test_apply_too(project: Project) -> None:
     project.run("--skyhaul-set=flaky").assert_outcomes(passed=1, deselected=1)
 
 
+def test_the_all_set_runs_quarantined_tests_too(project: Project) -> None:
+    project.write(
+        FILE,
+        "import pytest\n\n"
+        "@pytest.mark.skyhaul_flaky(reason='now and then')\ndef test_flaky():\n    pass\n\n"
+        f"@pytest.mark.skyhaul_skip(reason='broken', issue='{ISSUE}')\n"
+        "def test_skipped():\n    pass\n",
+    )
+
+    project.run("--skyhaul-set=all").assert_outcomes(passed=2)
+
+
 def test_a_misspelled_marker_is_an_error(project: Project) -> None:
     project.write(FILE, "import pytest\n\n@pytest.mark.skyhaul_flakey\ndef test_x():\n    pass\n")
 
