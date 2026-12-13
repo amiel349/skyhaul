@@ -444,7 +444,7 @@ describe("MissionDetail", () => {
   it("offers a viewer no actions", async () => {
     await renderDetail({}, "viewer");
 
-    await expect.element(button("Back to missions")).toBeInTheDocument();
+    await expect.element(button("Dismiss details")).toBeInTheDocument();
     await expect.element(button("Launch")).not.toBeInTheDocument();
     await expect.element(button("Abort")).not.toBeInTheDocument();
     await expect.element(button("Cancel mission")).not.toBeInTheDocument();
@@ -478,7 +478,7 @@ describe("MissionDetail", () => {
   it("puts back, title, rename and state in one header", async () => {
     await renderDetail({ name: "Harbour run" });
 
-    await expect.element(button("Back to missions")).toBeVisible();
+    await expect.element(button("Dismiss details")).toBeVisible();
     await expect.element(page.getByRole("heading", { name: "Harbour run" })).toBeVisible();
     await expect.element(button("Rename")).toBeVisible();
     await expect.element(state("Planned")).toBeVisible();

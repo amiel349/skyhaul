@@ -193,11 +193,12 @@ describe("MissionsView", () => {
 
   it("opens the page of the mission's drone from Open on map in the row's menu", async () => {
     fakeDb.missions.add(planned(M1, "Roof delivery", { drone_id: "d1" }));
+    fakeDb.drones.add(droneFaketory.build({ id: "d1" }));
     const { router } = await render();
 
     await choose("Roof delivery", "Open on map");
 
-    await expect.poll(() => router.currentRoute.value.fullPath).toBe("/drones/d1");
+    await expect.poll(() => router.currentRoute.value.fullPath).toBe(`/drones/d1?mission=${M1}`);
   });
 
   it("launches a planned mission from its row", async () => {

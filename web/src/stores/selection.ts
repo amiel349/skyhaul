@@ -1,11 +1,28 @@
 import { defineStore } from "pinia";
-import { ref, watch } from "vue";
+import { ref, shallowReactive, shallowRef, watch } from "vue";
+import type { DirectCommandType } from "../api/types";
+import type { FieldName } from "../commands/payload";
 import { useFleetStore } from "./fleet";
+
+export interface CommandDraft {
+  type: DirectCommandType;
+  values: Partial<Record<FieldName, string>>;
+}
+
+export interface MissionDraft {
+  name: string;
+  stops: { lat: string; lon: string; altitude_m: string }[];
+}
 
 /** Which drone the dispatcher is looking at; the list, the map and the panel all read it. */
 export const useSelectionStore = defineStore("selection", () => {
   const fleet = useFleetStore();
   const selectedId = ref<string | null>(null);
+  // In-memory context for the signed-in map session.
+  const viewport = shallowRef<{ lat: number; lon: number; zoom: number } | null>(null);
+  const inspector = ref<"drone" | "missions">("drone");
+  const commandDrafts = shallowReactive(new Map<string, CommandDraft>());
+  const missionDrafts = shallowReactive(new Map<string, MissionDraft>());
   /** The map keeps the selected drone centred. Off whenever the selection changes. */
   const follow = ref(false);
   /** Why the panel is closed, when it did not close by the dispatcher's choice. */
@@ -47,13 +64,19 @@ export const useSelectionStore = defineStore("selection", () => {
   /** Back to nothing selected (sign-out); also drops any open request still in flight. */
   function reset(): void {
     select(null);
-    notice.value = null;
+    viewport.value = null;
+    inspector.value = "drone";
+    commandDrafts.clear();
+    missionDrafts.clear();
   }
 
   // A selected drone that is removed is deselected. One that only loses its position stays selected.
   watch(
     () => fleet.list,
     () => {
+      for (const drafts of [commandDrafts, missionDrafts]) {
+        for (const id of drafts.keys()) if (!fleet.drones.has(id)) drafts.delete(id);
+      }
       if (!selectedId.value) return;
       const id = selectedId.value;
       if (!fleet.drones.has(id)) {
@@ -63,5 +86,5 @@ export const useSelectionStore = defineStore("selection", () => {
     },
   );
 
-  return { selectedId, follow, notice, notFoundId, select, setFollow, open, reset };
+  return { selectedId, follow, viewport, inspector, commandDrafts, missionDrafts, notice, notFoundId, select, setFollow, open, reset };
 });

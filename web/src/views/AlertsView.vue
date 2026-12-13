@@ -328,6 +328,15 @@ async function loadMore(): Promise<void> {
             {{ home.outcomes.value.get(row.id)?.text }}
           </p>
         </template>
+        <template #cell-drone="{ row }">
+          <RouterLink
+            v-if="fleet.drones.has(row.drone_id)"
+            :to="{ name: 'drone', params: { id: row.drone_id } }"
+          >{{ droneName(row.drone_id) }}</RouterLink>
+          <template v-else>
+            {{ droneName(row.drone_id) }}
+          </template>
+        </template>
         <template #cell-raised="{ row }">
           <RelTime :iso="row.raised_at" />
         </template>
