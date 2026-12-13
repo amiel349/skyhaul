@@ -29,6 +29,8 @@ const ICONS = {
   edit: [{ d: "M4 20h4L19 9l-4-4L4 16v4z" }, { d: "M13 7l4 4" }],
   "arrow-left": [{ d: "M19 12H5" }, { d: "M11 6l-6 6 6 6" }],
   crosshair: [{ d: "M12 19a7 7 0 1 0 0-14 7 7 0 0 0 0 14z" }, { d: "M12 2v4M12 18v4M2 12h4M18 12h4" }],
+  // A speech bubble: Send feedback, and the admin's Feedback page.
+  message: [{ d: "M4 5h16v11H9l-5 4V5z" }, { d: "M8 9h8M8 12h5" }],
 } satisfies Record<string, Shape[]>;
 
 export type IconName = keyof typeof ICONS;
