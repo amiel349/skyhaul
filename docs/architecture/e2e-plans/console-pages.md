@@ -34,4 +34,4 @@
 
 **UI · no drone.** A new viewer of the test's own opens the Missions page, sends a 4 with a message carrying a unique marker through the header's Send feedback dialog, and sees "Thanks, sent.". The admin's `GET /feedback`, narrowed to the marker, holds one row with that rating, message and the role `viewer`. A new user keeps the per-user limit (3 an hour) to this test; the E2E stack raises the per-address cap (`FEEDBACK_DAILY_LIMIT_PER_IP`), because all workers share one address. Component tests cover the dialog (count, disabled Send, the 429 message, kept text) and the admin page; integration tests cover validation, limits, permissions and the purge. This checks the dialog, the web origin's proxy and the API together.
 
-[test_user_sends_feedback_from_the_header_and_the_admin_receives_it](../../../tests/ui/test_feedback.py)
+[test_user_sends_feedback_from_the_header_and_the_admin_receives_it](../../../tests/ui/test_console_pages.py)
