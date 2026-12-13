@@ -55,6 +55,7 @@ services:
       # All workers share one address.
       VISITOR_LIMIT_PER_IP: "1000"
       VISITOR_DAILY_LIMIT_PER_IP: "100000"
+      FEEDBACK_DAILY_LIMIT_PER_IP: "100000"
       SANDBOX_DAILY_PER_IP: "100000"
     ports: !override
       - "127.0.0.1:28000:8000"
