@@ -1,5 +1,6 @@
 import { defineStore } from "pinia";
 import { computed, reactive, ref, shallowReactive } from "vue";
+import { serverNow } from "../api/serverClock";
 import { api } from "../api/client";
 import type {
   Alert,
@@ -10,7 +11,20 @@ import type {
   components,
 } from "../api/types";
 
+import { useCommandsStore } from "./commands";
 import { namespaceOf, retiredNamespaces } from "./namespace";
+
+interface HomeAttempt {
+  droneId: string;
+  receivedAt: number;
+  commandId: string | null;
+}
+
+interface HomeError {
+  expiresAt: number;
+  error: string;
+  droneId: string;
+}
 
 export type SeverityFilter = AlertSeverity | "ALL";
 
@@ -103,6 +117,9 @@ export const useAlertsStore = defineStore("alerts", () => {
   const openFailed = ref(false);
   /** The server has more open alerts than the ones we hold (the first page of the open alerts had a next page). */
   const openMore = ref(false);
+  // The Map tray and Alerts page share a send guard per aircraft and a receipt per event.
+  const homeRequests = shallowReactive(new Map<string, HomeAttempt>());
+  const homeReceipts = shallowReactive(new Map<string, HomeAttempt | HomeError>());
   const ackError = shallowReactive(new Map<string, string>());
   const acking = shallowReactive(new Set<string>());
   const removeError = shallowReactive(new Map<string, string>());
@@ -153,6 +170,27 @@ export const useAlertsStore = defineStore("alerts", () => {
   /** Unread among the rows the table shows, so the count beside the title never contradicts the table. */
   const visibleUnread = computed(() => visible.value.filter(isUnread).length);
 
+  async function sendHome({ id, drone_id: droneId }: Alert): Promise<void> {
+    if (retired.holds(droneId) || tombstones.has(id)) return;
+    const started = epoch;
+    const attempt = { droneId, receivedAt: serverNow(), commandId: null };
+    homeRequests.set(droneId, attempt);
+    homeReceipts.set(id, attempt);
+    const result = await useCommandsStore().send(droneId, "RETURN_HOME", {});
+    // A delayed POST must not replace the result of a newer retry.
+    if (started !== epoch || retired.holds(droneId) || homeRequests.get(droneId) !== attempt) return;
+    if (result.ok) {
+      const receipt = { droneId, commandId: result.command.id, receivedAt: serverNow() };
+      homeRequests.set(droneId, receipt);
+      if (!tombstones.has(id)) homeReceipts.set(id, receipt);
+    } else {
+      homeRequests.delete(droneId);
+      const wait = result.retryAfterS ? ` ${result.retryAfterS} s` : "";
+      const expiresAt = serverNow() + (result.retryAfterS ?? 30) * 1000;
+      if (!tombstones.has(id)) homeReceipts.set(id, { droneId, expiresAt, error: `Return home failed: ${result.message}${wait}` });
+    }
+  }
+
   /** Insert or merge by id. An older state, or a duplicate, changes nothing. */
   function applyUpdate(incoming: Alert): void {
     if (tombstones.has(incoming.id) || retired.holds(incoming.drone_id)) return;
@@ -170,6 +208,7 @@ export const useAlertsStore = defineStore("alerts", () => {
     for (const id of ids) {
       tombstones.add(id);
       byId.delete(id);
+      homeReceipts.delete(id);
       ackError.delete(id);
       removeError.delete(id);
     }
@@ -178,6 +217,8 @@ export const useAlertsStore = defineStore("alerts", () => {
   /** A sandbox run is over or was replaced: its alerts are gone. */
   function purgeNamespace(namespace: string): void {
     retired.retire(namespace);
+    for (const id of homeRequests.keys()) if (namespaceOf(id) === namespace) homeRequests.delete(id);
+    for (const [id, receipt] of homeReceipts) if (namespaceOf(receipt.droneId) === namespace) homeReceipts.delete(id);
     applyRemoved([...byId.values()].filter((a) => namespaceOf(a.drone_id) === namespace).map((a) => a.id));
     if (namespaceOf(filter.droneId) === namespace) filter.droneId = "";
   }
@@ -394,6 +435,8 @@ export const useAlertsStore = defineStore("alerts", () => {
     epoch += 1;
     tombstones.clear();
     retired.clear();
+    homeRequests.clear();
+    homeReceipts.clear();
     removeError.clear();
     removing.clear();
     byId.clear();
@@ -424,6 +467,9 @@ export const useAlertsStore = defineStore("alerts", () => {
     open,
     openCritical,
     stale,
+    homeRequests,
+    homeReceipts,
+    sendHome,
     ackError,
     acking,
     removeError,
