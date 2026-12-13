@@ -101,17 +101,19 @@ const etaOf = (drone: FleetDrone): string | null => eta.forDrone(drone.id);
           :data-testid="`fleet-row-${drone.id}`"
           @click="selection.select(drone.id)"
         >
-          <span
-            class="name"
-            :data-testid="`fleet-row-name-${drone.id}`"
-          >{{ drone.name }}</span>
-          <StatusChip
-            v-if="lost(drone)"
-            state="LOST"
-            tone="crit"
-            text="Link lost"
-            :testid="`fleet-row-chip-${drone.id}`"
-          />
+          <span class="identity">
+            <span
+              class="name"
+              :data-testid="`fleet-row-name-${drone.id}`"
+            >{{ drone.name }}</span>
+            <StatusChip
+              v-if="lost(drone)"
+              state="LOST"
+              tone="crit"
+              text="Link lost"
+              :testid="`fleet-row-chip-${drone.id}`"
+            />
+          </span>
           <span class="sr">ID {{ drone.id }}.</span>
           <span
             v-if="!drone.state"
@@ -216,10 +218,11 @@ h2 small {
   max-height: 40vh;
   overflow-y: auto;
 }
-/* Two lines, 44 px: the name (and the lost link) above, the state, the time to the target and the battery below. */
+/* Reserve the first line for identity. Telemetry can wrap without displacing the name. */
 .row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
   align-items: center;
   gap: 2px var(--space-2);
   width: 100%;
@@ -244,15 +247,22 @@ h2 small {
   background: var(--accent-soft);
   border-color: var(--accent);
 }
+.identity {
+  display: flex;
+  flex: 0 0 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px var(--space-2);
+}
 .name {
   font-size: var(--text-sm);
   font-weight: 500;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 .sub {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
@@ -260,7 +270,7 @@ h2 small {
   font-size: var(--text-xs);
 }
 .waiting {
-  grid-column: 1 / -1;
+  flex-basis: 100%;
   color: var(--muted);
   font-size: var(--text-xs);
 }
