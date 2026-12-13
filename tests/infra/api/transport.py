@@ -56,7 +56,8 @@ class StaticToken:
 
 @dataclass(frozen=True)
 class ProbeAnswer:
-    """What a probe may know of a response: no headers, cookies or body are kept."""
+    """What a probe may know of a response: no cookies or body are kept, and of the headers
+    only the request id and the Content-Security-Policy (neither is a secret)."""
 
     status: int
     media_type: str
@@ -69,6 +70,8 @@ class ProbeAnswer:
     header_request_id: str
     """The ``X-Request-ID`` the server returned."""
     sent_request_id: str
+    security_policy: str
+    """The ``Content-Security-Policy`` the server returned, empty without one."""
 
 
 def _new_correlation_id() -> str:
@@ -171,6 +174,7 @@ class HttpTransport:
             body_request_id=str(fields.get("request_id", "")),
             header_request_id=response.headers.get(CORRELATION_HEADER, ""),
             sent_request_id=correlation_id,
+            security_policy=response.headers.get("content-security-policy", ""),
         )
 
     def _record(

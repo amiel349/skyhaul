@@ -174,6 +174,7 @@ def test_the_web_build_context_is_an_allow_list_without_env_files() -> None:
         "!contracts/openapi",
         "!contracts/schemas",
         "!deploy/web/nginx.conf",
+        "!deploy/web/security-headers.conf",
     ]
     assert {"**/.env", "**/.env.*"} <= set(rules)
 

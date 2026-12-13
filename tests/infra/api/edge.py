@@ -47,6 +47,10 @@ class EdgeProbes:
         """Anonymous ``GET /healthz`` at the API origin."""
         return HttpTransport(self._api, self._log).probe("GET", "/healthz")
 
+    def web_app_page(self) -> ProbeAnswer:
+        """Anonymous ``GET /`` at the web origin: the page that boots the app."""
+        return HttpTransport(self._web, self._log).probe("GET", "/")
+
     def unknown_proxied_route(self) -> ProbeAnswer:
         """Anonymous GET of a path that is not a route, through the web origin's proxy."""
         return HttpTransport(self._web, self._log).probe("GET", RESERVED_MISSING_PATH)
