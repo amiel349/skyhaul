@@ -50,6 +50,16 @@ describe("AlertsView", () => {
     await expect.element(page.getByRole("columnheader", { name: "Acknowledged" })).not.toBeInTheDocument();
   });
 
+  it("links a known aircraft to the map and shows an unknown aircraft as text", async () => {
+    fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Courier 1" }));
+    fakeDb.alerts.add(alertFaketory.build({ id: A1 }), alertFaketory.build({ id: A2, drone_id: "unknown" }));
+    await render();
+
+    await expect.element(page.getByRole("link", { name: "Courier 1" })).toHaveAttribute("href", "/drones/d1");
+    await expect.element(page.getByRole("cell", { name: "unknown" })).toBeVisible();
+    await expect.element(page.getByRole("link", { name: "unknown" })).not.toBeInTheDocument();
+  });
+
   it("shows the exact time of the raise in a tooltip", async () => {
     fakeDb.alerts.add(alertFaketory.build({ id: A1 }));
     await render();

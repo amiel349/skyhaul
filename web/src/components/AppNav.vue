@@ -7,12 +7,14 @@ import type { Permission } from "../auth/permissions";
 import { useMediaQuery } from "../layout/useMediaQuery";
 import { useAlertsStore } from "../stores/alerts";
 import { useAuthStore } from "../stores/auth";
+import { useSelectionStore } from "../stores/selection";
 import IconButton from "./IconButton.vue";
 import { usePopover } from "./usePopover";
 
 const route = useRoute();
 const auth = useAuthStore();
 const alerts = useAlertsStore();
+const selection = useSelectionStore();
 
 const LINKS = [
   { name: "fleet", label: "Map", testid: "nav-map", pages: ["fleet", "drone"] },
@@ -73,7 +75,7 @@ const countId = useId();
         v-for="link in links"
         :key="link.name"
         v-slot="{ href, navigate }"
-        :to="{ name: link.name }"
+        :to="link.name === 'fleet' && selection.selectedId ? { name: 'drone', params: { id: selection.selectedId } } : { name: link.name }"
         custom
       >
         <a

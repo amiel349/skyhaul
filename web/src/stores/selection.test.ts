@@ -43,6 +43,21 @@ describe("selection store", () => {
     expect(selection.follow).toBe(false);
   });
 
+  it("forgets the map viewport and both kinds of draft when the session resets", () => {
+    const selection = useSelectionStore();
+    selection.viewport = { lat: 32, lon: 34, zoom: 14 };
+    selection.inspector = "missions";
+    selection.commandDrafts.set("d1", { type: "GOTO", values: { lat: "32" } });
+    selection.missionDrafts.set("d1", { name: "Draft", stops: [] });
+
+    selection.reset();
+
+    expect(selection.viewport).toBeNull();
+    expect(selection.inspector).toBe("drone");
+    expect(selection.commandDrafts.size).toBe(0);
+    expect(selection.missionDrafts.size).toBe(0);
+  });
+
   it("opens a drone by id: loads an unknown one from the API, flags a 404", async () => {
     server.use(
       http.get(url("/drones/d9"), () => HttpResponse.json(droneFaketory.build({ id: "d9" }))),
