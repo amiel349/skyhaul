@@ -15,7 +15,7 @@ const missions = useMissionsStore();
 <template>
   <section
     class="card"
-    :aria-labelledby="missions.openId ? 'mission-heading' : 'missions-heading'"
+    aria-label="Missions"
     data-testid="mission-panel"
   >
     <h2

@@ -46,7 +46,7 @@ describe("DronesView", () => {
 
     await expect.element(page.getByRole("table", { name: "Drones" })).toBeInTheDocument();
     await expect.element(cell(/^Courier 1/)).toBeInTheDocument();
-    await expect.element(cell("Hovering")).toBeInTheDocument();
+    await expect.element(cell("Hovering").getByText("Hovering", { exact: true })).toHaveAttribute("data-tone", "accent");
     await expect.element(cell(/^64%/)).toBeInTheDocument();
     await expect.element(cell("—")).toBeInTheDocument();
   });

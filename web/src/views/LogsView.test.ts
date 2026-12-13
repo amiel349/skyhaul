@@ -473,6 +473,21 @@ describe("LogsView", () => {
       await expect.poll(() => fakeDb.logs.listedEvents.at(-1)?.get("mission_id")).toBe(M1);
     });
 
+    it("clears an event filter when it leaves no matching mission events", async () => {
+      fakeDb.logs.addEvents(event({ id: 1, mission_id: M1 }));
+      await render();
+      await openEvents();
+      const mission = eventsPanel().getByLabelText("Mission");
+      await userEvent.fill(mission, M2);
+
+      await expect.element(eventsPanel().getByText("No mission events match these filters")).toBeVisible();
+      await userEvent.click(eventsPanel().getByRole("button", { name: "Clear filters" }));
+
+      await expect.element(mission).toHaveValue("");
+      await expect.poll(() => fakeDb.logs.listedEvents.at(-1)?.get("mission_id")).toBeNull();
+      await expect.element(eventsPanel().getByRole("button", { name: "Clear filters" })).not.toBeInTheDocument();
+    });
+
     it("drops the mission filter when the title is only partly typed, and stays valid while suggestions show", async () => {
       fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Courier 1" }));
       fakeDb.missions.add(missionFaketory.build({ id: M1, drone_id: "d1", name: "Roof delivery" }));

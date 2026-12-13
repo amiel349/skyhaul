@@ -405,7 +405,7 @@ async function loadMore(which: LogTab): Promise<void> {
             <template #empty>
               <EmptyState
                 icon="info"
-                :text="commandFiltersOn ? 'No commands match these filters' : 'No commands have been sent in this workspace yet'"
+                :text="commandRangeBackwards ? 'The selected time range has not been applied' : commandFiltersOn ? 'No commands match these filters' : 'No commands have been sent in this workspace yet'"
               >
                 <AppButton
                   v-if="commandFiltersOn"
@@ -638,7 +638,7 @@ async function loadMore(which: LogTab): Promise<void> {
             <template #empty>
               <EmptyState
                 icon="info"
-                :text="eventFiltersOn ? 'No mission events match these filters' : 'Mission activity will appear here when a mission is created or its state changes'"
+                :text="eventRangeBackwards ? 'The selected time range has not been applied' : eventFiltersOn ? 'No mission events match these filters' : 'Mission activity will appear here when a mission is created or its state changes'"
               >
                 <AppButton
                   v-if="eventFiltersOn"

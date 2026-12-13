@@ -85,6 +85,9 @@ describe("BatteryBar", () => {
       const barRect = bar.getBoundingClientRect();
       const readingRect = reading.getBoundingClientRect();
       expect(fill.getBoundingClientRect().width / barRect.width).toBeCloseTo(pct / 100, 2);
+      const style = getComputedStyle(bar);
+      expect(style.outlineStyle).toBe(pct < 20 ? "solid" : "none");
+      if (pct < 20) expect(style.outlineColor).toBe(getComputedStyle(reading).color);
       expect(barRect.top).toBeGreaterThanOrEqual(readingRect.top);
       expect(barRect.bottom).toBeLessThanOrEqual(readingRect.bottom);
     }

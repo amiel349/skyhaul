@@ -402,6 +402,22 @@ describe("MissionList", () => {
     expect(await axeViolations()).toEqual([]);
   });
 
+  it("keeps active and completed chips aligned with long titles and distinct symbols", async () => {
+    await page.viewport(390, 1100);
+    fakeDb.missions.add(
+      missionFaketory.build({ id: "m1", name: "North freight delivery to the distribution hub near the harbour".repeat(2), state: "ACTIVE" }),
+      missionFaketory.build({ id: "m2", name: "Roof delivery", state: "COMPLETED" }),
+    );
+    await renderComponent(MissionList, { user: { role: "dispatcher" } });
+
+    const active = row(/North freight delivery/).getByText("Active", { exact: true });
+    const completed = row(/Roof delivery/).getByText("Completed", { exact: true });
+    await expect.element(active).toHaveAttribute("data-tone", "accent");
+    await expect.element(completed).toHaveAttribute("data-tone", "ok");
+    expect(completed.element().querySelector('[data-icon="check"]')).not.toBeNull();
+    expect(active.element().getBoundingClientRect().right).toBeCloseTo(completed.element().getBoundingClientRect().right, 1);
+  });
+
   it("does not overflow a 390 px screen with a long title", async () => {
     await page.viewport(390, 1100);
     fakeDb.missions.add(missionFaketory.build({ id: "m1", name: "A".repeat(60) + " harbour run to the far north pier", state: "PLANNED" }));

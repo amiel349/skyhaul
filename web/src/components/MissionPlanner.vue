@@ -45,7 +45,7 @@ let draftOwner = selection.selectedId;
 const restored = draftOwner ? selection.missionDrafts.get(draftOwner) : undefined;
 const rows = ref<Row[]>(restored?.stops.map((stop, index) => ({ ...stop, key: index + 1 })) ?? []);
 const name = ref(restored?.name ?? "");
-const editing = ref<number | null>(rows.value[0]?.key ?? null);
+const editing = ref<number | null>(firstInvalidStop() ?? rows.value[0]?.key ?? null);
 /** The live mission the dispatcher is asked to replace, as it was when "Save and launch" was pressed. */
 const replacing = ref<Mission | null>(null);
 /** A replace is running (save, abort): the form stays shut until it is done. */
@@ -64,6 +64,13 @@ const blocked = computed(() => missionBlockedReason(drone.value?.state ?? null, 
 const full = computed(() => rows.value.length >= MAX_WAYPOINTS);
 const draftReason = computed(() => valid.value ? "" : rows.value.length ? "Fix the waypoint fields first" : "Add a waypoint to save");
 const launchReason = computed(() => [draftReason.value, blocked.value].filter(Boolean).join(". "));
+
+function firstInvalidStop(errors: Record<string, string[]> = {}): number | null {
+  const bad = rows.value.find((row, index) =>
+    !validatePayload("GOTO", row).ok || FIELDS.some((field) => errors[`waypoints.${index}.${field.name}`]?.length),
+  );
+  return bad?.key ?? null;
+}
 
 function fieldError(index: number, name: FieldName): string | null {
   const result = checked.value[index];
@@ -125,7 +132,7 @@ watch(() => selection.selectedId, (id) => {
   const next = id ? selection.missionDrafts.get(id) : undefined;
   rows.value = next?.stops.map((stop) => ({ ...stop, key: ++nextKey })) ?? [];
   name.value = next?.name ?? "";
-  editing.value = rows.value[0]?.key ?? null;
+  editing.value = firstInvalidStop() ?? rows.value[0]?.key ?? null;
   saved = false;
   mapPick.endRoute();
 });
@@ -184,6 +191,7 @@ async function save(start: boolean, replace: boolean): Promise<void> {
     return;
   }
   serverFields.value = result.fields ?? {};
+  editing.value = firstInvalidStop(serverFields.value) ?? editing.value;
   error.value = result.message;
 }
 
@@ -268,12 +276,7 @@ function confirmReplace(): void {
                 :aria-expanded="editing === row.key"
                 @click="editing = editing === row.key ? null : row.key"
               >
-                <span class="sr-only">Edit </span>
-                <span>Waypoint {{ index + 1 }}</span>
-                <span
-                  v-if="editing !== row.key"
-                  class="muted"
-                >{{ row.lat || "—" }}°, {{ row.lon || "—" }}° · {{ row.altitude_m || "—" }} m</span>
+                Edit waypoint {{ index + 1 }}
               </AppButton>
               <IconButton
                 icon="close"
@@ -281,19 +284,28 @@ function confirmReplace(): void {
                 :data-testid="`mission-waypoint-${index + 1}-remove`"
                 @click="rows.splice(index, 1)"
               />
+              <p
+                v-if="editing !== row.key"
+                class="stop-summary muted"
+              >
+                {{ row.lat || "—" }}°, {{ row.lon || "—" }}° · {{ row.altitude_m || "—" }} m
+              </p>
               <div
                 v-if="editing === row.key"
                 class="stop-fields"
               >
-                <label
+                <div
                   v-for="field in FIELDS"
                   :key="field.name"
-                  :for="`mission-${row.key}-${field.name}`"
+                  class="stop-field"
                 >
-                  {{ field.label }}<span
-                    v-if="field.name !== 'altitude_m'"
-                    aria-hidden="true"
-                  > ({{ field.unit }})</span>
+                  <div>
+                    <label :for="`mission-${row.key}-${field.name}`">{{ field.label }}</label><span
+                      v-if="field.name !== 'altitude_m'"
+                      class="muted"
+                      aria-hidden="true"
+                    > ({{ field.unit }})</span>
+                  </div>
                   <input
                     :id="`mission-${row.key}-${field.name}`"
                     v-model="row[field.name]"
@@ -305,7 +317,7 @@ function confirmReplace(): void {
                     :aria-describedby="fieldError(index, field.name) ? `mission-${row.key}-${field.name}-error` : undefined"
                     :data-testid="`mission-waypoint-${index + 1}-${field.name.replace('_', '-')}`"
                   >
-                </label>
+                </div>
               </div>
             </div>
             <template
@@ -486,20 +498,14 @@ fieldset {
   gap: var(--space-1);
   min-width: 0;
 }
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
 .edit-stop {
   justify-content: flex-start;
   flex: 1;
   min-width: 0;
-  flex-wrap: wrap;
   text-align: start;
+}
+.stop-summary {
+  grid-column: 1 / -1;
   overflow-wrap: anywhere;
 }
 .stop-fields {
@@ -509,7 +515,7 @@ fieldset {
   gap: var(--space-1);
   padding: var(--space-1) 0;
 }
-.stop-fields label {
+.stop-field {
   display: grid;
   gap: var(--space-1);
   min-width: 0;

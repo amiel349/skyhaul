@@ -227,7 +227,11 @@ describe("MissionPlanner", () => {
   it("fits a 390 px screen with three stops", async () => {
     await page.viewport(390, 1100);
     await renderPlanner();
-    for (let i = 0; i < 3; i++) await userEvent.click(button("Add waypoint"));
+    for (let i = 0; i < 3; i++) {
+      await userEvent.click(button("Add waypoint"));
+      await userEvent.fill(latitude(), "32.012345678912345");
+      await userEvent.fill(longitude(), "34.012345678912345");
+    }
 
     await expect.element(page.getByRole("group", { name: "Waypoint 3" })).toBeVisible();
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);

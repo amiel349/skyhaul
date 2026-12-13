@@ -69,6 +69,7 @@ describe("DronePanel", () => {
     await expect.element(shown("Alpha")).toBeInTheDocument();
     await expect.element(await fact("State")).toMatchTextContent("Hovering");
     await expect.element(page.getByTestId("drone-panel-flight-state")).toHaveAttribute("data-state", "HOVERING");
+    await expect.element(page.getByTestId("drone-panel-flight-state")).toHaveAttribute("data-tone", "accent");
     await expect.element(await fact("Battery")).toMatchTextContent("64%");
     await expect.element(await fact("Battery")).toMatchTextContent("about 12 min left");
     await expect.element(await fact("Speed")).toMatchTextContent("7 m/s");
