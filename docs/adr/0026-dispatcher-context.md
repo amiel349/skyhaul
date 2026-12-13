@@ -14,7 +14,7 @@ The selected aircraft and open mission currently have independent lifetimes. Swi
 
 Keep the existing Pinia stores as owners of aircraft selection and mission data. Coordinate changes through explicit actions. Opening a map mission selects its owner and shows its route. Changing or clearing aircraft closes an incompatible detail and clears its overlay. Loading an unknown or removed owner must never leave actionable controls bound to the previous owner. A mission history row may still be read without a live aircraft.
 
-Use the latest navigation intent to discard stale loads, including A → B → A. Explicit deep links take precedence over remembered state. Restore only valid in-memory context for the same account and simulation. Reset on sign-out, account change and namespace replacement. Keep drafts scoped by aircraft, invalidate obsolete inputs and never restore a pending confirmation or automatically send.
+Use the latest navigation intent to discard stale loads, including A → B → A. Explicit deep links take precedence over remembered state. Restore only valid in-memory context for the same account and simulation. Reset on sign-out, account change and namespace replacement. Keep drafts scoped by aircraft, invalidate obsolete inputs and never restore a command confirmation from saved workspace state or automatically send. SkyhaulAI owns its conversation independently. An unconfirmed proposal survives page changes within the same session and resets on account or simulation change.
 
 ### Command evidence
 
