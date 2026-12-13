@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import type { components } from "@contracts/api/copilot-api.v1";
+import { commandLabel, COMMAND_STATUS_LABEL, rejectionReason } from "../commands/outcome";
 import { formatPlanned } from "../eta/display";
 import { useCommandsStore } from "../stores/commands";
 import { useFleetStore } from "../stores/fleet";
@@ -194,9 +195,10 @@ const rows = computed(() => props.proposal.steps.map((step, index) => {
               :key="id"
             >
               <template v-if="row">
-                <span class="command">{{ row.type }} · {{ row.status }}</span>
+                <span>{{ commandLabel(row.type) }} · {{ COMMAND_STATUS_LABEL[row.status] }}</span>
+                <span class="command"> · {{ row.type }} · {{ row.status }}</span>
                 <span v-if="row.status === 'NACKED' && row.nack_reason === 'INJECTED'"> · Demo fault rejected this command.</span>
-                <span v-else-if="row.status === 'NACKED'"> · {{ row.nack_reason }} {{ row.nack_detail }}</span>
+                <span v-else-if="row.status === 'NACKED'"> · {{ rejectionReason(row.nack_reason) }} {{ row.nack_detail }}</span>
               </template>
               <template v-else>
                 Awaiting drone reply · {{ id }}

@@ -76,7 +76,7 @@ describe("useAlertGoHome", () => {
     expect(page.going(critical)).toBe(false);
     expect(page.outcome(low)?.text).toContain("Check the drone before retrying");
     useCommandsStore().applyUpdate(commandFaketory.build({ id: "cmd-1", type: "RETURN_HOME", status: "ACKED", late: true }));
-    expect(page.outcome(low)?.text).toContain("accepted Return home");
+    expect(page.outcome(low)?.text).toContain("accepted Go home");
     useAlertsStore().purgeNamespace("d1");
     expect(tray.outcome(low)).toBeNull();
   });

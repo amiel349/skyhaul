@@ -64,7 +64,7 @@ describe("ChatProposal", () => {
   });
 
   it.each([
-    ["INVALID_STATE", "<b>already armed</b>", /INVALID_STATE <b>already armed<\/b>/],
+    ["INVALID_STATE", "<b>already armed</b>", /Invalid flight state <b>already armed<\/b>/],
     ["INJECTED", "NACK_NEXT", /Demo fault rejected this command/],
   ] as const)("shows an uncertain launch with its confirmed command's %s refusal", async (reason, detail, expected) => {
     const step = chatFaketory.step({ operation: "create_and_start_mission" });
@@ -84,7 +84,8 @@ describe("ChatProposal", () => {
     await expect.element(page.getByTestId("chat-proposal-result")).toHaveAttribute("data-state", "UNCERTAIN");
     await expect.element(page.getByText("Check the fleet.")).toBeInTheDocument();
     await userEvent.click(page.getByRole("button", { name: "Command details" }));
-    await expect.element(page.getByText("ARM · NACKED")).toBeInTheDocument();
+    await expect.element(page.getByText("Arm · Rejected", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("· ARM · NACKED", { exact: true })).toBeVisible();
     await expect.element(page.getByText(expected)).toBeInTheDocument();
   });
 
