@@ -105,10 +105,13 @@ function resizeMap(): void {
   const after = map.getSize();
   if (!position || !wasVisible || after.y >= before.y || mapPick.active) return;
   // Retain the visible aircraft and its label when the tray takes space at the bottom.
-  const labelWidth = marker?.getTooltip()?.getElement()?.offsetWidth ?? 0;
+  const label = marker?.getTooltip()?.getElement();
+  const attribution = map.attributionControl?.getContainer();
+  const right = (label?.offsetWidth ?? 0) + 16;
+  const bottom = (attribution?.offsetHeight ?? 0) + (label?.offsetHeight ?? 0) / 2 + 8;
   map.panInside(position, {
     paddingTopLeft: [16, 16],
-    paddingBottomRight: [Math.min(labelWidth + 16, after.x / 2), 28],
+    paddingBottomRight: [Math.min(right, after.x / 2), Math.min(bottom, after.y / 2)],
     animate: false,
   });
 }
@@ -371,7 +374,7 @@ onMounted(() => {
     ? (import.meta.env.VITE_TILE_ATTRIBUTION ?? "")
     : DEFAULT_ATTRIBUTION;
   if (import.meta.env.MODE !== "test") {
-    L.control.attribution({ prefix: false }).addAttribution(attribution).addTo(map);
+    map.attributionControl = L.control.attribution({ prefix: false }).addAttribution(attribution).addTo(map);
   }
   applyTiles();
   createOverlayLayers(map);

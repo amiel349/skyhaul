@@ -6,6 +6,7 @@ import area from "../../../contracts/geo/demo-area.v1.json";
 import { useFleetStore } from "../stores/fleet";
 import { useMapPickStore } from "../stores/mapPick";
 import { useSelectionStore } from "../stores/selection";
+import { DEFAULT_ATTRIBUTION } from "./tiles";
 import { token, useThemeStore } from "../theme/theme";
 import { fakeDb } from "../../tests/fake-db";
 import { THEMES, axeViolations, useTheme } from "../../tests/axe";
@@ -461,7 +462,10 @@ describe("FleetMap", () => {
     await userEvent.click(page.getByRole("button", { name: "Zoom in" }));
     useSelectionStore(pinia).select("d1");
     await expect.element(marker("Drone d1")).toHaveAttribute("data-selected", "true");
+    // Leaflet owns the viewport and tooltip geometry. The spy exposes its real map instance.
     const map = moved.mock.contexts[0] as L.Map;
+    // The browser suite omits attribution by default. Add the production control for this geometry check.
+    map.attributionControl = L.control.attribution({ prefix: false }).addAttribution(DEFAULT_ATTRIBUTION).addTo(map);
     map.panTo([area.center.lat, area.center.lon], { animate: false });
     map.panBy([0, -152], { animate: false });
     await settleCanvas();
@@ -470,10 +474,37 @@ describe("FleetMap", () => {
 
     await expect.poll(() => map.getSize().y).toBeLessThan(250);
     await expect.poll(() => {
-      const mapBottom = fleetMap().element().getBoundingClientRect().bottom;
-      return mapBottom - marker("Drone d1").element().getBoundingClientRect().bottom;
-    }).toBeGreaterThan(15);
+      // Leaflet places the label inside a padded tooltip, above its attribution controls.
+      const label = marker("Drone d1").element().closest(".leaflet-tooltip")!;
+      const attribution = map.attributionControl.getContainer()!;
+      return attribution.getBoundingClientRect().top - label.getBoundingClientRect().bottom;
+    }).toBeGreaterThanOrEqual(0);
     await settleCanvas();
+  });
+
+  it("does not pull an off-screen selected aircraft into view when the map shrinks", async () => {
+    const resized = vi.spyOn(L.Map.prototype, "invalidateSize");
+    const { pinia, container } = await renderMap(
+      droneFaketory.build({ id: "d1", state: liveStateFaketory.build({ position: at(area.center.lat, area.center.lon) }) }),
+    );
+    await mapIsReady();
+    await userEvent.click(page.getByRole("button", { name: "Zoom in" }));
+    useSelectionStore(pinia).select("d1");
+    await expect.element(marker("Drone d1")).toHaveAttribute("data-selected", "true");
+    // Leaflet owns the viewport. Use the real map retained by the resize spy to pan off the aircraft.
+    const map = resized.mock.contexts[0] as L.Map;
+    const aircraft = L.latLng(area.center.lat, area.center.lon);
+    map.panBy([0, -map.getSize().y], { animate: false });
+    await settleCanvas();
+    expect(map.getBounds().contains(aircraft)).toBe(false);
+    const centre = map.getCenter();
+
+    container.style.height = "240px";
+
+    await expect.poll(() => map.getSize().y).toBeLessThan(250);
+    await settleCanvas();
+    expect(map.getBounds().contains(aircraft)).toBe(false);
+    expect(map.project(map.getCenter()).distanceTo(map.project(centre))).toBeLessThanOrEqual(1);
   });
 
   it("stops fitting the area once the user has taken over the map", async () => {
