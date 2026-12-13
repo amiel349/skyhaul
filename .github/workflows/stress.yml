@@ -1,11 +1,19 @@
 name: Stress test
-run-name: Stress ${{ inputs.test }} x ${{ inputs.runs }}
+run-name: >-
+  ${{ inputs.test && format('Stress {0} x {1}', inputs.test, inputs.runs)
+  || format('Stress of PR {0}', github.event.number) }}
 
 # Runs one test many times in a row on a CI runner, without retries, to prove that a flaky
-# test is fixed (tools/stress.py). Started by hand only; link the run in the fix's pull
-# request. Uses no repository secret and uploads nothing.
+# test is fixed (tools/stress.py). Started by hand, or on a pull request by the "stress"
+# label: then the test is the one of the last "Stress:" comment (tools/stress_request.py).
+# Uses no repository secret and uploads nothing.
+#
+# A label runs the pull request's own code, these checks included: read the diff of a pull
+# request from a fork before labelling it, and check that its newest commit is the one you read.
 
 on:
+  pull_request:
+    types: [labeled]
   workflow_dispatch:
     inputs:
       test:
@@ -20,6 +28,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 env:
   UV_LOCKED: "1"
@@ -27,49 +36,66 @@ env:
 jobs:
   stress:
     name: Stress
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'stress'
     runs-on: ubuntu-latest
     timeout-minutes: 180
-    env:
-      # Data, never pasted into a script.
-      TEST: ${{ inputs.test }}
-      RUNS: ${{ inputs.runs }}
-      E2E: ${{ startsWith(inputs.test, 'tests/api/') || startsWith(inputs.test, 'tests/ui/') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # TEST and RUNS are data: passed through the environment, never pasted into a script.
+      - name: Take the test from the run's inputs
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TEST_INPUT: ${{ inputs.test }}
+          RUNS_INPUT: ${{ inputs.runs }}
+        run: |
+          case "$TEST_INPUT$RUNS_INPUT" in *[$'\n\r']*) echo "one line each" >&2; exit 1 ;; esac
+          printf 'TEST=%s\nRUNS=%s\n' "$TEST_INPUT" "$RUNS_INPUT" >> "$GITHUB_ENV"
+      # Fetching and parsing are two steps: the parser is the pull request's code and gets no token.
+      - name: Read the pull request's comments
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.number }}
+        run: |
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/issues/$NUMBER/comments" > "$RUNNER_TEMP/comments.json"
+      - name: Take the test from those comments
+        if: github.event_name == 'pull_request'
+        run: |
+          python3 -m tools.stress_request < "$RUNNER_TEMP/comments.json" >> "$GITHUB_ENV"
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           enable-cache: true
       - run: uv sync --locked --group e2e
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        if: startsWith(inputs.test, 'web/')
+        if: startsWith(env.TEST, 'web/')
         with:
           package_json_file: web/package.json
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: startsWith(inputs.test, 'web/')
+        if: startsWith(env.TEST, 'web/')
         with:
           node-version-file: web/.nvmrc
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
       - name: Install the web dependencies and Chromium
-        if: startsWith(inputs.test, 'web/')
+        if: startsWith(env.TEST, 'web/')
         working-directory: web
         run: |
           pnpm install --frozen-lockfile
           pnpm exec playwright install --with-deps chromium
 
       - name: Install the pinned Chromium
-        if: env.E2E == 'true'
+        if: startsWith(env.TEST, 'tests/api/') || startsWith(env.TEST, 'tests/ui/')
         run: uv run --group e2e playwright install --with-deps chromium
       - name: Start a fresh E2E stack
-        if: env.E2E == 'true'
+        if: startsWith(env.TEST, 'tests/api/') || startsWith(env.TEST, 'tests/ui/')
         run: make e2e-up
 
       - name: Run the test again and again
         run: make stress
 
       - name: Stop the stack
-        if: always() && env.E2E == 'true'
+        if: always() && (startsWith(env.TEST, 'tests/api/') || startsWith(env.TEST, 'tests/ui/'))
         run: make e2e-down

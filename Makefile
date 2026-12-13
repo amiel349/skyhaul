@@ -78,12 +78,14 @@ test-integration: ## Run integration tests (needs Docker for Testcontainers)
 # can aim these targets at the dev stack.
 E2E_STACK := python3 tools/e2e_stack.py
 WORKERS ?= 4
+# Which suites make e2e runs: SUITES=tests/api for the API tests only.
+SUITES ?= tests/api tests/ui
 # The per-test timeout comes from tests/infra/timeouts.py. To watch the browser while debugging:
 # make e2e HEADED=1 SLOWMO=300 WORKERS=1 ARGS="-k sign_in"
 E2E_BROWSER = $(if $(filter 1,$(HEADED)),--headed) $(if $(SLOWMO),--slowmo $(SLOWMO))
 # CANARY=1 adds tests/canary, which fails on purpose to show what a failure leaves behind.
 E2E_CANARY = $(if $(filter 1,$(CANARY)),tests/canary --skyhaul-canary)
-E2E_PYTEST = uv run --group e2e pytest tests/api tests/ui -n $(WORKERS) --dist loadgroup $(E2E_BROWSER) $(ARGS)
+E2E_PYTEST = uv run --group e2e pytest $(SUITES) -n $(WORKERS) --dist loadgroup $(E2E_BROWSER) $(ARGS)
 E2E_FRESH = $(filter 1,$(FRESH))
 # What one run of a set (main or flaky) writes. It is removed first, so nothing of an earlier run
 # is reported or uploaded as this one's.
