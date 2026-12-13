@@ -14,10 +14,16 @@ import type {
 import { useCommandsStore } from "./commands";
 import { namespaceOf, retiredNamespaces } from "./namespace";
 
-interface HomeReceipt {
+interface HomeAttempt {
   droneId: string;
-  commandId: string;
   receivedAt: number;
+  commandId: string | null;
+}
+
+interface HomeError {
+  expiresAt: number;
+  error: string;
+  droneId: string;
 }
 
 export type SeverityFilter = AlertSeverity | "ALL";
@@ -112,8 +118,8 @@ export const useAlertsStore = defineStore("alerts", () => {
   /** The server has more open alerts than the ones we hold (the first page of the open alerts had a next page). */
   const openMore = ref(false);
   // The Map tray and Alerts page share a send guard per aircraft and a receipt per event.
-  const homeRequests = shallowReactive(new Map<string, HomeReceipt | "sending">());
-  const homeReceipts = shallowReactive(new Map<string, HomeReceipt | { droneId: string; error: string }>());
+  const homeRequests = shallowReactive(new Map<string, HomeAttempt>());
+  const homeReceipts = shallowReactive(new Map<string, HomeAttempt | HomeError>());
   const ackError = shallowReactive(new Map<string, string>());
   const acking = shallowReactive(new Set<string>());
   const removeError = shallowReactive(new Map<string, string>());
@@ -165,12 +171,14 @@ export const useAlertsStore = defineStore("alerts", () => {
   const visibleUnread = computed(() => visible.value.filter(isUnread).length);
 
   async function sendHome({ id, drone_id: droneId }: Alert): Promise<void> {
-    if (retired.holds(droneId) || tombstones.has(id) || homeRequests.get(droneId) === "sending") return;
+    if (retired.holds(droneId) || tombstones.has(id)) return;
     const started = epoch;
-    homeRequests.set(droneId, "sending");
-    homeReceipts.delete(id);
+    const attempt = { droneId, receivedAt: serverNow(), commandId: null };
+    homeRequests.set(droneId, attempt);
+    homeReceipts.set(id, attempt);
     const result = await useCommandsStore().send(droneId, "RETURN_HOME", {});
-    if (started !== epoch || retired.holds(droneId)) return;
+    // A delayed POST must not replace the result of a newer retry.
+    if (started !== epoch || retired.holds(droneId) || homeRequests.get(droneId) !== attempt) return;
     if (result.ok) {
       const receipt = { droneId, commandId: result.command.id, receivedAt: serverNow() };
       homeRequests.set(droneId, receipt);
@@ -178,7 +186,8 @@ export const useAlertsStore = defineStore("alerts", () => {
     } else {
       homeRequests.delete(droneId);
       const wait = result.retryAfterS ? ` ${result.retryAfterS} s` : "";
-      if (!tombstones.has(id)) homeReceipts.set(id, { droneId, error: `Return home failed: ${result.message}${wait}` });
+      const expiresAt = serverNow() + (result.retryAfterS ?? 30) * 1000;
+      if (!tombstones.has(id)) homeReceipts.set(id, { droneId, expiresAt, error: `Return home failed: ${result.message}${wait}` });
     }
   }
 

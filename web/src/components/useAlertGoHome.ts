@@ -16,6 +16,8 @@ import { useNow } from "./useNow";
 const FRESH_MS = 5_000;
 const REPLY_MS = 10_000;
 const PENDING_MS = 30_000;
+const WARNING_EXPIRY_MS = 60_000;
+const RETURNING_REASON = "Already returning home";
 
 // A missing socket event must not leave the controls busy indefinitely. The actual result
 // still comes from the command store, including late replies after this UI window.
@@ -59,7 +61,7 @@ export function useAlertGoHome(
     const live = connection.status === "live";
     if (live && state?.link === "UP" && state.flight_state === "RETURNING") {
       const seen = Date.parse(state.last_seen_at ?? state.ts ?? "");
-      if (Math.abs(now.value - seen) < FRESH_MS) return "Already returning home";
+      if (Math.abs(now.value - seen) < FRESH_MS) return RETURNING_REASON;
     }
     return blockedReason("RETURN_HOME", state, live);
   }
@@ -67,7 +69,7 @@ export function useAlertGoHome(
   function going({ drone_id: id }: Alert): boolean {
     const request = store.homeRequests.get(id);
     if (!request) return false;
-    if (request === "sending") return true;
+    if (!request.commandId) return now.value - request.receivedAt < PENDING_MS;
     const command = commands.forDrone(id).find((row) => row.id === request.commandId);
     return !!command && stillWaiting(command, request.receivedAt, now.value);
   }
@@ -75,10 +77,17 @@ export function useAlertGoHome(
   function outcome(alert: Alert): Outcome | null {
     const sent = store.homeReceipts.get(alert.id);
     if (!sent || !canCommand.value) return null;
-    if ("error" in sent) return { text: sent.error, failed: true };
+    const returning = blocked(alert) === RETURNING_REASON;
+    if ("error" in sent) return returning || now.value >= sent.expiresAt ? null : { text: sent.error, failed: true };
+    const age = now.value - sent.receivedAt;
+    if (!sent.commandId) {
+      if (age < PENDING_MS || age >= WARNING_EXPIRY_MS || returning) return null;
+      return { text: "Request unconfirmed. Check the drone before retrying.", failed: true };
+    }
     const command = commands.forDrone(sent.droneId).find((row) => row.id === sent.commandId);
     if (!command) return null;
     if ((command.status === "PENDING" || command.status === "SENT") && !stillWaiting(command, sent.receivedAt, now.value)) {
+      if (returning || age >= WARNING_EXPIRY_MS) return null;
       return { text: "Return home has no recent update. Check the drone before retrying.", failed: true };
     }
     return commandOutcome(command, COMMAND_LABEL.RETURN_HOME);

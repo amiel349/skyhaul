@@ -81,6 +81,50 @@ describe("useAlertGoHome", () => {
     expect(tray.outcome(low)).toBeNull();
   });
 
+  it("bounds a stalled POST across views and ignores its late error after a retry", async () => {
+    let release = (): void => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    server.use(commandEndpoints.respondWith(503, { gate }));
+    const now = ref(Date.now());
+    const tray = home("dispatcher", now);
+    const page = home("dispatcher", now);
+    const alert = alertFaketory.build();
+    const stalled = tray.send(alert);
+    await expect.poll(() => fakeDb.commands.requests.length).toBe(1);
+    expect(page.going(alert)).toBe(true);
+    now.value += 31_000;
+    expect(page.going(alert)).toBe(false);
+    expect(page.outcome(alert)?.text).toContain("Request unconfirmed");
+    server.use(commandEndpoints.respondWith(429, { retryAfter: 45 }));
+    await page.send(alert);
+    release();
+    await stalled;
+
+    expect(fakeDb.commands.requests).toHaveLength(2);
+    expect(tray.outcome(alert)?.text).toContain("wait 45 s");
+    now.value += 46_000;
+    expect(tray.outcome(alert)).toBeNull();
+  });
+
+  it("waits thirty seconds for a queued command, then retires the warning", () => {
+    const alert = alertFaketory.build();
+    const now = ref(Date.now());
+    const action = home("dispatcher", now);
+    const receipt = { droneId: alert.drone_id, commandId: "queued", receivedAt: now.value };
+    const store = useAlertsStore();
+    store.homeRequests.set(alert.drone_id, receipt);
+    store.homeReceipts.set(alert.id, receipt);
+    useCommandsStore().applyUpdate(commandFaketory.build({ id: "queued", type: "RETURN_HOME", status: "PENDING" }));
+
+    now.value += 11_000;
+    expect(action.going(alert)).toBe(true);
+    now.value += 19_000;
+    expect(action.going(alert)).toBe(false);
+    expect(action.outcome(alert)?.text).toContain("Check the drone");
+    now.value += 30_000;
+    expect(action.outcome(alert)).toBeNull();
+  });
+
   it("drops a reply from the previous session", async () => {
     server.use(commandEndpoints.respondWith(202));
     const action = home("dispatcher");
