@@ -101,7 +101,7 @@ async function confirmDelete(): Promise<void> {
             <RelTime :iso="item.created_at" />
             <span class="context">{{ contextText(item) }}</span>
             <RowMenu
-              class="menu"
+              class="row-actions"
               :label="`More actions for the feedback from ${item.created_at}`"
               :items="[{ key: 'delete', label: 'Delete', tone: 'danger' }]"
               testid="feedback-row-menu"
@@ -184,7 +184,9 @@ h1 {
   list-style: none;
 }
 .row {
+  position: relative;
   padding: var(--space-3);
+  padding-right: calc(var(--space-5) + var(--space-5));
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
@@ -202,8 +204,10 @@ h1 {
 .context {
   color: var(--muted);
 }
-.menu {
-  margin-left: auto;
+.row-actions {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
 }
 .message {
   margin: var(--space-2) 0 0;

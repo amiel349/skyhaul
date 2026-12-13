@@ -171,11 +171,11 @@ async function submit(): Promise<void> {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  min-width: min(420px, 80vw);
 }
 .field {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: var(--space-1);
 }
 .label {
@@ -183,6 +183,8 @@ async function submit(): Promise<void> {
   font-weight: 600;
 }
 textarea {
+  box-sizing: border-box;
+  width: 100%;
   resize: vertical;
   padding: var(--space-2);
   border: 1px solid var(--control-line);
