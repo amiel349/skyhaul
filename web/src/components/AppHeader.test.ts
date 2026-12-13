@@ -84,6 +84,20 @@ describe("AppHeader", () => {
     await expect.element(page.getByRole("status")).toHaveTextContent("Reconnecting…");
   });
 
+  // At 1280 px, where the feedback button shows its "Feedback" label. Narrower widths are issue 245: the header
+  // can overflow there on any branch, by how much depends on the fonts of the machine.
+  it("keeps the account menu on screen at 1280 px, with the long offline notice showing", async () => {
+    const width = 1280;
+    await page.viewport(width, 800);
+
+    await renderWithSimulation("visitor");
+
+    // Nothing is connected in a component test, so the badge says "Offline, data may be stale": its longest text.
+    await expect.element(page.getByText("Offline, data may be stale")).toBeVisible();
+    const account = page.getByRole("button", { name: /^Account menu for / });
+    expect(account.element().getBoundingClientRect().right).toBeLessThanOrEqual(width);
+  });
+
   it("keeps one 52 px row at 390 px: the links fold, and the launcher keeps its name as an icon of 44 px", async () => {
     await page.viewport(390, 800);
     await renderWithSimulation("visitor");
