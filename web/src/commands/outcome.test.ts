@@ -13,6 +13,12 @@ describe("commandOutcome", () => {
     expect(commandOutcome(commandFaketory.build({ status }), "Land")).toEqual({ text, failed });
   });
 
+  it("explains an injected rejection without repeating the protocol code", () => {
+    const command = commandFaketory.build({ status: "NACKED", nack_reason: "INJECTED", nack_detail: "NACK_NEXT" });
+
+    expect(commandOutcome(command, "Arm")).toEqual({ text: "Demo fault rejected Arm.", failed: true });
+  });
+
   it("gives the reason and the detail of a refusal", () => {
     const command = commandFaketory.build({ status: "NACKED", nack_reason: "INVALID_STATE", nack_detail: "mission active" });
 

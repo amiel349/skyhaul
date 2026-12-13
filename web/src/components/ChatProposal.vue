@@ -128,7 +128,8 @@ const rows = computed(() => props.proposal.steps.map((step, index) => {
           >
             <template v-if="row">
               <span class="command">{{ row.type }} · {{ row.status }}</span>
-              <span v-if="row.status === 'NACKED'"> · {{ row.nack_reason }} {{ row.nack_detail }}</span>
+              <span v-if="row.status === 'NACKED' && row.nack_reason === 'INJECTED'"> · Demo fault rejected this command.</span>
+              <span v-else-if="row.status === 'NACKED'"> · {{ row.nack_reason }} {{ row.nack_detail }}</span>
             </template>
             <template v-else>
               Awaiting drone reply · {{ id }}

@@ -18,6 +18,7 @@ async function renderFor(droneId: string, role: User["role"] = "visitor", curren
   fakeDb.sandbox.enable(current);
   const view = await renderComponent(BreakSomething, { props: { droneId }, user: { role } });
   await useSandboxStore(view.pinia).refresh();
+  return view;
 }
 
 const section = () => page.getByRole("region", { name: "Break something" });
@@ -31,9 +32,9 @@ async function openTools() {
 
 describe("BreakSomething", () => {
   it.each([
-    ["Drop link for 30 s", "LINK_LOSS_30S", "Link dropped for 30 s"],
-    ["Reject next command", "NACK_NEXT", "will refuse its next command"],
-    ["Drain battery", "BATTERY_DRAIN", "drains 20 times faster for 60 s"],
+    ["Drop link for 30 s", "LINK_LOSS_30S", "Demo accepted a 30 s link drop"],
+    ["Reject next command", "NACK_NEXT", "Demo accepted a one-time command rejection"],
+    ["Drain battery", "BATTERY_DRAIN", "Demo accepted 20× battery drain for 60 s"],
   ])("%s sends %s for this drone and says what happens", async (name, action, said) => {
     await renderFor(OWN);
     await openTools();
@@ -42,7 +43,46 @@ describe("BreakSomething", () => {
     if (action === "BATTERY_DRAIN") await userEvent.click(dialog().getByRole("button", { name: "Drain battery" }));
 
     await expect.element(page.getByRole("status")).toMatchTextContent(said);
+    await expect.element(page.getByRole("time")).toHaveTextContent("just now");
     expect(fakeDb.sandbox.faults).toEqual([{ drone_id: OWN, action }]);
+  });
+
+  it("clears the receipt and drain confirmation when switching drones", async () => {
+    const view = await renderFor(OWN);
+    await openTools();
+    await userEvent.click(button("Reject next command"));
+    await expect.element(page.getByRole("status")).toMatchTextContent("one-time");
+    await userEvent.click(button("Drain battery"));
+    await expect.element(dialog()).toBeVisible();
+
+    await view.rerender({ droneId: `${NS}-d002` });
+
+    await expect.element(dialog()).not.toBeInTheDocument();
+    await expect.element(page.getByRole("status")).toBeEmptyDOMElement();
+    await expect.element(page.getByRole("time")).not.toBeInTheDocument();
+    expect(fakeDb.sandbox.faults).toHaveLength(1);
+  });
+
+  it("ignores a late fault error after switching away and back", async () => {
+    const view = await renderFor(OWN);
+    await openTools();
+    let release = (): void => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    worker.use(sandboxEndpoints.faultRefused(404, "not_found", { gate }));
+    const reads = fakeDb.sandbox.reads;
+
+    await userEvent.click(button("Reject next command"));
+    await expect.element(button("Drain battery")).toBeDisabled();
+    await view.rerender({ droneId: `${NS}-d002` });
+    await expect.element(button("Drain battery")).toBeEnabled();
+    await view.rerender({ droneId: OWN });
+    await expect.element(button("Reject next command")).toBeDisabled();
+    release();
+
+    // The 404 triggers a refresh, so the old request has finished by this point.
+    await expect.poll(() => fakeDb.sandbox.reads).toBeGreaterThan(reads);
+    await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+    await expect.element(button("Drain battery")).toBeEnabled();
   });
 
   it("is folded into a Break something (demo) disclosure, with no permanent warning", async () => {
