@@ -221,7 +221,7 @@ describe("FleetView", () => {
     view.container.style.cssText = "height:100vh;display:flex;flex-direction:column";
     await expect.element(page.getByText("No open alerts")).toBeVisible();
     const tray = page.getByRole("region", { name: "Alerts" }).element();
-    await expect.poll(() => tray.getBoundingClientRect().height).toBe(156);
+    await expect.poll(() => tray.getBoundingClientRect().height).toBe(38);
     const trayHeight = tray.getBoundingClientRect().height;
     const handle = bar("Resize map and alerts");
     const initialHeight = Number(handle.element().getAttribute("aria-valuenow"));
@@ -248,20 +248,44 @@ describe("FleetView", () => {
     fakeDb.alerts.add(alertFaketory.build({ severity: "WARNING" }));
     const { view } = await renderView();
     view.container.style.cssText = "height:100vh;display:flex;flex-direction:column";
-    const toggle = page.getByRole("button", { name: "1 open" });
+    const toggle = page.getByRole("button", { name: /^1 open/ });
     await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
     const trayHeight = () => page.getByRole("region", { name: "Alerts" }).element().getBoundingClientRect().height;
-    await expect.poll(trayHeight).toBe(156);
+    await expect.poll(trayHeight).toBe(38);
 
     await userEvent.click(toggle);
-    expect(trayHeight()).toBeGreaterThan(156);
+    expect(trayHeight()).toBeGreaterThan(38);
     await userEvent.click(toggle);
-    expect(trayHeight()).toBe(156);
+    expect(trayHeight()).toBe(38);
 
     focus("Resize map and alerts");
     await userEvent.keyboard("{ArrowUp}");
     await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
-    expect(trayHeight()).toBe(172);
+    await expect.poll(trayHeight).toBeGreaterThanOrEqual(120);
+    const resized = trayHeight();
+    await userEvent.click(toggle);
+    await expect.poll(trayHeight).toBe(38);
+    await userEvent.click(toggle);
+    await expect.poll(trayHeight).toBe(resized);
+  });
+
+  it("makes room for a wrapped priority summary on a narrow screen", async () => {
+    await page.viewport(390, 800);
+    try {
+      fakeDb.alerts.add(alertFaketory.build({ severity: "WARNING", drone_id: "d1" }));
+      fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "North logistics relay for the remote hospital and regional emergency operations base" }));
+      await renderView();
+
+      const toggle = page.getByRole("button", { name: /^1 open.*North logistics relay/ });
+      await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+      const tray = page.getByRole("region", { name: "Alerts" }).element();
+      await expect.poll(() => tray.getBoundingClientRect().height).toBeGreaterThan(38);
+      const bar = toggle.element().getBoundingClientRect();
+      expect(bar.right).toBeLessThanOrEqual(tray.getBoundingClientRect().right);
+      expect(bar.bottom).toBeLessThanOrEqual(tray.getBoundingClientRect().bottom);
+    } finally {
+      await page.viewport(1280, 800);
+    }
   });
 
   it.each([[844, 390], [800, 700], [1200, 400]])("lets the operator enlarge and resize the tray at %i by %i", async (width, height) => {
@@ -269,9 +293,9 @@ describe("FleetView", () => {
     try {
       fakeDb.alerts.add(alertFaketory.build({ severity: "WARNING" }));
       await renderView();
-      const toggle = page.getByRole("button", { name: "1 open" });
+      const toggle = page.getByRole("button", { name: /^1 open/ });
       const trayHeight = () => page.getByRole("region", { name: "Alerts" }).element().getBoundingClientRect().height;
-      await expect.poll(trayHeight).toBe(156);
+      await expect.poll(trayHeight).toBe(38);
 
       await userEvent.click(toggle);
       expect(trayHeight()).toBeGreaterThanOrEqual(220);

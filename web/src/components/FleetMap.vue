@@ -93,6 +93,26 @@ function fitArea(): void {
   );
 }
 
+function resizeMap(): void {
+  if (!map) return;
+  const before = map.getSize();
+  const marker = selection.selectedId ? markers.get(selection.selectedId) : undefined;
+  const position = marker?.getLatLng();
+  const wasVisible = position && map.getBounds().contains(position);
+  map.invalidateSize();
+  fitArea();
+
+  const after = map.getSize();
+  if (!position || !wasVisible || after.y >= before.y || mapPick.active) return;
+  // Retain the visible aircraft and its label when the tray takes space at the bottom.
+  const labelWidth = marker?.getTooltip()?.getElement()?.offsetWidth ?? 0;
+  map.panInside(position, {
+    paddingTopLeft: [16, 16],
+    paddingBottomRight: [Math.min(labelWidth + 16, after.x / 2), 28],
+    animate: false,
+  });
+}
+
 function labelNode(
   id: string,
   text: string,
@@ -374,12 +394,9 @@ onMounted(() => {
   for (const type of ["pointerdown", "wheel", "keydown"]) container.value.addEventListener(type, takeOver, { passive: true });
   fitArea();
   sync();
-  // The card can be resized by the splitters; Leaflet only needs to re-measure, not redraw.
+  // The alert tray and splitters can both change the available map height.
   if (typeof ResizeObserver !== "undefined") {
-    sizeObserver = new ResizeObserver(() => {
-      map?.invalidateSize();
-      fitArea();
-    });
+    sizeObserver = new ResizeObserver(resizeMap);
     sizeObserver.observe(container.value);
   }
 });

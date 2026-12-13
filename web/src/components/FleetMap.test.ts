@@ -452,6 +452,30 @@ describe("FleetMap", () => {
     await vi.waitFor(() => expect(invalidate).toHaveBeenCalled());
   });
 
+  it("keeps a visible selected aircraft and its label above the bottom edge when the map shrinks", async () => {
+    const moved = vi.spyOn(L.Map.prototype, "invalidateSize");
+    const { pinia, container } = await renderMap(
+      droneFaketory.build({ id: "d1", state: liveStateFaketory.build({ position: at(area.center.lat, area.center.lon) }) }),
+    );
+    await mapIsReady();
+    await userEvent.click(page.getByRole("button", { name: "Zoom in" }));
+    useSelectionStore(pinia).select("d1");
+    await expect.element(marker("Drone d1")).toHaveAttribute("data-selected", "true");
+    const map = moved.mock.contexts[0] as L.Map;
+    map.panTo([area.center.lat, area.center.lon], { animate: false });
+    map.panBy([0, -152], { animate: false });
+    await settleCanvas();
+
+    container.style.height = "240px";
+
+    await expect.poll(() => map.getSize().y).toBeLessThan(250);
+    await expect.poll(() => {
+      const mapBottom = fleetMap().element().getBoundingClientRect().bottom;
+      return mapBottom - marker("Drone d1").element().getBoundingClientRect().bottom;
+    }).toBeGreaterThan(15);
+    await settleCanvas();
+  });
+
   it("stops fitting the area once the user has taken over the map", async () => {
     const fit = vi.spyOn(L.Map.prototype, "fitBounds");
     const { container } = await renderMap(droneFaketory.build({ id: "d1", state: null }));
