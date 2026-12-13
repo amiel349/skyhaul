@@ -59,6 +59,7 @@ def test_the_job_that_installs_the_tests_and_decides_can_only_read() -> None:
     assert _job("decide")["permissions"] == {
         "contents": "read",
         "actions": "read",
+        "issues": "read",
         "pull-requests": "read",
     }
     assert _job("decide")["if"] == ON_THE_DEFAULT_BRANCH
