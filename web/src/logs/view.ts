@@ -36,9 +36,9 @@ export const STATUS_TONE: Record<CommandStatus, Tone> = {
   PENDING: "neutral",
   SENT: "neutral",
   ACKED: "ok",
-  NACKED: "crit",
-  TIMED_OUT: "crit",
-  FAILED: "crit",
+  NACKED: "warn",
+  TIMED_OUT: "warn",
+  FAILED: "warn",
 };
 
 export const DASH = "—";

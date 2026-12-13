@@ -22,7 +22,7 @@ describe("commandOutcome", () => {
   it("gives the reason and the detail of a refusal", () => {
     const command = commandFaketory.build({ status: "NACKED", nack_reason: "INVALID_STATE", nack_detail: "mission active" });
 
-    expect(commandOutcome(command, "Land")).toEqual({ text: "The drone refused Land. INVALID_STATE: mission active", failed: true });
+    expect(commandOutcome(command, "Land")).toEqual({ text: "The drone refused Land. Invalid flight state: mission active", failed: true });
   });
 
   it("has a label for every command type", () => {

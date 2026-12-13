@@ -9,8 +9,9 @@ import { useFleetStore } from "../stores/fleet";
 import { useSelectionStore } from "../stores/selection";
 import AppButton from "./AppButton.vue";
 import AppIcon from "./AppIcon.vue";
+import AppTooltip from "./AppTooltip.vue";
 import ConfirmDialog from "./ConfirmDialog.vue";
-import { humanize } from "./format";
+import { alertDetail, alertTitle } from "./alertView";
 import RelTime from "./RelTime.vue";
 import RowMenu from "./RowMenu.vue";
 import StatusChip from "./StatusChip.vue";
@@ -109,7 +110,7 @@ watch(
       const critical = fresh.find((alert) => alert.severity === "CRITICAL" && needsAck(alert));
       if (critical) {
         choice.value = true;
-        announcement.value = `New critical alert: ${critical.code} on ${droneName(critical.drone_id)}`;
+        announcement.value = `New critical alert: ${alertTitle(critical.code)} on ${droneName(critical.drone_id)}`;
       }
     }
     primed = true;
@@ -181,7 +182,7 @@ function confirmRemoval(): void {
           v-if="!expanded && priority"
           class="priority"
           :class="{ crit: priority.severity === 'CRITICAL' }"
-        >· {{ humanize(priority.code) }} on {{ droneName(priority.drone_id) }}</span>
+        >· {{ alertTitle(priority.code) }} on {{ droneName(priority.drone_id) }}</span>
       </button>
       <span
         v-else
@@ -227,10 +228,16 @@ function confirmRemoval(): void {
               :tone="TONE[alert.severity]"
               :testid="`alert-severity-${alert.id}`"
             />
-            <strong
-              class="code"
-              :data-testid="`alert-code-${alert.id}`"
-            >{{ alert.code }}</strong>
+            <AppTooltip :text="alert.code">
+              <template #default="{ id }">
+                <strong
+                  class="code"
+                  tabindex="0"
+                  :aria-describedby="id"
+                  :data-testid="`alert-code-${alert.id}`"
+                >{{ alertTitle(alert.code) }}</strong>
+              </template>
+            </AppTooltip>
             <button
               type="button"
               class="drone"
@@ -253,7 +260,7 @@ function confirmRemoval(): void {
                 :loading="home.going(alert)"
                 :disabled="home.blocked(alert) !== null"
                 :reason="home.blocked(alert) ?? undefined"
-                :aria-label="`Go home: ${droneName(alert.drone_id)}, ${alert.code}`"
+                :aria-label="`Go home: ${droneName(alert.drone_id)}, ${alertTitle(alert.code)}`"
                 :data-testid="`alert-go-home-${alert.id}`"
                 @click="void home.send(alert)"
               >
@@ -263,7 +270,7 @@ function confirmRemoval(): void {
                 v-if="canAck && needsAck(alert)"
                 size="sm"
                 :loading="alerts.acking.has(alert.id)"
-                :aria-label="`Acknowledge ${alert.code} on ${droneName(alert.drone_id)}`"
+                :aria-label="`Acknowledge ${alertTitle(alert.code)} on ${droneName(alert.drone_id)}`"
                 :data-testid="`alert-ack-${alert.id}`"
                 @click="void alerts.ack(alert.id)"
               >
@@ -271,7 +278,7 @@ function confirmRemoval(): void {
               </AppButton>
               <RowMenu
                 v-if="canRemove"
-                :label="`More actions for ${alert.code} on ${droneName(alert.drone_id)}`"
+                :label="`More actions for ${alertTitle(alert.code)} on ${droneName(alert.drone_id)}`"
                 :items="[{ key: 'remove', label: 'Remove', tone: 'danger' }]"
                 :testid="`alert-menu-${alert.id}`"
                 @select="askToRemove(alert)"
@@ -280,10 +287,11 @@ function confirmRemoval(): void {
           </div>
           <!-- Drone text is untrusted: always interpolated, never HTML. -->
           <div
+            v-if="alertDetail(alert)"
             class="message"
             :data-testid="`alert-message-${alert.id}`"
           >
-            {{ alert.message }}
+            {{ alertDetail(alert) }}
           </div>
           <div
             v-if="alert.acknowledged_at"
@@ -346,7 +354,7 @@ function confirmRemoval(): void {
       @cancel="confirming = null"
     >
       <p v-if="confirming">
-        <strong>{{ confirming.code }}</strong> on <strong>{{ droneName(confirming.drone_id) }}</strong> has not been
+        <strong>{{ alertTitle(confirming.code) }}</strong> on <strong>{{ droneName(confirming.drone_id) }}</strong> has not been
         acknowledged yet. It is removed for everyone and cannot be undone.
       </p>
     </ConfirmDialog>
