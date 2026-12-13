@@ -10,7 +10,8 @@ it holds ``pg_try_advisory_lock(reaper key)``, so one instance acts cluster-wide
 4. runs the stop steps again for sandboxes that ended in the last 5 minutes, which removes a
    drone a losing starter spawned or a state the ingestor wrote after the stop;
 5. prunes visitor users whose session is over (``auth.visitors.prune``); staff, an admin
-   with a sandbox included, are never pruned.
+   with a sandbox included, are never pruned;
+6. deletes feedback older than 90 days (``feedback.store.prune``, issue 230).
 
 Every stop is a conditional update that names its reason in the WHERE clause, so an owner's
 activity or another stop in between wins. The lock is session-level on a connection of its
@@ -33,6 +34,7 @@ from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from skyhaul_api.auth import visitors
+from skyhaul_api.feedback import store as feedback
 from skyhaul_api.sandbox import area as geo
 from skyhaul_api.sandbox.manager import SandboxManager
 
@@ -97,6 +99,7 @@ class Reaper:
             ("lost", self._stop_lost),
             ("repeat", self._repeat_stops),
             ("prune", self._prune_visitors),
+            ("feedback", self._prune_feedback),
         ):
             try:
                 step()
@@ -149,6 +152,13 @@ class Reaper:
         recent = Sandbox.state_changed_at > func.now() - REPEAT_STOP_FOR
         for sandbox in self._rows(Sandbox.state.in_((S.STOPPED, S.FAILED)), recent):
             self._manager.stop_again(sandbox.namespace)
+
+    def _prune_feedback(self) -> None:
+        with self._sessions() as session:
+            deleted = feedback.prune(session, datetime.now(UTC))
+            session.commit()
+        if deleted:
+            log.info("pruned %d feedback rows past retention", deleted)
 
     def _prune_visitors(self) -> None:
         with self._sessions() as session:
