@@ -60,7 +60,7 @@ const VIEW_ONLY_BUTTONS = [
   /^Drone$/,
   /^Missions$/,
   /^(\d+\+? open|No open alerts|Loading alerts)/,
-  /^Layers$/,
+  /^Layers\./,
   /^More commands$/,
   /^Return home$/,
   /^Land$/,
@@ -214,7 +214,7 @@ describe("FleetView", () => {
   it("shows the layers menu above the map and the missions panel", async () => {
     await renderView();
     await userEvent.click(button("Missions"));
-    await userEvent.click(button("Layers"));
+    await userEvent.click(button(/^Layers\./));
 
     const menu = page.getByRole("group", { name: "Map layers" });
     await expect.element(menu).toBeVisible();
