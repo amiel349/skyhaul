@@ -75,14 +75,15 @@ export const sandboxEndpoints = {
     }),
   ],
   /** Override: every POST /sandbox/faults is refused. */
-  faultRefused(status: number, error: string, options: { retryAfter?: number } = {}) {
-    return http.post(apiUrl("/sandbox/faults"), () =>
-      refuse(
+  faultRefused(status: number, error: string, options: { retryAfter?: number; gate?: Promise<void> } = {}) {
+    return http.post(apiUrl("/sandbox/faults"), async () => {
+      if (options.gate) await options.gate;
+      return refuse(
         status,
         error,
         options.retryAfter === undefined ? undefined : { "Retry-After": String(options.retryAfter) },
-      ),
-    );
+      );
+    });
   },
   /** Override: every POST /sandbox is refused. Records the request like the happy path. */
   startRefused(status: number, error: string, options: { retryAfter?: number } = {}) {

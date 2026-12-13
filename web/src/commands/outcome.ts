@@ -26,6 +26,7 @@ export function commandOutcome(command: Command, name: string): Outcome {
     case "ACKED":
       return { text: `The drone accepted ${name}.`, failed: false };
     case "NACKED": {
+      if (command.nack_reason === "INJECTED") return { text: `Demo fault rejected ${name}.`, failed: true };
       // The reason and detail are drone text: the caller interpolates the result, never renders it as HTML.
       const why = [command.nack_reason, command.nack_detail].filter(Boolean).join(": ");
       return { text: `The drone refused ${name}. ${why}`.trim(), failed: true };

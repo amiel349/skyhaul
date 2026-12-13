@@ -5,6 +5,7 @@ import { computed, ref, watch } from "vue";
 import type { SandboxFaultAction } from "../api/types";
 import { useAuthStore } from "../stores/auth";
 import { useSandboxStore, type FaultResult } from "../stores/sandbox";
+import RelTime from "./RelTime.vue";
 import AppButton from "./AppButton.vue";
 import ConfirmDialog from "./ConfirmDialog.vue";
 import Disclosure from "./Disclosure.vue";
@@ -21,16 +22,23 @@ const visible = computed(
     sandbox.sandbox.drone_ids.includes(props.droneId),
 );
 
+const confirmingDrain = ref(false);
 const pending = ref<SandboxFaultAction | null>(null);
 const result = ref<FaultResult | null>(null);
 
+// A response can arrive after switching away and back to the same aircraft.
+let generation = 0;
 watch(
   () => props.droneId,
-  () => (result.value = null),
+  () => {
+    generation++;
+    confirmingDrain.value = false;
+    pending.value = null;
+    result.value = null;
+  },
 );
 
 // Draining the battery can leave the drone unable to recover: that is said where it is confirmed, not all the time.
-const confirmingDrain = ref(false);
 function askDrain(): void {
   confirmingDrain.value = true;
 }
@@ -41,13 +49,13 @@ function confirmDrain(): void {
 
 async function inject(action: SandboxFaultAction): Promise<void> {
   if (pending.value) return;
-  const droneId = props.droneId;
+  const started = generation;
   pending.value = action;
   result.value = null;
-  const answer = await sandbox.injectFault(droneId, action);
+  const answer = await sandbox.injectFault(props.droneId, action);
+  if (started !== generation) return;
   pending.value = null;
-  // Another drone is open by now: the answer is not about it.
-  if (droneId === props.droneId) result.value = answer;
+  result.value = answer;
 }
 </script>
 
@@ -96,10 +104,16 @@ async function inject(action: SandboxFaultAction): Promise<void> {
     <!-- Always there, so a screen reader hears the text that appears in it. -->
     <p
       class="done"
-      role="status"
-      data-testid="fault-status"
+      :class="{ empty: !result?.ok }"
     >
-      {{ result?.ok ? result.message : "" }}
+      <span
+        role="status"
+        data-testid="fault-status"
+      >{{ result?.ok ? result.message : "" }}</span>
+      <RelTime
+        v-if="result?.ok"
+        :iso="result.receivedAt"
+      />
     </p>
     <p
       v-if="result && !result.ok"
@@ -139,9 +153,13 @@ p {
   margin: 0;
   font-size: var(--text-xs);
 }
-.done:empty {
-  /* Takes no room until it says something, and stays in the accessibility tree. */
-  display: none;
+.done {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.done.empty {
+  position: absolute;
 }
 .err {
   color: var(--crit);
