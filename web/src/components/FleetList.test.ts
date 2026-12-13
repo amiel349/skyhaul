@@ -1,6 +1,6 @@
 import { droneFaketory, droneStateEventFaketory, liveStateFaketory } from "../../tests/faketories";
 import { page, userEvent } from "vitest/browser";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { useFleetStore } from "../stores/fleet";
 import { fakeDb } from "../../tests/fake-db";
 import { droneEndpoints } from "../../tests/fake-endpoints";
@@ -152,24 +152,35 @@ describe("FleetList", () => {
     await expect.element(row("d2")).toHaveAttribute("aria-pressed", "false");
   });
 
-  it.each(THEMES)("keeps names and telemetry readable at both rail widths in the %s theme", async (theme) => {
-    useTheme(theme);
-    const target = { lat: 32.009, lon: 34.8 };
-    const drones = [
-      droneFaketory.build({ id: "d1", name: "Sandbox drone 1", state: liveStateFaketory.build({ target }) }),
-      droneFaketory.build({ id: "d2", name: "Sandbox drone 2", state: liveStateFaketory.build({ target, battery_pct: 9, link: "LOST" }) }),
-      droneFaketory.build({ id: "d3", name: "NorthTerminalLongDistanceCourier03", state: null }),
-    ];
-    fakeDb.drones.add(...drones);
-    const { pinia, container } = await renderComponent(FleetList);
-    await useFleetStore(pinia).loadAll();
-    await expect.element(row("d1").getByText("ETA about 2 min")).toBeInTheDocument();
-    await expect.element(row("d2").getByText("Link lost")).toBeInTheDocument();
-    await expect.element(row("d2").getByText("CRITICAL 9%")).toBeInTheDocument();
-    await document.fonts.ready;
-
-    for (const width of [200, 260]) {
+  it.each(THEMES.flatMap((theme) => [200, 260].map((width) => ({ theme, width }))))(
+    "keeps names and telemetry readable at $width px in the $theme theme",
+    async ({ theme, width }) => {
+      useTheme(theme);
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-01-01T00:00:10Z"));
+      const near = { lat: 32.001, lon: 34.8 };
+      const target = { lat: 32.009, lon: 34.8 };
+      const drones = [
+        droneFaketory.build({ id: "d1", name: "Sandbox drone 1", state: liveStateFaketory.build({ target }) }),
+        droneFaketory.build({ id: "d2", name: "Sandbox drone 2", state: liveStateFaketory.build({ target, battery_pct: 9, link: "LOST" }) }),
+        droneFaketory.build({ id: "d3", name: "NorthTerminalLongDistanceCourier03", state: null }),
+        droneFaketory.build({ id: "d4", name: "Sandbox drone 4", state: liveStateFaketory.build({ target: near }) }),
+      ];
+      fakeDb.drones.add(...drones);
+      const { pinia, container } = await renderComponent(FleetList);
       container.style.width = `${width}px`;
+      const fleet = useFleetStore(pinia);
+      await fleet.loadAll();
+      await expect.element(row("d1").getByText("ETA about 2 min")).toBeInTheDocument();
+      await expect.element(row("d2").getByText("Link lost")).toBeInTheDocument();
+      await expect.element(row("d2").getByText("CRITICAL 9%")).toBeInTheDocument();
+      // No movement after 30 seconds on an 11-second trip makes the ETA a Delayed chip.
+      vi.setSystemTime(new Date("2026-01-01T00:00:40Z"));
+      const state = liveStateFaketory.build({ target: near, ts: new Date().toISOString() });
+      fleet.applyState(droneStateEventFaketory.build({ drone_id: "d4", state }));
+      await expect.element(row("d4").getByText("Delayed")).toBeInTheDocument();
+      await document.fonts.ready;
+
       for (const drone of drones) {
         const button = row(drone.id);
         const name = button.getByText(drone.name, { exact: true }).element();
@@ -178,8 +189,8 @@ describe("FleetList", () => {
         expect(button.element().getBoundingClientRect().width).toBeLessThanOrEqual(width);
         await expect.element(button).toHaveAttribute("title", `${drone.name} (${drone.id})`);
       }
-    }
-  });
+    },
+  );
 
   it("renders a hostile drone name as text, never as HTML", async () => {
     const hostile = '<img src=x onerror="alert(1)">';
