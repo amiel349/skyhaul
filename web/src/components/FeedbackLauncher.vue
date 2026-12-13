@@ -1,18 +1,17 @@
 <script setup lang="ts">
 // The header's Send feedback button and its dialog (issue 230): an optional 1-5 rating and a message. The
 // app adds what it knows (page, version, copilot mode, simulation state); nothing that names the sender.
+import { storeToRefs } from "pinia";
 import { computed, ref, useId } from "vue";
 import { useRoute } from "vue-router";
 import { useChatStore } from "../stores/chat";
-import { MESSAGE_MAX, useFeedbackStore, type FeedbackContext } from "../stores/feedback";
+import { MESSAGE_MAX, RATINGS, messageLength, useFeedbackStore, type FeedbackContext } from "../stores/feedback";
 import { useSandboxStore } from "../stores/sandbox";
 import ConfirmDialog from "./ConfirmDialog.vue";
 import IconButton from "./IconButton.vue";
 import SegmentedControl from "./SegmentedControl.vue";
 
 const THANKS_MS = 5000;
-const RATINGS = ["1", "2", "3", "4", "5"] as const;
-type Rating = (typeof RATINGS)[number] | "";
 
 const feedback = useFeedbackStore();
 const route = useRoute();
@@ -21,15 +20,15 @@ const sandbox = useSandboxStore();
 
 const id = useId();
 const open = ref(false);
-const rating = ref<Rating>("");
-const message = ref("");
+// The draft is the store's, so it outlives this component: see the store.
+const { draftRating: rating, draftMessage: message } = storeToRefs(feedback);
 const sending = ref(false);
 const error = ref<string | null>(null);
 const thanks = ref(false);
 let thanksTimer: ReturnType<typeof setTimeout> | undefined;
 
 const options = RATINGS.map((value) => ({ value, label: value }));
-const count = computed(() => message.value.length);
+const count = computed(() => messageLength(message.value));
 const tooLong = computed(() => count.value > MESSAGE_MAX);
 const empty = computed(() => rating.value === "" && message.value.trim() === "");
 

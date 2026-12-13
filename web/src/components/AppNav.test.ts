@@ -79,18 +79,21 @@ describe("AppNav", () => {
     expect(router.currentRoute.value.name).toBe("alerts");
   });
 
-  it.each(["dispatcher", "viewer", "visitor"] as const)("has no Logs link for a %s", async (role) => {
+  it.each(["dispatcher", "viewer", "visitor"] as const)("has no Logs or Feedback link for a %s", async (role) => {
     await render("/", role);
 
     await expect.element(link("Logs")).not.toBeInTheDocument();
+    await expect.element(link("Feedback")).not.toBeInTheDocument();
     await expect.element(page.getByRole("link")).toHaveLength(4);
   });
 
-  it("links the logs page for an admin, last", async () => {
+  it("links the logs and the feedback pages for an admin, last", async () => {
     await render("/", "admin");
 
     await expect.element(link("Logs")).toHaveAttribute("href", "/logs");
+    await expect.element(link("Feedback")).toHaveAttribute("href", "/feedback");
     await expect.element(page.getByRole("link").nth(4)).toHaveTextContent("Logs");
+    await expect.element(page.getByRole("link").nth(5)).toHaveTextContent("Feedback");
   });
 
   it("marks Logs as the current page on the logs page", async () => {

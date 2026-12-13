@@ -38,6 +38,22 @@ describe("FeedbackView", () => {
     expect(fakeDb.feedback.items).toEqual([]);
   });
 
+  it("reads the list again when the feedback was already deleted elsewhere", async () => {
+    const gone = feedbackFaketory.build({ message: "Deleted elsewhere" });
+    fakeDb.feedback.add(gone);
+    await render();
+    await expect.element(page.getByText("Deleted elsewhere")).toBeInTheDocument();
+    // Another admin deleted it, and a visitor sent a new one, after this page loaded.
+    fakeDb.feedback.items = [feedbackFaketory.build({ message: "Sent since" })];
+
+    await userEvent.click(page.getByRole("button", { name: /More actions for the feedback/ }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Delete" }));
+    await userEvent.click(page.getByRole("button", { name: "Delete", exact: true }));
+
+    await expect.element(page.getByText("Sent since")).toBeInTheDocument();
+    await expect.element(page.getByText("Deleted elsewhere")).not.toBeInTheDocument();
+  });
+
   it("says so when there is no feedback yet", async () => {
     await render();
 

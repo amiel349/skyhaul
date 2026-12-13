@@ -41,6 +41,16 @@ describe("FeedbackLauncher", () => {
     await expect.element(send()).toBeEnabled();
   });
 
+  it("counts characters as the server does, so an emoji is one", async () => {
+    await render();
+    await open();
+
+    await userEvent.fill(message(), "🛸".repeat(1000));
+
+    await expect.element(page.getByText("1000 / 1000")).toBeInTheDocument();
+    await expect.element(send()).toBeEnabled();
+  });
+
   it("keeps the text and says when to try again after too many sends", async () => {
     worker.use(feedbackEndpoints.sendFailsWith(429, 1800));
     await render();
