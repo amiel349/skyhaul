@@ -4,7 +4,7 @@ import re
 
 from playwright.sync_api import Locator
 
-from tests.infra.ui.widgets.chip import Chip
+from tests.ui.infra.widgets.chip import Chip
 
 
 class CommandRowLocators:

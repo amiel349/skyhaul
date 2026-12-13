@@ -2,9 +2,9 @@ from __future__ import annotations
 
 from playwright.sync_api import Locator
 
-from tests.infra.ui.panels.mission_detail import MissionDetail
-from tests.infra.ui.panels.mission_planner import MissionPlanner
-from tests.infra.ui.widgets.confirm_dialog import ConfirmDialog
+from tests.ui.infra.panels.mission_detail import MissionDetail
+from tests.ui.infra.panels.mission_planner import MissionPlanner
+from tests.ui.infra.widgets.confirm_dialog import ConfirmDialog
 
 
 class MissionRowLocators:

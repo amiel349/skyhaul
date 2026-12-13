@@ -6,7 +6,7 @@ import pytest
 from playwright.sync_api import expect
 
 from tests.infra.api.models import GeoPoint
-from tests.infra.skyhaul import Skyhaul
+from tests.ui.infra.facade import UiSkyhaul
 
 NORTH_DEGREES = 0.004
 """About 450 m: inside the geofence, and far enough that a real drone is still flying while
@@ -20,7 +20,7 @@ area."""
 
 class TestLiveFleet:
     def test_drone_that_comes_online_while_the_page_is_open_appears_in_the_fleet(
-        self, skyhaul: Skyhaul
+        self, skyhaul: UiSkyhaul
     ) -> None:
         fleet_page = skyhaul.ui.fleet.open()
 
@@ -30,7 +30,7 @@ class TestLiveFleet:
         expect(row.locators.flight_state).to_have_attribute("data-state", "LANDED")
         expect(row.locators.battery).to_have_text("64%")
 
-    def test_page_opened_while_a_drone_flies_draws_it_on_the_map(self, skyhaul: Skyhaul) -> None:
+    def test_page_opened_while_a_drone_flies_draws_it_on_the_map(self, skyhaul: UiSkyhaul) -> None:
         courier = skyhaul.drones.fake()
         position = GeoPoint(lat=courier.home.lat + NORTH_DEGREES, lon=courier.home.lon)
         courier.fly_to(position)
@@ -54,7 +54,7 @@ class TestLiveFleet:
 
     @pytest.mark.real_sim
     def test_drone_marker_moves_north_on_the_open_map_after_a_go_to_north(
-        self, skyhaul: Skyhaul
+        self, skyhaul: UiSkyhaul
     ) -> None:
         courier = skyhaul.drones.launch()
         fleet_page = skyhaul.ui.fleet.open()

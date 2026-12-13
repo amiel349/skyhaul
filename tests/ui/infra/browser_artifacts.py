@@ -17,9 +17,9 @@ from pathlib import Path
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Page
 
-from tests.infra.artifacts.browser_log import BrowserLog
 from tests.infra.artifacts.publishing import TestArtifacts
-from tests.infra.ui.sessions import BrowserSession
+from tests.ui.infra.browser_log import BrowserLog
+from tests.ui.infra.sessions import BrowserSession
 
 TYPED_INTO_REASON = (
     "a password was typed in this tab, or that could not be ruled out, and a recording would "

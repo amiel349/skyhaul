@@ -5,7 +5,7 @@ from collections.abc import Mapping
 
 from playwright.sync_api import Locator
 
-from tests.infra.ui.widgets.select import Select
+from tests.ui.infra.widgets.select import Select
 
 
 class CommandFormLocators:

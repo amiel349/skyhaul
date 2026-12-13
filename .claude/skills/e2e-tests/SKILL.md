@@ -51,7 +51,7 @@ from playwright.sync_api import expect  # the only name a test takes from Playwr
 
 from tests.infra.api.models import GeoPoint, MissionState
 from tests.infra.drones.factory import DroneFactory, DroneReserve
-from tests.infra.skyhaul import Skyhaul
+from tests.ui.infra.facade import UiSkyhaul  # a UI test; an API test takes Skyhaul
 
 NORTH_DEGREES = 0.004
 """About 450 m: inside the geofence, and far enough that the mission is still flying while
@@ -67,7 +67,7 @@ class TestMissions:  # no base class
         return suite_drones.reserve(2)
 
     def test_mission_planned_on_the_page_and_launched_becomes_active(
-        self, skyhaul: Skyhaul, reserve: DroneReserve
+        self, skyhaul: UiSkyhaul, reserve: DroneReserve
     ) -> None:
         # Arrange: data through the API and the simulator, never by driving the UI.
         courier = reserve.take()
@@ -91,7 +91,7 @@ class TestMissions:  # no base class
         assert [(w.lat, w.lon) for w in mission.waypoints] == [(target.lat, target.lon)]
 
     def test_second_behaviour_of_the_same_suite(
-        self, skyhaul: Skyhaul, reserve: DroneReserve
+        self, skyhaul: UiSkyhaul, reserve: DroneReserve
     ) -> None:
         courier = reserve.take()  # another drone: nothing the first test did can show here
         ...
@@ -115,7 +115,7 @@ The `real_sim` set stays small: live movement, one command journey, one fault, m
 ```python
 class TestDispatcherCommands:
     def test_command_the_drone_refuses_is_shown_nacked_with_its_reason(
-        self, skyhaul: Skyhaul
+        self, skyhaul: UiSkyhaul
     ) -> None:
         courier = skyhaul.drones.fake()  # registered, landed, on until the test ends
         courier.on_command("ARM", reply=Nack("BATTERY_TOO_LOW"))  # script, then act
@@ -218,7 +218,7 @@ Tests and suites ask only for these. Everything else in `tests/conftest.py` is w
 
 | Fixture | Scope | For |
 |---|---|---|
-| `skyhaul` | test | The facade: actors, `api`, `ui`, `signed_out_ui()`, `as_user(account)`, `new_visitor()`, `drones`, `events`, `missions`, `sessions`, `edge` (fixed probes of the deployed HTTP edge), `sim`, `db`, `waiter`. `drones` and `sim` open the test's namespace on their first use |
+| `skyhaul` | test | The facade: actors, `api`, `as_user(account)`, `new_api_visitor()`, `drones`, `events`, `missions`, `sessions`, `edge` (fixed probes of the deployed HTTP edge), `sim`, `db`, `waiter`. `drones` and `sim` open the test's namespace on their first use. Annotate it `Skyhaul` in `tests/api`. In `tests/ui` it is a `UiSkyhaul` (`tests/ui/infra/facade.py`): annotate it so, and it adds `ui`, `signed_out_ui()`, `new_visitor()` and a `ui` on every actor |
 | `skyhaul_api` | session (per worker) | The admin's `SkyhaulApi`, for class and module setup |
 | `skyhaul_db` | session (per worker) | `postgres` and `redis` named queries, for class and module setup or a test that needs only them |
 | `suite_drones` | class | A `DroneFactory` in the class's own namespace: `register()`, `fake()`, `launch()`, `reserve(n)` |
@@ -313,7 +313,9 @@ Never CSS classes, tags, structure or XPath. A hook that is missing is the front
 
 ## Templates
 
-Each is real code from `tests/infra`. Copy the shape, and add only what a test uses.
+Each is real code from `tests/infra` (the core) or `tests/ui/infra` (the browser layer). Copy the shape, and add only what a test uses.
+
+**Where framework code goes.** Anything that touches Playwright (a page, panel, widget, browser fixture, browser artifact) goes in `tests/ui/infra`. Everything else goes in `tests/infra`, which never imports Playwright or `tests.ui`, so no browser code reaches an API test. `tests/ui/infra` builds on `tests/infra` and never on a suite. `make test-infra` checks the imports (`tests/infra_tests/test_layers.py`).
 
 ### Locators class and panel
 
@@ -441,7 +443,7 @@ class FleetListPanel:
 
 ### Page
 
-Only a page sees the `Page`. It builds its panels from its locators, and the dialogs they need. A new page is also added to `ActorUi` (`ui/actor_ui.py`). The whole of `ui/pages/login.py`:
+Only a page sees the `Page`. It builds its panels from its locators, and the dialogs they need. A new page is also added to `ActorUi` (`tests/ui/infra/actor_ui.py`). The whole of `tests/ui/infra/pages/login.py`:
 
 ```python
 from __future__ import annotations
@@ -451,7 +453,7 @@ from typing import ClassVar
 from playwright.sync_api import Locator, Page
 
 from tests.infra.api.client import Credentials
-from tests.infra.ui.pages.base import BasePage
+from tests.ui.infra.pages.base import BasePage
 
 
 class PasswordInRecordingError(Exception):

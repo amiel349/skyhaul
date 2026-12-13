@@ -22,21 +22,21 @@ from tests.infra.actors import Actors
 from tests.infra.api.client import ApiSessions, Credentials
 from tests.infra.api.domains.sandbox import SandboxApi
 from tests.infra.api.models import Sandbox, SandboxState
-from tests.infra.artifacts.browser_artifacts import BrowserArtifacts
 from tests.infra.artifacts.framework_log import FrameworkLog
 from tests.infra.artifacts.redaction import PLACEHOLDER, Redactor, Secret
 from tests.infra.settings import REQUIRED
-from tests.infra.skyhaul import Skyhaul
 from tests.infra.timeouts import Timeouts
-from tests.infra.ui.pages.login import PasswordInRecordingError
-from tests.infra.ui.scope import VISITOR_LOG_WITHHELD, BrowserScope, VisitorBrowser
-from tests.infra.ui.session_secrets import BrowserSecrets
-from tests.infra.ui.sessions import RoleSessions, SessionFactory
-from tests.infra.ui.visitor_access import VisitorAccess, VisitorNotEnteredError
-from tests.infra.visitor import Visitor, Visitors
 from tests.infra.waiting import Waiter
 from tests.infra_tests.conftest import REPOSITORY, Project
 from tests.infra_tests.test_browser_artifacts import FakeTab, Report
+from tests.ui.infra.browser_artifacts import BrowserArtifacts
+from tests.ui.infra.facade import UiSkyhaul
+from tests.ui.infra.pages.login import PasswordInRecordingError
+from tests.ui.infra.scope import VISITOR_LOG_WITHHELD, BrowserScope, VisitorBrowser
+from tests.ui.infra.session_secrets import BrowserSecrets
+from tests.ui.infra.sessions import RoleSessions, SessionFactory
+from tests.ui.infra.visitor import UiVisitors, Visitor
+from tests.ui.infra.visitor_access import VisitorAccess, VisitorNotEnteredError
 
 WEB = "http://web.test:28080"
 VISIT = "/api/v1/auth/visitor"
@@ -153,17 +153,17 @@ def _waiter_on_a_fake_clock(redactor: Redactor) -> Waiter:
 @pytest.fixture
 def visitors(
     fleet: FakeFleetApi, browsers: FakeBrowsers, redactor: Redactor, framework_log: FrameworkLog
-) -> Visitors:
+) -> UiVisitors:
     client = httpx.Client(base_url="http://stack.test", transport=httpx.MockTransport(fleet))
     sessions = ApiSessions(client, framework_log, redactor)
-    return Visitors(browsers, sessions, _waiter_on_a_fake_clock(redactor), timeout=LIMIT_S)
+    return UiVisitors(browsers, sessions, _waiter_on_a_fake_clock(redactor), timeout=LIMIT_S)
 
 
 # --- one session, seen by the browser and the API client ----------------------------------
 
 
 def test_the_visitors_api_acts_with_the_session_the_app_started_and_never_signs_in(
-    visitors: Visitors, browsers: FakeBrowsers, fleet: FakeFleetApi, redactor: Redactor
+    visitors: UiVisitors, browsers: FakeBrowsers, fleet: FakeFleetApi, redactor: Redactor
 ) -> None:
     visitor = visitors.new()
     browsers.open_page(0, _canary("Access"), user_id="visitor-7")
@@ -181,7 +181,7 @@ def test_the_visitors_api_acts_with_the_session_the_app_started_and_never_signs_
 
 
 def test_the_framework_log_of_a_visitors_calls_holds_no_token(
-    visitors: Visitors, browsers: FakeBrowsers, fleet: FakeFleetApi, framework_log: FrameworkLog
+    visitors: UiVisitors, browsers: FakeBrowsers, fleet: FakeFleetApi, framework_log: FrameworkLog
 ) -> None:
     visitor = visitors.new()
     browsers.open_page(0, _canary("Access"))
@@ -196,7 +196,7 @@ def test_the_framework_log_of_a_visitors_calls_holds_no_token(
 
 
 def test_a_refresh_by_the_page_gives_the_api_client_the_newer_token(
-    visitors: Visitors, browsers: FakeBrowsers, fleet: FakeFleetApi
+    visitors: UiVisitors, browsers: FakeBrowsers, fleet: FakeFleetApi
 ) -> None:
     visitor = visitors.new()
     browsers.open_page(0, _canary("First"))
@@ -218,7 +218,7 @@ def test_a_refresh_by_the_page_gives_the_api_client_the_newer_token(
     ids=["a staff login", "another route", "a refused visit"],
 )
 def test_only_the_answers_that_start_or_renew_a_session_give_a_token(
-    heard: MagicMock, browsers: FakeBrowsers, visitors: Visitors
+    heard: MagicMock, browsers: FakeBrowsers, visitors: UiVisitors
 ) -> None:
     visitor = visitors.new()
 
@@ -229,7 +229,7 @@ def test_only_the_answers_that_start_or_renew_a_session_give_a_token(
 
 
 def test_an_answer_that_cannot_be_read_changes_nothing(
-    browsers: FakeBrowsers, visitors: Visitors
+    browsers: FakeBrowsers, visitors: UiVisitors
 ) -> None:
     visitor = visitors.new()
     browsers.open_page(0, _canary("Kept"))
@@ -243,7 +243,7 @@ def test_an_answer_that_cannot_be_read_changes_nothing(
 
 
 def test_every_visitor_is_new_and_has_a_session_of_its_own(
-    visitors: Visitors, browsers: FakeBrowsers
+    visitors: UiVisitors, browsers: FakeBrowsers
 ) -> None:
     first, second = visitors.new(), visitors.new()
     browsers.open_page(0, _canary("One"), user_id="visitor-1")
@@ -258,7 +258,7 @@ def test_every_visitor_is_new_and_has_a_session_of_its_own(
 
 
 def test_a_visitor_that_never_had_a_simulation_reads_none(
-    visitors: Visitors, browsers: FakeBrowsers, fleet: FakeFleetApi
+    visitors: UiVisitors, browsers: FakeBrowsers, fleet: FakeFleetApi
 ) -> None:
     visitor = visitors.new()
     browsers.open_page(0, _canary("Access"))
@@ -270,7 +270,7 @@ def test_a_visitor_that_never_had_a_simulation_reads_none(
 
 
 def test_a_restart_is_waited_for_by_its_new_namespace_not_by_the_one_it_replaced(
-    visitors: Visitors, browsers: FakeBrowsers, fleet: FakeFleetApi
+    visitors: UiVisitors, browsers: FakeBrowsers, fleet: FakeFleetApi
 ) -> None:
     visitor = visitors.new()
     browsers.open_page(0, _canary("Access"))
@@ -294,7 +294,7 @@ def _bearer(kind: str) -> str:
 
 
 def test_the_simulation_is_stopped_through_the_visitors_own_api(
-    visitors: Visitors, browsers: FakeBrowsers, fleet: FakeFleetApi
+    visitors: UiVisitors, browsers: FakeBrowsers, fleet: FakeFleetApi
 ) -> None:
     visitors.new()
     visitors.new()
@@ -314,7 +314,7 @@ def test_the_simulation_is_stopped_through_the_visitors_own_api(
 
 
 def test_a_stop_is_not_finished_until_the_simulation_has_ended(
-    visitors: Visitors, browsers: FakeBrowsers, fleet: FakeFleetApi
+    visitors: UiVisitors, browsers: FakeBrowsers, fleet: FakeFleetApi
 ) -> None:
     """A stop answers 202 at once; the simulation is STOPPING until the simulator is reset."""
     fleet.simulations += [
@@ -333,7 +333,7 @@ def test_a_stop_is_not_finished_until_the_simulation_has_ended(
 
 
 def test_a_replacement_that_appears_after_the_old_run_ended_is_stopped_too(
-    visitors: Visitors, browsers: FakeBrowsers, fleet: FakeFleetApi
+    visitors: UiVisitors, browsers: FakeBrowsers, fleet: FakeFleetApi
 ) -> None:
     """A restart stops the old run inside its request and only then adds the new one: a
     stop sent in between sees the old run, or nothing, and the new run follows it."""
@@ -354,7 +354,7 @@ def test_a_replacement_that_appears_after_the_old_run_ended_is_stopped_too(
 
 
 def test_a_start_that_was_still_on_its_way_is_found_by_the_second_look(
-    visitors: Visitors, browsers: FakeBrowsers, fleet: FakeFleetApi
+    visitors: UiVisitors, browsers: FakeBrowsers, fleet: FakeFleetApi
 ) -> None:
     """The page opened and the test failed before the app's first start was inserted."""
     visitor = visitors.new()
@@ -374,7 +374,7 @@ def test_a_start_that_was_still_on_its_way_is_found_by_the_second_look(
 
 
 def test_a_visitor_with_no_simulation_is_looked_at_twice_and_nothing_is_stopped(
-    visitors: Visitors, browsers: FakeBrowsers, fleet: FakeFleetApi
+    visitors: UiVisitors, browsers: FakeBrowsers, fleet: FakeFleetApi
 ) -> None:
     visitors.new()
     browsers.open_page(0, _canary("Access"))
@@ -385,7 +385,7 @@ def test_a_visitor_with_no_simulation_is_looked_at_twice_and_nothing_is_stopped(
 
 
 def test_a_simulation_that_never_ends_fails_the_teardown_after_its_limit(
-    visitors: Visitors, browsers: FakeBrowsers, fleet: FakeFleetApi
+    visitors: UiVisitors, browsers: FakeBrowsers, fleet: FakeFleetApi
 ) -> None:
     fleet.simulations += [_simulation("sbone")]  # RUNNING from then on
     visitors.new()
@@ -399,7 +399,7 @@ def test_a_simulation_that_never_ends_fails_the_teardown_after_its_limit(
 
 @pytest.mark.parametrize("status", [202, 204], ids=["stopping", "nothing to stop"])
 def test_stopping_is_idempotent(
-    status: int, visitors: Visitors, browsers: FakeBrowsers, fleet: FakeFleetApi
+    status: int, visitors: UiVisitors, browsers: FakeBrowsers, fleet: FakeFleetApi
 ) -> None:
     fleet.stop_status = status
     fleet.simulations += [_simulation("sbone"), _simulation("sbone", "STOPPED")]
@@ -413,7 +413,7 @@ def test_stopping_is_idempotent(
 
 
 def test_a_visitor_whose_page_never_opened_has_nothing_to_stop(
-    visitors: Visitors, fleet: FakeFleetApi
+    visitors: UiVisitors, fleet: FakeFleetApi
 ) -> None:
     visitors.new()
 
@@ -423,7 +423,7 @@ def test_a_visitor_whose_page_never_opened_has_nothing_to_stop(
 
 
 def test_one_visitors_failed_stop_does_not_leave_the_others_running(
-    visitors: Visitors, browsers: FakeBrowsers, fleet: FakeFleetApi
+    visitors: UiVisitors, browsers: FakeBrowsers, fleet: FakeFleetApi
 ) -> None:
     visitors.new()
     visitors.new()
@@ -441,8 +441,8 @@ def test_one_visitors_failed_stop_does_not_leave_the_others_running(
 
 
 def test_the_facade_stops_the_visitors_when_the_test_ends() -> None:
-    visitors = Mock(spec=Visitors)
-    facade = Skyhaul(
+    visitors = Mock(spec=UiVisitors)
+    facade = UiSkyhaul(
         actors=Mock(spec=Actors),
         browser=Mock(),
         db=Mock(),
@@ -478,10 +478,11 @@ from unittest.mock import MagicMock, Mock
 
 import httpx
 import pytest
-from tests.conftest import framework_log, redactor, settings, skyhaul, waiter
+from tests.conftest import framework_log, redactor, settings, waiter
+from tests.ui.infra.fixtures import skyhaul
 from tests.infra.api.client import ApiSessions
-from tests.infra.ui.scope import VisitorBrowser
-from tests.infra.ui.visitor_access import VisitorAccess
+from tests.ui.infra.scope import VisitorBrowser
+from tests.ui.infra.visitor_access import VisitorAccess
 
 from stack_journal import journal
 
@@ -591,11 +592,11 @@ def test_the_visitors_api_manages_its_own_simulation_without_a_reset_handle() ->
 
 VISITOR_FILES = (
     "tests/infra/visitor.py",
-    "tests/infra/ui/visitor_access.py",
+    "tests/ui/infra/visitor_access.py",
     "tests/infra/api/domains/sandbox.py",
-    "tests/infra/ui/panels/simulation.py",
-    "tests/infra/ui/panels/break_something.py",
-    "tests/infra/ui/widgets/new_simulation_dialog.py",
+    "tests/ui/infra/panels/simulation.py",
+    "tests/ui/infra/panels/break_something.py",
+    "tests/ui/infra/widgets/new_simulation_dialog.py",
 )
 CONTROL_MODULES = ("tests.infra.sim", "tests.infra.namespace", "tests.infra.workspace")
 

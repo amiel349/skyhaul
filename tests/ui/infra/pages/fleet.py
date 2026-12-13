@@ -5,22 +5,22 @@ from typing import ClassVar
 
 from playwright.sync_api import Locator, Page
 
-from tests.infra.ui.pages.app_chrome import AppChromeLocators
-from tests.infra.ui.pages.base import BasePage
-from tests.infra.ui.panels.alerts import AlertsPanel
-from tests.infra.ui.panels.app_nav import AppNav
-from tests.infra.ui.panels.break_something import BreakSomethingPanel
-from tests.infra.ui.panels.command_form import CommandForm
-from tests.infra.ui.panels.command_log import CommandLog
-from tests.infra.ui.panels.copilot import CopilotPanel
-from tests.infra.ui.panels.drone_panel import DronePanel
-from tests.infra.ui.panels.fleet_list import FleetListPanel
-from tests.infra.ui.panels.fleet_map import FleetMapPanel
-from tests.infra.ui.panels.missions import MissionsPanel
-from tests.infra.ui.panels.simulation import SimulationPanel
-from tests.infra.ui.panels.user_menu import UserMenu
-from tests.infra.ui.widgets.confirm_dialog import ConfirmDialog
-from tests.infra.ui.widgets.new_simulation_dialog import NewSimulationDialog
+from tests.ui.infra.pages.app_chrome import AppChromeLocators
+from tests.ui.infra.pages.base import BasePage
+from tests.ui.infra.panels.alerts import AlertsPanel
+from tests.ui.infra.panels.app_nav import AppNav
+from tests.ui.infra.panels.break_something import BreakSomethingPanel
+from tests.ui.infra.panels.command_form import CommandForm
+from tests.ui.infra.panels.command_log import CommandLog
+from tests.ui.infra.panels.copilot import CopilotPanel
+from tests.ui.infra.panels.drone_panel import DronePanel
+from tests.ui.infra.panels.fleet_list import FleetListPanel
+from tests.ui.infra.panels.fleet_map import FleetMapPanel
+from tests.ui.infra.panels.missions import MissionsPanel
+from tests.ui.infra.panels.simulation import SimulationPanel
+from tests.ui.infra.panels.user_menu import UserMenu
+from tests.ui.infra.widgets.confirm_dialog import ConfirmDialog
+from tests.ui.infra.widgets.new_simulation_dialog import NewSimulationDialog
 
 
 class FleetPageLocators:

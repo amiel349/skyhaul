@@ -10,10 +10,10 @@ from typing import Final
 
 from tests.infra.api.client import Account
 from tests.infra.api.models import StaffRole
-from tests.infra.artifacts.browser_artifacts import BrowserArtifacts, TabRecording
-from tests.infra.ui.actor_ui import ActorUi
-from tests.infra.ui.sessions import BrowserSession, RoleSessions, SessionFactory, Tab
-from tests.infra.ui.visitor_access import VisitorAccess
+from tests.ui.infra.actor_ui import ActorUi
+from tests.ui.infra.browser_artifacts import BrowserArtifacts, TabRecording
+from tests.ui.infra.sessions import BrowserSession, RoleSessions, SessionFactory, Tab
+from tests.ui.infra.visitor_access import VisitorAccess
 
 
 @dataclass(frozen=True)

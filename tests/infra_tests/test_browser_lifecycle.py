@@ -13,15 +13,15 @@ import pytest
 from tests.infra.actors import Actors
 from tests.infra.api.client import Account, Credentials
 from tests.infra.api.models import StaffRole, User
-from tests.infra.artifacts.browser_artifacts import BrowserArtifacts
 from tests.infra.artifacts.redaction import Redactor, Secret
-from tests.infra.skyhaul import Skyhaul
 from tests.infra.timeouts import Timeouts
-from tests.infra.ui.browser import BrowserHost
-from tests.infra.ui.network import other_origins
-from tests.infra.ui.pages.login import PasswordInRecordingError
-from tests.infra.ui.scope import BrowserScope
-from tests.infra.ui.sessions import (
+from tests.ui.infra.browser import BrowserHost
+from tests.ui.infra.browser_artifacts import BrowserArtifacts
+from tests.ui.infra.facade import UiSkyhaul
+from tests.ui.infra.network import other_origins
+from tests.ui.infra.pages.login import PasswordInRecordingError
+from tests.ui.infra.scope import BrowserScope
+from tests.ui.infra.sessions import (
     FRESH_STORAGE_SCRIPT,
     AuthRequests,
     RoleSessions,
@@ -124,12 +124,12 @@ def _scope(roles: RoleSessions, factory: SessionFactory) -> BrowserScope:
     return BrowserScope(roles, factory, Mock(spec=BrowserArtifacts))
 
 
-def _skyhaul(scope: BrowserScope) -> Skyhaul:
+def _skyhaul(scope: BrowserScope) -> UiSkyhaul:
     accounts = {role: _account(f"shared-{role.value}", role) for role in StaffRole}
     actors = Mock(spec=Actors)
     actors.shared.side_effect = accounts.__getitem__
     actors.new.side_effect = lambda role: _account(f"new-{role.value}", role)
-    return Skyhaul(
+    return UiSkyhaul(
         actors=actors,
         browser=scope,
         db=Mock(),

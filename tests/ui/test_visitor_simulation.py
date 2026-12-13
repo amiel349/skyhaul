@@ -18,9 +18,10 @@ import pytest
 from playwright.sync_api import expect
 
 from tests.infra.api.models import CommandStatus, GeoPoint, MissionState, Sandbox, SandboxState
-from tests.infra.skyhaul import Databases, Skyhaul
-from tests.infra.ui.pages.fleet import FleetPage
-from tests.infra.visitor import Visitor
+from tests.infra.skyhaul import Databases
+from tests.ui.infra.facade import UiSkyhaul
+from tests.ui.infra.pages.fleet import FleetPage
+from tests.ui.infra.visitor import Visitor
 
 FLIGHT_STATE = re.compile(r"^[A-Z_]+$")
 """Any flight state in words. Which one a patrolling drone is in depends on the moment."""
@@ -62,7 +63,7 @@ class ChatFlight(NamedTuple):
 @pytest.mark.real_sim
 class TestVisitorSimulation:
     @pytest.fixture
-    def visit(self, skyhaul: Skyhaul) -> Visit:
+    def visit(self, skyhaul: UiSkyhaul) -> Visit:
         """The way in that the tests below start from, as a person would: open the page and
         wait until the patrol is ACTIVE, so a fault set up afterwards cannot be spent on one
         of the drone's own start commands. New for every test: it changes its simulation."""
@@ -73,7 +74,7 @@ class TestVisitorSimulation:
         return Visit(visitor, page, first)
 
     def test_opening_the_page_starts_a_five_drone_simulation_that_patrols(
-        self, skyhaul: Skyhaul
+        self, skyhaul: UiSkyhaul
     ) -> None:
         visitor = skyhaul.new_visitor()
 
@@ -159,7 +160,7 @@ class TestVisitorSimulation:
         assert (sent.type, sent.status) == ("ARM", CommandStatus.ACKED)
 
     def test_stop_ends_the_simulation_and_removes_its_rows(
-        self, skyhaul: Skyhaul, visit: Visit
+        self, skyhaul: UiSkyhaul, visit: Visit
     ) -> None:
         visitor, fleet_page, first = visit
         courier_id = first.drone_ids[0]
@@ -186,7 +187,7 @@ class TestVisitorSimulation:
         assert (ended.state, ended.drone_count) == ("STOPPED", FIRST_FLEET_SIZE)
 
     @pytest.fixture
-    def chat_flight(self, skyhaul: Skyhaul) -> ChatFlight:
+    def chat_flight(self, skyhaul: UiSkyhaul) -> ChatFlight:
         visitor = skyhaul.new_visitor()
         page = visitor.ui.fleet.open()
         first = visitor.wait_for_simulation(SandboxState.RUNNING)

@@ -5,14 +5,14 @@ from collections.abc import Callable
 from playwright.sync_api import Page
 
 from tests.infra.api.session_probe import KeptSession
-from tests.infra.ui.pages.alerts import AlertsPage
-from tests.infra.ui.pages.app_chrome import AppChromeLocators
-from tests.infra.ui.pages.drones import DronesPage
-from tests.infra.ui.pages.fleet import FleetPage
-from tests.infra.ui.pages.login import LoginPage
-from tests.infra.ui.pages.logs import LogsPage
-from tests.infra.ui.pages.missions import MissionsPage
-from tests.infra.ui.panels.app_nav import AppNav
+from tests.ui.infra.pages.alerts import AlertsPage
+from tests.ui.infra.pages.app_chrome import AppChromeLocators
+from tests.ui.infra.pages.drones import DronesPage
+from tests.ui.infra.pages.fleet import FleetPage
+from tests.ui.infra.pages.login import LoginPage
+from tests.ui.infra.pages.logs import LogsPage
+from tests.ui.infra.pages.missions import MissionsPage
+from tests.ui.infra.panels.app_nav import AppNav
 
 
 class ActorUi:

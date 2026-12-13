@@ -8,7 +8,7 @@ from playwright.sync_api import expect
 from tests.infra.actors import Actors
 from tests.infra.api.client import Account
 from tests.infra.api.models import StaffRole
-from tests.infra.skyhaul import Skyhaul
+from tests.ui.infra.facade import UiSkyhaul
 
 
 class TestStaffSession:
@@ -21,7 +21,7 @@ class TestStaffSession:
         return suite_actors.new(StaffRole.DISPATCHER)
 
     def test_staff_sign_in_through_the_form_and_reach_the_live_fleet(
-        self, skyhaul: Skyhaul, clerk: Account
+        self, skyhaul: UiSkyhaul, clerk: Account
     ) -> None:
         ui = skyhaul.signed_out_ui()  # records nothing, so a password may be typed
 
@@ -32,7 +32,7 @@ class TestStaffSession:
         expect(ui.fleet.locators.live_connection).to_be_visible()
 
     def test_signed_in_staff_stay_signed_in_after_a_reload(
-        self, skyhaul: Skyhaul, clerk: Account
+        self, skyhaul: UiSkyhaul, clerk: Account
     ) -> None:
         fleet_page = skyhaul.as_user(clerk).ui.fleet.open()
 
@@ -42,7 +42,7 @@ class TestStaffSession:
         expect(fleet_page.user_menu.locators.identity).to_contain_text(clerk.user.email)
 
     def test_sign_out_ends_that_session_on_the_server_and_no_other_of_the_user(
-        self, skyhaul: Skyhaul, clerk: Account
+        self, skyhaul: UiSkyhaul, clerk: Account
     ) -> None:
         ui = skyhaul.as_user(clerk).ui
         ui.fleet.open()
