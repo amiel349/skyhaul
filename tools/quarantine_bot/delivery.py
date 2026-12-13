@@ -63,14 +63,15 @@ class Proposal:
     window_days: int
 
     def new_content(self, old: str, issues: Mapping[str, str]) -> str:
-        """The new file, checked. ``issues`` gives the link of every move that needs one."""
+        """The new file, checked. ``issues`` gives the link of every addition and of every move
+        that needs one."""
         name = self.repository.full_name
         additions = [
             NewEntry(
                 test=a.test,
                 date=self.today.isoformat(),
                 reason=messages.entry_reason(a.run_count, self.today, self.window_days),
-                links=messages.run_links(name, a.runs),
+                links=(issues[a.test], *messages.run_links(name, a.runs)),
             )
             for a in self.decision.additions
         ]
@@ -96,7 +97,8 @@ class Proposal:
     def stand_in_issues(self) -> dict[str, str]:
         """For the rehearsal: a link in place of each issue that is not known yet."""
         stand_in = f"https://github.com/{self.repository.full_name}/issues/0"
-        return {m.test: stand_in for m in self.decision.moves if not m.issue}
+        needing = [m.test for m in self.decision.moves if not m.issue]
+        return dict.fromkeys([*(a.test for a in self.decision.additions), *needing], stand_in)
 
 
 def open_bot_pull_request(github: GitHub, repository: Repository) -> PullRequest | None:
@@ -120,7 +122,14 @@ def _is_from(pr: PullRequest, repository: Repository) -> bool:
     return pr.head.repo is not None and pr.head.repo.id == repository.id
 
 
-def deliver(github: GitHub, proposal: Proposal, branch: str) -> PullRequest:
+@dataclass(frozen=True)
+class Delivered:
+    pull_request: PullRequest | None
+    """None if the file does not change."""
+    failing_issues: tuple[str, ...]
+
+
+def deliver(github: GitHub, proposal: Proposal, branch: str) -> Delivered:
     if not messages.BRANCH_NAME.fullmatch(branch):
         raise BotError("the bot writes to branches of its own only")
     main = proposal.repository.default_branch
@@ -131,6 +140,9 @@ def deliver(github: GitHub, proposal: Proposal, branch: str) -> PullRequest:
 
     issues, closed_issues = _issues(github, proposal)
     new = proposal.new_content(old.text, issues)
+    failing = tuple(issues[f.test] for f in proposal.decision.failing)
+    if not (proposal.decision.additions or proposal.decision.moves):
+        return Delivered(None, failing)
     github.create_branch(branch, sha=proposal.base_sha)
     # Right before the write, on exactly what is written.
     proposal.check(old.text, new)
@@ -150,7 +162,7 @@ def deliver(github: GitHub, proposal: Proposal, branch: str) -> PullRequest:
         proposal.window_days,
     )
     try:
-        return github.create_pull_request(
+        opened = github.create_pull_request(
             title=messages.pull_request_title(proposal.decision),
             head=branch,
             base=main,
@@ -160,7 +172,8 @@ def deliver(github: GitHub, proposal: Proposal, branch: str) -> PullRequest:
         why = f"The repository setting {ALLOW_SETTING} is off (Settings, Actions, General)."
         raise _not_opened(error, why, branch) from None
     except GitHubError as error:
-        return _opened_after_all(github, proposal.repository, branch, error)
+        opened = _opened_after_all(github, proposal.repository, branch, error)
+    return Delivered(opened, failing)
 
 
 def _opened_after_all(
@@ -194,13 +207,21 @@ def _not_opened(error: GitHubError, why: str, branch: str) -> BotError:
 
 
 def _issues(github: GitHub, proposal: Proposal) -> tuple[dict[str, str], set[str]]:
-    """The issue of every moved test, and the tests whose issue is closed. Everything is read
-    before the first issue is opened."""
+    """The issue of every test of the decision, and the tests whose issue is closed. Everything
+    is read before the first issue is opened."""
     name = proposal.repository.full_name
+    decision = proposal.decision
     links: dict[str, str] = {}
     closed: set[str] = set()
-    needing: list[Move] = []
-    for move in proposal.decision.moves:
+    needing: list[_Wanted] = [
+        _Wanted(a.test, messages.flaky_finding(a.test, a.run_count), a.runs, _recent(proposal))
+        for a in decision.additions
+    ]
+    needing += [
+        _Wanted(f.test, messages.failing_finding(f.test, f.run_count), f.runs, _recent(proposal))
+        for f in decision.failing
+    ]
+    for move in decision.moves:
         if own := _own_issue(move, name):
             link, number = own
             links[move.test] = link
@@ -209,17 +230,41 @@ def _issues(github: GitHub, proposal: Proposal) -> tuple[dict[str, str], set[str
         elif move.issue:  # an issue elsewhere: not the bot's to read
             links[move.test] = move.issue
         else:
-            needing.append(move)
+            finding = messages.skip_finding(move.test, move.run_count)
+            needing.append(_Wanted(move.test, finding, move.runs, None))
     existing = github.bot_issues() if needing else []
-    for move in needing:
-        found = _preferred([i for i in existing if messages.is_issue_of(i, move.test)])
+    for wanted in needing:
+        found = _preferred(
+            [i for i in existing if messages.is_issue_of(i, wanted.test)], wanted.closed_after
+        )
         if found is None:
-            body = messages.issue_body(name, move, proposal.today, proposal.window_days)
-            found = github.create_issue(messages.issue_title(move.test), body)
+            body = messages.issue_body(
+                name,
+                wanted.test,
+                wanted.finding,
+                wanted.runs,
+                proposal.today,
+                proposal.window_days,
+            )
+            found = github.create_issue(messages.issue_title(wanted.test), body)
         elif found.state == "closed":
-            closed.add(move.test)
-        links[move.test] = found.html_url
+            closed.add(wanted.test)
+        links[wanted.test] = found.html_url
     return links, closed
+
+
+@dataclass(frozen=True)
+class _Wanted:
+    test: str
+    finding: tuple[str, str]
+    runs: tuple[int, ...]
+    closed_after: datetime.date | None
+    """A closed issue is used again only if it was closed on or after this day. None: always."""
+
+
+def _recent(proposal: Proposal) -> datetime.date:
+    """An issue closed before the window says nothing about the runs in it."""
+    return proposal.today - datetime.timedelta(days=proposal.window_days)
 
 
 def _own_issue(move: Move, repository: str) -> tuple[str, int] | None:
@@ -229,6 +274,11 @@ def _own_issue(move: Move, repository: str) -> tuple[str, int] | None:
     return next(((m[0], int(m[1])) for m in matches if m), None)
 
 
-def _preferred(issues: list[Issue]) -> Issue | None:
+def _preferred(issues: list[Issue], closed_after: datetime.date | None) -> Issue | None:
     """An open one before a closed one, then the newest."""
-    return max(issues, key=lambda i: (i.state == "open", i.number), default=None)
+    usable = [
+        i
+        for i in issues
+        if closed_after is None or i.closed_at is None or i.closed_at.date() >= closed_after
+    ]
+    return max(usable, key=lambda i: (i.state == "open", i.number), default=None)

@@ -80,7 +80,7 @@ class QuarantineBot:
             runs = ", ".join(map(str, added.runs))
             self.log(
                 f"DECISION main -> flaky: {added.test} "
-                f"(flaky in {added.run_count} runs; newest: {runs})"
+                f"(flaky in {added.run_count} runs; newest: {runs}; needs an issue)"
             )
         for move in decision.moves:
             runs = ", ".join(map(str, move.runs))
@@ -88,6 +88,12 @@ class QuarantineBot:
             self.log(
                 f"DECISION flaky -> skip: {move.test} "
                 f"(failed in {move.run_count} runs; newest: {runs}; {issue})"
+            )
+        for failing in decision.failing:
+            runs = ", ".join(map(str, failing.runs))
+            self.log(
+                f"DECISION issue only: {failing.test} "
+                f"(failed in {failing.run_count} runs of main; newest: {runs}; needs an issue)"
             )
         if not decision:
             self.log("DECISION: no change")

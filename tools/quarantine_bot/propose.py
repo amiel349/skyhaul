@@ -54,9 +54,12 @@ def propose(
     chosen = decision.resolve(received, entries)
     proposal = Proposal(repository, chosen, root, received.base_sha, today, decision.WINDOW_DAYS)
     # deliver() checks that main's tip is still the base before it writes.
-    opened = deliver(github, proposal, branch)
-    log(f"opened {opened.html_url}")
-    log(f"its CI waits for approval: {messages.HOW_TO_START_CI}")
+    delivered = deliver(github, proposal, branch)
+    for link in delivered.failing_issues:
+        log(f"issue of a failing test: {link}")
+    if (opened := delivered.pull_request) is not None:
+        log(f"opened {opened.html_url}")
+        log(f"its CI waits for approval: {messages.HOW_TO_START_CI}")
 
 
 def _head(root: Path) -> str:

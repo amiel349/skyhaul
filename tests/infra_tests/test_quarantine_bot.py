@@ -48,7 +48,7 @@ def _loaded(scene: Scene, content: str) -> dict[str, QuarantineEntry]:
 # --- the two rules -------------------------------------------------------------------------
 
 
-def test_a_test_flaky_in_3_runs_is_added_and_a_consistently_failing_one_is_not(
+def test_a_test_flaky_in_3_runs_is_added_and_a_consistently_failing_one_only_gets_an_issue(
     tmp_path: Path,
 ) -> None:
     scene = Scene(tmp_path)
@@ -61,7 +61,18 @@ def test_a_test_flaky_in_3_runs_is_added_and_a_consistently_failing_one_is_not(
     assert [(e.test, e.state) for e in added.values()] == [(ONE, QuarantineState.FLAKY)]
     assert f"https://github.com/{NAME}/actions/runs/3" in added[ONE].links
     assert scene.proposed.startswith(EMPTY.removesuffix(" []\n") + "\n  - test: ")
-    assert scene.github.writes == ["create_branch", "update_file", "create_pull_request"]
+    flaky_issue, failing_issue = scene.github.issues
+    assert added[ONE].links[0] == flaky_issue.html_url
+    assert f"Issue: {flaky_issue.html_url}" in scene.github.pr_texts[0]
+    assert failing_issue.title.endswith(TWO)
+    assert f"issue of a failing test: {failing_issue.html_url}" in scene.log
+    assert scene.github.writes == [
+        "create_issue",
+        "create_issue",
+        "create_branch",
+        "update_file",
+        "create_pull_request",
+    ]
     assert scene.github.branches == {BRANCH: scene.checkout.head}
     # GitHub holds the workflow runs of such a pull request until a person approves them.
     for text in (scene.github.pr_texts[0], "\n".join(scene.log)):
@@ -224,7 +235,7 @@ def test_after_a_person_removes_an_entry_only_newer_code_counts(tmp_path: Path) 
 
     scene.github.tested({ONE: "flaky"}, 6)
 
-    assert "(flaky in 3 runs; newest: 6, 5, 4)" in scene.run()
+    assert "(flaky in 3 runs; newest: 6, 5, 4; needs an issue)" in scene.run()
 
 
 def test_a_change_to_an_entry_restarts_the_count_towards_skip(tmp_path: Path) -> None:
@@ -417,7 +428,7 @@ def test_missing_and_expired_results_are_reported_and_the_rest_still_counts(
 
     assert "run 1: no usable main results (the run ended as failure)" in log
     assert "run 2, main results of attempt 1: expired" in log
-    assert "(flaky in 3 runs; newest: 5, 4, 3)" in log
+    assert "(flaky in 3 runs; newest: 5, 4, 3; needs an issue)" in log
 
 
 @pytest.mark.parametrize("call", ["workflow_runs", "artifacts", "download_artifact"])
@@ -580,12 +591,74 @@ def test_a_dry_run_prints_the_decision_and_writes_nothing(tmp_path: Path) -> Non
 
     log = scene.run(dry_run=True)
 
-    assert f"DECISION main -> flaky: {TWO} (flaky in 3 runs; newest: 6, 5, 4)" in log
+    assert (
+        f"DECISION main -> flaky: {TWO} (flaky in 3 runs; newest: 6, 5, 4; needs an issue)" in log
+    )
     skipped = "(failed in 3 runs; newest: 3, 2, 1; needs an issue)"
     assert f"DECISION flaky -> skip: {ONE} {skipped}" in log
     assert "+    state: skip  # by a person" in log
     assert scene.github.writes == []
     assert scene.checkout.git("status", "--porcelain") == ""
+
+
+# --- issues --------------------------------------------------------------------------------
+
+
+def test_a_test_failing_in_3_runs_gets_one_issue_and_the_file_stays(tmp_path: Path) -> None:
+    scene = Scene(tmp_path)
+    scene.github.tested({ONE: "failed"}, 1, 2, 3)
+
+    scene.run()
+    scene.run()
+
+    assert scene.github.writes == ["create_issue"]
+    (issue,) = scene.github.issues
+    assert "not quarantined" in (issue.body or "")
+    assert "ERROR-TEXT" not in scene.everything_written
+
+
+def test_the_skip_of_an_added_entry_keeps_the_issue_it_was_added_with(tmp_path: Path) -> None:
+    scene = Scene(tmp_path)
+    scene.github.tested({ONE: "flaky"}, 1, 2, 3)
+    scene.run()
+    scene.checkout.commit(scene.proposed)
+    scene.github.pull_requests.clear()
+    scene.github.committed.clear()
+    scene.github.branches.clear()
+    scene.github.tested({ONE: "failed"}, 4, 5, 6, run_set="flaky")
+
+    scene.run()
+
+    assert scene.github.writes.count("create_issue") == 1
+    assert _loaded(scene, scene.proposed)[ONE].state is QuarantineState.SKIP
+
+
+@pytest.mark.parametrize(("days_ago", "opened"), [(1, 0), (30, 1)])
+def test_a_closed_issue_stops_a_new_one_only_while_its_runs_still_count(
+    tmp_path: Path, days_ago: int, opened: int
+) -> None:
+    scene = Scene(tmp_path)
+    scene.github.tested({ONE: "failed"}, 1, 2, 3)
+    scene.github.add_issue(
+        8,
+        f"E2E test to investigate: {ONE}",
+        "closed",
+        closed_at=NOW - datetime.timedelta(days=days_ago),
+    )
+
+    scene.run()
+
+    assert scene.github.writes.count("create_issue") == opened
+
+
+def test_a_dry_run_names_the_issue_of_a_failing_test_and_opens_none(tmp_path: Path) -> None:
+    scene = Scene(tmp_path)
+    scene.github.tested({ONE: "failed"}, 1, 2, 3)
+
+    log = scene.run(dry_run=True)
+
+    assert f"DECISION issue only: {ONE} (failed in 3 runs of main" in log
+    assert scene.github.writes == []
 
 
 # --- between the job that decides and the job that writes ------------------------------------
@@ -613,6 +686,7 @@ def _forged(kind: str, honest: dict[str, Any]) -> str:
         "huge-count": {"additions": [added | {"run_count": 10**9}]},
         "too-many-changes": {"additions": [added | {"test": f"{TWO}[{n}]"} for n in range(21)]},
         "no-change": {"additions": [], "moves": []},
+        "failing-but-listed": {"failing": [moved]},
         "other-version": {"version": 2},
         "ref-as-base": {"base_sha": "refs/pull/1/head"},
         "move-without-entry": {"moves": [moved | {"test": CASE_A}]},
@@ -638,6 +712,7 @@ def _forged(kind: str, honest: dict[str, Any]) -> str:
         "huge-count",
         "too-many-changes",
         "no-change",
+        "failing-but-listed",
         "other-version",
         "ref-as-base",
         "move-without-entry",
