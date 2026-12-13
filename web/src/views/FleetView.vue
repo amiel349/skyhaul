@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import AlertList from "../components/AlertList.vue";
+import AppButton from "../components/AppButton.vue";
 import DronePanel from "../components/DronePanel.vue";
 import FleetList from "../components/FleetList.vue";
 import FleetMap from "../components/FleetMap.vue";
@@ -12,12 +13,14 @@ import SegmentedControl, { type SegmentOption } from "../components/SegmentedCon
 import { ALERTS_MIN, DEFAULTS, useResizable } from "../layout/useResizable";
 import { useAuthStore } from "../stores/auth";
 import { useFleetStore } from "../stores/fleet";
+import { useMissionsStore } from "../stores/missions";
 import { useMapPickStore } from "../stores/mapPick";
 import { useSandboxStore } from "../stores/sandbox";
 import { useSelectionStore } from "../stores/selection";
 
 const auth = useAuthStore();
 const fleet = useFleetStore();
+const missions = useMissionsStore();
 const selection = useSelectionStore();
 const route = useRoute();
 const router = useRouter();
@@ -167,6 +170,22 @@ onBeforeUnmount(() => {
           label="Side panel"
           :options="SIDES"
         />
+        <div
+          v-if="missions.saveNotice"
+          class="save-notice"
+          role="alert"
+          data-testid="mission-save-notice"
+        >
+          <span>{{ missions.saveNotice.text }}</span>
+          <AppButton
+            variant="ghost"
+            size="sm"
+            data-testid="dismiss-mission-save-notice"
+            @click="missions.saveNotice = null"
+          >
+            Dismiss
+          </AppButton>
+        </div>
         <MissionPanel v-if="side === 'missions'" />
         <DronePanel v-else />
       </div>
@@ -175,6 +194,11 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.save-notice {
+  color: var(--crit);
+  overflow-wrap: anywhere;
+  padding: var(--space-2);
+}
 .page {
   display: flex;
   flex-direction: column;

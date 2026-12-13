@@ -5,6 +5,7 @@ import type { ApiError } from "../api/types";
 import { fake } from "../../tests/fake-socket";
 import { liveStateFaketory, missionFaketory } from "../../tests/faketories";
 import { server, url } from "../../tests/node-server";
+import { useSelectionStore } from "./selection";
 import { useFleetStore } from "./fleet";
 import { REPLACE_WAIT_MS, useMissionsStore } from "./missions";
 
@@ -22,6 +23,45 @@ const refusal = (status: number, error: string) =>
   HttpResponse.json<ApiError>({ error, detail: "Server detail", request_id: ID }, { status });
 
 describe("missions store", () => {
+  it("does not apply an earlier mission read error to the current detail", async () => {
+    const store = useMissionsStore();
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    server.use(
+      http.get(url("/missions/old"), async () => {
+        await gate;
+        return refusal(404, "not_found");
+      }),
+      http.get(url(`/missions/${ID}`), () => HttpResponse.json(missionFaketory.build())),
+      http.get(url("/missions/:id/events"), () => HttpResponse.json({ items: [], next_cursor: null })),
+    );
+
+    const old = store.open("old");
+    await store.open(ID);
+    release();
+    await old;
+
+    expect(store.openId).toBe(ID);
+    expect(store.openError).toBeNull();
+  });
+
+  it("keeps history open with no aircraft selected when its owner has left the fleet", async () => {
+    const store = useMissionsStore();
+    const history = missionFaketory.build({ state: "COMPLETED", drone_id: "retired" });
+    server.use(
+      http.get(url(`/missions/${ID}`), () => HttpResponse.json(history)),
+      http.get(url(`/missions/${ID}/events`), () => HttpResponse.json({ items: [], next_cursor: null })),
+    );
+    store.applyEvent(history);
+    useSelectionStore().select("d5");
+
+    await store.open(ID);
+
+    expect(useSelectionStore().selectedId).toBeNull();
+    expect(store.openId).toBe(ID);
+    expect(store.byId.get(ID)).toEqual(history);
+  });
+
   it("merges by id in any order: an older state or progress never wins and nothing is doubled", async () => {
     const store = useMissionsStore();
     server.use(
