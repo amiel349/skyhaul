@@ -1,11 +1,13 @@
 <script setup lang="ts">
 // The Missions side of the right column: one mission's page, or the planner and the list.
+import { useSelectionStore } from "../stores/selection";
 import { useAuthStore } from "../stores/auth";
 import { useMissionsStore } from "../stores/missions";
 import MissionDetail from "./MissionDetail.vue";
 import MissionList from "./MissionList.vue";
 import MissionPlanner from "./MissionPlanner.vue";
 
+const selection = useSelectionStore();
 const auth = useAuthStore();
 const missions = useMissionsStore();
 </script>
@@ -22,7 +24,11 @@ const missions = useMissionsStore();
     <div class="body">
       <MissionDetail v-if="missions.openId" />
       <template v-else>
-        <MissionPlanner v-if="auth.can('mission:write')" />
+        <!-- A save finishing for an old aircraft must not reopen its route. -->
+        <MissionPlanner
+          v-if="auth.can('mission:write')"
+          :key="selection.selectedId ?? undefined"
+        />
         <MissionList />
       </template>
     </div>
