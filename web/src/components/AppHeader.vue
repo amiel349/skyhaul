@@ -42,6 +42,7 @@ defineExpose({
     <TryThis
       ref="checklist"
       @replay-available="replayAvailable = $event"
+      @focus-simulation="simulation?.focusTrigger()"
     />
     <AppTooltip
       v-if="auth.can('sandbox:use')"

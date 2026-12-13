@@ -62,7 +62,10 @@ const popover = usePopover(root, () => button.value?.$el.focus());
 const panelId = useId();
 
 // The fleet page's empty state opens the same dialog as the menu's New simulation.
-defineExpose({ openNew: (): void => { if (sandbox.available && !busy.value) creating.value = true; } });
+defineExpose({
+  openNew: (): void => { if (sandbox.available && !busy.value) creating.value = true; },
+  focusTrigger: (): void => button.value?.$el.focus(),
+});
 
 function closeCreate(): void {
   creating.value = false;

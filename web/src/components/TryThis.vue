@@ -75,7 +75,7 @@ function save(progress: Progress): void {
   }
 }
 
-const emit = defineEmits<{ replayAvailable: [available: boolean] }>();
+const emit = defineEmits<{ replayAvailable: [available: boolean]; focusSimulation: [] }>();
 const route = useRoute();
 const router = useRouter();
 const selection = useSelectionStore();
@@ -136,7 +136,17 @@ watch(replayAvailable, (available) => emit("replayAvailable", available), { imme
 
 const root = ref<HTMLElement | null>(null);
 const pill = ref<InstanceType<typeof AppButton> | null>(null);
-const popover = usePopover(root, () => pill.value?.$el.focus());
+const closeButton = ref<InstanceType<typeof AppButton> | null>(null);
+const popover = usePopover(root, () => {
+  if (pill.value) pill.value.$el.focus();
+  else emit("focusSimulation");
+});
+watch(allDone, async (done) => {
+  if (!done || document.activeElement !== pill.value?.$el) return;
+  await nextTick();
+  if (closeButton.value) closeButton.value.$el.focus();
+  else emit("focusSimulation");
+});
 const panelId = useId();
 
 async function replay(): Promise<void> {
@@ -157,7 +167,7 @@ defineExpose({ replay });
 
 function dismiss(): void {
   if (!progress.value) return;
-  popover.close();
+  popover.close(true);
   progress.value = { ...progress.value, dismissed: true };
   save(progress.value);
 }
@@ -219,6 +229,7 @@ function dismiss(): void {
         {{ allDone ? "" : "Next: " }}{{ hint }}
       </p>
       <AppButton
+        ref="closeButton"
         size="sm"
         variant="ghost"
         class="dismiss"

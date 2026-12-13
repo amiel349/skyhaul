@@ -151,6 +151,7 @@ describe("App", () => {
     const { pinia } = await renderApp("/", "visitor");
     const checklist = page.getByRole("button", { name: /^Try this/ });
     await expect.element(checklist).toHaveAccessibleName("Try this 0/4");
+    await userEvent.click(checklist);
     const commands = useCommandsStore(pinia);
     commands.applyUpdate(commandFaketory.build({ id: "return", drone_id: aircraft, type: "RETURN_HOME", status: "ACKED" }));
     commands.applyUpdate(commandFaketory.build({ id: "goto", drone_id: aircraft, type: "GOTO", status: "ACKED" }));
@@ -159,6 +160,10 @@ describe("App", () => {
     }));
 
     await expect.element(checklist).not.toBeInTheDocument();
+    const simulation = page.getByRole("button", { name: /^Simulation · Running/ });
+    await expect.element(page.getByRole("button", { name: "Close the completed checklist" })).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(simulation).toHaveFocus();
     await userEvent.click(page.getByRole("link", { name: "Alerts" }));
     await userEvent.click(page.getByRole("button", { name: /^Simulation · Running/ }));
     await userEvent.click(page.getByRole("button", { name: "Replay checklist" }));
