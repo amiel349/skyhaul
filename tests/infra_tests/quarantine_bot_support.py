@@ -208,7 +208,14 @@ class FakeGitHub:
             self.run(run_id, **run)
             self.upload(run_id, results(outcomes, run_set), run_set=run_set)
 
-    def add_issue(self, number: int, title: str, state: str = "open", body: str = "") -> None:
+    def add_issue(
+        self,
+        number: int,
+        title: str,
+        state: str = "open",
+        body: str = "",
+        closed_at: datetime.datetime | None = None,
+    ) -> None:
         self.issues.append(
             Issue(
                 id=number,
@@ -217,6 +224,7 @@ class FakeGitHub:
                 state=state,
                 title=title,
                 body=body,
+                closed_at=closed_at,
             )
         )
 
