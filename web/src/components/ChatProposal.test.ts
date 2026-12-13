@@ -24,6 +24,17 @@ describe("ChatProposal", () => {
     await expect.element(steps.nth(1)).toMatchTextContent("Fly to Azrieli Towers.");
   });
 
+  it("does not label a multi-aircraft proposal as a redirect", async () => {
+    const abort = chatFaketory.step({ operation: "abort_return_home" });
+    const flight = chatFaketory.step({ drone_id: "sbaaaaaaaaaa-d002" });
+    await renderComponent(ChatProposal, {
+      props: { proposal: chatFaketory.proposal({ steps: [abort, flight] }), consumed: false, busy: false },
+    });
+
+    await expect.element(page.getByRole("button", { name: "Confirm 2 steps" })).toBeEnabled();
+    await expect.element(page.getByTestId("chat-proposal-drone")).toHaveLength(2);
+  });
+
   it("requests confirmation only when the visitor clicks Confirm", async () => {
     const view = await renderComponent(ChatProposal, {
       props: { proposal: chatFaketory.proposal(), consumed: false, busy: false },

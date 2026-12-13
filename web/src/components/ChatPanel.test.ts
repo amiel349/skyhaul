@@ -7,6 +7,7 @@ import { chatFaketory } from "../../tests/faketories";
 import { renderComponent } from "../../tests/render";
 import { worker } from "../../tests/worker";
 import { useMapPickStore } from "../stores/mapPick";
+import { useSelectionStore } from "../stores/selection";
 import ChatPanel from "./ChatPanel.vue";
 
 const message = () => page.getByRole("textbox", { name: "Message" });
@@ -126,6 +127,22 @@ describe("ChatPanel", () => {
     await expect.element(page.getByRole("link", { name: "Open fleet" })).toHaveAttribute("href", "/drones");
     await expect.element(page.getByRole("button", { name: /^Confirm / })).not.toBeInTheDocument();
     await expect.element(message()).toHaveAttribute("placeholder", "Describe a flight action");
+  });
+
+  it("opens the selected aircraft from a Simple-mode recovery link and closes the drawer", async () => {
+    worker.use(chatEndpoints.message(chatFaketory.text({
+      text: "SkyhaulAI is busy, using simple mode. Try: Send drone 1 to Azrieli Towers.",
+    })));
+    const view = await renderPanel();
+    useSelectionStore(view.pinia).select("d2");
+    await send("What is the current battery?");
+
+    const link = page.getByRole("link", { name: "Inspect selected aircraft" });
+    await expect.element(link).toHaveAttribute("href", "/drones/d2");
+    await userEvent.click(link);
+
+    expect(view.emitted().close).toHaveLength(1);
+    await expect.poll(() => view.router.currentRoute.value.fullPath).toBe("/drones/d2");
   });
 
   it("shows the stale proposal message when Fleet reports a change", async () => {

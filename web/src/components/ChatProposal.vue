@@ -41,8 +41,11 @@ function droneOf(id: string): string {
   return name && name !== id ? name : id.split("-").slice(1).join("-") || id;
 }
 
-const redirect = computed(() => props.proposal.steps.some((step) => step.operation === "abort_return_home")
-  && props.proposal.steps.some((step) => step.operation === "goto"));
+const redirect = computed(() => {
+  const [first, second] = props.proposal.steps;
+  return props.proposal.steps.length === 2 && first?.operation === "abort_return_home"
+    && second?.operation === "goto" && first.drone_id === second.drone_id;
+});
 const confirmLabel = computed(() => {
   if (redirect.value) return "Confirm ending the patrol and redirecting";
   if (props.proposal.steps.length === 1) return `Confirm ${actionOf(props.proposal.steps[0]!.operation).toLowerCase()}`;
@@ -53,7 +56,12 @@ const oneAircraft = computed(() => new Set(props.proposal.steps.map((step) => st
 const heading = computed(() => {
   if (props.cancelled) return "Proposal cancelled";
   if (props.result?.failed) return props.result.accepted.length ? "Some steps accepted" : "Proposal interrupted";
-  if (props.result) return "Requests accepted";
+  if (props.result) {
+    const needsAttention = rows.value.some(({ commands: tracked }) => tracked.some(
+      ({ row }) => row?.status === "NACKED" || row?.status === "FAILED" || row?.status === "TIMED_OUT",
+    ));
+    return needsAttention ? "Command needs attention" : "Requests accepted";
+  }
   if (props.consumed) return props.failed ? "Confirmation ended" : "Confirming proposal…";
   return redirect.value ? "Redirect aircraft" : "Review proposed flight actions";
 });
