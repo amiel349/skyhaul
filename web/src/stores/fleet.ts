@@ -1,6 +1,6 @@
 import { defineStore } from "pinia";
 import { computed, markRaw, shallowReactive } from "vue";
-import { api } from "../api/client";
+import { api, automatically } from "../api/client";
 import type { Drone, DroneLiveState, DroneStateEvent } from "../api/types";
 import { closeFleetSocket, openFleetSocket, reconnectFleetSocket } from "../realtime/socket";
 import { useAlertsStore } from "./alerts";
@@ -135,20 +135,25 @@ export const useFleetStore = defineStore("fleet", () => {
         clearTimeout(rejoinTimer); // already back
         connection.set("live");
         connection.touch();
-        // A visitor's socket may connect only after the page loaded (the sandbox came later).
-        if (hasConnected || auth.isVisitor) {
-          // Events sent while we were away are gone: REST is the source of truth.
-          void loadAll();
-          void useAlertsStore().refetch();
-          void useMissionsStore().refetch();
-        }
-        if (auth.can("sandbox:use") && sandbox.sandbox?.state === "RUNNING") {
-          void useChatStore().reloadPendingCommands();
-        }
-        // The role may have changed while we were away (issue 44).
-        if (hasConnected) void auth.refreshUser();
-        if (auth.can("sandbox:use") && sandbox.available) void sandbox.refresh();
+        const reconnected = hasConnected;
         hasConnected = true;
+        // The resync is the app's own work, not the visitor's: it must not keep a forgotten
+        // sandbox alive (issue 123). A token refresh reconnects the socket every 15 minutes.
+        void automatically(() => {
+          const reads: Promise<unknown>[] = [];
+          // A visitor's socket may connect only after the page loaded (the sandbox came later).
+          if (reconnected || auth.isVisitor) {
+            // Events sent while we were away are gone: REST is the source of truth.
+            reads.push(loadAll(), useAlertsStore().refetch(), useMissionsStore().refetch());
+          }
+          if (auth.can("sandbox:use") && sandbox.sandbox?.state === "RUNNING") {
+            reads.push(useChatStore().reloadPendingCommands());
+          }
+          // The role may have changed while we were away (issue 44).
+          if (reconnected) reads.push(auth.refreshUser());
+          if (auth.can("sandbox:use") && sandbox.available) reads.push(sandbox.refresh());
+          return Promise.allSettled(reads);
+        });
       },
       onDisconnect: (reason) => {
         connection.set("reconnecting");

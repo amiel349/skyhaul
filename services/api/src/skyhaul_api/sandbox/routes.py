@@ -99,7 +99,8 @@ class SandboxStartSchema(Schema):
         "they start the next); never another user's, for an admin either. 404 when they never "
         "started one. Like every authenticated request of a sandbox:use holder (visitor or "
         "admin) it counts as activity and moves idle_expires_at (recorded at most every "
-        "30 s). 404 not_found when sandboxes are off (SANDBOX_ENABLED=false). ADR 0019."
+        "30 s), unless it carries X-Skyhaul-Automatic: 1. 404 not_found when sandboxes are "
+        "off (SANDBOX_ENABLED=false). ADR 0019."
     ),
     parameters=[REQUEST_ID_PARAMETER],
     responses=error_doc(*PROTECTED_ERRORS, 404),

@@ -309,6 +309,23 @@ def test_activity_moves_the_idle_expiry_at_most_every_30_s(
     assert row(db_session, sandbox.namespace).last_activity_at == moved
 
 
+def test_a_read_the_app_marks_as_automatic_does_not_count_as_activity(
+    sandboxes: Sandboxes, make_actor: MakeActor, db_session: Session
+) -> None:
+    """The resync after a reconnect or token refresh must not keep a forgotten tab's
+    sandbox alive (issue 123)."""
+    visitor = make_actor(Role.VISITOR)
+    sandbox = add_sandbox(db_session, visitor.user, S.RUNNING, age=timedelta(minutes=5))
+    before = row(db_session, sandbox.namespace).last_activity_at
+
+    automatic = visitor.client.fleet.get_fleet(headers={"X-Skyhaul-Automatic": "1"})
+
+    assert automatic.status_code == 200
+    assert row(db_session, sandbox.namespace).last_activity_at == before
+    visitor.client.fleet.get_fleet()
+    assert row(db_session, sandbox.namespace).last_activity_at > before + timedelta(minutes=4)
+
+
 @pytest.fixture
 def visitor_session(
     make_user: Callable[[Role], User], db_session: Session

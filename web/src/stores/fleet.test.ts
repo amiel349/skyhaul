@@ -1,7 +1,7 @@
 import { createPinia, setActivePinia } from "pinia";
 import { droneFaketory, droneStateEventFaketory, liveStateFaketory } from "../../tests/faketories";
 import { http, HttpResponse } from "msw";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { fake } from "../../tests/fake-socket";
 import { listDrones, loginOk, server, url } from "../../tests/node-server";
 import type { DroneLiveState } from "../api/types";
@@ -64,6 +64,27 @@ describe("fleet store", () => {
     fake.handlers!.onConnect();
     await vi.waitFor(() => expect([...fleet.drones.keys()]).toEqual(["d2"]));
     expect(connection.status).toBe("live");
+  });
+
+  it("marks the resync after a reconnect as automatic, so it does not keep a sandbox alive", async () => {
+    await signedIn();
+    server.use(listDrones([droneFaketory.build({ id: "d1" })]));
+    const marks: (string | null)[] = [];
+    const note = ({ request }: { request: Request }) => {
+      if (new URL(request.url).pathname.endsWith("/drones")) marks.push(request.headers.get("X-Skyhaul-Automatic"));
+    };
+    server.events.on("request:start", note);
+    onTestFinished(() => server.events.removeListener("request:start", note));
+    const fleet = useFleetStore();
+    await fleet.loadAll();
+    fleet.startRealtime();
+    fake.handlers!.onConnect();
+    fake.handlers!.onDisconnect("transport close");
+
+    fake.handlers!.onConnect();
+
+    await vi.waitFor(() => expect(marks).toHaveLength(2));
+    expect(marks).toEqual([null, "1"]);
   });
 
   it("notes when the socket last brought data, so the header can show how stale an offline feed is", async () => {

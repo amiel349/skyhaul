@@ -4,7 +4,8 @@ A route without ``@require`` or ``@public`` is refused. A protected route needs 
 bearer token whose user exists and is active; the role is read from the database row, so
 a role change or deactivation applies to the very next request. The principal, with a
 visitor's namespace, is built here once per request (``skyhaul_api.tenancy``), and a
-request by a ``sandbox:use`` holder (visitor or admin) counts as sandbox activity. A
+request by a ``sandbox:use`` holder (visitor or admin) counts as sandbox activity, unless the
+app marks it as automatic (``X-Skyhaul-Automatic: 1``, issue 123). A
 ``@sandbox_only`` route is 404 for everyone while sandboxes are off.
 """
 
@@ -34,6 +35,10 @@ from skyhaul_api.tenancy import Principal, principal_for
 log = logging.getLogger(__name__)
 
 BEARER = "Bearer "
+AUTOMATIC_HEADER = "X-Skyhaul-Automatic"
+"""Set by the web app on the reads it makes by itself, such as the resync after a reconnect
+or a token refresh: they are not the owner's activity. A client can only opt out of keeping
+its own sandbox alive with it."""
 
 
 def principal() -> Principal:
@@ -63,15 +68,15 @@ def _guard() -> None:
     if access != ANY_USER and not has_permission(user.role, Permission(access)):
         _audit_denied(user, access)
         raise ApiError(403, "forbidden", "The role lacks the permission.")
-    if current.namespace is not None:
+    if current.namespace is not None and request.headers.get(AUTOMATIC_HEADER) != "1":
         _record_activity(user)
 
 
 def _record_activity(user: User) -> None:
     """An authenticated request by a sandbox owner (a visitor, or an admin since #111) keeps
-    their RUNNING sandbox alive (ADR 0019). An open socket does not count, so a forgotten tab
-    expires. A demoted admin has no principal namespace and a disabled one is refused, so
-    their sandbox idles out."""
+    their RUNNING sandbox alive (ADR 0019). An open socket does not count, and neither do the
+    app's own automatic reads, so a forgotten tab expires. A demoted admin has no principal
+    namespace and a disabled one is refused, so their sandbox idles out."""
     manager = current_app.extensions.get(SANDBOX_KEY)
     if manager is not None and _config().sandbox_enabled:
         manager.touch(user.id)
