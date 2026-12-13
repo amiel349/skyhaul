@@ -100,11 +100,11 @@ class TestVisitorSimulation:
         expect(fleet_page.break_something.locators.done).not_to_be_empty()
         fleet_page.command_form.send("SET_SPEED", {"speed_mps": SPEED_MPS})
 
-        expect(fleet_page.command_log.latest.locators.type).to_have_text("SET_SPEED")
+        expect(fleet_page.command_log.latest.locators.type).to_have_text("Set speed")
         sent = visitor.api.drones.commands(courier_id)[0]
         refused = fleet_page.command_log.row(sent.id)
         expect(refused.status.locators.text).to_have_attribute("data-state", "NACKED")
-        expect(refused.locators.nack_reason).to_have_text("INJECTED")
+        expect(refused.locators.nack_reason).to_have_text("Simulated rejection")
         stored = visitor.api.commands.get(sent.id)
         assert (stored.type, stored.status, stored.nack_reason) == (
             "SET_SPEED",

@@ -31,10 +31,10 @@ describe("CommandList", () => {
 
     await expect.element(page.getByRole("list", { name: "Commands of this drone" })).toBeInTheDocument();
     await expect.element(items().nth(1)).toBeInTheDocument();
-    await expect.element(items().nth(0)).toMatchTextContent("LAND");
+    await expect.element(items().nth(0)).toMatchTextContent("Land");
     await expect.element(items().nth(0)).toMatchTextContent("Sent");
-    await expect.element(items().nth(1)).toMatchTextContent("ARM");
-    await expect.element(items().nth(1)).toMatchTextContent("Acked");
+    await expect.element(items().nth(1)).toMatchTextContent("Arm");
+    await expect.element(items().nth(1)).toMatchTextContent("Accepted");
     await expect.element(items().nth(1).getByRole("time")).toBeInTheDocument();
     expect(fakeDb.commands.listed).toEqual(["d1"]);
   });
@@ -57,21 +57,21 @@ describe("CommandList", () => {
     await renderList();
     await expect.element(page.getByText("altitude_m 15")).not.toBeInTheDocument();
 
-    await userEvent.click(rowToggle("TAKEOFF"));
+    await userEvent.click(rowToggle("Take off"));
 
-    await expect.element(rowToggle("TAKEOFF")).toHaveAttribute("aria-expanded", "true");
+    await expect.element(rowToggle("Take off")).toHaveAttribute("aria-expanded", "true");
     await expect.element(page.getByText("altitude_m 15")).toBeInTheDocument();
     // The row's relative time carries the same text in its tooltip, so the detail is found by its test id.
     await expect.element(page.getByTestId(`command-time-${id(1)}`)).toMatchTextContent("2026-01-01 00:00:00 UTC · local ");
-    await userEvent.click(rowToggle("TAKEOFF"));
+    await userEvent.click(rowToggle("Take off"));
     await expect.element(page.getByText("altitude_m 15")).not.toBeInTheDocument();
   });
 
   it("opens and closes a row from the keyboard", async () => {
     fakeDb.commands.add(commandFaketory.build({ id: id(1), type: "TAKEOFF", payload: { altitude_m: 15 } as unknown as Command["payload"] }));
     await renderList();
-    await expect.element(rowToggle("TAKEOFF")).toBeInTheDocument();
-    (rowToggle("TAKEOFF").element() as HTMLElement).focus();
+    await expect.element(rowToggle("Take off")).toBeInTheDocument();
+    (rowToggle("Take off").element() as HTMLElement).focus();
 
     await userEvent.keyboard("{Enter}");
     await expect.element(page.getByText("altitude_m 15")).toBeInTheDocument();
@@ -98,7 +98,7 @@ describe("CommandList", () => {
     );
     await renderList();
 
-    await userEvent.click(rowToggle("START_MISSION"));
+    await userEvent.click(rowToggle("Start mission"));
 
     await expect.element(page.getByText("mission_id m1, waypoints 3 items")).toBeInTheDocument();
     await expect.element(page.getByText("[object Object]")).not.toBeInTheDocument();
@@ -117,20 +117,21 @@ describe("CommandList", () => {
 
     store.applyUpdate(commandFaketory.build({ id: id(1), status: "ACKED" }));
 
-    await expect.element(shown("Acked")).toBeInTheDocument();
+    await expect.element(shown("Accepted")).toBeInTheDocument();
     expect(items().elements()).toHaveLength(1);
   });
 
-  it("says Refused and the reason on the row of a NACK, and the detail, as text never HTML, when it is opened", async () => {
+  it("says Rejected and the reason on the row of a NACK, and the detail, as text never HTML, when it is opened", async () => {
     const hostile = '<img src=x onerror="alert(1)">';
     fakeDb.commands.add(commandFaketory.build({ id: id(1), status: "NACKED", nack_reason: "INVALID_STATE", nack_detail: hostile }));
     await renderList();
 
-    await expect.element(items().first()).toMatchTextContent("Refused: INVALID_STATE");
-    await userEvent.click(rowToggle("ARM"));
+    await expect.element(items().first()).toMatchTextContent("Invalid flight state");
+    await userEvent.click(rowToggle("Arm"));
 
     await expect.element(page.getByText(new RegExp(escapeRegExp(hostile)))).toBeInTheDocument();
     expect(page.getByRole("img").elements()).toHaveLength(0);
+    await expect.element(page.getByText("ARM · NACKED · INVALID_STATE", { exact: true })).toBeVisible();
   });
 
   it("shows No reply from drone for TIMED_OUT, then the new status with Late reply", async () => {
@@ -140,7 +141,7 @@ describe("CommandList", () => {
 
     store.applyUpdate(commandFaketory.build({ id: id(1), status: "ACKED", late: true }));
 
-    await expect.element(shown("Acked")).toBeInTheDocument();
+    await expect.element(shown("Accepted")).toBeInTheDocument();
     await expect.element(shown("Late reply")).toBeInTheDocument();
   });
 
@@ -164,7 +165,7 @@ describe("CommandList", () => {
 
     await renderList("dispatcher");
 
-    await expect.element(rowToggle("ARM")).toBeInTheDocument();
+    await expect.element(rowToggle("Arm")).toBeInTheDocument();
     await expect.element(page.getByRole("link", { name: "See all in Logs" })).not.toBeInTheDocument();
   });
 
@@ -175,7 +176,7 @@ describe("CommandList", () => {
       commandFaketory.build({ id: id(2), type: "LAND", status: "ACKED", late: true }),
     );
     await renderList("admin");
-    await userEvent.click(rowToggle("ARM"));
+    await userEvent.click(rowToggle("Arm"));
     await expect.element(page.getByText("not flying")).toBeInTheDocument();
 
     expect(await axeViolations()).toEqual([]);

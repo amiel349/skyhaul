@@ -222,7 +222,7 @@ describe("DronePanel", () => {
 
     await expect.element(commandForm()).toBeInTheDocument();
     await expect.element(page.getByRole("region", { name: "Command log" })).toBeInTheDocument();
-    await expect.element(page.getByRole("listitem")).toMatchTextContent("LAND");
+    await expect.element(page.getByRole("listitem")).toMatchTextContent("Land");
   });
 
   it("gives the form the drone's live state, so it says why a command cannot work", async () => {

@@ -187,7 +187,7 @@ export const useAlertsStore = defineStore("alerts", () => {
       homeRequests.delete(droneId);
       const wait = result.retryAfterS ? ` ${result.retryAfterS} s` : "";
       const expiresAt = serverNow() + (result.retryAfterS ?? 30) * 1000;
-      if (!tombstones.has(id)) homeReceipts.set(id, { droneId, expiresAt, error: `Return home failed: ${result.message}${wait}` });
+      if (!tombstones.has(id)) homeReceipts.set(id, { droneId, expiresAt, error: `Go home failed: ${result.message}${wait}` });
     }
   }
 
