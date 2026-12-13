@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from playwright.sync_api import Locator
 
-from tests.infra.ui.widgets.chip import Chip
-from tests.infra.ui.widgets.confirm_dialog import ConfirmDialog
+from tests.ui.infra.widgets.chip import Chip
+from tests.ui.infra.widgets.confirm_dialog import ConfirmDialog
 
 
 class MissionDetailLocators:

@@ -5,7 +5,7 @@ from typing import ClassVar
 from playwright.sync_api import Locator, Page
 
 from tests.infra.api.client import Credentials
-from tests.infra.ui.pages.base import BasePage
+from tests.ui.infra.pages.base import BasePage
 
 
 class PasswordInRecordingError(Exception):

@@ -13,13 +13,13 @@ import pytest
 from playwright.sync_api import Error as PlaywrightError
 
 from tests.infra.artifacts.allure_redaction import WITHHELD, RedactingFileLogger
-from tests.infra.artifacts.browser_artifacts import BrowserArtifacts
-from tests.infra.artifacts.browser_log import BrowserLog
 from tests.infra.artifacts.framework_log import FrameworkLog
 from tests.infra.artifacts.publishing import ApprovedBinaries, TestArtifacts, safe_name
 from tests.infra.artifacts.redaction import PLACEHOLDER, Redactor
-from tests.infra.ui.session_secrets import BrowserSecrets, PasswordSentinel
 from tests.infra_tests.conftest import Project
+from tests.ui.infra.browser_artifacts import BrowserArtifacts
+from tests.ui.infra.browser_log import BrowserLog
+from tests.ui.infra.session_secrets import BrowserSecrets, PasswordSentinel
 
 PNG = b"\x89PNG\r\n\x1a\n" + bytes(range(256))
 WEBM = b"\x1a\x45\xdf\xa3" + bytes(range(256))

@@ -1,6 +1,6 @@
 # End-to-end tests
 
-pytest and Playwright against a running stack: API tests in `api/`, browser tests in `ui/`. Design: [`docs/architecture/m4-e2e.md`](../docs/architecture/m4-e2e.md), decisions: [ADR 0021](../docs/adr/0021-e2e-framework.md).
+pytest and Playwright against a running stack: API tests in `api/`, browser tests in `ui/`. The framework's core is `infra/` and never imports Playwright; the browser layer (pages, panels, widgets, browser fixtures, `UiSkyhaul`) is `ui/infra/`. Design: [`docs/architecture/m4-e2e.md`](../docs/architecture/m4-e2e.md), decisions: [ADR 0021](../docs/adr/0021-e2e-framework.md).
 
 ```sh
 make e2e-setup           # once, and after a Playwright update: install the pinned Chromium

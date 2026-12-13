@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from playwright.sync_api import Locator
 
-from tests.infra.ui.widgets.feedback_dialog import FeedbackDialog
+from tests.ui.infra.widgets.feedback_dialog import FeedbackDialog
 
 
 class FeedbackLauncherLocators:

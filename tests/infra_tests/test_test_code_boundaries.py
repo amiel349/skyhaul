@@ -237,10 +237,13 @@ def _is_test(node: ast.AST) -> bool:
 
 
 def _test_files() -> list[Path]:
+    """The tests and their helpers. Not tests/ui/infra, the browser layer of the framework,
+    nor a conftest, which is wiring."""
     return sorted(
         path
         for folder in ("api", "ui", "canary")
         for path in (REPOSITORY / "tests" / folder).rglob("*.py")
+        if path.name != "conftest.py" and "infra" not in path.relative_to(REPOSITORY).parts
     )
 
 
@@ -392,6 +395,7 @@ def test_the_check_finds_the_files() -> None:
     found = {str(p.relative_to(REPOSITORY / "tests")) for p in _test_files()}
 
     assert {"api/test_commands.py", "api/test_drones.py", "ui/test_alerts.py"} <= found
+    assert not any(name.startswith("ui/infra/") for name in found)
 
 
 @pytest.mark.parametrize(
