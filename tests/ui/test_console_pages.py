@@ -1,11 +1,12 @@
 """The full pages of the console: reached from the top bar, what the Logs show, a bulk
-delete, and the guard on the Logs page.
+delete, the guard on the Logs page, and feedback sent from the header (issue 230).
 
 The tables list other tests' rows too: each test narrows them to its own drone or mission.
 """
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Iterator
 from typing import NamedTuple
 
@@ -18,6 +19,7 @@ from tests.infra.api.models import (
     Mission,
     MissionEvent,
     MissionState,
+    StaffRole,
     Waypoint,
 )
 from tests.infra.drones.fake import FakeDrone
@@ -155,3 +157,21 @@ class TestConsolePages:
 
         expect(dispatcher.ui.fleet.locators.fleet_map).to_be_visible()
         expect(dispatcher.ui.logs.locators.heading).to_have_count(0)
+
+    def test_user_sends_feedback_from_the_header_and_the_admin_receives_it(
+        self, skyhaul: Skyhaul
+    ) -> None:
+        # A user of the test's own: the per-user limit counts only what this test sends.
+        sender = skyhaul.new_actor(StaffRole.VIEWER)
+        marker = f"e2e-feedback-{uuid.uuid4().hex[:12]}"
+        missions_page = sender.ui.missions.open()
+
+        missions_page.feedback.send(4, f"The map is clear {marker}")
+
+        expect(missions_page.feedback.locators.thanks).to_have_text("Thanks, sent.")
+        (stored,) = skyhaul.api.feedback.matching(marker)
+        assert (stored.rating, stored.message, stored.role) == (
+            4,
+            f"The map is clear {marker}",
+            "viewer",
+        )
