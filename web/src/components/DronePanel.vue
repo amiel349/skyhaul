@@ -159,7 +159,7 @@ function backToFleet(): void {
             <StatusChip
               v-if="state.flight_state"
               :state="state.flight_state"
-              tone="neutral"
+              :tone="state.flight_state === 'LANDED' || state.flight_state === 'ARMED' ? 'neutral' : 'accent'"
               testid="drone-panel-flight-state"
             />
             <span

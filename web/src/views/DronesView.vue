@@ -83,7 +83,7 @@ const seenAt = (drone: FleetDrone): string | null => drone.state?.last_seen_at ?
 const batteryOf = (drone: FleetDrone): number | null => drone.state?.battery_pct ?? null;
 const STATE_TONE: Partial<Record<NonNullable<DroneLiveState["flight_state"]>, Tone>> = { LANDED: "neutral", ARMED: "neutral" };
 const stateTone = (drone: FleetDrone): Tone =>
-  drone.state?.flight_state ? (STATE_TONE[drone.state.flight_state] ?? "ok") : "neutral";
+  drone.state?.flight_state ? (STATE_TONE[drone.state.flight_state] ?? "accent") : "neutral";
 
 // The namespace column is for those who see more than one (admins). Decided on all the drones, so the
 // columns do not jump while a filter is typed.

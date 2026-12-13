@@ -15,10 +15,13 @@ const missions = useMissionsStore();
 <template>
   <section
     class="card"
-    aria-labelledby="missions-heading"
+    aria-label="Missions"
     data-testid="mission-panel"
   >
-    <h2 id="missions-heading">
+    <h2
+      v-if="!missions.openId"
+      id="missions-heading"
+    >
       Missions
     </h2>
     <div class="body">

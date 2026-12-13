@@ -282,9 +282,9 @@ ul {
   gap: var(--space-1);
 }
 .row {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   flex: 1;
-  flex-wrap: wrap;
   align-items: center;
   gap: 2px var(--space-2);
   min-width: 0;
@@ -311,7 +311,7 @@ ul {
   overflow-wrap: anywhere;
 }
 .meta {
-  flex-basis: 100%;
+  grid-column: 1 / -1;
   font-size: var(--text-xs);
   color: var(--muted);
 }
