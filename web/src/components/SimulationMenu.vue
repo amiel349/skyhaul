@@ -14,6 +14,9 @@ import type { Tone } from "./status";
 import { useNow } from "./useNow";
 import { usePopover } from "./usePopover";
 
+defineProps<{ replayAvailable?: boolean }>();
+const emit = defineEmits<{ replay: [] }>();
+
 const auth = useAuthStore();
 const sandbox = useSandboxStore();
 const now = useNow();
@@ -169,6 +172,13 @@ async function stop(): Promise<void> {
         {{ idleText }}
       </p>
       <div class="actions">
+        <AppButton
+          v-if="replayAvailable && state === 'RUNNING'"
+          size="sm"
+          @click="popover.close(); emit('replay')"
+        >
+          Replay checklist
+        </AppButton>
         <AppButton
           size="sm"
           :disabled="busy"

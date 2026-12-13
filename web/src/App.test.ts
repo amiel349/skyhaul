@@ -1,11 +1,13 @@
 import { page, userEvent } from "vitest/browser";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App.vue";
+import { useAlertsStore } from "./stores/alerts";
+import { useCommandsStore } from "./stores/commands";
 import { useAuthStore } from "./stores/auth";
 import { fake } from "../tests/fake-socket";
 import { renderComponent } from "../tests/render";
 import { fakeDb } from "../tests/fake-db";
-import { alertFaketory, droneFaketory, missionFaketory, sandboxFaketory, userFaketory } from "../tests/faketories";
+import { alertFaketory, commandFaketory, droneFaketory, missionFaketory, sandboxFaketory, userFaketory } from "../tests/faketories";
 import type { User } from "./api/types";
 import { useSandboxStore } from "./stores/sandbox";
 
@@ -140,6 +142,35 @@ describe("App", () => {
     await userEvent.click(page.getByRole("link", { name: "New mission" }));
 
     await expect.element(page.getByText("Select a drone to plan a mission")).toBeVisible();
+  });
+
+  it("clears completed onboarding from the header and replays it from Simulation", async () => {
+    const run = sandboxFaketory.build();
+    const aircraft = run.drone_ids[0]!;
+    fakeDb.sandbox.enable(run);
+    const { pinia } = await renderApp("/", "visitor");
+    const checklist = page.getByRole("button", { name: /^Try this/ });
+    await expect.element(checklist).toHaveAccessibleName("Try this 0/4");
+    const commands = useCommandsStore(pinia);
+    commands.applyUpdate(commandFaketory.build({ id: "return", drone_id: aircraft, type: "RETURN_HOME", status: "ACKED" }));
+    commands.applyUpdate(commandFaketory.build({ id: "goto", drone_id: aircraft, type: "GOTO", status: "ACKED" }));
+    useAlertsStore(pinia).applyUpdate(alertFaketory.build({
+      drone_id: aircraft, code: "LINK_LOST", acknowledged_at: "2026-01-01T00:10:00Z", acknowledged_by: userFaketory.build().id,
+    }));
+
+    await expect.element(checklist).not.toBeInTheDocument();
+    await userEvent.click(page.getByRole("link", { name: "Alerts" }));
+    await userEvent.click(page.getByRole("button", { name: /^Simulation · Running/ }));
+    await userEvent.click(page.getByRole("button", { name: "Replay checklist" }));
+
+    await expect.element(checklist).toHaveAccessibleName("Try this 0/4");
+    await expect.element(page.getByRole("region", { name: "Try this" })).toBeVisible();
+    commands.applyUpdate(commandFaketory.build({
+      id: "return-new", drone_id: aircraft, type: "RETURN_HOME", status: "ACKED",
+      replied_at: new Date(Date.now() + 1000).toISOString(),
+    }));
+    await expect.element(checklist).toHaveAccessibleName("Try this 1/4");
+    expect(fakeDb.sandbox.starts).toHaveLength(0);
   });
 
   it("shows the header on every signed-in page", async () => {
