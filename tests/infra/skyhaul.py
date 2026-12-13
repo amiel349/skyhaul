@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from tests.infra.actor import Actor, ActorBrowser
+from tests.infra.actor import Actor
 from tests.infra.actors import Actors
 from tests.infra.api.client import Account, SkyhaulApi, VisitorSession
 from tests.infra.api.edge import EdgeProbes
@@ -17,8 +17,7 @@ from tests.infra.drones.factory import DroneFactory
 from tests.infra.events.hub import Events
 from tests.infra.missions import MissionWaits
 from tests.infra.sim.control import ScopedSimulator
-from tests.infra.ui.actor_ui import ActorUi
-from tests.infra.visitor import Visitor, Visitors
+from tests.infra.visitor import Visitors
 from tests.infra.waiting import Waiter
 from tests.infra.workspace import StaffWorkspace
 
@@ -32,14 +31,14 @@ class Databases:
 class Skyhaul:
     """One test's view of the system. It starts as the admin; the other actors sign in when
     first used, and a visitor is new every time. Every part is injected (design note,
-    section 2). The staff side (``drones``, ``sim``) is opened by its first use, so a visitor's
+    section 2). It has no browser: tests/ui get ``UiSkyhaul`` (``tests/ui/infra/facade.py``),
+    which adds one. The staff side (``drones``, ``sim``) is opened by its first use, so a visitor's
     test never resets a staff namespace."""
 
     def __init__(
         self,
         *,
         actors: Actors,
-        browser: ActorBrowser,
         db: Databases,
         workspace: StaffWorkspace,
         visitors: Visitors,
@@ -51,7 +50,6 @@ class Skyhaul:
         scripted_chat: ScriptedChat,
     ) -> None:
         self._actors = actors
-        self._browser = browser
         self._shared: dict[StaffRole, Actor] = {}
         self._workspace = workspace
         self._visitors = visitors
@@ -96,43 +94,26 @@ class Skyhaul:
         """The admin's API: what a test uses unless the actor matters."""
         return self.admin.api
 
-    @property
-    def ui(self) -> ActorUi:
-        """The admin's browser tab: what a test uses unless the actor matters."""
-        return self.admin.ui
-
     def new_actor(self, role: StaffRole) -> Actor:
-        """A separate session on a new user, in the API and in the browser, retired when the
-        test ends. Use it to log out or to test sessions: it cannot affect the shared
-        actors."""
-        return Actor(self._actors.new(role), self._browser, shared_as=None)
+        """A separate session on a new user, retired when the test ends. Use it to log out or
+        to test sessions: it cannot affect the shared actors."""
+        return Actor(self._actors.new(role))
 
     def as_user(self, account: Account) -> Actor:
-        """A separate session of this test's on a user the suite owns (``suite_actors``), in
-        a browser context of its own. Signing it out ends only this session."""
-        return Actor(account, self._browser, shared_as=None)
-
-    def new_visitor(self) -> Visitor:
-        """An anonymous visitor of the public demo: a browser context of its own with no
-        password and no session yet, and an API client for the session the app starts when
-        the visitor's page opens. New for every call, so never shared or reused by a rerun.
-        Whatever simulation it still runs is stopped when the test ends."""
-        return self._visitors.new()
+        """A separate session of this test's on a user the suite owns (``suite_actors``).
+        Signing it out ends only this session."""
+        return Actor(account)
 
     def new_api_visitor(self) -> VisitorSession:
         """Create an anonymous API session whose simulation is stopped at teardown."""
         return self._visitors.new_api()
 
-    def signed_out_ui(self) -> ActorUi:
-        """A tab with no session that records no artifacts: the only place a test may type a
-        password. Take the user from ``new_actor`` or ``suite_actors``."""
-        return self._browser.signed_out()
-
     def close(self) -> None:
-        """Called by the fixture when the test ends, before any browser context closes."""
+        """Called by the fixture when the test ends, before any browser context closes:
+        stops what the test's visitors still run."""
         self._visitors.end_simulations()
 
     def _shared_actor(self, role: StaffRole) -> Actor:
         if role not in self._shared:
-            self._shared[role] = Actor(self._actors.shared(role), self._browser, shared_as=role)
+            self._shared[role] = Actor(self._actors.shared(role))
         return self._shared[role]

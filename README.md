@@ -51,10 +51,10 @@ flowchart LR
 |---|---|---|---:|
 | Python unit and contract | Rules, message contracts, concurrency in the simulator | pytest | 1,773 |
 | Integration | Real RabbitMQ, PostgreSQL and Redis | pytest, Testcontainers | 290 |
-| Web unit | Stores and logic | Vitest | 342 |
-| Web components | One test file per component, in a real browser | Vitest browser mode | 951 |
-| Test infrastructure | The E2E framework's own code and CI tools | pytest | 826 |
-| End to end | Critical and happy flows on the whole stack | pytest, Playwright | 46 |
+| Web unit | Stores and logic | Vitest | 348 |
+| Web components | One test file per component, in a real browser | Vitest browser mode | 961 |
+| Test infrastructure | The E2E framework's own code and CI tools | pytest | 967 |
+| End to end | Critical and happy flows on the whole stack | pytest, Playwright | 47 |
 <!-- test-counts:end -->
 
 [`scripts/count_tests.py`](scripts/count_tests.py) builds the table. Pytest rows are collected and not executed. The Vitest rows are `numTotalTests` from a run, so `it.each` counts every case. `make check` runs `--check` and fails when the table has drifted. CI runs the same check in **Test counts match the README** whenever Python or web files change. `uv run python scripts/count_tests.py --write` refreshes the table. The canary, a test that fails on purpose, is not counted. Copilot evals are a separate scored set, 126 cases in [`tests/evals/cases.json`](tests/evals/cases.json).

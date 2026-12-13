@@ -9,7 +9,7 @@ from playwright.sync_api import expect
 
 from tests.infra.api.models import CommandStatus, GeoPoint
 from tests.infra.drones.replies import Nack
-from tests.infra.skyhaul import Skyhaul
+from tests.ui.infra.facade import UiSkyhaul
 
 NORTH_DEGREES = 0.002
 REFUSAL = "battery reserve too small for this flight"
@@ -17,7 +17,7 @@ REFUSAL = "battery reserve too small for this flight"
 
 class TestDispatcherCommands:
     def test_go_to_sent_from_the_form_reaches_the_flying_drone_and_is_shown_acked(
-        self, skyhaul: Skyhaul
+        self, skyhaul: UiSkyhaul
     ) -> None:
         courier = skyhaul.drones.fake()
         courier.fly_to(courier.home)
@@ -44,7 +44,7 @@ class TestDispatcherCommands:
         )
 
     def test_command_the_drone_refuses_is_shown_nacked_with_its_reason(
-        self, skyhaul: Skyhaul
+        self, skyhaul: UiSkyhaul
     ) -> None:
         courier = skyhaul.drones.fake()
         courier.on_command("ARM", reply=Nack("BATTERY_TOO_LOW", detail=REFUSAL))
@@ -60,11 +60,9 @@ class TestDispatcherCommands:
         (stored,) = dispatcher.api.drones.commands(courier.id)
         assert (stored.status, stored.nack_reason) == (CommandStatus.NACKED, "BATTERY_TOO_LOW")
 
-
-@pytest.mark.real_sim
-class TestRealDroneCommands:
+    @pytest.mark.real_sim
     def test_arm_then_take_off_from_the_form_are_acked_and_the_drone_leaves_the_ground(
-        self, skyhaul: Skyhaul
+        self, skyhaul: UiSkyhaul
     ) -> None:
         courier = skyhaul.drones.launch()
         dispatcher = skyhaul.dispatcher

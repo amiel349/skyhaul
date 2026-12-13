@@ -11,7 +11,7 @@ import pytest
 
 from tests.infra_tests.conftest import REPOSITORY
 
-UI = REPOSITORY / "tests/infra/ui"
+UI = REPOSITORY / "tests/ui/infra"
 BUILDERS = frozenset({"locator", "frame_locator", "filter", "and_", "or_", "nth"})
 PICKS = frozenset({"first", "last"})
 ACTIONS = frozenset(
@@ -72,8 +72,9 @@ def _not_locators(node: ast.ClassDef) -> list[str]:
 
 
 def _checked_files() -> list[Path]:
-    folders = (UI / "pages", UI / "panels", UI / "widgets", REPOSITORY / "tests/ui")
-    return sorted(path for folder in folders for path in folder.rglob("*.py"))
+    folders = (UI / "pages", UI / "panels", UI / "widgets")
+    tests = (REPOSITORY / "tests/ui").glob("test_*.py")
+    return sorted([*(path for folder in folders for path in folder.rglob("*.py")), *tests])
 
 
 @pytest.mark.parametrize("path", _checked_files(), ids=lambda p: str(p.relative_to(REPOSITORY)))
@@ -87,9 +88,9 @@ def test_the_check_finds_the_files() -> None:
     found = {str(p.relative_to(REPOSITORY / "tests")) for p in _checked_files()}
 
     assert {
-        "infra/ui/pages/fleet.py",
-        "infra/ui/panels/alerts.py",
-        "infra/ui/widgets/select.py",
+        "ui/infra/pages/fleet.py",
+        "ui/infra/panels/alerts.py",
+        "ui/infra/widgets/select.py",
         "ui/test_alerts.py",
     } <= found
 

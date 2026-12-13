@@ -11,8 +11,8 @@ The single source for how E2E tests are written here. Whether a check belongs at
 
 1. **Locators live in locators classes.** Every page, panel, widget and row has its own `...Locators` class, defined above it in the same file and held by composition (`self.locators = AlertsPanelLocators(root)`). A locators class holds only locators: properties or methods that return `Locator`, row locators included. The page, panel, widget or row holds only actions, flows and accessors for child objects. Tests assert on `x.locators.y` with `expect`. No locator is built anywhere else.
 2. **A panel gets a root `Locator`, never the `Page`**, and never reaches it through `root.page`. A widget that lies over the page (a modal dialog) is created by the page and injected into the panel that opens it.
-3. **Every test is in a class** under `tests/ui` and `tests/api`. The class has no base class.
-4. **A suite shares its expensive setup** through class-scoped fixtures. A suite's setup is expensive, so group related tests that share it; a single-test suite is fine when nothing is worth sharing. Each test passes alone and in any order. Tests are never chained.
+3. **At least two tests per class, and one class per UI file.** Every test is in a `Test...` class under `tests/ui` and `tests/api`, with no base class. A file under `tests/ui` holds one such class; an API file may hold several. Helper types its fixtures return (a `NamedTuple`) may sit beside it; one that several files need moves to the framework or becomes a fixture. E2E tests are expensive, so a new test joins the suite of its feature rather than starting one of its own. `make test-infra` enforces both; the few suites allowed one test are listed there with their reason.
+4. **A suite shares its expensive setup** through class-scoped fixtures. A suite's setup is expensive, so group related tests that share it; Each test passes alone and in any order. Tests are never chained.
    **No `try`/`except`/`finally` in a test body.** Anything that must be undone after the test (a fault injected, a setting changed, a drone started) goes in a fixture that `yield`s, so it is cleaned up when the test fails too and the test reads as what it proves. An expected error is `pytest.raises`. `make test-infra` enforces it for every test in the repository, at every layer, nested functions included: a thread worker that catches exceptions is a module-level helper.
    **A test is one behaviour, and short.** A long journey that fails at its first step loses all the coverage after it. Split it into several tests of the same class, each with its own check. What a test needs before its own step (a page open, a patrol running, a mission launched) comes from a **fixture**, not from the test before it. A test that changes what the fixture made takes a function-scoped fixture of its own; one that only observes can share a class-scoped one. The test that proves the setup step itself does not use the fixture for it, or a broken start would show as an error in the others and not as a failure of its own.
 5. **E2E is for happy paths and critical flows only.** No component-level checks.
@@ -51,7 +51,7 @@ from playwright.sync_api import expect  # the only name a test takes from Playwr
 
 from tests.infra.api.models import GeoPoint, MissionState
 from tests.infra.drones.factory import DroneFactory, DroneReserve
-from tests.infra.skyhaul import Skyhaul
+from tests.ui.infra.facade import UiSkyhaul  # a UI test; an API test takes Skyhaul
 
 NORTH_DEGREES = 0.004
 """About 450 m: inside the geofence, and far enough that the mission is still flying while
@@ -67,7 +67,7 @@ class TestMissions:  # no base class
         return suite_drones.reserve(2)
 
     def test_mission_planned_on_the_page_and_launched_becomes_active(
-        self, skyhaul: Skyhaul, reserve: DroneReserve
+        self, skyhaul: UiSkyhaul, reserve: DroneReserve
     ) -> None:
         # Arrange: data through the API and the simulator, never by driving the UI.
         courier = reserve.take()
@@ -91,7 +91,7 @@ class TestMissions:  # no base class
         assert [(w.lat, w.lon) for w in mission.waypoints] == [(target.lat, target.lon)]
 
     def test_second_behaviour_of_the_same_suite(
-        self, skyhaul: Skyhaul, reserve: DroneReserve
+        self, skyhaul: UiSkyhaul, reserve: DroneReserve
     ) -> None:
         courier = reserve.take()  # another drone: nothing the first test did can show here
         ...
@@ -108,14 +108,14 @@ The real suites are in `tests/ui/test_missions.py`.
 | An alert, a battery level, a position, a flight state | `skyhaul.drones.fake()` |
 | A command to be ACKed, NACKed, never answered, or to know what reached the drone | a fake with `on_command`, `wait_for_command` |
 | A mission to reach the drone and be reported | a fake: `report_mission` |
-| Real movement, a mission flown or aborted, the drone arming itself, an injected fault | `skyhaul.drones.launch()` or a reserve, in a class marked `@pytest.mark.real_sim` |
+| Real movement, a mission flown or aborted, the drone arming itself, an injected fault | `skyhaul.drones.launch()` or a reserve, in a test or class marked `@pytest.mark.real_sim` |
 
-The `real_sim` set stays small: live movement, one command journey, one fault, mission completion, return home, a visitor's simulation. `make e2e ARGS="-m real_sim"` runs it; `-m "not real_sim"` the rest. `make test-infra` refuses an unmarked class that calls `launch`, `reserve`, `take_off` or `lose_link`.
+The `real_sim` set stays small: live movement, one command journey, one fault, mission completion, return home, a visitor's simulation. `make e2e ARGS="-m real_sim"` runs it; `-m "not real_sim"` the rest. A suite mixing fake and simulated drones marks only its simulated tests. `make test-infra` refuses an unmarked test that calls `launch`, `reserve`, `take_off` or `lose_link`, directly or through its suite's fixtures, autouse fixtures, `usefixtures` or `self.` helpers.
 
 ```python
 class TestDispatcherCommands:
     def test_command_the_drone_refuses_is_shown_nacked_with_its_reason(
-        self, skyhaul: Skyhaul
+        self, skyhaul: UiSkyhaul
     ) -> None:
         courier = skyhaul.drones.fake()  # registered, landed, on until the test ends
         courier.on_command("ARM", reply=Nack("BATTERY_TOO_LOW"))  # script, then act
@@ -218,7 +218,7 @@ Tests and suites ask only for these. Everything else in `tests/conftest.py` is w
 
 | Fixture | Scope | For |
 |---|---|---|
-| `skyhaul` | test | The facade: actors, `api`, `ui`, `signed_out_ui()`, `as_user(account)`, `new_visitor()`, `drones`, `events`, `missions`, `sessions`, `edge` (fixed probes of the deployed HTTP edge), `sim`, `db`, `waiter`. `drones` and `sim` open the test's namespace on their first use |
+| `skyhaul` | test | The facade: actors, `api`, `as_user(account)`, `new_api_visitor()`, `drones`, `events`, `missions`, `sessions`, `edge` (fixed probes of the deployed HTTP edge), `sim`, `db`, `waiter`. `drones` and `sim` open the test's namespace on their first use. Annotate it `Skyhaul` in `tests/api`. In `tests/ui` it is a `UiSkyhaul` (`tests/ui/infra/facade.py`): annotate it so, and it adds `ui`, `signed_out_ui()`, `new_visitor()` and a `ui` on every actor |
 | `skyhaul_api` | session (per worker) | The admin's `SkyhaulApi`, for class and module setup |
 | `skyhaul_db` | session (per worker) | `postgres` and `redis` named queries, for class and module setup or a test that needs only them |
 | `suite_drones` | class | A `DroneFactory` in the class's own namespace: `register()`, `fake()`, `launch()`, `reserve(n)` |
@@ -313,7 +313,9 @@ Never CSS classes, tags, structure or XPath. A hook that is missing is the front
 
 ## Templates
 
-Each is real code from `tests/infra`. Copy the shape, and add only what a test uses.
+Each is real code from `tests/infra` (the core) or `tests/ui/infra` (the browser layer). Copy the shape, and add only what a test uses.
+
+**Where framework code goes.** Anything that touches Playwright (a page, panel, widget, browser fixture, browser artifact) goes in `tests/ui/infra`. Everything else goes in `tests/infra`, which never imports Playwright or `tests.ui`, so no browser code reaches an API test. `tests/ui/infra` builds on `tests/infra` and never on a suite. `make test-infra` checks the imports (`tests/infra_tests/test_layers.py`).
 
 ### Locators class and panel
 
@@ -441,7 +443,7 @@ class FleetListPanel:
 
 ### Page
 
-Only a page sees the `Page`. It builds its panels from its locators, and the dialogs they need. A new page is also added to `ActorUi` (`ui/actor_ui.py`). The whole of `ui/pages/login.py`:
+Only a page sees the `Page`. It builds its panels from its locators, and the dialogs they need. A new page is also added to `ActorUi` (`tests/ui/infra/actor_ui.py`). The whole of `tests/ui/infra/pages/login.py`:
 
 ```python
 from __future__ import annotations
@@ -451,7 +453,7 @@ from typing import ClassVar
 from playwright.sync_api import Locator, Page
 
 from tests.infra.api.client import Credentials
-from tests.infra.ui.pages.base import BasePage
+from tests.ui.infra.pages.base import BasePage
 
 
 class PasswordInRecordingError(Exception):
@@ -612,7 +614,7 @@ To show that a suite's tests are independent, run each alone (`ARGS="-k <test na
 
 - [ ] Each new or changed E2E test has an entry in the [domain test plans](../../../docs/architecture/e2e-plans/README.md) explaining its proof, layer, setup cost and timing risks.
 - [ ] No lower layer can prove this, and it is a happy path or a critical flow.
-- [ ] In a `Test...` class with no base, grouped with the tests that share its setup; the name says the behaviour.
+- [ ] In a `Test...` class (no base; the only one of its file under `tests/ui`), with at least one other test; the name says the behaviour.
 - [ ] One behaviour and short: a journey is several tests whose setup comes from fixtures, so an early failure hides nothing after it. The test of a setup step does not use the fixture for it.
 - [ ] No `try`, `except` or `finally` in a test: setup and cleanup are a fixture with `yield` (it runs after a failure too), an expected error is `pytest.raises`. `make test-infra` fails on a `try` in any test of the repository.
 - [ ] Passes alone and in any order, and on a rerun: it changes only drones, alerts and missions of its own.
@@ -620,7 +622,7 @@ To show that a suite's tests are independent, run each alone (`ARGS="-k <test na
 - [ ] Locators only in `...Locators` classes; panels get a root; dialogs injected by the page.
 - [ ] `expect` or `wait_until`; no sleeps, no new timeout numbers, no added retries.
 - [ ] No global counts; shared actors untouched; passwords only in `signed_out_ui()`; a visitor has no simulator handle and no test names an `sb` namespace.
-- [ ] A fake drone unless the drone's own behaviour is under test; every class with a simulated drone is `real_sim`.
+- [ ] A fake drone unless the drone's own behaviour is under test; every test with a simulated drone is `real_sim`.
 - [ ] Only members that a test uses were added.
 - [ ] The test can fail: it would not pass if the feature were removed.
 - [ ] `make test-infra`, `make typecheck`, `make lint` and `make e2e` pass.

@@ -5,11 +5,14 @@ from typing import ClassVar
 
 from playwright.sync_api import Locator, Page
 
-from tests.infra.ui.pages.base import BasePage
-from tests.infra.ui.panels.app_nav import AppNav
-from tests.infra.ui.widgets.confirm_dialog import ConfirmDialog
-from tests.infra.ui.widgets.data_table import DataTable
-from tests.infra.ui.widgets.select import Select
+from tests.ui.infra.pages.app_chrome import AppChromeLocators
+from tests.ui.infra.pages.base import BasePage
+from tests.ui.infra.panels.app_nav import AppNav
+from tests.ui.infra.panels.feedback_launcher import FeedbackLauncher
+from tests.ui.infra.widgets.confirm_dialog import ConfirmDialog
+from tests.ui.infra.widgets.data_table import DataTable
+from tests.ui.infra.widgets.feedback_dialog import FeedbackDialog
+from tests.ui.infra.widgets.select import Select
 
 
 class MissionTableRowLocators:
@@ -94,6 +97,10 @@ class MissionsPage(BasePage):
         self._delete_dialog = ConfirmDialog(self.locators.dialog("Delete the mission?"))
         self._delete_selected_dialog = ConfirmDialog(
             self.locators.dialog(re.compile(r"^Delete \d+ missions?\?$"))
+        )
+        self.feedback = FeedbackLauncher(
+            AppChromeLocators(page).top_bar,
+            FeedbackDialog(self.locators.dialog("Send feedback")),
         )
 
     def identity(self) -> tuple[Locator, ...]:

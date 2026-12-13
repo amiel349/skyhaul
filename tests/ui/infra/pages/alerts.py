@@ -5,11 +5,11 @@ from typing import ClassVar
 
 from playwright.sync_api import Locator, Page
 
-from tests.infra.ui.pages.base import BasePage
-from tests.infra.ui.panels.app_nav import AppNav
-from tests.infra.ui.widgets.confirm_dialog import ConfirmDialog
-from tests.infra.ui.widgets.data_table import DataTable
-from tests.infra.ui.widgets.select import Select
+from tests.ui.infra.pages.base import BasePage
+from tests.ui.infra.panels.app_nav import AppNav
+from tests.ui.infra.widgets.confirm_dialog import ConfirmDialog
+from tests.ui.infra.widgets.data_table import DataTable
+from tests.ui.infra.widgets.select import Select
 
 
 class AlertsPageLocators:

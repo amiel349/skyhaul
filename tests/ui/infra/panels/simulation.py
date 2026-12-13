@@ -4,8 +4,8 @@ import re
 
 from playwright.sync_api import Locator
 
-from tests.infra.ui.widgets.confirm_dialog import ConfirmDialog
-from tests.infra.ui.widgets.new_simulation_dialog import NewSimulationDialog
+from tests.ui.infra.widgets.confirm_dialog import ConfirmDialog
+from tests.ui.infra.widgets.new_simulation_dialog import NewSimulationDialog
 
 
 class SimulationPanelLocators:
