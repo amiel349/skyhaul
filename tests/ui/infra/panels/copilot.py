@@ -1,5 +1,7 @@
 """The visitor's chat drawer and its confirmation control."""
 
+import re
+
 from playwright.sync_api import Locator
 
 
@@ -29,7 +31,7 @@ class CopilotPanelLocators:
     @property
     def confirm(self) -> Locator:
         proposal = self._root.get_by_role("region", name="Proposed steps", exact=True)
-        return proposal.get_by_role("button", name="Confirm", exact=True)
+        return proposal.get_by_role("button", name=re.compile(r"^Confirm "))
 
 
 class CopilotPanel:
