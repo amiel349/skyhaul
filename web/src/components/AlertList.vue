@@ -10,13 +10,14 @@ import { useSelectionStore } from "../stores/selection";
 import AppButton from "./AppButton.vue";
 import AppIcon from "./AppIcon.vue";
 import ConfirmDialog from "./ConfirmDialog.vue";
+import { humanize } from "./format";
 import RelTime from "./RelTime.vue";
 import RowMenu from "./RowMenu.vue";
 import StatusChip from "./StatusChip.vue";
 import type { Tone } from "./status";
 import { useAlertGoHome } from "./useAlertGoHome";
 
-const emit = defineEmits<{ expanded: [open: boolean] }>();
+const emit = defineEmits<{ expanded: [open: boolean]; headerHeight: [pixels: number] }>();
 
 const alerts = useAlertsStore();
 const auth = useAuthStore();
@@ -65,6 +66,16 @@ watch(count, (n) => {
   }
 });
 const toggleButton = ref<HTMLButtonElement | null>(null);
+const bar = ref<HTMLElement | null>(null);
+watch(bar, (element, _, onCleanup) => {
+  if (!element) return;
+  const observer = new ResizeObserver(() => {
+    const borders = root.value ? root.value.offsetHeight - root.value.clientHeight : 0;
+    emit("headerHeight", element.offsetHeight + borders);
+  });
+  observer.observe(element);
+  onCleanup(() => observer.disconnect());
+}, { flush: "post" });
 function toggle(): void {
   choice.value = !expanded.value;
 }
@@ -76,6 +87,12 @@ const summary = computed(() => {
   const open = `${count.value}${alerts.openMore ? "+" : ""} open`;
   return alerts.openCritical > 0 ? `${open} · ${alerts.openCritical} critical` : open;
 });
+
+// Store order breaks ties by acknowledgement and recency. Severity takes precedence here.
+const priority = computed(() =>
+  alerts.open.find((alert) => alert.severity === "CRITICAL")
+  ?? alerts.open.find((alert) => alert.severity === "WARNING"),
+);
 
 // A critical alert that arrives unacknowledged opens the tray and is announced, politely and with no focus
 // move. What was there when the tray first read the alerts is not new.
@@ -136,7 +153,10 @@ function confirmRemoval(): void {
     tabindex="-1"
     data-testid="alerts"
   >
-    <div class="bar">
+    <div
+      ref="bar"
+      class="bar"
+    >
       <button
         v-if="canFold"
         ref="toggleButton"
@@ -157,6 +177,11 @@ function confirmRemoval(): void {
           :class="{ crit: alerts.openCritical > 0 }"
           data-testid="alerts-summary"
         >{{ summary }}</span>
+        <span
+          v-if="!expanded && priority"
+          class="priority"
+          :class="{ crit: priority.severity === 'CRITICAL' }"
+        >· {{ humanize(priority.code) }} on {{ droneName(priority.drone_id) }}</span>
       </button>
       <span
         v-else
@@ -344,6 +369,7 @@ function confirmRemoval(): void {
 }
 /* The summary stays visible at every tray size. */
 .bar {
+  flex: none;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -354,7 +380,11 @@ function confirmRemoval(): void {
 .toggle {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
+  flex-wrap: wrap;
+  text-align: start;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  gap: 0 var(--space-1);
   min-height: 28px;
   padding: 0 var(--space-2);
   font: inherit;
@@ -386,7 +416,11 @@ button.toggle:focus-visible {
 .chev.open {
   transform: none;
 }
-.summary.crit {
+.priority {
+  color: var(--warn);
+}
+.summary.crit,
+.priority.crit {
   color: var(--crit);
 }
 .failed {

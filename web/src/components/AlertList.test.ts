@@ -169,14 +169,26 @@ describe("AlertList", () => {
     expect(document.activeElement).toBe(button);
   });
 
-  it("stays folded on the first read when the open alerts are warnings, only the bar counting them", async () => {
+  it("names the warning and aircraft in the folded summary", async () => {
     fakeDb.alerts.add(alertOf({ id: A1, severity: "WARNING", message: "Battery below 20%" }));
 
-    await render();
+    const { pinia } = await render();
+    useFleetStore(pinia).drones.set("d1", droneFaketory.build({ id: "d1", name: "Courier 1" }));
 
-    await expect.element(toggle()).toHaveTextContent("1 open");
+    await expect.element(toggle()).toHaveAccessibleName("1 open · Low battery on Courier 1");
     await expect.element(toggle()).toHaveAttribute("aria-expanded", "false");
     await expect.element(page.getByText("Battery below 20%")).not.toBeInTheDocument();
+  });
+
+  it("prioritizes a still-open critical alert over a newer unacknowledged warning", async () => {
+    fakeDb.alerts.add(
+      alertOf({ id: A1, code: "CRITICAL_BATTERY", severity: "CRITICAL", ...acked }),
+      alertOf({ id: A2, code: "LOW_BATTERY", severity: "WARNING", drone_id: "d2" }),
+    );
+    await render();
+
+    await expect.element(toggle()).toHaveAccessibleName("2 open · 1 critical · Critical battery on d1");
+    await expect.element(toggle()).toHaveAttribute("aria-expanded", "false");
   });
 
   it("opens on the first read when an unacknowledged critical alert is already there", async () => {

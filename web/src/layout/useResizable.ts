@@ -51,7 +51,7 @@ function writeSizes(sizes: LayoutSizes, customMap: boolean): void {
   }
 }
 
-export function useResizable(column?: Ref<HTMLElement | null>) {
+export function useResizable(column?: Ref<HTMLElement | null>, trayReserve?: Ref<number>) {
   const stored = readLayout();
   const sizes = reactive<LayoutSizes>({ ...DEFAULTS, ...stored });
   const customMap = ref(stored?.map !== undefined);
@@ -74,7 +74,7 @@ export function useResizable(column?: Ref<HTMLElement | null>) {
       min: SIDE_MIN,
       max: Math.max(SIDE_MIN, Math.min(SIDE_MAX, view.w - sizes.fleet - GUTTERS - CENTER_MIN)),
     },
-    map: { min: MAP_MIN, max: Math.max(MAP_MIN, (columnHeight.value ? columnHeight.value - 12 : view.h - CHROME) - ALERTS_MIN) },
+    map: { min: MAP_MIN, max: Math.max(MAP_MIN, (columnHeight.value ? columnHeight.value - 12 : view.h - CHROME) - (trayReserve?.value ?? ALERTS_MIN)) },
   }));
 
   function fitSize(name: keyof LayoutSizes, value: number): void {

@@ -26,25 +26,31 @@ const route = useRoute();
 const router = useRouter();
 const mapColumn = ref<HTMLElement | null>(null);
 const tray = ref<InstanceType<typeof AlertList> | null>(null);
-const { sizes, limits, customMap, set, reset } = useResizable(mapColumn);
+// A normal bar is 36 px inside the tray border. Longer text and Retry can wrap.
+const headerHeight = ref(38);
 const expanded = ref(false);
-const foldedByUser = ref(false);
+const resizedCompact = ref(false);
+const trayReserve = computed(() => expanded.value ? Math.max(ALERTS_MIN, headerHeight.value + 72) : headerHeight.value);
+const { sizes, limits, customMap, set, reset } = useResizable(mapColumn, trayReserve);
 const mapHeight = computed(() => {
   const bounds = limits.value.map;
-  // Leave 156 px for the empty/folded tray. An expanded tray starts at the normal map height.
-  const compact = bounds.max - (156 - ALERTS_MIN);
-  // On a short screen the 420 px map default could leave less room for open rows than for the summary.
-  const open = Math.min(DEFAULTS.map, bounds.max - (220 - ALERTS_MIN));
-  const preferred = customMap.value && !foldedByUser.value ? sizes.map : expanded.value ? open : compact;
+  if (!expanded.value && !resizedCompact.value) return bounds.max;
+  const preferred = customMap.value
+    ? sizes.map
+    : Math.min(DEFAULTS.map, bounds.max - (220 - trayReserve.value));
   return Math.max(bounds.min, Math.min(bounds.max, preferred));
 });
 function resizeMap(height: number): void {
-  foldedByUser.value = false;
+  resizedCompact.value = !expanded.value;
   tray.value?.showRows();
   set("map", height);
 }
+function resetMap(): void {
+  resizedCompact.value = false;
+  reset("map");
+}
 function trayExpanded(open: boolean): void {
-  foldedByUser.value = expanded.value && !open;
+  resizedCompact.value = false;
   expanded.value = open;
 }
 const sandbox = useSandboxStore();
@@ -145,11 +151,12 @@ onBeforeUnmount(() => {
           label="Resize map and alerts"
           testid="splitter-map-alerts"
           @update:model-value="resizeMap($event)"
-          @reset="reset('map')"
+          @reset="resetMap"
         />
         <AlertList
           ref="tray"
           @expanded="trayExpanded"
+          @header-height="headerHeight = $event"
         />
       </div>
       <PanelSplitter
@@ -237,7 +244,6 @@ onBeforeUnmount(() => {
 }
 .area-map > :last-child {
   flex: 1;
-  min-height: 120px;
 }
 .split-v {
   display: none;

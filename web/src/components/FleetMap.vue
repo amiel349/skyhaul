@@ -93,6 +93,29 @@ function fitArea(): void {
   );
 }
 
+function resizeMap(): void {
+  if (!map) return;
+  const before = map.getSize();
+  const marker = selection.selectedId ? markers.get(selection.selectedId) : undefined;
+  const position = marker?.getLatLng();
+  const wasVisible = position && map.getBounds().contains(position);
+  map.invalidateSize();
+  fitArea();
+
+  const after = map.getSize();
+  if (!position || !wasVisible || after.y >= before.y || mapPick.active) return;
+  // Retain the visible aircraft and its label when the tray takes space at the bottom.
+  const label = marker?.getTooltip()?.getElement();
+  const attribution = map.attributionControl?.getContainer();
+  const right = (label?.offsetWidth ?? 0) + 16;
+  const bottom = (attribution?.offsetHeight ?? 0) + (label?.offsetHeight ?? 0) / 2 + 8;
+  map.panInside(position, {
+    paddingTopLeft: [16, 16],
+    paddingBottomRight: [Math.min(right, after.x / 2), Math.min(bottom, after.y / 2)],
+    animate: false,
+  });
+}
+
 function labelNode(
   id: string,
   text: string,
@@ -351,7 +374,7 @@ onMounted(() => {
     ? (import.meta.env.VITE_TILE_ATTRIBUTION ?? "")
     : DEFAULT_ATTRIBUTION;
   if (import.meta.env.MODE !== "test") {
-    L.control.attribution({ prefix: false }).addAttribution(attribution).addTo(map);
+    map.attributionControl = L.control.attribution({ prefix: false }).addAttribution(attribution).addTo(map);
   }
   applyTiles();
   createOverlayLayers(map);
@@ -374,12 +397,9 @@ onMounted(() => {
   for (const type of ["pointerdown", "wheel", "keydown"]) container.value.addEventListener(type, takeOver, { passive: true });
   fitArea();
   sync();
-  // The card can be resized by the splitters; Leaflet only needs to re-measure, not redraw.
+  // The alert tray and splitters can both change the available map height.
   if (typeof ResizeObserver !== "undefined") {
-    sizeObserver = new ResizeObserver(() => {
-      map?.invalidateSize();
-      fitArea();
-    });
+    sizeObserver = new ResizeObserver(resizeMap);
     sizeObserver.observe(container.value);
   }
 });
