@@ -1,5 +1,5 @@
 """Feedback on real Postgres and Redis (issue 230): any role sends it, nothing identifying is
-stored, the limits hold, only the admin reads and deletes it, and old rows are purged.
+stored, the limits hold, only the admin reads and deletes it, and a reaper pass purges old rows.
 
 The database is shared by the whole session, so each test finds its own rows by a unique
 marker in the message."""
@@ -14,10 +14,11 @@ from typing import Any
 import pytest
 from api_support.skyhaul_client import Actor
 from jsonschema import Draft202012Validator
-from skyhaul_api.feedback import store
 from skyhaul_fleet_core.models import Feedback, Role
 from sqlalchemy import inspect, select
 from sqlalchemy.orm import Session
+
+from .conftest import Sandboxes
 
 pytestmark = pytest.mark.integration
 
@@ -60,6 +61,8 @@ def test_any_role_stores_a_rating_and_a_message(
         ({"rating": 6}, "rating"),
         ({"rating": 3, "context": {"copilot_mode": "gpt"}}, "context.copilot_mode"),
         ({"rating": 3, "user_id": "someone"}, "user_id"),
+        ({"message": "a\x00b"}, "message"),
+        ({"rating": 3, "context": {"route": "fleet\x00"}}, "context.route"),
     ],
 )
 def test_an_empty_or_invalid_feedback_is_refused_and_not_stored(
@@ -139,7 +142,9 @@ def test_only_the_admin_lists_and_deletes_feedback(
     assert stored(db_session, text) == []
 
 
-def test_feedback_older_than_ninety_days_is_purged(db_session: Session) -> None:
+def test_a_reaper_pass_deletes_feedback_older_than_ninety_days(
+    sandboxes: Sandboxes, db_session: Session
+) -> None:
     now = datetime.now(UTC)
     old, recent = marker(), marker()
     db_session.add_all(
@@ -150,7 +155,6 @@ def test_feedback_older_than_ninety_days_is_purged(db_session: Session) -> None:
     )
     db_session.commit()
 
-    store.prune(db_session, now)
-    db_session.commit()
+    assert sandboxes.reaper.run_once() is True
 
     assert (stored(db_session, old), len(stored(db_session, recent))) == ([], 1)

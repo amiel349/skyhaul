@@ -48,12 +48,23 @@ class _Integer(fields.Integer):
         return value
 
 
+class _Text(fields.String):
+    """A string Postgres can store: a NUL character is refused here with a 422, not by the
+    database with a 500 (whose log would then hold the text)."""
+
+    def _deserialize(self, value: Any, attr: str | None, data: Any, **kwargs: Any) -> str:
+        text = super()._deserialize(value, attr, data, **kwargs)
+        if "\x00" in text:
+            raise ValidationError("Must not contain a NUL character.")
+        return text
+
+
 class FeedbackContextSchema(Schema):
     class Meta:
         unknown = RAISE
 
-    route = fields.String(validate=validate.Length(1, CONTEXT_MAX))
-    app_version = fields.String(validate=validate.Length(1, CONTEXT_MAX))
+    route = _Text(validate=validate.Length(1, CONTEXT_MAX))
+    app_version = _Text(validate=validate.Length(1, CONTEXT_MAX))
     copilot_mode = fields.String(validate=validate.OneOf(COPILOT_MODES))
     sandbox_state = fields.String(validate=validate.OneOf([s.value for s in SandboxState]))
 
@@ -63,7 +74,7 @@ class FeedbackCreateSchema(Schema):
         unknown = RAISE
 
     rating = _Integer(allow_none=True, load_default=None, validate=validate.Range(1, 5))
-    message = fields.String(
+    message = _Text(
         allow_none=True, load_default=None, validate=validate.Length(max=FEEDBACK_MESSAGE_MAX)
     )
     context = fields.Nested(FeedbackContextSchema, load_default=dict)
