@@ -139,8 +139,12 @@ async function save(start: boolean, replace: boolean): Promise<void> {
     ? await missions.replaceLive(target.id, waypoints, sentName())
     : await missions.create(target.id, waypoints, start, sentName());
   working.value = false;
-  // No result: a save was already running. Not mounted: the dispatcher moved on while we waited.
-  if (!result || !mounted) return;
+  if (!result) return;
+  if (!mounted) {
+    // Keep failures visible without putting another aircraft’s errors in the current form.
+    if (!result.ok) missions.saveNotice = { droneId: target.id, text: `Mission request for ${target.name} failed. ${result.message}` };
+    return;
+  }
   if (result.ok) {
     missions.open(result.mission.id);
     return;

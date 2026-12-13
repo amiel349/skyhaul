@@ -47,6 +47,8 @@ class Config:
     # Visitor sessions per address, per minute and per day (ADR 0019). Raised like the above.
     visitor_limit_per_ip: int = 5
     visitor_daily_limit_per_ip: int = 30
+    # Feedback per address per day (issue 230). Raised like the above.
+    feedback_daily_limit_per_ip: int = 10
     # Not environment settings: tests shorten them.
     sandbox_reaper_s: float = 30.0
     sandbox_heartbeat_timeout_s: float = 15.0
@@ -73,6 +75,7 @@ def load_config() -> Config:
         session_limit_per_ip=_limit("SESSION_LIMIT_PER_IP", 30),
         visitor_limit_per_ip=_limit("VISITOR_LIMIT_PER_IP", 5),
         visitor_daily_limit_per_ip=_limit("VISITOR_DAILY_LIMIT_PER_IP", 30),
+        feedback_daily_limit_per_ip=_limit("FEEDBACK_DAILY_LIMIT_PER_IP", 10),
         **_sandbox_settings(),
     )
 

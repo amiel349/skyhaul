@@ -6,6 +6,8 @@ import { useFleetStore } from "../stores/fleet";
 import { useMissionsStore } from "../stores/missions";
 import { useSelectionStore } from "../stores/selection";
 import { fakeDb } from "../../tests/fake-db";
+import { missionEndpoints } from "../../tests/fake-endpoints";
+import { worker } from "../../tests/worker";
 import { renderComponent } from "../../tests/render";
 import MissionPanel from "./MissionPanel.vue";
 
@@ -33,6 +35,32 @@ describe("MissionPanel", () => {
 
     await userEvent.click(button("Back to missions"));
     await expect.element(page.getByRole("button", { name: /Active.*Alpha/ })).toBeInTheDocument();
+  });
+
+  it("ignores an old save after switching away and back to the same aircraft", async () => {
+    let release = () => {};
+    worker.use(missionEndpoints.holdBack("create", new Promise<void>((resolve) => (release = resolve))));
+    fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Alpha" }), droneFaketory.build({ id: "d2", name: "Bravo" }));
+    const { pinia } = await renderComponent(MissionPanel, { user: { role: "dispatcher" } });
+    await useFleetStore(pinia).loadAll();
+    const selection = useSelectionStore(pinia);
+    selection.select("d1");
+    await userEvent.click(button("Add waypoint"));
+    await userEvent.fill(page.getByRole("textbox", { name: "Latitude" }), "32.01");
+    await userEvent.fill(page.getByRole("textbox", { name: "Longitude" }), "34.81");
+    await userEvent.fill(page.getByRole("textbox", { name: "Name (optional)" }), "First plan");
+    await userEvent.click(button("Save plan"));
+    await expect.poll(() => fakeDb.missions.requests.length).toBe(1);
+
+    selection.select("d2");
+    await expect.element(shown("For Bravo")).toBeInTheDocument();
+    await expect.element(page.getByRole("textbox", { name: "Name (optional)" })).toHaveValue("");
+    selection.select("d1");
+    await expect.element(shown("For Alpha")).toBeInTheDocument();
+    release();
+
+    await expect.element(page.getByRole("button", { name: /First plan.*Planned/ })).toBeInTheDocument();
+    await expect.element(shown("For Alpha")).toBeInTheDocument();
   });
 
   it("moves the focus to the list heading after a mission is deleted", async () => {

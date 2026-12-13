@@ -3,11 +3,12 @@ import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeDb } from "../../tests/fake-db";
 import { authEndpoints } from "../../tests/fake-endpoints";
-import { commandFaketory, userFaketory } from "../../tests/faketories";
+import { commandFaketory, feedbackFaketory, userFaketory } from "../../tests/faketories";
 import { fake } from "../../tests/fake-socket";
 import { listDrones, loginOk, server, url } from "../../tests/node-server";
 import { useAuthStore } from "./auth";
 import { useCommandsStore } from "./commands";
+import { useFeedbackStore } from "./feedback";
 import { useFleetStore } from "./fleet";
 import { useFleetFilterStore } from "./fleetFilter";
 import { useMapPickStore } from "./mapPick";
@@ -107,6 +108,34 @@ describe("auth store", () => {
     expect(selection.notFoundId).toBeNull();
     expect(filter.query).toBe("");
     expect(filter.link).toBe("ALL");
+  });
+
+  it("logout drops the admin's feedback list and the feedback draft", async () => {
+    const auth = await signedIn();
+    const feedback = useFeedbackStore();
+    feedback.items = [feedbackFaketory.build()];
+    feedback.draftRating = "4";
+    feedback.draftMessage = "Half written";
+
+    auth.logout();
+
+    expect(feedback.items).toEqual([]);
+    expect([feedback.draftRating, feedback.draftMessage]).toEqual(["", ""]);
+  });
+
+  it("an expired session keeps the feedback draft for the next sign-in, and drops the list", async () => {
+    const auth = await signedIn();
+    const feedback = useFeedbackStore();
+    feedback.items = [feedbackFaketory.build()];
+    feedback.draftRating = "4";
+    feedback.draftMessage = "Half written";
+    server.use(http.get(url("/drones"), () => new HttpResponse(null, { status: 401 })));
+
+    await useFleetStore().loadAll();
+
+    expect(auth.notice).toBe("expired");
+    expect(feedback.items).toEqual([]);
+    expect([feedback.draftRating, feedback.draftMessage]).toEqual(["4", "Half written"]);
   });
 
   it("logout ends pick mode and drops the picked target", async () => {

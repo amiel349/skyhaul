@@ -22,6 +22,7 @@ from skyhaul_api.config import MAX_BODY_BYTES, Config, load_config
 from skyhaul_api.database import SESSIONS_KEY, init_database
 from skyhaul_api.drones import routes as drone_routes
 from skyhaul_api.errors import init_errors
+from skyhaul_api.feedback import routes as feedback_routes
 from skyhaul_api.logbook import routes as log_routes
 from skyhaul_api.logs import configure_logging, init_request_logging
 from skyhaul_api.missions import routes as mission_routes
@@ -116,6 +117,7 @@ def _create_routes_app() -> Flask:
         audit_routes.blp,
         log_routes.blp,
         sandbox_routes.blp,
+        feedback_routes.blp,
     ):
         api.register_blueprint(blueprint, url_prefix=API_PREFIX)
     # Probes call the unprefixed paths too (compose healthcheck, k8s). Not in the spec.
