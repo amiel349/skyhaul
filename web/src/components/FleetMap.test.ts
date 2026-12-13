@@ -49,7 +49,7 @@ const move = (id: string, lat: number, lon = 34.8) =>
   });
 
 const trailPoints = (count: number) => expect.element(fleetMap()).toHaveAttribute("data-trail-points", String(count));
-const layersButton = () => page.getByRole("button", { name: "Layers" });
+const layersButton = () => page.getByRole("button", { name: /^Layers\./ });
 const trailMode = () => page.getByRole("combobox", { name: "Trails" });
 const showAllHomes = () => page.getByRole("checkbox", { name: "Show all homes" });
 const pickBar = () => page.getByRole("group", { name: "Pick on map" });
@@ -670,6 +670,23 @@ describe("FleetMap", () => {
     expect(pieces().length).toBeLessThanOrEqual(7);
     expect(ends(pieces()[0]!)[0]![0]).toBeCloseTo(32.06 + 80 * 0.0001, 6);
     await settleCanvas();
+  });
+
+  it("exposes the active trail mode on the Layers control while the menu is closed", async () => {
+    await renderMap();
+    await expect.element(layersButton()).toHaveAccessibleName("Layers. All trails");
+
+    await openLayers();
+    await userEvent.selectOptions(trailMode(), "selected");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(layersButton()).toHaveFocus();
+    await expect.element(layersButton()).toHaveAccessibleName("Layers. Selected drone’s trail");
+
+    await openLayers();
+    await userEvent.selectOptions(trailMode(), "off");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(layersButton()).toHaveAccessibleName("Layers. Trails off");
+    await expect.element(trailMode()).not.toBeInTheDocument();
   });
 
   it("shows all trails by default, only the selected drone's, or none", async () => {

@@ -47,6 +47,11 @@ const container = ref<HTMLElement | null>(null);
 const markerCount = ref(0);
 const trailPointCount = ref(0);
 const trailMode = ref<TrailMode>(readTrailMode());
+const TRAIL_LABELS: Record<TrailMode, string> = {
+  all: "Layers. All trails",
+  selected: "Layers. Selected drone’s trail",
+  off: "Layers. Trails off",
+};
 const showAllHomes = ref(false);
 const center = ref({ ...area.center });
 const zoom = ref(0);
@@ -490,7 +495,8 @@ onBeforeUnmount(() => {
       <IconButton
         ref="layersButton"
         icon="layers"
-        label="Layers"
+        :label="TRAIL_LABELS[trailMode]"
+        :class="{ 'trails-active': trailMode !== 'off' }"
         :tooltip="!layers.open.value"
         :aria-expanded="layers.open.value"
         :aria-controls="layers.open.value ? layersId : undefined"
@@ -576,6 +582,9 @@ onBeforeUnmount(() => {
   color: var(--ink);
   background: var(--panel);
   border-color: var(--control-line);
+}
+.layers > :deep(.trails-active) {
+  border-color: var(--accent);
 }
 .layers-panel {
   position: absolute;

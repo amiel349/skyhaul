@@ -68,14 +68,14 @@ describe("TryThis", () => {
 
     commands.applyUpdate(accepted("c1", "RETURN_HOME"));
     await expect.element(step("Send a drone home")).toMatchTextContent("(done)");
-    await expect.element(page.getByText(/^Next: .*GOTO/)).toBeInTheDocument();
+    await expect.element(page.getByText(/^Next: .*Go to/)).toBeInTheDocument();
     commands.applyUpdate(accepted("c2", "GOTO"));
     alerts.applyUpdate(lostLink());
     await expect.element(step("Cut a drone's link")).toMatchTextContent("(done)");
-    await expect.element(step("Acknowledge the LINK_LOST alert")).toMatchTextContent("(to do)");
+    await expect.element(step("Acknowledge the Link lost alert")).toMatchTextContent("(to do)");
     alerts.applyUpdate(lostLink({ acknowledged_by: ME, acknowledged_at: "2026-01-01T00:00:10Z" }));
 
-    await expect.element(count()).toHaveTextContent("4/4");
+    await expect.element(pill()).not.toBeInTheDocument();
     await expect.element(page.getByText(/^All done/)).toBeInTheDocument();
   });
 
