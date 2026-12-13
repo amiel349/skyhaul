@@ -16,6 +16,8 @@ import AppIcon from "./AppIcon.vue";
 import ConfirmDialog from "./ConfirmDialog.vue";
 import { NO_DATA } from "./format";
 import { REMOVED_ELSEWHERE, removalParts } from "../missions/removal";
+import { dataText } from "../logs/view";
+import AppTooltip from "./AppTooltip.vue";
 import { eventText, missionChip, outcomeWord, progressText, stopText, waypointText } from "./missionView";
 import Disclosure from "./Disclosure.vue";
 import IconButton from "./IconButton.vue";
@@ -486,7 +488,14 @@ function abort(): void {
           :data-kind="entry.kind"
         >
           <RelTime :iso="entry.ts" />
-          <span>{{ eventText(entry) }}</span>
+          <AppTooltip :text="`${entry.kind} · ${dataText(entry.data)}`">
+            <template #default="{ id }">
+              <span
+                tabindex="0"
+                :aria-describedby="id"
+              >{{ eventText(entry) }}</span>
+            </template>
+          </AppTooltip>
         </li>
       </ol>
     </template>

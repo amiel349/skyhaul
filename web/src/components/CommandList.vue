@@ -2,14 +2,15 @@
 // The compact log under the command form: the last five commands, each one line (type, outcome, how long ago).
 // The payload and the exact time open under the row; the full history is on the Logs page (admin).
 import { computed, reactive, watch } from "vue";
-import type { Command, CommandStatus } from "../api/types";
+import type { Command } from "../api/types";
+import { commandLabel, COMMAND_STATUS_LABEL, rejectionReason } from "../commands/outcome";
+import { STATUS_TONE } from "../logs/view";
 import { useAuthStore } from "../stores/auth";
 import { useCommandsStore } from "../stores/commands";
 import { formatExact } from "./format";
 import AppIcon from "./AppIcon.vue";
 import RelTime from "./RelTime.vue";
 import StatusChip from "./StatusChip.vue";
-import type { Tone } from "./status";
 
 const props = defineProps<{ droneId: string }>();
 
@@ -31,15 +32,6 @@ watch(
   },
   { immediate: true },
 );
-
-const TONE: Record<CommandStatus, Tone> = {
-  PENDING: "neutral",
-  SENT: "neutral",
-  ACKED: "ok",
-  NACKED: "crit",
-  TIMED_OUT: "crit",
-  FAILED: "crit",
-};
 
 function toggle(id: string): void {
   if (open.has(id)) open.delete(id);
@@ -108,10 +100,11 @@ const exactTime = (command: Command): string => {
         <strong
           class="type"
           :data-testid="`command-type-${command.id}`"
-        >{{ command.type }}</strong>
+        >{{ commandLabel(command.type) }}</strong>
         <StatusChip
           :state="command.status"
-          :tone="TONE[command.status]"
+          :text="COMMAND_STATUS_LABEL[command.status]"
+          :tone="STATUS_TONE[command.status]"
           :testid="`command-status-${command.id}`"
         />
         <StatusChip
@@ -133,7 +126,7 @@ const exactTime = (command: Command): string => {
         class="why"
         :data-testid="`command-nack-${command.id}`"
       >
-        Refused: <span :data-testid="`command-nack-reason-${command.id}`">{{ command.nack_reason }}</span>
+        <span :data-testid="`command-nack-reason-${command.id}`">{{ rejectionReason(command.nack_reason) }}</span>
       </p>
       <p
         v-if="command.status === 'TIMED_OUT'"
@@ -154,6 +147,9 @@ const exactTime = (command: Command): string => {
         :id="`command-detail-${command.id}`"
         class="detail"
       >
+        <div class="mono">
+          {{ command.type }} · {{ command.status }}{{ command.nack_reason ? ` · ${command.nack_reason}` : "" }}
+        </div>
         <div
           v-if="payloadText(command)"
           class="mono"

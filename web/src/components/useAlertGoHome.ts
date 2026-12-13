@@ -4,7 +4,7 @@
 import { computed, type ComputedRef, type Ref } from "vue";
 import type { Alert, Command } from "../api/types";
 import { blockedReason } from "../commands/availability";
-import { COMMAND_LABEL, commandOutcome, type Outcome } from "../commands/outcome";
+import { commandOutcome, type Outcome } from "../commands/outcome";
 import { useAlertsStore } from "../stores/alerts";
 import { useAuthStore } from "../stores/auth";
 import { useCommandsStore } from "../stores/commands";
@@ -88,9 +88,9 @@ export function useAlertGoHome(
     if (!command) return null;
     if ((command.status === "PENDING" || command.status === "SENT") && !stillWaiting(command, sent.receivedAt, now.value)) {
       if (returning || age >= WARNING_EXPIRY_MS) return null;
-      return { text: "Return home has no recent update. Check the drone before retrying.", failed: true };
+      return { text: "Go home has no recent update. Check the drone before retrying.", failed: true };
     }
-    return commandOutcome(command, COMMAND_LABEL.RETURN_HOME);
+    return commandOutcome(command, "Go home");
   }
   const outcomes = computed(() => new Map(alerts.value.map((alert) => [alert.id, outcome(alert)] as const)));
 
