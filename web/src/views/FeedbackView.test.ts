@@ -1,0 +1,54 @@
+import { page, userEvent } from "vitest/browser";
+import { describe, expect, it } from "vitest";
+import { feedbackFaketory } from "../../tests/faketories";
+import { fakeDb } from "../../tests/fake-db";
+import { feedbackEndpoints } from "../../tests/fake-endpoints";
+import { renderComponent } from "../../tests/render";
+import { worker } from "../../tests/worker";
+import FeedbackView from "./FeedbackView.vue";
+
+const render = () => renderComponent(FeedbackView, { route: "/feedback", user: { role: "admin" } });
+const list = () => page.getByRole("list", { name: "Feedback, newest first" });
+
+describe("FeedbackView", () => {
+  it("lists the feedback newest first, with each message as plain text", async () => {
+    fakeDb.feedback.add(
+      feedbackFaketory.build({ created_at: "2026-01-01T00:00:00Z", message: "Older one" }),
+      feedbackFaketory.build({ created_at: "2026-01-02T00:00:00Z", message: "<b>Newer</b> one", rating: 5 }),
+    );
+
+    await render();
+
+    const rows = list().getByRole("listitem");
+    await expect.element(rows.nth(0)).toMatchTextContent("<b>Newer</b> one");
+    await expect.element(rows.nth(0)).toMatchTextContent("5 / 5");
+    await expect.element(rows.nth(1)).toMatchTextContent("Older one");
+  });
+
+  it("deletes a feedback after the admin confirms", async () => {
+    fakeDb.feedback.add(feedbackFaketory.build({ message: "Delete me" }));
+    await render();
+    await expect.element(page.getByText("Delete me")).toBeInTheDocument();
+
+    await userEvent.click(page.getByRole("button", { name: /More actions for the feedback/ }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Delete" }));
+    await userEvent.click(page.getByRole("button", { name: "Delete", exact: true }));
+
+    await expect.element(page.getByText("Delete me")).not.toBeInTheDocument();
+    expect(fakeDb.feedback.items).toEqual([]);
+  });
+
+  it("says so when there is no feedback yet", async () => {
+    await render();
+
+    await expect.element(page.getByText("No feedback yet.")).toBeInTheDocument();
+  });
+
+  it("shows why the list could not load", async () => {
+    worker.use(feedbackEndpoints.listFailsWith(403));
+
+    await render();
+
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Not allowed");
+  });
+});
