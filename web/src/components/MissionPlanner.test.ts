@@ -36,6 +36,30 @@ async function typeWaypoint(): Promise<void> {
 }
 
 describe("MissionPlanner", () => {
+  it("restores a failed plan for its original aircraft after switching during Save", async () => {
+    const { pinia, missions } = await renderPlanner();
+    fakeDb.drones.add(droneFaketory.build({ id: "d2", name: "Bravo" }));
+    await useFleetStore(pinia).loadAll();
+    const selection = useSelectionStore(pinia);
+    let release = (): void => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    worker.use(missionEndpoints.respondWith("create", 503, { gate, detail: "Service unavailable" }));
+    await typeWaypoint();
+    await userEvent.click(button("Save plan"));
+    await expect.poll(() => fakeDb.missions.requests.length).toBe(1);
+
+    selection.select("d2");
+    await expect.element(page.getByText("For Bravo")).toBeVisible();
+    release();
+
+    await expect.poll(() => missions.saveNotice?.droneId).toBe("d1");
+    await expect.element(latitude()).not.toBeInTheDocument();
+    selection.select("d1");
+    await expect.element(latitude()).toHaveValue("32.01");
+    await expect.element(longitude()).toHaveValue("34.81");
+    expect(fakeDb.missions.requests).toHaveLength(1);
+  });
+
   it("saves the waypoints clicked on the map as a plan that is not started", async () => {
     const { mapPick } = await renderPlanner();
     await userEvent.click(button("Add on map"));
