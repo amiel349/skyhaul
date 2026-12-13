@@ -10,7 +10,7 @@ import { runBulk, type Step } from "../components/bulkRun";
 import ConfirmDialog from "../components/ConfirmDialog.vue";
 import DataTable from "../components/DataTable.vue";
 import type { Column } from "../components/dataTable";
-import { humanize } from "../components/format";
+import { alertDetail, alertTitle } from "../components/alertView";
 import RelTime from "../components/RelTime.vue";
 import RemoveFilteredAlerts from "../components/RemoveFilteredAlerts.vue";
 import RowMenu from "../components/RowMenu.vue";
@@ -56,14 +56,14 @@ const ackedByYou = (alert: Alert): boolean => !!alert.acknowledged_by && alert.a
 /** Open, acknowledged, cleared: the order the rows keep, whatever the sort (client side; the server only filters). */
 const group = (alert: Alert): number => (alert.cleared_at ? 2 : acked(alert) ? 1 : 0);
 const statusText = (alert: Alert): string =>
-  alert.cleared_at ? "Cleared" : acked(alert) ? `Acked by ${ackedByYou(alert) ? "you" : "another user"}` : "Open";
+  alert.cleared_at ? "Cleared" : acked(alert) ? `Acknowledged by ${ackedByYou(alert) ? "you" : "another user"}` : "Open";
 
 // Go home on open battery alerts: the same composable as the map's alert tray.
 const home = useAlertGoHome(computed(() => alerts.visible));
 
 const columns = computed<Column<Alert>[]>(() => [
   { key: "severity", header: "Severity", sortable: true, cell: (a) => a.severity, sortValue: (a) => SEVERITY_RANK[a.severity] },
-  { key: "alert", header: "Alert", sortable: true, cell: (a) => `${humanize(a.code)} ${a.message}`, sortValue: (a) => humanize(a.code) },
+  { key: "alert", header: "Alert", sortable: true, cell: (a) => `${alertTitle(a.code)} ${alertDetail(a)}`, sortValue: (a) => alertTitle(a.code) },
   { key: "drone", header: "Drone", sortable: true, cell: (a) => droneName(a.drone_id) },
   { key: "raised", header: "Raised", sortable: true, cell: (a) => a.raised_at, sortValue: (a) => a.raised_at },
   { key: "status", header: "Status", sortable: true, cell: statusText, sortValue: group },
@@ -94,12 +94,12 @@ const rows = computed(() => {
   if (!text) return alerts.visible;
   // The cell shows the humanised code ("Low battery"), so that spelling is searchable too; the raw code still matches.
   return alerts.visible.filter((a) =>
-    `${humanize(a.code)} ${a.code} ${a.message}`.toLowerCase().includes(text),
+    `${alertTitle(a.code)} ${a.code} ${a.message} ${alertDetail(a)}`.toLowerCase().includes(text),
   );
 });
 
 const plural = (count: number): string => (count === 1 ? "alert" : "alerts");
-const rowLabel = (alert: Alert): string => `Select ${alert.code} on ${droneName(alert.drone_id)}`;
+const rowLabel = (alert: Alert): string => `Select ${alertTitle(alert.code)} on ${droneName(alert.drone_id)}`;
 
 // One alert: Remove asks first. Acknowledge is below, once the title ref exists to take the focus.
 const confirming = shallowRef<Alert | null>(null);
@@ -296,9 +296,20 @@ async function loadMore(): Promise<void> {
           />
         </template>
         <template #cell-alert="{ row }">
-          <strong :data-testid="`alerts-page-code-${row.id}`">{{ humanize(row.code) }}</strong>
-          <div class="message">
-            {{ row.message }}
+          <AppTooltip :text="row.code">
+            <template #default="{ id }">
+              <strong
+                tabindex="0"
+                :aria-describedby="id"
+                :data-testid="`alerts-page-code-${row.id}`"
+              >{{ alertTitle(row.code) }}</strong>
+            </template>
+          </AppTooltip>
+          <div
+            v-if="alertDetail(row)"
+            class="message"
+          >
+            {{ alertDetail(row) }}
           </div>
           <div
             v-if="home.offers(row) && home.blocked(row)"
@@ -357,7 +368,7 @@ async function loadMore(): Promise<void> {
               :loading="home.going(row)"
               :disabled="home.blocked(row) !== null"
               :reason="home.blocked(row) ?? undefined"
-              :aria-label="`Go home: ${droneName(row.drone_id)}, ${row.code}`"
+              :aria-label="`Go home: ${droneName(row.drone_id)}, ${alertTitle(row.code)}`"
               :data-testid="`alerts-page-go-home-${row.id}`"
               @click="void home.send(row)"
             >
@@ -367,7 +378,7 @@ async function loadMore(): Promise<void> {
               v-if="canAck && needsAck(row)"
               size="sm"
               :loading="alerts.acking.has(row.id)"
-              :aria-label="`Acknowledge ${row.code} on ${droneName(row.drone_id)}`"
+              :aria-label="`Acknowledge ${alertTitle(row.code)} on ${droneName(row.drone_id)}`"
               :data-testid="`alerts-page-ack-${row.id}`"
               @click="void acknowledge(row)"
             >
@@ -375,7 +386,7 @@ async function loadMore(): Promise<void> {
             </AppButton>
             <RowMenu
               v-if="canRemove"
-              :label="`More actions for ${row.code} on ${droneName(row.drone_id)}`"
+              :label="`More actions for ${alertTitle(row.code)} on ${droneName(row.drone_id)}`"
               :items="[{ key: 'remove', label: 'Remove', tone: 'danger', disabled: alerts.removing.has(row.id) }]"
               :testid="`alerts-page-menu-${row.id}`"
               @select="confirming = row"
@@ -432,7 +443,7 @@ async function loadMore(): Promise<void> {
       @cancel="confirming = null"
     >
       <p v-if="confirming">
-        <strong>{{ confirming.code }}</strong> on <strong>{{ droneName(confirming.drone_id) }}</strong> is removed for
+        <strong>{{ alertTitle(confirming.code) }}</strong> on <strong>{{ droneName(confirming.drone_id) }}</strong> is removed for
         everyone. This cannot be undone.
       </p>
     </ConfirmDialog>

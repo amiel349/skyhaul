@@ -22,7 +22,7 @@ class TestAlerts:
 
         alert = skyhaul.drones.raise_alert(courier, "GEOFENCE_BREACH")
         row = alerts.row(alert.id)
-        expect(row.locators.code).to_have_text("GEOFENCE_BREACH")
+        expect(row.locators.code).to_have_text("Geofence breach")
         row.acknowledge()
 
         expect(row.locators.acknowledged_note).to_be_visible()
@@ -74,6 +74,6 @@ class TestAlerts:
 
         alert = skyhaul.drones.lose_link(courier)
 
-        expect(alerts.row(alert.id).locators.code).to_have_text("LINK_LOST")
+        expect(alerts.row(alert.id).locators.code).to_have_text("Link lost")
         (stored,) = skyhaul.api.alerts.list(drone_id=courier.id)
         assert (stored.id, stored.code) == (alert.id, "LINK_LOST")

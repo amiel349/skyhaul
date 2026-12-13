@@ -5,6 +5,8 @@
 // Every cell is interpolated text, never HTML: names, details and event data come from drones and users.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { CommandLogEntry, CommandStatus, CommandType, MissionEventKind, MissionEventLogEntry } from "../api/types";
+import { commandLabel, COMMAND_STATUS_LABEL } from "../commands/outcome";
+import { eventText, MISSION_EVENT_LABEL } from "../components/missionView";
 import AppButton from "../components/AppButton.vue";
 import AppSelect from "../components/AppSelect.vue";
 import AppTooltip from "../components/AppTooltip.vue";
@@ -20,7 +22,6 @@ import {
   COMMAND_STATUSES,
   COMMAND_TYPES,
   DASH,
-  dataSummary,
   dataText,
   durationText,
   EVENT_KINDS,
@@ -206,9 +207,9 @@ const droneOptions = (held: readonly { drone_id: string }[], chosen: string) => 
 };
 const commandDroneOptions = computed(() => droneOptions(logs.commands.items, cDrone.value));
 const eventDroneOptions = computed(() => droneOptions(logs.events.items, eDrone.value));
-const typeOptions = [{ value: "", label: "All types" }, ...COMMAND_TYPES.map((v) => ({ value: v, label: v }))];
-const statusOptions = [{ value: "", label: "All statuses" }, ...COMMAND_STATUSES.map((v) => ({ value: v, label: v }))];
-const kindOptions = [{ value: "", label: "All kinds" }, ...EVENT_KINDS.map((v) => ({ value: v, label: v }))];
+const typeOptions = [{ value: "", label: "All types" }, ...COMMAND_TYPES.map((v) => ({ value: v, label: commandLabel(v) }))];
+const statusOptions = [{ value: "", label: "All statuses" }, ...COMMAND_STATUSES.map((v) => ({ value: v, label: COMMAND_STATUS_LABEL[v] }))];
+const kindOptions = [{ value: "", label: "All kinds" }, ...EVENT_KINDS.map((v) => ({ value: v, label: MISSION_EVENT_LABEL[v] }))];
 const namespaceOptions = (entries: readonly { namespace: string }[]) => {
   const names = [...new Set(entries.map((entry) => entry.namespace))].sort();
   return [{ value: "", label: "All namespaces" }, ...names.map((name) => ({ value: name, label: name }))];
@@ -245,7 +246,7 @@ function missionText(id: string | null): { text: string; full: string } {
 const commandColumns = computed<Column<CommandLogEntry>[]>(() => [
   { key: "time", header: "Time", cell: (c) => (exactTime.value ? exactClock(c.created_at) : c.created_at) },
   { key: "drone", header: "Drone", cell: (c) => droneName(c.drone_id) },
-  { key: "type", header: "Type", cell: (c) => c.type },
+  { key: "type", header: "Type", cell: (c) => commandLabel(c.type) },
   { key: "status", header: "Status" },
   { key: "duration", header: "Duration", cell: (c) => durationText(c.duration_ms) },
   { key: "requested", header: "Requested by", cell: (c) => requestedBy(c.requested_by) },
@@ -265,17 +266,17 @@ const eventColumns = computed<Column<MissionEventLogEntry>[]>(() => [
   { key: "time", header: "Time", cell: (e) => (exactTime.value ? exactClock(e.ts) : e.ts) },
   { key: "mission", header: "Mission", cell: (e) => eventMission(e).text },
   { key: "drone", header: "Drone", cell: (e) => droneName(e.drone_id) },
-  { key: "kind", header: "Event", cell: (e) => e.kind },
-  { key: "data", header: "Data", cell: (e) => dataSummary(e.data) },
+  { key: "kind", header: "Event", cell: (e) => MISSION_EVENT_LABEL[e.kind] },
+  { key: "data", header: "Summary", cell: eventText },
   ...(hasSeveralNamespaces(logs.events.items) ? [{ key: "namespace", header: "Namespace", cell: (e: MissionEventLogEntry) => e.namespace }] : []),
   { key: "details", header: "Details" },
 ]);
 const openEvents = ref(new Set<number>());
 
 const commandDetailsLabel = (row: CommandLogEntry): string =>
-  `Details of ${row.type} to ${droneName(row.drone_id)} at ${formatTimestamp(row.created_at)}`;
+  `Details of ${commandLabel(row.type)} to ${droneName(row.drone_id)} at ${formatTimestamp(row.created_at)}`;
 const eventDetailsLabel = (row: MissionEventLogEntry): string =>
-  `Details of ${row.kind} on ${eventMission(row).text} at ${formatTimestamp(row.ts)}`;
+  `Details of ${MISSION_EVENT_LABEL[row.kind]} on ${eventMission(row).text} at ${formatTimestamp(row.ts)}`;
 
 function toggleCommand(id: string): void {
   const next = new Set(openCommands.value);
@@ -519,6 +520,7 @@ async function loadMore(which: LogTab): Promise<void> {
                 <StatusChip
                   :state="row.status"
                   :tone="STATUS_TONE[row.status]"
+                  :text="COMMAND_STATUS_LABEL[row.status]"
                 />
                 <StatusChip
                   v-if="row.late"
@@ -551,11 +553,13 @@ async function loadMore(which: LogTab): Promise<void> {
                   <dt>Late</dt>
                   <dd>The reply came after the timeout</dd>
                 </template>
+                <dt>Protocol</dt>
+                <dd>{{ row.type }} · {{ row.status }}</dd>
                 <dt>Correlation id</dt>
                 <dd>{{ row.correlation_id }}</dd>
-                <dt>NACK reason</dt>
+                <dt>Rejection code</dt>
                 <dd>{{ row.nack_reason ?? DASH }}</dd>
-                <dt>NACK detail</dt>
+                <dt>Rejection detail</dt>
                 <dd>{{ row.nack_detail ?? DASH }}</dd>
                 <dt>Sent</dt>
                 <dd class="exact">
