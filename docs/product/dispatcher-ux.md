@@ -10,7 +10,7 @@ The reviewed comparisons below are the durable text version of the local visual 
 
 ## Order of work
 
-Start with #217, then #218 and #219. Keep each change independently releasable from main. The three fixes share no contract dependency. The navigation work builds on #218 and command guidance should reuse the freshness rules from #219. Prioritize the remaining P1 rows before polish. P3 needs a new owner decision. Open focused follow-up issues as those rows are scheduled.
+Start with #217, then #218 and #219. Keep each change independently releasable from main. The three fixes use current contracts and can proceed under their individual issues without adopting ADR 0026. The ADR remains proposed for owner review. The navigation work builds on #218 and command guidance should reuse the freshness rules from #219. Prioritize the remaining P1 rows before polish. P3 needs a new owner decision. Open focused follow-up issues as those rows are scheduled.
 
 | Priority | Work | Comparisons | Starting points under `web/src` | Deliverable |
 |---|---|---|---|---|
@@ -33,7 +33,7 @@ Start with #217, then #218 and #219. Keep each change independently releasable f
 ## Delivery checks
 
 - Prove stale events, eligibility and selection races in store or pure unit tests. Exercise sizes, blocked reasons, focus, labels and action results with real browser component tests. Reuse the existing command and mission journeys for cross-service outcomes.
-- Check light and dark at 390, 1100 and 1440 px, plus 200 and 260 px rails. Include keyboard, touch, readable contrast, zoom and long labels. Check loading, empty, denied, failure, reconnect and simulation restart. Preserve shared components, stable test IDs and the existing role matrix.
+- Check light and dark at 390, 1100 and 1440 px, plus the 200 px splitter minimum and 260 px default rail (`SIDE_MIN` and `DEFAULTS.fleet` in [useResizable.ts](../../web/src/layout/useResizable.ts)). Include keyboard, touch, readable contrast, zoom and long labels. Check loading, empty, denied, failure, reconnect and simulation restart. Preserve shared components, stable test IDs and the existing role matrix.
 - Replay the busy shift with two aircraft. Inspect a mission, switch aircraft, lose a link, open Alerts and return, trigger both battery levels, then confirm return. Verify the selected route, visible warning, separate acknowledgements and one response state. Verify no draft crosses accounts.
 - Run the web gates and repository checks for implementation PRs. Revert the affected PR if selection, command availability or visibility of critical events regresses. These stages require no data migration.
 
