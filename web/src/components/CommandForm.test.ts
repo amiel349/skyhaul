@@ -160,7 +160,7 @@ describe("CommandForm", () => {
 
     await send().click();
     await expect.element(send()).toBeDisabled();
-    await expect.element(send()).toMatchTextContent("Sending...");
+    await expect.element(send()).toMatchTextContent("Sending…");
     release();
     await expect.element(send()).toBeEnabled();
 
@@ -217,7 +217,7 @@ describe("CommandForm", () => {
     await expect.poll(() => pick.target).toEqual({ lat: 32.1, lon: 34.5 });
   });
 
-  it("keeps the target marker when the send fails and drops it once the command is sent", async () => {
+  it("keeps the target after failed sends and drops it only when the drone accepts the retry", async () => {
     worker.use(commandEndpoints.respondWith(503, { detail: "The broker did not confirm" }));
     const pick = await renderGoTo();
     pick.pick(32.1, 34.8);
@@ -229,6 +229,18 @@ describe("CommandForm", () => {
     worker.use(commandEndpoints.respondWith(202));
     await send().click();
 
+    await expect.element(page.getByTestId("command-result")).toMatchTextContent("Waiting for the drone");
+    const id = fakeDb.commands.forDrone("d1")[0]!.id;
+    const commands = useCommandsStore();
+    commands.applyUpdate(commandFaketory.build({ id, type: "GOTO", status: "NACKED", nack_reason: "MISSION_ACTIVE" }));
+    await expect.element(page.getByRole("alert")).toMatchTextContent("MISSION_ACTIVE");
+    await expect.element(field("Altitude (m)")).toHaveValue("30");
+    expect(pick.target).toEqual({ lat: 32.1, lon: 34.8 });
+
+    await send().click();
+    await expect.element(page.getByTestId("command-result")).toMatchTextContent("Waiting for the drone");
+    const retry = fakeDb.commands.forDrone("d1").find((row) => row.id !== id)!;
+    commands.applyUpdate(commandFaketory.build({ id: retry.id, type: "GOTO", status: "ACKED" }));
     await expect.poll(() => pick.target).toBeNull();
   });
 
@@ -253,7 +265,7 @@ describe("CommandForm", () => {
     await userEvent.click(more());
     await userEvent.selectOptions(type(), "SET_SPEED");
 
-    await expect.element(page.getByTestId("command-chosen")).toHaveTextContent("Set speed");
+    await expect.element(send()).toHaveAccessibleName("Send Set speed");
     await expect.element(field("Speed (m/s)")).toBeInTheDocument();
   });
 
@@ -270,29 +282,42 @@ describe("CommandForm", () => {
     await expect.element(list).not.toBeInTheDocument();
   });
 
-  it("disables blocked quick actions and dropdown options while keeping their command names", async () => {
+  it("hides flight shortcuts on the ground and keeps unavailable commands in the dropdown", async () => {
     await renderFor({ flight_state: "LANDED" });
     await userEvent.click(more());
 
-    await expect.element(quick("Land")).toBeDisabled();
+    await expect.element(page.getByRole("group", { name: "Quick actions" })).not.toBeInTheDocument();
     await expect.element(page.getByRole("option", { name: "Take off", exact: true })).toBeDisabled();
     await expect.element(page.getByRole("option", { name: "Arm", exact: true })).toBeEnabled();
     await userEvent.selectOptions(type(), "SET_SPEED");
-    await expect.element(page.getByTestId("command-chosen")).toHaveTextContent("Set speed");
+    await expect.element(send()).toHaveAccessibleName("Send Set speed");
   });
 
-  it("keeps the picked command when the drone state changes, and only Send is disabled", async () => {
+  it("follows the last reported phase until the dispatcher selects a command", async () => {
     const { view } = await renderFor({ flight_state: "LANDED" });
-    await expect.element(send()).toBeEnabled();
-
+    await expect.element(send()).toHaveAccessibleName("Send Arm");
     await view.rerender({ liveState: liveStateFaketory.build({ flight_state: "ARMED" }) });
+    await expect.element(send()).toHaveAccessibleName("Send Take off");
 
-    await expect.element(page.getByTestId("command-chosen")).toHaveTextContent("Arm");
+    await view.rerender({ liveState: liveStateFaketory.build({ flight_state: "FLYING" }) });
+    await userEvent.click(quick("Go to…"));
+    await expect.element(pickButton()).toHaveAttribute("aria-pressed", "true");
+    expect(fakeDb.commands.requests).toHaveLength(0);
+
+    await view.rerender({ liveState: liveStateFaketory.build({ flight_state: "LANDED" }) });
+    await expect.element(send()).toHaveAccessibleName("Send Go to");
     await expect.element(send()).toHaveAttribute("aria-disabled", "true");
+    await expect.element(page.getByTestId("command-blocked")).toMatchTextContent("Arm and take off first");
+
+    await view.rerender({ droneId: "d2", liveState: liveStateFaketory.build({ flight_state: "ARMED" }) });
+    await expect.element(send()).toHaveAccessibleName("Send Take off");
   });
 
-  it("blocks nothing once the link is lost or live updates stop", async () => {
+  it("keeps the last flying phase and permits sending when updates stop", async () => {
     const { view, connection } = await renderFor({ flight_state: "LANDED" });
+    await userEvent.click(more());
+    await userEvent.selectOptions(type(), "SET_SPEED");
+    await userEvent.selectOptions(type(), "ARM");
     await view.rerender({ liveState: liveStateFaketory.build({ flight_state: "FLYING" }) });
     await expect.element(send()).toHaveAttribute("aria-disabled", "true");
 
@@ -300,26 +325,32 @@ describe("CommandForm", () => {
     await expect.element(send()).not.toHaveAttribute("aria-disabled");
     connection.set("live");
     await expect.element(send()).toHaveAttribute("aria-disabled", "true");
-    await view.rerender({ liveState: liveStateFaketory.build({ flight_state: "FLYING", link: "LOST" }) });
-
+    await view.rerender({ droneId: "d2", liveState: liveStateFaketory.build({ flight_state: "FLYING", link: "LOST" }) });
+    await expect.element(send()).toHaveAccessibleName("Send Go to");
     await expect.element(send()).not.toHaveAttribute("aria-disabled");
-    await expect.element(page.getByRole("button", { name: "Unavailable commands" })).not.toBeInTheDocument();
+    await expect.element(page.getByTestId("command-link-warning")).toBeVisible();
   });
 
-  it("opens on a command each drone can take, once, as soon as its state is known", async () => {
-    const { view } = await renderFor({ flight_state: "FLYING" });
-    await expect.element(quick("Go to…")).toHaveAttribute("aria-pressed", "true");
-    await expect.element(send()).not.toHaveAttribute("aria-disabled");
+  it("warns about a possible mission conflict without disabling Go to", async () => {
+    await renderFor({ mission_id: "m1", flight_state: "FLYING" });
 
-    // The same drone moving on never changes the selection.
-    await view.rerender({ liveState: liveStateFaketory.build({ flight_state: "LANDED" }) });
-    await expect.element(quick("Go to…")).toHaveAttribute("aria-pressed", "true");
-    await expect.element(send()).toHaveAttribute("aria-disabled", "true");
+    await expect.element(page.getByText("A mission may still be running.", { exact: false })).toBeVisible();
+    await expect.element(send()).toBeEnabled();
+  });
 
-    // Another drone gets its own starting command.
+  it("keeps a late refusal out of another aircraft's form", async () => {
+    let release = (): void => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    worker.use(commandEndpoints.respondWith(409, { gate, detail: "First aircraft refused" }));
+    const { view } = await renderFor({ flight_state: "LANDED" });
+    await send().click();
+    await expect.poll(() => fakeDb.commands.requests.length).toBe(1);
+
     await view.rerender({ droneId: "d2", liveState: liveStateFaketory.build({ flight_state: "ARMED" }) });
-    await expect.element(page.getByTestId("command-chosen")).toHaveTextContent("Take off");
-    await expect.element(send()).not.toHaveAttribute("aria-disabled");
+    release();
+
+    await expect.element(send()).toHaveAccessibleName("Send Take off");
+    await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
   });
 
   it("shows the result of the command just sent under Send, and follows it to the drone's answer", async () => {

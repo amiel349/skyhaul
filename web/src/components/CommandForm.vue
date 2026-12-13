@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref, shallowRef, useId, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, useId, watch } from "vue";
 import type { Command, DirectCommandType, DroneLiveState } from "../api/types";
 import { blockedReason } from "../commands/availability";
 import { COMMAND_LABEL, commandOutcome } from "../commands/outcome";
@@ -25,13 +25,16 @@ const fieldErrors = ref<FieldErrors>({});
 const error = ref<string | null>(null);
 const sending = ref(false);
 
+const updatesLive = computed(() => connection.status === "live" && !props.linkLost && props.liveState?.link !== "LOST");
+const lastPhase = computed(() => props.liveState?.flight_state);
+const ground = computed(() => lastPhase.value === "LANDED" || lastPhase.value === "ARMED");
 const fields = computed(() => FIELDS[type.value]);
 
 // What the drone is certain to refuse now (commands/availability.ts).
 const reasons = computed(
   () =>
     new Map(
-      COMMAND_TYPES.map((name) => [name, blockedReason(name, props.liveState, connection.status === "live")] as const),
+      COMMAND_TYPES.map((name) => [name, blockedReason(name, props.liveState, updatesLive.value)] as const),
     ),
 );
 // The three commands a dispatcher sends most. Every command stays under More commands.
@@ -56,6 +59,8 @@ const unavailable = computed(() => {
   }
   return [...byReason].map(([reason, names]) => ({ reason, names: names.join(", ") }));
 });
+const missionConflict = computed(() => type.value === "GOTO" && Boolean(props.liveState?.mission_id));
+const deliveryUncertain = computed(() => props.linkLost || props.liveState?.link === "LOST" || connection.status === "reconnecting");
 const blocked = computed(() => reasons.value.get(type.value) ?? null);
 
 const infoRoot = ref<HTMLElement | null>(null);
@@ -65,48 +70,58 @@ const infoId = useId();
 
 // The answer to the command just sent shows right under the action, and follows it to its ACK, NACK or timeout.
 const sent = shallowRef<Command | null>(null);
-const outcome = computed(() => {
-  if (!sent.value) return null;
-  const row = commands.forDrone(props.droneId).find((command) => command.id === sent.value?.id) ?? sent.value;
-  return commandOutcome(row, COMMAND_LABEL[row.type as DirectCommandType] ?? row.type);
+const lastResult = computed(() => {
+  const command = sent.value;
+  return command ? commands.forDrone(command.drone_id).find((row) => row.id === command.id) ?? command : null;
 });
-watch(() => props.droneId, () => (sent.value = null));
+let sentTarget: typeof mapPick.target = null;
+watch(() => lastResult.value?.status, (status) => {
+  if (status === "ACKED" && type.value === "GOTO" && sentTarget && mapPick.target === sentTarget) mapPick.setTarget(null);
+});
 
-// The form opens on a command the drone can take. That is chosen once per drone, as soon as its state
-// is known, and never after: if the drone moves on, only Send is disabled, so Send never changes
-// its meaning under the dispatcher. A command they picked themselves is left alone.
-const stateKnown = computed(
-  () => connection.status === "live" && props.liveState?.link !== "LOST" && Boolean(props.liveState?.flight_state),
-);
-let settled = false;
-watch(
-  () => props.droneId,
-  () => {
-    settled = false;
-    type.value = "ARM";
-  },
-);
-watch(
-  [() => props.droneId, stateKnown],
-  () => {
-    if (settled || !stateKnown.value) return;
-    settled = true;
-    if (blocked.value) type.value = COMMAND_TYPES.find((name) => !reasons.value.get(name)) ?? type.value;
-  },
-  { immediate: true },
-);
+const outcome = computed(() => {
+  const row = lastResult.value;
+  return row ? commandOutcome(row, COMMAND_LABEL[row.type as DirectCommandType] ?? row.type) : null;
+});
+
+let edited = false;
+let generation = 0;
+const suggested = computed<DirectCommandType>(() => {
+  // A lost link still has a last reported phase. Keep the controls available.
+  if (!lastPhase.value || lastPhase.value === "LANDED") return "ARM";
+  if (lastPhase.value === "ARMED") return "TAKEOFF";
+  return reasons.value.get("GOTO") ? "RETURN_HOME" : "GOTO";
+});
+watch(() => props.droneId, () => {
+  edited = false;
+  sent.value = null;
+  type.value = suggested.value;
+});
+watch(suggested, (next) => {
+  if (!edited) type.value = next;
+}, { immediate: true });
 
 function pick(value: string): void {
-  settled = true;
+  edited = true;
   type.value = value as DirectCommandType;
+}
+
+async function pickQuick(value: string): Promise<void> {
+  const drone = props.droneId;
+  pick(value);
+  await nextTick();
+  if (value === "GOTO" && type.value === value && props.droneId === drone && !blocked.value && !mapPick.active) {
+    mapPick.start();
+  }
 }
 
 // A new type or another drone starts a fresh form.
 watch([type, () => props.droneId], () => {
+  generation++;
   for (const key of Object.keys(values)) delete values[key as FieldName];
   fieldErrors.value = {};
   error.value = null;
-  mapPick.resetTarget(); // another command or drone: no pick mode and no target marker
+  mapPick.resetTarget();
 });
 
 // A click on the map fills the two fields (6 decimals); a longitude past 180 stays and fails the range check on send.
@@ -128,7 +143,10 @@ watch(
   () => mapPick.setTarget(type.value === "GOTO" ? parsePoint(values) : null),
 );
 
-onBeforeUnmount(() => mapPick.resetTarget());
+onBeforeUnmount(() => {
+  generation++;
+  mapPick.resetTarget();
+});
 
 function show(message: string): void {
   error.value = message;
@@ -136,6 +154,7 @@ function show(message: string): void {
 
 async function submit(): Promise<void> {
   if (sending.value || blocked.value) return;
+  if (fields.value.length > 0) edited = true;
   error.value = null;
   sent.value = null;
   const checked = validatePayload(type.value, values);
@@ -144,12 +163,15 @@ async function submit(): Promise<void> {
     return;
   }
   fieldErrors.value = {};
+  const submitted = generation;
+  const target = mapPick.target;
   sending.value = true;
   try {
     const result = await commands.send(props.droneId, type.value, checked.payload);
+    if (submitted !== generation) return;
     if (result.ok) {
       sent.value = result.command;
-      mapPick.setTarget(null); // sent: the marker goes; after a failure it stays so the dispatcher can retry
+      sentTarget = type.value === "GOTO" && target?.lat === checked.payload.lat && target?.lon === checked.payload.lon ? target : null;
       return;
     }
     if (result.kind === "validation") {
@@ -181,10 +203,11 @@ async function submit(): Promise<void> {
   >
     <div class="quick">
       <SegmentedControl
+        v-if="!ground"
         :model-value="type"
         label="Quick actions"
         :options="quickOptions"
-        @update:model-value="pick"
+        @update:model-value="void pickQuick($event)"
       />
       <span
         v-if="unavailable.length > 0"
@@ -196,7 +219,7 @@ async function submit(): Promise<void> {
           ref="infoButton"
           icon="info"
           label="Unavailable commands"
-          :tooltip="!info.open.value"
+          :tooltip="!ground && !info.open.value"
           :aria-expanded="info.open.value"
           :aria-controls="info.open.value ? infoId : undefined"
           data-testid="command-unavailable-toggle"
@@ -251,6 +274,7 @@ async function submit(): Promise<void> {
           :aria-invalid="fieldErrors[spec.name] ? 'true' : 'false'"
           :aria-describedby="fieldErrors[spec.name] ? `command-field-error-${spec.name}` : undefined"
           :data-testid="`command-field-${spec.name}`"
+          @focus="edited = true"
         >
         <span
           v-if="fieldErrors[spec.name]"
@@ -284,6 +308,13 @@ async function submit(): Promise<void> {
     >
       {{ error }}
     </p>
+    <p
+      v-if="missionConflict"
+      class="note warn"
+      role="status"
+    >
+      A mission may still be running. Review it in Missions before redirecting.
+    </p>
     <div class="act">
       <AppButton
         type="submit"
@@ -293,12 +324,8 @@ async function submit(): Promise<void> {
         :reason="blocked ?? undefined"
         data-testid="command-send"
       >
-        {{ sending ? "Sending..." : "Send" }}
+        {{ sending ? "Sending…" : `Send ${COMMAND_LABEL[type]}` }}
       </AppButton>
-      <span
-        class="chosen"
-        data-testid="command-chosen"
-      >{{ COMMAND_LABEL[type] }}</span>
     </div>
     <p
       v-if="blocked"
@@ -309,7 +336,7 @@ async function submit(): Promise<void> {
       {{ COMMAND_LABEL[type] }} is unavailable: {{ blocked }}.
     </p>
     <p
-      v-if="linkLost"
+      v-if="deliveryUncertain"
       class="note"
       role="status"
       data-testid="command-link-warning"
@@ -341,6 +368,7 @@ async function submit(): Promise<void> {
   gap: var(--space-2);
 }
 .info {
+  margin-inline-start: auto;
   position: relative;
   display: inline-flex;
 }
@@ -395,10 +423,6 @@ input[aria-invalid="true"] {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-}
-.chosen {
-  font-size: var(--text-sm);
-  color: var(--muted);
 }
 .note,
 .err {
