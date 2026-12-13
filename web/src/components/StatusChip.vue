@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import AppIcon, { type IconName } from "./AppIcon.vue";
 import { humanize } from "./format";
 import type { Tone } from "./status";
 
@@ -12,6 +13,7 @@ const props = defineProps<{
   /** The word shown. Defaults to the state in sentence case ("TAKING_OFF" is "Taking off"). */
   text?: string;
   testid?: string;
+  icon?: IconName;
 }>();
 
 const label = computed(() => props.text ?? humanize(props.state));
@@ -25,7 +27,12 @@ const label = computed(() => props.text ?? humanize(props.state));
     :data-state="state"
     :title="state"
     :data-testid="testid"
-  ><span
+  ><AppIcon
+    v-if="icon"
+    :name="icon"
+    :size="16"
+  /><span
+    v-else
     class="dot"
     aria-hidden="true"
   />{{ label }}</span>

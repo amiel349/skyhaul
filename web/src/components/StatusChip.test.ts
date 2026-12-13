@@ -34,6 +34,11 @@ describe("StatusChip", () => {
       await renderComponent(StatusChip, { props: { state: tone.toUpperCase(), tone } });
     }
 
+    await renderComponent(StatusChip, { props: { state: "COMPLETED", tone: "ok", icon: "check", testid: "complete" } });
+    const chip = page.getByTestId("complete");
+    await expect.element(chip).toHaveTextContent("Completed");
+    // The check is decorative; the state is also conveyed by the chip text.
+    expect(chip.element().querySelector('[data-icon="check"]')?.getAttribute("aria-hidden")).toBe("true");
     expect(await axeViolations()).toEqual([]);
   });
 });

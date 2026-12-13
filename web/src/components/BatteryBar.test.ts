@@ -71,6 +71,28 @@ describe("BatteryBar", () => {
     await expect.element(page.getByText("10 min left, last known", { exact: true })).toBeVisible();
   });
 
+  it.each(THEMES)("keeps the fill proportional and the reading on the same line in the %s theme", async (theme) => {
+    useTheme(theme);
+    const view = await renderComponent(BatteryBar, { props: { pct: 100, testid: "battery" } });
+    view.container.style.width = "145px";
+    for (const pct of [100, 13, 9, 0]) {
+      await view.rerender({ pct, testid: "battery" });
+      const battery = page.getByTestId("battery").element();
+      // Visual geometry: the bar is hidden from assistive technology.
+      const bar = battery.querySelector(".bar")!;
+      const fill = bar.firstElementChild!;
+      const reading = battery.querySelector(".text")!;
+      const barRect = bar.getBoundingClientRect();
+      const readingRect = reading.getBoundingClientRect();
+      expect(fill.getBoundingClientRect().width / barRect.width).toBeCloseTo(pct / 100, 2);
+      const style = getComputedStyle(bar);
+      expect(style.outlineStyle).toBe(pct < 20 ? "solid" : "none");
+      if (pct < 20) expect(style.outlineColor).toBe(getComputedStyle(reading).color);
+      expect(barRect.top).toBeGreaterThanOrEqual(readingRect.top);
+      expect(barRect.bottom).toBeLessThanOrEqual(readingRect.bottom);
+    }
+  });
+
   it.each(THEMES)("has no accessibility violations, low, dimmed and with minutes left, in the %s theme", async (theme) => {
     useTheme(theme);
     await renderComponent(BatteryBar, { props: { pct: 12, remainingS: 300, dimmed: true, lastKnown: true } });

@@ -217,7 +217,19 @@ describe("LogsView", () => {
     it("says there are no commands when the log is empty", async () => {
       await render();
 
-      await expect.element(commandsPanel().getByText("No commands")).toBeInTheDocument();
+      await expect.element(commandsPanel().getByText("No commands have been sent in this workspace yet")).toBeInTheDocument();
+    });
+
+    it("offers Clear filters when a command search finds no matches", async () => {
+      fakeDb.logs.addCommands(command({ id: C1, type: "ARM" }));
+      await render();
+      await userEvent.selectOptions(commandsPanel().getByLabelText("Type"), "GOTO");
+
+      await expect.element(page.getByText("No commands match these filters")).toBeVisible();
+      await userEvent.click(button("Clear filters"));
+
+      await expect.element(commandsPanel().getByLabelText("Type")).toHaveValue("");
+      await expect.element(button("Clear filters")).not.toBeInTheDocument();
     });
 
     it("sends no filter at first, and asks for the newest page", async () => {
@@ -461,6 +473,21 @@ describe("LogsView", () => {
       await expect.poll(() => fakeDb.logs.listedEvents.at(-1)?.get("mission_id")).toBe(M1);
     });
 
+    it("clears an event filter when it leaves no matching mission events", async () => {
+      fakeDb.logs.addEvents(event({ id: 1, mission_id: M1 }));
+      await render();
+      await openEvents();
+      const mission = eventsPanel().getByLabelText("Mission");
+      await userEvent.fill(mission, M2);
+
+      await expect.element(eventsPanel().getByText("No mission events match these filters")).toBeVisible();
+      await userEvent.click(eventsPanel().getByRole("button", { name: "Clear filters" }));
+
+      await expect.element(mission).toHaveValue("");
+      await expect.poll(() => fakeDb.logs.listedEvents.at(-1)?.get("mission_id")).toBeNull();
+      await expect.element(eventsPanel().getByRole("button", { name: "Clear filters" })).not.toBeInTheDocument();
+    });
+
     it("drops the mission filter when the title is only partly typed, and stays valid while suggestions show", async () => {
       fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Courier 1" }));
       fakeDb.missions.add(missionFaketory.build({ id: M1, drone_id: "d1", name: "Roof delivery" }));
@@ -604,7 +631,7 @@ describe("LogsView", () => {
 
   it("stays on the page and says why when the signed-in role no longer reads the logs", async () => {
     const { router, pinia } = await render();
-    await expect.element(commandsPanel().getByText("No commands")).toBeInTheDocument();
+    await expect.element(commandsPanel().getByText("No commands have been sent in this workspace yet")).toBeInTheDocument();
 
     useAuthStore(pinia).user = userFaketory.build({ role: "dispatcher" });
 
@@ -615,7 +642,7 @@ describe("LogsView", () => {
   it("says so for the Mission events tab too, and offers no Refresh", async () => {
     const { pinia } = await render();
     await openEvents();
-    await expect.element(eventsPanel().getByText("No mission events")).toBeInTheDocument();
+    await expect.element(eventsPanel().getByText("Mission activity will appear here when a mission is created or its state changes")).toBeInTheDocument();
 
     useAuthStore(pinia).user = userFaketory.build({ role: "viewer" });
 

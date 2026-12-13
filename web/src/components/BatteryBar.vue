@@ -29,11 +29,13 @@ const left = computed(() => {
     :data-low="view.low"
     :data-critical="view.critical"
   >
-    <span
-      class="bar"
-      aria-hidden="true"
-    ><i :style="{ width: `${view.width}%` }" /></span>
-    <span class="text mono">{{ view.text }}</span>
+    <span class="level">
+      <span
+        class="bar"
+        aria-hidden="true"
+      ><i :style="{ width: `${view.width}%` }" /></span>
+      <span class="text mono">{{ view.text }}</span>
+    </span>
     <span
       v-if="left"
       class="left"
@@ -49,9 +51,19 @@ const left = computed(() => {
   gap: 8px;
   min-width: 0;
 }
+.level {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.battery {
+  flex-wrap: wrap;
+}
 .bar {
-  flex: none;
+  flex: 0 1 70px;
   width: 70px;
+  min-width: 24px;
   height: 6px;
   border-radius: var(--radius-sm);
   background: var(--line);
@@ -61,6 +73,12 @@ const left = computed(() => {
   display: block;
   height: 100%;
   background: var(--ok);
+}
+.low .bar {
+  outline: 1px solid var(--warn);
+}
+.critical .bar {
+  outline-color: var(--crit);
 }
 .low .bar i {
   background: repeating-linear-gradient(135deg, var(--warn) 0 4px, transparent 4px 6px);
@@ -88,6 +106,7 @@ const left = computed(() => {
   font-style: italic;
 }
 .text {
+  white-space: nowrap;
   font-family: var(--font-mono);
   font-size: var(--text-xs);
 }
