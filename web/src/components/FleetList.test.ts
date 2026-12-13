@@ -152,18 +152,33 @@ describe("FleetList", () => {
     await expect.element(row("d2")).toHaveAttribute("aria-pressed", "false");
   });
 
-  it("keeps a long name on one line, cut with an ellipsis, with the whole name in the tooltip", async () => {
-    const long = "Courier with a very long name that cannot fit in a narrow rail of drones";
-    fakeDb.drones.add(droneFaketory.build({ id: "d1", name: long }));
+  it.each(THEMES)("keeps names and telemetry readable at both rail widths in the %s theme", async (theme) => {
+    useTheme(theme);
+    const target = { lat: 32.009, lon: 34.8 };
+    const drones = [
+      droneFaketory.build({ id: "d1", name: "Sandbox drone 1", state: liveStateFaketory.build({ target }) }),
+      droneFaketory.build({ id: "d2", name: "Sandbox drone 2", state: liveStateFaketory.build({ target, battery_pct: 9, link: "LOST" }) }),
+      droneFaketory.build({ id: "d3", name: "NorthTerminalLongDistanceCourier03", state: null }),
+    ];
+    fakeDb.drones.add(...drones);
     const { pinia, container } = await renderComponent(FleetList);
-    (container as HTMLElement).style.width = "260px"; // the rail's width
     await useFleetStore(pinia).loadAll();
+    await expect.element(row("d1").getByText("ETA about 2 min")).toBeInTheDocument();
+    await expect.element(row("d2").getByText("Link lost")).toBeInTheDocument();
+    await expect.element(row("d2").getByText("CRITICAL 9%")).toBeInTheDocument();
+    await document.fonts.ready;
 
-    const name = row("d1").getByText(long, { exact: true }).element() as HTMLElement;
-
-    expect(name.scrollWidth).toBeGreaterThan(name.clientWidth);
-    expect(getComputedStyle(name).textOverflow).toBe("ellipsis");
-    await expect.element(row("d1")).toHaveAttribute("title", `${long} (d1)`);
+    for (const width of [200, 260]) {
+      container.style.width = `${width}px`;
+      for (const drone of drones) {
+        const button = row(drone.id);
+        const name = button.getByText(drone.name, { exact: true }).element();
+        expect(name.scrollWidth).toBeLessThanOrEqual(name.clientWidth);
+        expect(button.element().scrollWidth).toBeLessThanOrEqual(button.element().clientWidth);
+        expect(button.element().getBoundingClientRect().width).toBeLessThanOrEqual(width);
+        await expect.element(button).toHaveAttribute("title", `${drone.name} (${drone.id})`);
+      }
+    }
   });
 
   it("renders a hostile drone name as text, never as HTML", async () => {
