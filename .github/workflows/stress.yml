@@ -1,0 +1,74 @@
+name: Stress test
+
+# Runs one test many times in a row on a CI runner, without retries, to prove that a flaky
+# test is fixed (tools/stress.py). Started by hand only; link the run in the fix's pull
+# request. Uses no repository secret and uploads nothing.
+
+on:
+  workflow_dispatch:
+    inputs:
+      test:
+        description: "Test id: path, optionally ::name (tests/api/test_x.py::TestX::test_y)"
+        required: true
+        type: string
+      runs:
+        description: How many times in a row (1 to 500)
+        required: false
+        default: "50"
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  UV_LOCKED: "1"
+
+jobs:
+  stress:
+    name: Stress
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      # Data, never pasted into a script.
+      TEST: ${{ inputs.test }}
+      RUNS: ${{ inputs.runs }}
+      E2E: ${{ startsWith(inputs.test, 'tests/api/') || startsWith(inputs.test, 'tests/ui/') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+      - run: uv sync --locked --group e2e
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: startsWith(inputs.test, 'web/')
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: startsWith(inputs.test, 'web/')
+        with:
+          node-version-file: web/.nvmrc
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Install the web dependencies and Chromium
+        if: startsWith(inputs.test, 'web/')
+        working-directory: web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+
+      - name: Install the pinned Chromium
+        if: env.E2E == 'true'
+        run: uv run --group e2e playwright install --with-deps chromium
+      - name: Start a fresh E2E stack
+        if: env.E2E == 'true'
+        run: make e2e-up
+
+      - name: Run the test again and again
+        run: make stress
+
+      - name: Stop the stack
+        if: always() && env.E2E == 'true'
+        run: make e2e-down
