@@ -6,6 +6,7 @@ import { COMMAND_LABEL, commandOutcome } from "../commands/outcome";
 import { COMMAND_TYPES, FIELDS, parsePoint, validatePayload, type FieldErrors, type FieldName } from "../commands/payload";
 import { useCommandsStore } from "../stores/commands";
 import { useConnectionStore } from "../stores/connection";
+import { useFleetStore } from "../stores/fleet";
 import { useMapPickStore } from "../stores/mapPick";
 import { useSelectionStore } from "../stores/selection";
 import AppButton from "./AppButton.vue";
@@ -21,6 +22,7 @@ const commands = useCommandsStore();
 const connection = useConnectionStore();
 const mapPick = useMapPickStore();
 const selection = useSelectionStore();
+const fleet = useFleetStore();
 let draftOwner = props.droneId;
 let restored = selection.commandDrafts.get(draftOwner);
 const type = ref<DirectCommandType>(restored?.type ?? "ARM");
@@ -97,8 +99,11 @@ const suggested = computed<DirectCommandType>(() => {
   return reasons.value.get("GOTO") ? "RETURN_HOME" : "GOTO";
 });
 
+let submittedDraft: { type: DirectCommandType; values: Partial<Record<FieldName, string>> } | null = null;
 function stashDraft(): void {
-  if (sending.value || (lastResult.value && lastResult.value.status !== "NACKED")) {
+  const sentValues = submittedDraft?.values;
+  const matchesSent = submittedDraft?.type === type.value && FIELDS[type.value].every((field) => values[field.name] === sentValues?.[field.name]);
+  if (matchesSent && (sending.value || (lastResult.value && lastResult.value.status !== "NACKED"))) {
     selection.commandDrafts.delete(draftOwner);
   } else if (Object.values(values).some((value) => value.trim())) {
     selection.commandDrafts.set(draftOwner, { type: type.value, values: { ...values } });
@@ -110,6 +115,7 @@ function stashDraft(): void {
 watch(() => props.droneId, (id) => {
   stashDraft();
   draftOwner = id;
+  submittedDraft = null;
   restored = selection.commandDrafts.get(id);
   aircraftGeneration++;
   chosen = Boolean(restored || lastPhase.value);
@@ -175,7 +181,7 @@ watch(
 restored = undefined;
 
 onBeforeUnmount(() => {
-  if (selection.selectedId === draftOwner) stashDraft();
+  if (selection.selectedId === draftOwner || fleet.drones.has(draftOwner)) stashDraft();
   aircraftGeneration++;
   mapPick.resetTarget();
 });
@@ -197,6 +203,7 @@ async function submit(): Promise<void> {
   fieldErrors.value = {};
   const submitted = aircraftGeneration;
   const submittedType = type.value;
+  submittedDraft = { type: submittedType, values: { ...values } };
   const label = COMMAND_LABEL[submittedType];
   const target = mapPick.target;
   sending.value = true;

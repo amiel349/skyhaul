@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { ref, shallowRef, watch } from "vue";
+import { ref, shallowReactive, shallowRef, watch } from "vue";
 import type { DirectCommandType } from "../api/types";
 import type { FieldName } from "../commands/payload";
 import { useFleetStore } from "./fleet";
@@ -21,8 +21,8 @@ export const useSelectionStore = defineStore("selection", () => {
   // In-memory context for the signed-in map session.
   const viewport = shallowRef<{ lat: number; lon: number; zoom: number } | null>(null);
   const inspector = ref<"drone" | "missions">("drone");
-  const commandDrafts = new Map<string, CommandDraft>();
-  const missionDrafts = new Map<string, MissionDraft>();
+  const commandDrafts = shallowReactive(new Map<string, CommandDraft>());
+  const missionDrafts = shallowReactive(new Map<string, MissionDraft>());
   /** The map keeps the selected drone centred. Off whenever the selection changes. */
   const follow = ref(false);
   /** Why the panel is closed, when it did not close by the dispatcher's choice. */

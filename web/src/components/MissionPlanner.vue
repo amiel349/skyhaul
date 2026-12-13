@@ -57,6 +57,7 @@ const serverFields = ref<Record<string, string[]>>({});
 const error = ref<string | null>(null);
 let nextKey = rows.value.length;
 let saved = false;
+let draftGeneration = 0;
 let mounted = true;
 
 const checked = computed(() => rows.value.map((row) => validatePayload("GOTO", row)));
@@ -98,13 +99,17 @@ watch(
 );
 watch([rows, name], clearServerErrors, { deep: true });
 
+function currentDraft() {
+  return {
+    name: name.value,
+    stops: rows.value.map(({ lat, lon, altitude_m }) => ({ lat, lon, altitude_m })),
+  };
+}
+
 function stashDraft(): void {
   if (!draftOwner || working.value || saved) return;
   if (rows.value.length || name.value.trim()) {
-    selection.missionDrafts.set(draftOwner, {
-      name: name.value,
-      stops: rows.value.map(({ lat, lon, altitude_m }) => ({ lat, lon, altitude_m })),
-    });
+    selection.missionDrafts.set(draftOwner, currentDraft());
   } else {
     selection.missionDrafts.delete(draftOwner);
   }
@@ -113,6 +118,7 @@ function stashDraft(): void {
 watch(() => selection.selectedId, (id) => {
   stashDraft();
   draftOwner = id;
+  draftGeneration++;
   const next = id ? selection.missionDrafts.get(id) : undefined;
   rows.value = next?.stops.map((stop) => ({ ...stop, key: ++nextKey })) ?? [];
   name.value = next?.name ?? "";
@@ -152,13 +158,18 @@ async function save(start: boolean, replace: boolean): Promise<void> {
   mapPick.endRoute();
   clearServerErrors();
   working.value = true;
+  const submitted = currentDraft();
+  const generation = draftGeneration;
   selection.missionDrafts.delete(target.id);
   const result = replace
     ? await missions.replaceLive(target.id, waypoints, sentName())
     : await missions.create(target.id, waypoints, start, sentName());
   working.value = false;
   if (!result) return;
-  if (!mounted) {
+  if (!result.ok && fleet.drones.has(target.id) && !selection.missionDrafts.has(target.id)) {
+    selection.missionDrafts.set(target.id, submitted);
+  }
+  if (!mounted || generation !== draftGeneration) {
     // Keep failures visible without putting another aircraft’s errors in the current form.
     if (!result.ok) missions.saveNotice = { droneId: target.id, text: `Mission request for ${target.name} failed. ${result.message}` };
     return;

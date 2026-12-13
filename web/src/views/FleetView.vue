@@ -80,9 +80,13 @@ watch(
     else if (selection.selectedId) selection.select(null);
     if (!current) return;
 
-    if (plan === "new" && auth.can("mission:write")) {
-      missions.close();
-      selection.inspector = "missions";
+    if (plan === "new") {
+      if (auth.can("mission:write")) {
+        missions.close();
+        selection.inspector = "missions";
+      } else {
+        linkError.value = "Your role cannot plan a mission.";
+      }
     } else if (typeof missionId === "string") {
       if (!missions.byId.has(missionId)) await missions.fetchOne(missionId);
       if (!current) return;
@@ -102,6 +106,7 @@ watch(
 watch(
   () => selection.selectedId,
   (id) => {
+    linkError.value = "";
     if (id && id !== routeId()) void router.push({ name: "drone", params: { id } });
     // Closed (deselected or removed) while the URL names a drone; an unknown id keeps its URL.
     else if (!id && routeId() && !selection.notFoundId) void router.replace({ name: "fleet" });
