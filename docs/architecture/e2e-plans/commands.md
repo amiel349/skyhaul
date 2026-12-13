@@ -16,19 +16,19 @@
 
 **API · fake drone.** Subscribe as the dispatcher before sending ARM. Match the ACKED event to the sent command, the correlation ID to the command heard by the drone, and ACKED to the REST record. This catches breaks in broker routing, ingestion or socket delivery. The fake gives an immediate deterministic ACK.
 
-[test_command_the_drone_accepts_is_pushed_to_its_sender_as_acked](../../../tests/api/test_commands.py)
+[test_command_the_drone_accepts_is_pushed_to_its_sender_as_acked](../../../tests/api/test_command_outcomes.py)
 
 ## Refusal reaches its sender
 
 **API · fake drone.** Script ARM to NACK with INVALID_STATE, subscribe and send. Verify the same status and reason on the socket and stored command. A service test covers reply handling; this case catches loss of the reason between services. Give the script its own drone.
 
-[test_command_the_drone_refuses_is_pushed_to_its_sender_as_nacked_with_the_reason](../../../tests/api/test_commands.py)
+[test_command_the_drone_refuses_is_pushed_to_its_sender_as_nacked_with_the_reason](../../../tests/api/test_command_outcomes.py)
 
 ## Delivered command times out
 
 **API · fake drone.** Configure NoReply and observe ARM arriving before asserting TIMED_OUT on the socket and through REST. This distinguishes a silent drone from a broken send. The overlay’s three-second timeout is the main cost. Wait on the event rather than a timer.
 
-[test_command_the_drone_never_answers_is_pushed_to_its_sender_as_timed_out](../../../tests/api/test_commands.py)
+[test_command_the_drone_never_answers_is_pushed_to_its_sender_as_timed_out](../../../tests/api/test_command_outcomes.py)
 
 ## Dispatcher submits a destination
 
