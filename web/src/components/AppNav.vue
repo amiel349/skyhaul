@@ -21,6 +21,8 @@ const LINKS = [
   { name: "alerts", label: "Alerts", testid: "nav-alerts", pages: ["alerts"] },
   // Only for those who may read the logs (the server refuses the rest anyway).
   { name: "logs", label: "Logs", testid: "nav-logs", pages: ["logs"], permission: "logs:read" },
+  // What users sent (issue 230); admin only too.
+  { name: "feedback", label: "Feedback", testid: "nav-feedback", pages: ["feedback"], permission: "feedback:read" },
 ] as const satisfies readonly { name: string; label: string; testid: string; pages: readonly string[]; permission?: Permission }[];
 
 const links = computed(() => LINKS.filter((link) => !("permission" in link) || auth.can(link.permission)));

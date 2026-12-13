@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // The one 52 px row every signed-in page shares: brand, navigation, a spacer, then the connection, the
-// Try this pill, the Ask SkyhaulAI launcher, the Simulation menu and the user menu. The chat drawer's open
+// Try this pill, the Ask SkyhaulAI launcher, the Simulation menu, Send feedback and the user menu. The chat drawer's open
 // state lives in App.vue (so the conversation survives page changes); the launcher only asks to toggle it.
 import { ref } from "vue";
 import { useAuthStore } from "../stores/auth";
@@ -9,6 +9,7 @@ import AppIcon from "./AppIcon.vue";
 import AppNav from "./AppNav.vue";
 import AppTooltip from "./AppTooltip.vue";
 import ConnectionBadge from "./ConnectionBadge.vue";
+import FeedbackLauncher from "./FeedbackLauncher.vue";
 import SimulationMenu from "./SimulationMenu.vue";
 import TryThis from "./TryThis.vue";
 import UserMenu from "./UserMenu.vue";
@@ -64,6 +65,7 @@ defineExpose({
       </template>
     </AppTooltip>
     <SimulationMenu ref="simulation" />
+    <FeedbackLauncher />
     <UserMenu />
   </header>
 </template>
