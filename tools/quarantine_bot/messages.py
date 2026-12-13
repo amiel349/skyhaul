@@ -10,7 +10,7 @@ import re
 from collections.abc import Collection, Mapping
 from typing import Final
 
-from tools.quarantine_bot.decision import Decision, Move
+from tools.quarantine_bot.decision import Decision
 from tools.quarantine_bot.github import Issue, PullRequest
 
 BRANCH_PREFIX: Final = "bot/e2e-quarantine-"
@@ -47,7 +47,7 @@ def entry_reason(runs: int, today: datetime.date, days: int) -> str:
 
 
 def issue_title(test: str) -> str:
-    return f"Skipped E2E test: {test}"
+    return f"E2E test to investigate: {test}"
 
 
 def issue_marker(test: str) -> str:
@@ -59,15 +59,44 @@ def is_issue_of(issue: Issue, test: str) -> bool:
     return issue.title == issue_title(test) or issue_marker(test) in (issue.body or "")
 
 
-def issue_body(repository: str, move: Move, today: datetime.date, days: int) -> str:
-    links = "".join(f"- {link}\n" for link in run_links(repository, move.runs))
+def flaky_finding(test: str, runs: int) -> tuple[str, str]:
     return (
-        f"{issue_marker(move.test)}\n"
-        f"The quarantined test `{move.test}` failed in {move.run_count} runs of E2E flaky "
-        f"in the {days} days to {today.isoformat()}.\n\n{links}\n"
-        "The quarantine bot proposes to skip it, in a pull request that a person merges. "
-        "A skipped test does not run at all. Only a person takes it out of quarantine, "
-        "after investigating.\n"
+        f"The test `{test}` passed only after a rerun in {runs} runs of E2E main",
+        "The quarantine bot proposes to move it to the flaky job, in a pull request that a "
+        "person merges. Only a person takes it out of quarantine, after investigating.",
+    )
+
+
+def failing_finding(test: str, runs: int) -> tuple[str, str]:
+    return (
+        f"The test `{test}` failed every attempt in {runs} runs of E2E main",
+        "This finding does not quarantine it: it stays in the main job and keeps it red. "
+        "Check whether the product or the test is broken.",
+    )
+
+
+def skip_finding(test: str, runs: int) -> tuple[str, str]:
+    return (
+        f"The quarantined test `{test}` failed in {runs} runs of E2E flaky",
+        "The quarantine bot proposes to skip it, in a pull request that a person merges. A "
+        "skipped test does not run at all. Only a person takes it out of quarantine, after "
+        "investigating.",
+    )
+
+
+def issue_body(
+    repository: str,
+    test: str,
+    finding: tuple[str, str],
+    runs: Collection[int],
+    today: datetime.date,
+    days: int,
+) -> str:
+    what, then = finding
+    links = "".join(f"- {link}\n" for link in run_links(repository, runs))
+    return (
+        f"{issue_marker(test)}\n"
+        f"{what} in the {days} days to {today.isoformat()}.\n\n{links}\n{then}\n"
     )
 
 
@@ -90,7 +119,7 @@ def pull_request_body(
     today: datetime.date,
     days: int,
 ) -> str:
-    """``issues`` gives the issue of every moved test; ``closed_issues`` names the tests
+    """``issues`` gives the issue of every added or moved test; ``closed_issues`` names them
     whose issue is closed."""
     parts = [
         f"The quarantine bot's proposal from the runs of main in the {days} days to "
@@ -105,9 +134,10 @@ def pull_request_body(
             if added.failed_runs
             else ""
         )
+        state = " (closed: reopen it if work remains)" if added.test in closed_issues else ""
         parts.append(
-            f"- `{added.test}`: passed only after a rerun in {added.run_count} runs.{failed}\n"
-            + _nested(run_links(repository, added.runs))
+            f"- `{added.test}`: passed only after a rerun in {added.run_count} runs.{failed} "
+            f"Issue: {issues[added.test]}{state}\n" + _nested(run_links(repository, added.runs))
         )
     if decision.moves:
         parts.append("\n## Move from flaky to skip\n\nThese stop running.\n\n")

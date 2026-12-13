@@ -55,6 +55,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      issues: read
       pull-requests: read
     outputs:
       decision: ${{ steps.decide.outputs.decision }}
