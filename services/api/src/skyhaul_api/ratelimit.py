@@ -27,7 +27,7 @@ from skyhaul_fleet_core.keys import sandbox_limit_key
 
 from skyhaul_api.audit.service import record_now
 from skyhaul_api.auth.guard import principal
-from skyhaul_api.client_ip import client_ip
+from skyhaul_api.client_ip import client_network
 from skyhaul_api.config import Config
 from skyhaul_api.errors import error_response
 from skyhaul_api.tenancy import is_staff
@@ -80,7 +80,8 @@ FEEDBACK_PER_USER: Final = "3/hour"
 
 
 def ip_key() -> str:
-    return client_ip() or "unknown"
+    """Per-address limits count IPv6 clients by their /64 (``client_network``)."""
+    return client_network() or "unknown"
 
 
 def client_ip_and_email() -> str:

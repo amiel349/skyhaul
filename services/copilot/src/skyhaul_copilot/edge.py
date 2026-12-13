@@ -35,10 +35,14 @@ _REGIONS = """
 """
 GEMINI_REGIONS = frozenset(_REGIONS.split())
 
-# The free tier may not serve users in the EEA, the UK or Switzerland (product note M5).
+# The free tier may not serve users in the EEA, the UK or Switzerland (product note M5). The EEA
+# includes the EU's outermost regions, which have codes of their own that Cloudflare reports:
+# Aland (AX), French Guiana (GF), Guadeloupe (GP), Martinique (MQ), Reunion (RE), Mayotte (YT),
+# Saint Martin (MF). Overseas countries and territories (PM, BL, NC, ...) are not EU.
 _EXCLUDED = """
-    AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE IS LI NO
-    GB CH
+AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE IS LI NO
+GB CH
+AX GF GP MQ RE YT MF
 """
 EXCLUDED = frozenset(_EXCLUDED.split())
 
@@ -63,6 +67,10 @@ class Edge:
         token = os.getenv("EDGE_TOKEN", "")
         if len(token) < 32:
             raise ValueError("EDGE_TOKEN must be at least 32 characters with TRUSTED_EDGE set")
+        # Behind the edge an unknown country is a request nginx did not vouch for: it must never
+        # be given Gemini, so the dev and E2E switch that allows it cannot be on here.
+        if os.getenv("COPILOT_ALLOW_UNKNOWN_COUNTRY", "").strip().lower() == "true":
+            raise ValueError("COPILOT_ALLOW_UNKNOWN_COUNTRY must be off with TRUSTED_EDGE set")
         return cls(token)
 
     def country(self, headers: Headers) -> str | None:

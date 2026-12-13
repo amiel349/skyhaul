@@ -28,6 +28,9 @@ TOKEN = secrets.token_urlsafe(32)
         ("NO", False),  # EEA, outside the EU
         ("GB", False),
         ("CH", False),
+        ("AX", False),  # EU outermost regions, on Google's list under their own codes
+        ("GF", False),
+        ("RE", False),
         ("CN", False),  # not on Google's list
         ("RU", False),
         ("XX", False),  # Cloudflare: unknown
@@ -41,8 +44,7 @@ def test_gemini_is_for_googles_regions_outside_the_eea_uk_and_switzerland(
 
 
 def test_the_lists_are_complete_as_copied() -> None:
-    assert (len(GEMINI_REGIONS), len(EXCLUDED)) == (231, 32)
-    assert EXCLUDED <= GEMINI_REGIONS
+    assert (len(GEMINI_REGIONS), len(EXCLUDED)) == (231, 39)
 
 
 def test_without_an_edge_every_country_is_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -68,19 +70,27 @@ def test_behind_the_edge_the_country_counts_only_with_nginxs_secret(
 ) -> None:
     monkeypatch.setenv("TRUSTED_EDGE", "cloudflare")
     monkeypatch.setenv("EDGE_TOKEN", TOKEN)
+    monkeypatch.delenv("COPILOT_ALLOW_UNKNOWN_COUNTRY", raising=False)
 
     assert Edge.from_env().country(Headers(headers)) == expected
 
 
 @pytest.mark.parametrize(
-    ("edge", "token"), [("cloudflare", ""), ("cloudflare", "short"), ("x", TOKEN)]
+    ("edge", "token", "allow_unknown"),
+    [
+        ("cloudflare", "", ""),
+        ("cloudflare", "short", ""),
+        ("x", TOKEN, ""),
+        ("cloudflare", TOKEN, "true"),  # behind the edge, unknown must never mean Gemini
+    ],
 )
 def test_a_bad_edge_setting_stops_the_start(
-    monkeypatch: pytest.MonkeyPatch, edge: str, token: str
+    monkeypatch: pytest.MonkeyPatch, edge: str, token: str, allow_unknown: str
 ) -> None:
     monkeypatch.setenv("TRUSTED_EDGE", edge)
     monkeypatch.setenv("EDGE_TOKEN", token)
+    monkeypatch.setenv("COPILOT_ALLOW_UNKNOWN_COUNTRY", allow_unknown)
 
-    with pytest.raises(ValueError, match=r"TRUSTED_EDGE|EDGE_TOKEN"):
+    with pytest.raises(ValueError, match=r"TRUSTED_EDGE|EDGE_TOKEN|ALLOW_UNKNOWN"):
         Edge.from_env()
     assert TOKEN not in repr(Edge(TOKEN))

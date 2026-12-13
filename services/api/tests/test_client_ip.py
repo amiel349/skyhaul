@@ -7,7 +7,7 @@ import secrets
 
 import pytest
 from flask import Flask
-from skyhaul_api.client_ip import CLIENT_IP_HEADER, EDGE_HEADER, client_ip
+from skyhaul_api.client_ip import CLIENT_IP_HEADER, EDGE_HEADER, client_ip, limit_key
 from skyhaul_api.config import load_config
 from skyhaul_fleet_core.settings import SettingsError
 
@@ -61,6 +61,19 @@ def test_behind_the_edge_a_request_without_nginxs_secret_has_no_client_address(
     headers = {CLIENT_IP_HEADER: "203.0.113.7"} | ({EDGE_HEADER: token} if token else {})
 
     assert _ip(trusted=True, headers=headers) is None
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "same"),
+    [
+        ("2001:db8:1:2::1", "2001:db8:1:2:ffff:ffff:ffff:ffff", True),  # one /64: one client
+        ("2001:db8:1:2::1", "2001:db8:1:3::1", False),  # two /64s: two clients
+        ("::ffff:203.0.113.7", "203.0.113.7", True),  # IPv4-mapped is the IPv4 client
+        ("203.0.113.7", "203.0.113.8", False),
+    ],
+)
+def test_rate_limits_count_an_ipv6_client_by_its_64(first: str, second: str, same: bool) -> None:
+    assert (limit_key(first) == limit_key(second)) is same
 
 
 def _required_env(monkeypatch: pytest.MonkeyPatch) -> None:

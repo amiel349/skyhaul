@@ -35,3 +35,24 @@ def client_ip() -> str | None:
         return str(ipaddress.ip_address(request.headers.get(CLIENT_IP_HEADER, "").strip()))
     except ValueError:
         return None
+
+
+def client_network() -> str | None:
+    """The client as per-address rate limits count it; the audit log keeps ``client_ip()``."""
+    ip = client_ip()
+    return None if ip is None else limit_key(ip)
+
+
+def limit_key(ip: str) -> str:
+    """One key per client: an IPv6 address counts by its /64, which one home or phone usually
+    holds whole, so changing the last 64 bits does not buy a fresh allowance. An IPv4-mapped
+    IPv6 address counts as its IPv4 address."""
+    try:
+        address = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    if isinstance(address, ipaddress.IPv6Address):
+        if address.ipv4_mapped is not None:
+            return str(address.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{address}/64", strict=False))
+    return str(address)
