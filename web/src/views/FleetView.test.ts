@@ -172,6 +172,22 @@ describe("FleetView", () => {
     await expect.element(page.getByTestId("fleet-error")).toHaveTextContent("Could not load the drones");
   });
 
+  it("drops an unknown mission intent and reports the error on the map", async () => {
+    fakeDb.drones.add(droneFaketory.build({ id: "d1" }));
+    const { router } = await renderView("/drones/d1?mission=unknown");
+
+    await expect.element(page.getByText("Could not open this mission on the map.")).toBeVisible();
+    await expect.poll(() => router.currentRoute.value.fullPath).toBe("/drones/d1");
+  });
+
+  it("shows a planner permission error when a viewer opens a New mission link", async () => {
+    const { router } = await renderViewAs("viewer", "/?plan=new");
+
+    await expect.element(page.getByText("Your role cannot plan a mission.")).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Add waypoint" })).not.toBeInTheDocument();
+    await expect.poll(() => router.currentRoute.value.fullPath).toBe("/");
+  });
+
   it("resizes a panel with the keyboard within its limits, and Home, End and Enter jump and reset", async () => {
     await renderView();
     focus("Resize fleet list");

@@ -6,7 +6,9 @@ import { COMMAND_LABEL, commandOutcome } from "../commands/outcome";
 import { COMMAND_TYPES, FIELDS, parsePoint, validatePayload, type FieldErrors, type FieldName } from "../commands/payload";
 import { useCommandsStore } from "../stores/commands";
 import { useConnectionStore } from "../stores/connection";
+import { useFleetStore } from "../stores/fleet";
 import { useMapPickStore } from "../stores/mapPick";
+import { useSelectionStore } from "../stores/selection";
 import AppButton from "./AppButton.vue";
 import AppSelect from "./AppSelect.vue";
 import Disclosure from "./Disclosure.vue";
@@ -19,8 +21,12 @@ const props = defineProps<{ droneId: string; linkLost: boolean; liveState: Drone
 const commands = useCommandsStore();
 const connection = useConnectionStore();
 const mapPick = useMapPickStore();
-const type = ref<DirectCommandType>("ARM");
-const values = reactive<Partial<Record<FieldName, string>>>({});
+const selection = useSelectionStore();
+const fleet = useFleetStore();
+let draftOwner = props.droneId;
+let restored = selection.commandDrafts.get(draftOwner);
+const type = ref<DirectCommandType>(restored?.type ?? "ARM");
+const values = reactive<Partial<Record<FieldName, string>>>({ ...restored?.values });
 const fieldErrors = ref<FieldErrors>({});
 const error = ref<string | null>(null);
 const sending = ref(false);
@@ -84,7 +90,7 @@ const outcome = computed(() => {
   return row ? commandOutcome(row, COMMAND_LABEL[row.type as DirectCommandType] ?? row.type) : null;
 });
 
-let chosen = false;
+let chosen = Boolean(restored);
 let aircraftGeneration = 0;
 const suggested = computed<DirectCommandType>(() => {
   // A lost link still has a last reported phase. Keep the controls available.
@@ -93,11 +99,28 @@ const suggested = computed<DirectCommandType>(() => {
   return reasons.value.get("GOTO") ? "RETURN_HOME" : "GOTO";
 });
 
-watch(() => props.droneId, () => {
+let submittedDraft: { type: DirectCommandType; values: Partial<Record<FieldName, string>> } | null = null;
+function stashDraft(): void {
+  const sentValues = submittedDraft?.values;
+  const matchesSent = submittedDraft?.type === type.value && FIELDS[type.value].every((field) => values[field.name] === sentValues?.[field.name]);
+  if (matchesSent && (sending.value || (lastResult.value && lastResult.value.status !== "NACKED"))) {
+    selection.commandDrafts.delete(draftOwner);
+  } else if (Object.values(values).some((value) => value.trim())) {
+    selection.commandDrafts.set(draftOwner, { type: type.value, values: { ...values } });
+  } else {
+    selection.commandDrafts.delete(draftOwner);
+  }
+}
+
+watch(() => props.droneId, (id) => {
+  stashDraft();
+  draftOwner = id;
+  submittedDraft = null;
+  restored = selection.commandDrafts.get(id);
   aircraftGeneration++;
-  chosen = Boolean(lastPhase.value);
+  chosen = Boolean(restored || lastPhase.value);
   sent.value = null;
-  type.value = suggested.value;
+  type.value = restored?.type ?? suggested.value;
 });
 watch(lastPhase, (phase) => {
   // Initialise from the first report if the operator has not interacted.
@@ -130,6 +153,10 @@ watch([type, () => props.droneId], () => {
   fieldErrors.value = {};
   error.value = null;
   mapPick.resetTarget();
+  if (restored) {
+    Object.assign(values, restored.values);
+    restored = undefined;
+  }
 });
 
 // A click on the map fills the two fields (6 decimals); a longitude past 180 stays and fails the range check on send.
@@ -149,9 +176,12 @@ watch(
 watch(
   () => [values.lat, values.lon],
   () => mapPick.setTarget(type.value === "GOTO" ? parsePoint(values) : null),
+  { immediate: true },
 );
+restored = undefined;
 
 onBeforeUnmount(() => {
+  if (selection.selectedId === draftOwner || fleet.drones.has(draftOwner)) stashDraft();
   aircraftGeneration++;
   mapPick.resetTarget();
 });
@@ -173,6 +203,7 @@ async function submit(): Promise<void> {
   fieldErrors.value = {};
   const submitted = aircraftGeneration;
   const submittedType = type.value;
+  submittedDraft = { type: submittedType, values: { ...values } };
   const label = COMMAND_LABEL[submittedType];
   const target = mapPick.target;
   sending.value = true;

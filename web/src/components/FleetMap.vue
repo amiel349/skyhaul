@@ -362,10 +362,12 @@ function applyTiles(): void {
 
 onMounted(() => {
   if (!container.value) return;
+  const savedView = selection.viewport;
+  userMoved = savedView !== null;
   map = L.map(container.value, {
     renderer: L.canvas(),
-    center: [area.center.lat, area.center.lon],
-    zoom: 13,
+    center: savedView ? [savedView.lat, savedView.lon] : [area.center.lat, area.center.lon],
+    zoom: savedView?.zoom ?? 13,
     attributionControl: false,
     // A zoom animation ends in a timer; a test that unmounts mid-zoom would let it fire on a removed map.
     zoomAnimation: import.meta.env.MODE !== "test",
@@ -392,9 +394,14 @@ onMounted(() => {
     const c = map?.getCenter();
     if (c) center.value = { lat: c.lat, lon: c.lng };
     if (map) zoom.value = map.getZoom();
+    if (userMoved && c) selection.viewport = { ...center.value, zoom: zoom.value };
   });
   // Any hand on the map (mouse, touch, wheel, keys, the zoom buttons) ends the automatic fit.
   for (const type of ["pointerdown", "wheel", "keydown"]) container.value.addEventListener(type, takeOver, { passive: true });
+  if (savedView) {
+    center.value = { lat: savedView.lat, lon: savedView.lon };
+    zoom.value = savedView.zoom;
+  }
   fitArea();
   sync();
   // The alert tray and splitters can both change the available map height.

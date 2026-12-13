@@ -698,6 +698,7 @@ export const useMissionsStore = defineStore("missions", () => {
     loadMore,
     setFilter,
     loadEvents,
+    fetchOne,
     open,
     close,
     refetch,

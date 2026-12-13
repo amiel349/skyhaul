@@ -185,14 +185,13 @@ function abort(): void {
         size="sm"
         variant="ghost"
         class="back"
-        aria-label="Back to missions"
         data-testid="mission-back"
         @click="missions.close()"
       >
         <template #icon>
           <AppIcon name="arrow-left" />
         </template>
-        Missions
+        Dismiss details
       </AppButton>
       <h3 id="mission-heading">
         {{ title }}

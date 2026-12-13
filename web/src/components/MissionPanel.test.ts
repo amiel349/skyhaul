@@ -33,7 +33,7 @@ describe("MissionPanel", () => {
     useMissionsStore(pinia).applyEvent(fakeDb.missions.move(mission?.id ?? "", "ACTIVE"));
     await expect.element(shown("Active")).toBeInTheDocument();
 
-    await userEvent.click(button("Back to missions"));
+    await userEvent.click(button("Dismiss details"));
     await expect.element(page.getByRole("button", { name: /Active.*Alpha/ })).toBeInTheDocument();
   });
 

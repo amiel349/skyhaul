@@ -5,7 +5,7 @@ import { useAuthStore } from "./stores/auth";
 import { fake } from "../tests/fake-socket";
 import { renderComponent } from "../tests/render";
 import { fakeDb } from "../tests/fake-db";
-import { alertFaketory, sandboxFaketory, userFaketory } from "../tests/faketories";
+import { alertFaketory, droneFaketory, missionFaketory, sandboxFaketory, userFaketory } from "../tests/faketories";
 import type { User } from "./api/types";
 import { useSandboxStore } from "./stores/sandbox";
 
@@ -90,6 +90,56 @@ describe("App", () => {
     expect(fake.opened).toBe(3);
     expect(fake.closed).toBe(2);
     expect(fake.open).toBe(true);
+  });
+
+  it("restores the map viewport, selected aircraft and its mission draft after visiting Alerts", async () => {
+    fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Alpha" }));
+    await renderApp("/drones/d1", true);
+    const map = page.getByRole("region", { name: "Fleet map" });
+    await userEvent.click(page.getByRole("button", { name: "Zoom in" }));
+    const viewport = ["data-center-lat", "data-center-lon", "data-zoom"].map(
+      (attr) => [attr, map.element().getAttribute(attr)] as const,
+    );
+    await userEvent.click(page.getByRole("button", { name: "Missions", exact: true }));
+    await userEvent.click(page.getByRole("button", { name: "Add waypoint" }));
+    await userEvent.fill(page.getByRole("textbox", { name: "Latitude" }), "32.02");
+    await userEvent.fill(page.getByRole("textbox", { name: "Name (optional)" }), "Delivery draft");
+
+    await userEvent.click(page.getByRole("link", { name: "Alerts" }));
+    await expect.element(page.getByRole("link", { name: "Map" })).toHaveAttribute("href", "/drones/d1");
+    await userEvent.click(page.getByRole("link", { name: "Map" }));
+
+    await expect.element(page.getByText("For Alpha", { exact: true })).toBeVisible();
+    await expect.element(page.getByRole("textbox", { name: "Name (optional)" })).toHaveValue("Delivery draft");
+    await expect.element(page.getByRole("textbox", { name: "Latitude" })).toHaveValue("32.02");
+    for (const [attr, value] of viewport) await expect.element(map).toHaveAttribute(attr, value ?? "");
+    expect(fakeDb.missions.requests).toHaveLength(0);
+  });
+
+  it("opens a mission title on its owner's map and dismisses the detail without deleting history", async () => {
+    fakeDb.drones.add(droneFaketory.build({ id: "d1" }), droneFaketory.build({ id: "d2", name: "Bravo" }));
+    fakeDb.missions.add(missionFaketory.build({ drone_id: "d2", name: "Harbor run", state: "ABORTED" }));
+    const { router } = await renderApp("/drones/d1", true);
+
+    await userEvent.click(page.getByRole("link", { name: "Missions" }));
+    await userEvent.click(page.getByRole("link", { name: "Harbor run" }));
+
+    await expect.poll(() => router.currentRoute.value.fullPath).toBe("/drones/d2");
+    await expect.element(page.getByRole("heading", { name: "Harbor run" })).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Dismiss details" }));
+
+    await expect.element(page.getByRole("heading", { name: "Harbor run" })).not.toBeInTheDocument();
+    expect(fakeDb.missions.requests).toHaveLength(0);
+    await userEvent.click(page.getByRole("link", { name: "Missions" }));
+    await expect.element(page.getByRole("link", { name: "Harbor run" })).toBeVisible();
+  });
+
+  it("opens the planner from New mission on the Missions page", async () => {
+    await renderApp("/missions", true);
+
+    await userEvent.click(page.getByRole("link", { name: "New mission" }));
+
+    await expect.element(page.getByText("Select a drone to plan a mission")).toBeVisible();
   });
 
   it("shows the header on every signed-in page", async () => {
