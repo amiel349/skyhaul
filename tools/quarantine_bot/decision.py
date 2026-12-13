@@ -27,6 +27,9 @@ WINDOW_DAYS: Final = 7
 MAX_CHANGES: Final = 20
 """Of one proposal. More is more than a person reviews at once: the rest waits."""
 MAX_RUN_LINKS: Final = 5
+MAX_FAILING: Final = 100
+"""Failing tests of one decision. Most have an issue already; the writer opens at most
+MAX_CHANGES new ones."""
 MAX_RUN_COUNT: Final = 10_000
 MAX_TEST_ID_LENGTH: Final = 300
 MAX_ENCODED_LENGTH: Final = 64_000
@@ -71,13 +74,24 @@ class Move:
 
 
 @dataclass(frozen=True)
+class Failing:
+    """An issue only: the test stays where it is."""
+
+    test: str
+    runs: tuple[int, ...]
+    """The newest runs of main in which it failed every attempt, newest first."""
+    run_count: int
+
+
+@dataclass(frozen=True)
 class Decision:
     additions: tuple[Addition, ...]
     moves: tuple[Move, ...]
     notes: tuple[str, ...] = ()
+    failing: tuple[Failing, ...] = ()
 
     def __bool__(self) -> bool:
-        return bool(self.additions or self.moves)
+        return bool(self.additions or self.moves or self.failing)
 
 
 # --- the form between the jobs -------------------------------------------------------------
@@ -113,11 +127,13 @@ class EncodedDecision(_Strict):
     """The commit of main the decision was made for."""
     additions: tuple[_Added, ...] = Field(max_length=MAX_CHANGES)
     moves: tuple[_Change, ...] = Field(max_length=MAX_CHANGES)
+    failing: tuple[_Change, ...] = Field(max_length=MAX_FAILING)
 
     @model_validator(mode="after")
     def _bounded_and_without_repeats(self) -> EncodedDecision:
-        tests = [change.test for change in (*self.additions, *self.moves)]
-        if not 0 < len(tests) <= MAX_CHANGES or len(set(tests)) != len(tests):
+        tests = [change.test for change in (*self.additions, *self.moves, *self.failing)]
+        changes = len(self.additions) + len(self.moves)
+        if not tests or changes > MAX_CHANGES or len(set(tests)) != len(tests):
             raise ValueError("no change, too many changes or a test twice")
         return self
 
@@ -133,6 +149,9 @@ def encode(decision: Decision, base_sha: str) -> str:
         ),
         moves=tuple(
             _Change(test=m.test, runs=m.runs, run_count=m.run_count) for m in decision.moves
+        ),
+        failing=tuple(
+            _Change(test=f.test, runs=f.runs, run_count=f.run_count) for f in decision.failing
         ),
     )
     return encoded.model_dump_json()
@@ -162,4 +181,7 @@ def resolve(encoded: EncodedDecision, entries: Collection[QuarantineEntry]) -> D
     additions = tuple(
         Addition(a.test, a.runs, a.run_count, a.failed_runs) for a in encoded.additions
     )
-    return Decision(additions, tuple(moves))
+    if any({f.test, f.test.partition("[")[0]} & by_test.keys() for f in encoded.failing):
+        raise BotError("the decision reports a quarantined test as failing")
+    failing = tuple(Failing(f.test, f.runs, f.run_count) for f in encoded.failing)
+    return Decision(additions, tuple(moves), failing=failing)

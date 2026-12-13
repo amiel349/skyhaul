@@ -46,6 +46,8 @@ MARKERS: Final = (
 class RunSet(StrEnum):
     MAIN = "main"
     FLAKY = "flaky"
+    ALL = "all"
+    """Quarantined tests too: for a stress run (tools/stress.py)."""
 
 
 class SelectionPlugin:
@@ -91,6 +93,8 @@ class SelectionPlugin:
         _check_parametrized_ids(config, items, by_id.keys() - matched)
 
     def _select(self, config: pytest.Config, items: list[pytest.Item]) -> None:
+        if self._run_set is RunSet.ALL:
+            return
         if self._run_set is RunSet.FLAKY:
             selected = [i for i in items if _has(i, FLAKY_MARKER) and not _has(i, SKIP_MARKER)]
             deselected = [i for i in items if i not in selected]

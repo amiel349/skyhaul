@@ -1906,6 +1906,165 @@
         "x-permission": "audit:read"
       }
     },
+    "/feedback": {
+      "post": {
+        "responses": {
+          "201": {
+            "description": "Stored",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Feedback"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        },
+        "tags": [
+          "feedback"
+        ],
+        "operationId": "sendFeedback",
+        "summary": "Send feedback about the demo",
+        "description": "Any signed-in role. A rating (1-5), a message (up to 1000 characters, trimmed) or both; context is what the app attaches. The row keeps the sender's role but no user id, email, IP address or token, and is deleted after 90 days. 429 rate_limited over 3 per hour per user or 10 per day per client ip. Issue 230.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestIdHeader"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeedbackCreate"
+              }
+            }
+          }
+        },
+        "x-permission": "any"
+      },
+      "get": {
+        "responses": {
+          "200": {
+            "description": "OK",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedbackPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "tags": [
+          "feedback"
+        ],
+        "operationId": "listFeedback",
+        "summary": "Feedback, newest first",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          }
+        ],
+        "x-permission": "feedback:read"
+      }
+    },
+    "/feedback/{feedback_id}": {
+      "delete": {
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "tags": [
+          "feedback"
+        ],
+        "operationId": "deleteFeedback",
+        "summary": "Delete one feedback",
+        "description": "Deleted for good. 404 when it does not exist (any more).",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestIdHeader"
+          }
+        ],
+        "x-permission": "feedback:delete"
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "feedback_id",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ]
+    },
     "/healthz": {
       "get": {
         "operationId": "healthz",
@@ -1987,7 +2146,7 @@
           "sandbox"
         ],
         "summary": "The caller's current sandbox",
-        "description": "The caller's own most recent sandbox, in any state (a STOPPED or FAILED one until they start the next); never another user's, for an admin either. 404 when they never started one. Like every authenticated request of a sandbox:use holder (visitor or admin) it counts as activity and moves idle_expires_at (recorded at most every 30 s). 404 not_found when sandboxes are off (SANDBOX_ENABLED=false). ADR 0019.",
+        "description": "The caller's own most recent sandbox, in any state (a STOPPED or FAILED one until they start the next); never another user's, for an admin either. 404 when they never started one. Like every authenticated request of a sandbox:use holder (visitor or admin) it counts as activity and moves idle_expires_at (recorded at most every 30 s), unless it carries X-Skyhaul-Automatic: 1. 404 not_found when sandboxes are off (SANDBOX_ENABLED=false). ADR 0019.",
         "responses": {
           "200": {
             "description": "OK",
@@ -4440,7 +4599,9 @@
           "user:admin",
           "audit:read",
           "sandbox:use",
-          "logs:read"
+          "logs:read",
+          "feedback:read",
+          "feedback:delete"
         ]
       },
       "AlertFilter": {
@@ -4779,6 +4940,198 @@
           "id",
           "drone_id"
         ]
+      },
+      "FeedbackContext": {
+        "description": "What the app attaches to a feedback by itself. Every field is optional.",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "route": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "The screen (route name)."
+          },
+          "app_version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "copilot_mode": {
+            "type": "string",
+            "enum": [
+              "simple",
+              "gemini"
+            ]
+          },
+          "sandbox_state": {
+            "$ref": "#/components/schemas/SandboxState"
+          }
+        }
+      },
+      "FeedbackCreate": {
+        "description": "A rating, a message or both (issue 230). The message is trimmed; one of only spaces counts as none.",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "rating": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "context": {
+            "$ref": "#/components/schemas/FeedbackContext"
+          }
+        }
+      },
+      "Feedback": {
+        "description": "One stored feedback. It holds the sender's role but no user id, email, IP address or token, and is deleted after 90 days.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "created_at",
+          "rating",
+          "message",
+          "role",
+          "context"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Uuid"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "rating": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "context": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "route",
+              "app_version",
+              "copilot_mode",
+              "sandbox_state"
+            ],
+            "properties": {
+              "route": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "app_version": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "copilot_mode": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "simple",
+                      "gemini"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "sandbox_state": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/SandboxState"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "FeedbackPage": {
+        "description": "One page of Feedback items. Pass next_cursor back as ?cursor= for the next page; null means this is the last page.",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Feedback"
+            }
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Cursor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ]
       }
     }
   },
@@ -4832,7 +5185,9 @@
       "user:admin",
       "audit:read",
       "sandbox:use",
-      "logs:read"
+      "logs:read",
+      "feedback:read",
+      "feedback:delete"
     ],
     "dispatcher": [
       "fleet:read",

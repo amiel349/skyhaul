@@ -502,6 +502,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Feedback, newest first */
+        get: operations["listFeedback"];
+        put?: never;
+        /**
+         * Send feedback about the demo
+         * @description Any signed-in role. A rating (1-5), a message (up to 1000 characters, trimmed) or both; context is what the app attaches. The row keeps the sender's role but no user id, email, IP address or token, and is deleted after 90 days. 429 rate_limited over 3 per hour per user or 10 per day per client ip. Issue 230.
+         */
+        post: operations["sendFeedback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/feedback/{feedback_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                feedback_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete one feedback
+         * @description Deleted for good. 404 when it does not exist (any more).
+         */
+        delete: operations["deleteFeedback"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/healthz": {
         parameters: {
             query?: never;
@@ -545,7 +588,7 @@ export interface paths {
         };
         /**
          * The caller's current sandbox
-         * @description The caller's own most recent sandbox, in any state (a STOPPED or FAILED one until they start the next); never another user's, for an admin either. 404 when they never started one. Like every authenticated request of a sandbox:use holder (visitor or admin) it counts as activity and moves idle_expires_at (recorded at most every 30 s). 404 not_found when sandboxes are off (SANDBOX_ENABLED=false). ADR 0019.
+         * @description The caller's own most recent sandbox, in any state (a STOPPED or FAILED one until they start the next); never another user's, for an admin either. 404 when they never started one. Like every authenticated request of a sandbox:use holder (visitor or admin) it counts as activity and moves idle_expires_at (recorded at most every 30 s), unless it carries X-Skyhaul-Automatic: 1. 404 not_found when sandboxes are off (SANDBOX_ENABLED=false). ADR 0019.
          */
         get: operations["getSandbox"];
         put?: never;
@@ -1005,7 +1048,7 @@ export interface components {
          * @description A permission the server checks (x-permission on each operation). x-role-permissions at the top of this document maps each Role to its complete permission list (not inherited); the server's table must equal it (ADR 0011).
          * @enum {string}
          */
-        Permission: "fleet:read" | "mission:read" | "alert:read" | "command:send" | "mission:write" | "alert:ack" | "alert:remove" | "mission:remove" | "drone:admin" | "user:admin" | "audit:read" | "sandbox:use" | "logs:read";
+        Permission: "fleet:read" | "mission:read" | "alert:read" | "command:send" | "mission:write" | "alert:ack" | "alert:remove" | "mission:remove" | "drone:admin" | "user:admin" | "audit:read" | "sandbox:use" | "logs:read" | "feedback:read" | "feedback:delete";
         /** @description Which alerts a bulk removal matches. Every given field must match; an absent field matches any value. Same meaning as the GET /alerts query parameters of the same names. */
         AlertFilter: {
             drone_id?: components["schemas"]["DroneId"];
@@ -1112,6 +1155,41 @@ export interface components {
         MissionRemovedEvent: {
             id: components["schemas"]["Uuid"];
             drone_id: components["schemas"]["DroneId"];
+        };
+        /** @description What the app attaches to a feedback by itself. Every field is optional. */
+        FeedbackContext: {
+            /** @description The screen (route name). */
+            route?: string;
+            app_version?: string;
+            /** @enum {string} */
+            copilot_mode?: "simple" | "gemini";
+            sandbox_state?: components["schemas"]["SandboxState"];
+        };
+        /** @description A rating, a message or both (issue 230). The message is trimmed; one of only spaces counts as none. */
+        FeedbackCreate: {
+            rating?: number | null;
+            message?: string | null;
+            context?: components["schemas"]["FeedbackContext"];
+        };
+        /** @description One stored feedback. It holds the sender's role but no user id, email, IP address or token, and is deleted after 90 days. */
+        Feedback: {
+            id: components["schemas"]["Uuid"];
+            /** Format: date-time */
+            created_at: string;
+            rating: number | null;
+            message: string | null;
+            role: components["schemas"]["Role"];
+            context: {
+                route: string | null;
+                app_version: string | null;
+                copilot_mode: ("simple" | "gemini") | null;
+                sandbox_state: components["schemas"]["SandboxState"] | null;
+            };
+        };
+        /** @description One page of Feedback items. Pass next_cursor back as ?cursor= for the next page; null means this is the last page. */
+        FeedbackPage: {
+            items: components["schemas"]["Feedback"][];
+            next_cursor: components["schemas"]["Cursor"] | null;
         };
     };
     responses: {
@@ -2440,6 +2518,102 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    listFeedback: {
+        parameters: {
+            query?: {
+                /** @description Page size. */
+                limit?: components["parameters"]["Limit"];
+                /** @description next_cursor from the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Accepted if it is a UUID, otherwise replaced by a generated one. Echoed in the response and in every log line. */
+                "X-Request-ID"?: components["parameters"]["RequestIdHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedbackPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    sendFeedback: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Accepted if it is a UUID, otherwise replaced by a generated one. Echoed in the response and in every log line. */
+                "X-Request-ID"?: components["parameters"]["RequestIdHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedbackCreate"];
+            };
+        };
+        responses: {
+            /** @description Stored */
+            201: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Feedback"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    deleteFeedback: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Accepted if it is a UUID, otherwise replaced by a generated one. Echoed in the response and in every log line. */
+                "X-Request-ID"?: components["parameters"]["RequestIdHeader"];
+            };
+            path: {
+                feedback_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             429: components["responses"]["TooManyRequests"];
         };
     };

@@ -1,4 +1,5 @@
-"""The login, session and visitor limits come from settings; the defaults are today's values."""
+"""The login, session, visitor and feedback limits come from settings; the defaults are
+today's values."""
 
 from __future__ import annotations
 
@@ -19,6 +20,7 @@ LIMIT_VARS = (
     "SESSION_LIMIT_PER_IP",
     "VISITOR_LIMIT_PER_IP",
     "VISITOR_DAILY_LIMIT_PER_IP",
+    "FEEDBACK_DAILY_LIMIT_PER_IP",
 )
 
 
@@ -61,16 +63,19 @@ def test_unset_limits_are_todays_values_and_set_ones_are_read(
     assert (config.login_limit_per_ip_email, config.login_limit_per_ip) == (5, 20)
     assert config.session_limit_per_ip == 30
     assert (config.visitor_limit_per_ip, config.visitor_daily_limit_per_ip) == (5, 30)
+    assert config.feedback_daily_limit_per_ip == 10
 
     monkeypatch.setenv("LOGIN_LIMIT_PER_IP_EMAIL", "50")
     monkeypatch.setenv("LOGIN_LIMIT_PER_IP", "500")
     monkeypatch.setenv("SESSION_LIMIT_PER_IP", "600")
     monkeypatch.setenv("VISITOR_LIMIT_PER_IP", "70")
     monkeypatch.setenv("VISITOR_DAILY_LIMIT_PER_IP", "800")
+    monkeypatch.setenv("FEEDBACK_DAILY_LIMIT_PER_IP", "900")
     config = load_config()
     assert (config.login_limit_per_ip_email, config.login_limit_per_ip) == (50, 500)
     assert config.session_limit_per_ip == 600
     assert (config.visitor_limit_per_ip, config.visitor_daily_limit_per_ip) == (70, 800)
+    assert config.feedback_daily_limit_per_ip == 900
 
 
 def test_a_limit_below_one_is_refused_by_name(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -95,8 +100,9 @@ def test_the_limiter_gets_the_configured_values(monkeypatch: pytest.MonkeyPatch)
         session_limit_per_ip=53,
         visitor_limit_per_ip=54,
         visitor_daily_limit_per_ip=55,
+        feedback_daily_limit_per_ip=56,
     )
     app = create_app(config, publisher=CommandPublisher(lambda: None))
     stop_realtime(app)
-    expected = {"51/minute", "52/minute", "53/minute", "54/minute", "55/day"}
+    expected = {"51/minute", "52/minute", "53/minute", "54/minute", "55/day", "56/day"}
     assert expected <= set(RecordingLimiter.limits)

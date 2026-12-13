@@ -130,6 +130,11 @@ def _invalid(w: World, response: TestResponse) -> None:
     assert response.status_code == 422
 
 
+def _stored(w: World, response: TestResponse) -> None:
+    _seen(w, response)
+    assert response.status_code == 201
+
+
 def _gate(permission: Permission, call: Call, expect: Expect) -> Check:
     """``expect`` when the caller's role holds ``permission``, else 403."""
 
@@ -315,6 +320,13 @@ WALK: dict[tuple[str, str], Check] = {
         _missing,
     ),
     ("GET", "/audit"): _gate(P.AUDIT_READ, lambda w: w.me.client.audit.list(), _ok),
+    # Not namespaced (issue 230): any role sends, the admin reads and deletes; a row holds
+    # nothing of any user, so no B marker can show.
+    ("POST", "/feedback"): lambda w: _stored(w, w.me.client.feedback.send({"rating": 3})),
+    ("GET", "/feedback"): _gate(P.FEEDBACK_READ, lambda w: w.me.client.feedback.list(), _ok),
+    ("DELETE", "/feedback/{feedback_id}"): _gate(
+        P.FEEDBACK_DELETE, lambda w: w.me.client.feedback.delete(uuid.uuid4()), _missing
+    ),
     ("POST", "/drones"): _gate(
         P.DRONE_ADMIN, lambda w: w.me.client.drone.register(_other_drone(w)), _register_in_other
     ),

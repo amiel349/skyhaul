@@ -16,6 +16,12 @@ Four independent API tests in one class, with no drone, browser or simulator. Ea
 
 [test_public_api_origin_serves_liveness](../../../tests/api/test_http_edge.py)
 
+### Content-Security-Policy on the app page
+
+**API · no drone.** Anonymous GET of `/` on the **web** origin returns the HTML page with a `Content-Security-Policy`. The test requires `default-src` and `script-src` of `'self'`, `frame-ancestors 'none'`, `object-src 'none'` and `base-uri 'self'`. The headers come from nginx (`deploy/web/security-headers.conf`), which no lower test layer runs, and a location with its own `add_header` silently drops the server's. Whether the policy lets the app work is proven by every UI journey on the same image; a browser sweep in both themes reported no violation when it was added.
+
+[test_web_app_is_served_with_a_content_security_policy](../../../tests/api/test_http_edge.py)
+
 ### Unknown proxied route
 
 **API · no drone.** GET a reserved nonexistent `/api/v1/` path on the **web** origin with a fresh UUID. The test requires 404, a JSON `not_found` error, and that the sent UUID, the `request_id` of the JSON body and the `X-Request-ID` header the server returned are all equal. nginx could serve the SPA or lose the response header; Flask tests bypass nginx.

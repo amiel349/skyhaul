@@ -20,6 +20,7 @@ RUN pnpm exec vite build
 
 FROM nginxinc/nginx-unprivileged:1.30.6-alpine3.24
 COPY deploy/web/nginx.conf /etc/nginx/conf.d/default.conf
+COPY deploy/web/security-headers.conf /etc/nginx/snippets/security-headers.conf
 COPY --from=build /src/web/dist /usr/share/nginx/html
 USER 101
 EXPOSE 8080

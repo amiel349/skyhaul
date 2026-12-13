@@ -61,6 +61,22 @@ def test_each_probe_asks_its_own_origin_and_a_new_request_id_every_time() -> Non
     assert len({r.headers["X-Request-ID"] for r in seen}) == 3
 
 
+def test_the_web_page_probe_asks_the_web_root_and_returns_its_security_policy() -> None:
+    page = httpx.Response(
+        200,
+        text="<!doctype html>",
+        headers={"Content-Type": "text/html", "Content-Security-Policy": "default-src 'self'"},
+    )
+    probes, seen, _ = _probes(httpx.Response(200), page)
+
+    answer = probes.web_app_page()
+
+    (request,) = seen
+    assert (request.url.host, request.method, request.url.path) == ("web.test", "GET", "/")
+    assert (answer.status, answer.media_type) == (200, "text/html")
+    assert answer.security_policy == "default-src 'self'"
+
+
 def test_the_oversized_preview_goes_through_the_web_origin_signed_and_over_the_limit() -> None:
     probes, seen, _ = _probes(httpx.Response(200), httpx.Response(413))
 

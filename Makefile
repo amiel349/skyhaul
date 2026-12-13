@@ -4,7 +4,7 @@ SKYHAUL_ENV ?= dev
 DEV_ENV_FILE := $(if $(filter dev,$(SKYHAUL_ENV)),$(wildcard .env.dev))
 COMPOSE := docker compose --env-file .env $(addprefix --env-file ,$(DEV_ENV_FILE)) -f deploy/compose.yaml
 
-.PHONY: help setup env up web sim seed down down-volumes logs ps lint typecheck test web-components web-tests-check test-integration test-infra test-counts e2e-setup e2e-up e2e e2e-flaky e2e-allure-cli e2e-report e2e-gate e2e-down copilot-eval contracts contracts-check openapi openapi-check migrate check secrets
+.PHONY: help setup env up web sim seed down down-volumes logs ps lint typecheck test web-components web-tests-check test-integration test-infra test-counts e2e-setup e2e-up e2e e2e-flaky e2e-allure-cli e2e-report e2e-gate e2e-down stress copilot-eval contracts contracts-check openapi openapi-check migrate check secrets
 
 help: ## Show this help
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-17s %s\n", $$1, $$2}'
@@ -78,12 +78,14 @@ test-integration: ## Run integration tests (needs Docker for Testcontainers)
 # can aim these targets at the dev stack.
 E2E_STACK := python3 tools/e2e_stack.py
 WORKERS ?= 4
+# Which suites make e2e runs: SUITES=tests/api for the API tests only.
+SUITES ?= tests/api tests/ui
 # The per-test timeout comes from tests/infra/timeouts.py. To watch the browser while debugging:
 # make e2e HEADED=1 SLOWMO=300 WORKERS=1 ARGS="-k sign_in"
 E2E_BROWSER = $(if $(filter 1,$(HEADED)),--headed) $(if $(SLOWMO),--slowmo $(SLOWMO))
 # CANARY=1 adds tests/canary, which fails on purpose to show what a failure leaves behind.
 E2E_CANARY = $(if $(filter 1,$(CANARY)),tests/canary --skyhaul-canary)
-E2E_PYTEST = uv run --group e2e pytest tests/api tests/ui -n $(WORKERS) --dist loadgroup $(E2E_BROWSER) $(ARGS)
+E2E_PYTEST = uv run --group e2e pytest $(SUITES) -n $(WORKERS) --dist loadgroup $(E2E_BROWSER) $(ARGS)
 E2E_FRESH = $(filter 1,$(FRESH))
 # What one run of a set (main or flaky) writes. It is removed first, so nothing of an earlier run
 # is reported or uploaded as this one's.
@@ -131,6 +133,10 @@ e2e-gate: ## Check everything CI would upload and stage it in e2e-results/upload
 
 e2e-down: ## Stop the E2E stack (FRESH=1 also deletes its database and secrets)
 	$(E2E_STACK) $(if $(E2E_FRESH),fresh,down)
+
+# TEST and RUNS reach the tool through the environment, never through the recipe's shell.
+stress: ## Run one test many times in a row: make stress TEST=<path::name> RUNS=50
+	uv run --group e2e python -m tools.stress
 
 test-infra: ## Unit-test the E2E framework itself (no stack, no browser)
 	uv run --group e2e pytest tests/infra_tests

@@ -75,6 +75,8 @@ MISSION_WRITE_SCOPE: Final = "missions"
 SANDBOX_FAULT_ENDPOINT: Final = "sandbox.inject_sandbox_fault"
 SANDBOX_FAULTS: Final = "6/minute"
 STORAGE_TIMEOUT_S: Final = 2
+FEEDBACK_ENDPOINT: Final = "feedback.send_feedback"
+FEEDBACK_PER_USER: Final = "3/hour"
 
 
 def ip_key() -> str:
@@ -126,6 +128,11 @@ def _not_in_sandbox() -> bool:
 def _accepted(response: Response) -> bool:
     """Only a sandbox that was started (202) uses up the hourly and daily allowance."""
     return response.status_code == 202
+
+
+def _created(response: Response) -> bool:
+    """Only stored feedback (201) uses up the feedback allowance."""
+    return response.status_code == 201
 
 
 def _sandbox_daily_limit(_limit: RequestLimit) -> Response:
@@ -224,6 +231,11 @@ def init_rate_limits(app: Flask, config: Config) -> Limiter:
     for endpoint, limit in ALERT_REMOVE_LIMITS.items():
         view = app.view_functions[endpoint]
         app.view_functions[endpoint] = limiter.limit(limit, key_func=user_key)(view)
+    feedback: Any = app.view_functions[FEEDBACK_ENDPOINT]
+    feedback = limiter.limit(FEEDBACK_PER_USER, key_func=user_key, deduct_when=_created)(feedback)
+    feedback_per_ip = f"{config.feedback_daily_limit_per_ip}/day"  # FEEDBACK_DAILY_LIMIT_PER_IP
+    feedback = limiter.limit(feedback_per_ip, key_func=ip_key, deduct_when=_created)(feedback)
+    app.view_functions[FEEDBACK_ENDPOINT] = feedback
     app.register_error_handler(RateLimitExceeded, _limited)
     app.register_error_handler(StorageError, _storage_down)
     app.register_error_handler(RedisError, _storage_down)

@@ -17,9 +17,11 @@ from tests.infra.policy.results import Outcome, ResultEntry
 from tests.infra.policy.selection import RunSet
 from tools.quarantine_bot.decision import (
     MAX_CHANGES,
+    MAX_FAILING,
     MAX_RUN_LINKS,
     Addition,
     Decision,
+    Failing,
     Move,
     is_plain_test_id,
 )
@@ -27,6 +29,7 @@ from tools.quarantine_bot.evidence import Observation
 
 FLAKY_RUNS_TO_QUARANTINE: Final = 3
 FAILED_RUNS_TO_SKIP: Final = 3
+FAILED_RUNS_TO_REPORT: Final = 3
 
 CountsFor = Callable[[str, str], bool]
 """(commit a run tested, test id of a result or of an entry) -> may the run count for it?"""
@@ -47,22 +50,25 @@ def decide(
     counts_for: CountsFor,
 ) -> Decision:
     accepted = frozenset(t for t in known_tests if is_plain_test_id(t))
-    additions, main_notes = _additions(observations, entries, accepted, counts_for)
+    additions, failing, main_notes = _main_runs(observations, entries, accepted, counts_for)
     moves, flaky_notes = _moves(observations, entries, accepted, counts_for)
     notes = [*_ignored(observations, accepted), *main_notes, *flaky_notes]
     kept_moves = moves[:MAX_CHANGES]
     kept_additions = additions[: MAX_CHANGES - len(kept_moves)]
+    kept_failing = failing[:MAX_FAILING]
+    if unread := len(failing) - len(kept_failing):
+        notes.append(f"{unread} more failing test(s) are left out of this decision")
     if waiting := len(moves) + len(additions) - len(kept_moves) - len(kept_additions):
         notes.append(f"{waiting} more change(s) wait: one proposal holds {MAX_CHANGES}")
-    return Decision(tuple(kept_additions), tuple(kept_moves), tuple(notes))
+    return Decision(tuple(kept_additions), tuple(kept_moves), tuple(notes), tuple(kept_failing))
 
 
-def _additions(
+def _main_runs(
     observations: Collection[Observation],
     entries: Collection[QuarantineEntry],
     accepted: Collection[str],
     counts_for: CountsFor,
-) -> tuple[list[Addition], list[str]]:
+) -> tuple[list[Addition], list[Failing], list[str]]:
     listed = {entry.test for entry in entries}
     flaky: dict[str, set[int]] = {}
     failed: dict[str, set[int]] = {}
@@ -85,7 +91,13 @@ def _additions(
                 f"{test}: flaky in {len(runs)} run(s) of main, "
                 f"{FLAKY_RUNS_TO_QUARANTINE} are needed"
             )
-    return additions, notes
+    added = {addition.test for addition in additions}
+    failing = [
+        Failing(test, _newest(runs), len(runs))
+        for test, runs in sorted(failed.items())
+        if len(runs) >= FAILED_RUNS_TO_REPORT and test not in added
+    ]
+    return additions, failing, notes
 
 
 def _moves(

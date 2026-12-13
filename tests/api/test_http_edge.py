@@ -5,11 +5,31 @@ from __future__ import annotations
 from tests.infra.skyhaul import Skyhaul
 
 
+def directives_of(policy: str) -> dict[str, str]:
+    """``"a x; b y"`` as ``{"a": "x", "b": "y"}``."""
+    pairs = (part.strip().split(" ", 1) for part in policy.split(";") if part.strip())
+    return {name: (rest[0] if rest else "") for name, *rest in pairs}
+
+
 class TestHttpEdge:
     def test_public_api_origin_serves_liveness(self, skyhaul: Skyhaul) -> None:
         answer = skyhaul.edge.public_liveness()
 
         assert (answer.status, answer.media_type, answer.state) == (200, "application/json", "ok")
+
+    def test_web_app_is_served_with_a_content_security_policy(self, skyhaul: Skyhaul) -> None:
+        answer = skyhaul.edge.web_app_page()
+
+        assert (answer.status, answer.media_type) == (200, "text/html")
+        policy = directives_of(answer.security_policy)
+        # Only the app's own code runs, nothing can frame it, and no plugin or base change.
+        assert {name: policy.get(name) for name in ("default-src", "script-src")} == {
+            "default-src": "'self'",
+            "script-src": "'self'",
+        }
+        assert policy.get("frame-ancestors") == "'none'"
+        assert policy.get("object-src") == "'none'"
+        assert policy.get("base-uri") == "'self'"
 
     def test_unknown_proxied_api_route_returns_a_correlated_json_404(
         self, skyhaul: Skyhaul
