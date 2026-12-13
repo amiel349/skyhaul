@@ -24,16 +24,13 @@ const DEFAULT_ALTITUDE_M = "30";
 const MAX_NAME = 80;
 
 const FIELDS = [
-  { name: "lat", label: "Latitude", short: "Lat" },
-  { name: "lon", label: "Longitude", short: "Lon" },
-  { name: "altitude_m", label: "Altitude (m)", short: "m" },
+  { name: "lat", label: "Latitude", unit: "°" },
+  { name: "lon", label: "Longitude", unit: "°" },
+  { name: "altitude_m", label: "Altitude (m)", unit: "m" },
 ] as const;
 const SAVE_HELP = "Keeps it as Planned. Launch it later from the list.";
 const LAUNCH_HELP = "Saves it and sends it to the drone now.";
 
-/** The ids that describe a Save button: what it does (the tooltip) and, while the plan is empty, why it is off. */
-const describedBy = (tooltipId: string | undefined, ...more: (string | false)[]): string =>
-  [...more, tooltipId].filter(Boolean).join(" ");
 type WaypointField = (typeof FIELDS)[number]["name"];
 type Row = { key: number } & Record<WaypointField, string>;
 
@@ -48,6 +45,7 @@ let draftOwner = selection.selectedId;
 const restored = draftOwner ? selection.missionDrafts.get(draftOwner) : undefined;
 const rows = ref<Row[]>(restored?.stops.map((stop, index) => ({ ...stop, key: index + 1 })) ?? []);
 const name = ref(restored?.name ?? "");
+const editing = ref<number | null>(rows.value[0]?.key ?? null);
 /** The live mission the dispatcher is asked to replace, as it was when "Save and launch" was pressed. */
 const replacing = ref<Mission | null>(null);
 /** A replace is running (save, abort): the form stays shut until it is done. */
@@ -64,6 +62,8 @@ const checked = computed(() => rows.value.map((row) => validatePayload("GOTO", r
 const valid = computed(() => rows.value.length > 0 && checked.value.every((result) => result.ok));
 const blocked = computed(() => missionBlockedReason(drone.value?.state ?? null, connection.status === "live"));
 const full = computed(() => rows.value.length >= MAX_WAYPOINTS);
+const draftReason = computed(() => valid.value ? "" : rows.value.length ? "Fix the waypoint fields first" : "Add a waypoint to save");
+const launchReason = computed(() => [draftReason.value, blocked.value].filter(Boolean).join(". "));
 
 function fieldError(index: number, name: FieldName): string | null {
   const result = checked.value[index];
@@ -83,7 +83,10 @@ const otherFields = computed(() =>
 );
 
 function add(lat = "", lon = ""): void {
-  if (!full.value) rows.value.push({ key: ++nextKey, lat, lon, altitude_m: DEFAULT_ALTITUDE_M });
+  if (full.value) return;
+  const key = ++nextKey;
+  rows.value.push({ key, lat, lon, altitude_m: DEFAULT_ALTITUDE_M });
+  editing.value = key;
 }
 
 function clearServerErrors(): void {
@@ -122,6 +125,7 @@ watch(() => selection.selectedId, (id) => {
   const next = id ? selection.missionDrafts.get(id) : undefined;
   rows.value = next?.stops.map((stop) => ({ ...stop, key: ++nextKey })) ?? [];
   name.value = next?.name ?? "";
+  editing.value = rows.value[0]?.key ?? null;
   saved = false;
   mapPick.endRoute();
 });
@@ -257,43 +261,52 @@ function confirmReplace(): void {
               :aria-label="`Waypoint ${index + 1}`"
               :data-testid="`mission-waypoint-${index + 1}`"
             >
-              <span
-                class="num"
-                aria-hidden="true"
-              >{{ index + 1 }}</span>
-              <span
-                v-for="field in FIELDS"
-                :key="field.name"
-                class="cell"
-                :class="field.name"
+              <AppButton
+                variant="ghost"
+                size="sm"
+                class="edit-stop"
+                :aria-expanded="editing === row.key"
+                @click="editing = editing === row.key ? null : row.key"
               >
-                <input
-                  :id="`mission-${row.key}-${field.name}`"
-                  v-model="row[field.name]"
-                  type="text"
-                  inputmode="decimal"
-                  autocomplete="off"
-                  required
-                  :aria-label="field.label"
-                  :placeholder="field.short"
-                  :aria-invalid="fieldError(index, field.name) ? 'true' : 'false'"
-                  :aria-describedby="
-                    fieldError(index, field.name) ? `mission-${row.key}-${field.name}-error` : undefined
-                  "
-                  :data-testid="`mission-waypoint-${index + 1}-${field.name.replace('_', '-')}`"
-                >
+                <span class="sr-only">Edit </span>
+                <span>Waypoint {{ index + 1 }}</span>
                 <span
-                  v-if="field.name === 'altitude_m'"
-                  class="unit"
-                  aria-hidden="true"
-                >m</span>
-              </span>
+                  v-if="editing !== row.key"
+                  class="muted"
+                >{{ row.lat || "—" }}°, {{ row.lon || "—" }}° · {{ row.altitude_m || "—" }} m</span>
+              </AppButton>
               <IconButton
                 icon="close"
                 :label="`Remove waypoint ${index + 1}`"
                 :data-testid="`mission-waypoint-${index + 1}-remove`"
                 @click="rows.splice(index, 1)"
               />
+              <div
+                v-if="editing === row.key"
+                class="stop-fields"
+              >
+                <label
+                  v-for="field in FIELDS"
+                  :key="field.name"
+                  :for="`mission-${row.key}-${field.name}`"
+                >
+                  {{ field.label }}<span
+                    v-if="field.name !== 'altitude_m'"
+                    aria-hidden="true"
+                  > ({{ field.unit }})</span>
+                  <input
+                    :id="`mission-${row.key}-${field.name}`"
+                    v-model="row[field.name]"
+                    type="text"
+                    inputmode="decimal"
+                    autocomplete="off"
+                    required
+                    :aria-invalid="fieldError(index, field.name) ? 'true' : 'false'"
+                    :aria-describedby="fieldError(index, field.name) ? `mission-${row.key}-${field.name}-error` : undefined"
+                    :data-testid="`mission-waypoint-${index + 1}-${field.name.replace('_', '-')}`"
+                  >
+                </label>
+              </div>
             </div>
             <template
               v-for="field in FIELDS"
@@ -376,7 +389,8 @@ function confirmReplace(): void {
                 type="submit"
                 :loading="missions.saving || working"
                 :disabled="!valid"
-                :aria-describedby="describedBy(id, rows.length === 0 && 'mission-no-waypoints')"
+                :reason="draftReason || undefined"
+                :aria-describedby="id"
                 data-testid="mission-save"
               >
                 Save plan
@@ -398,7 +412,8 @@ function confirmReplace(): void {
                 variant="primary"
                 :loading="missions.saving || working"
                 :disabled="!valid || blocked !== null"
-                :aria-describedby="describedBy(id, blocked !== null && 'mission-launch-blocked')"
+                :reason="launchReason || undefined"
+                :aria-describedby="id"
                 data-testid="mission-save-launch"
                 @click="askOrSave(true)"
               >
@@ -465,30 +480,39 @@ fieldset {
   list-style: none;
 }
 .stop {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--space-1);
   min-width: 0;
 }
-.num {
-  flex: none;
-  width: 20px;
-  font-size: var(--text-xs);
-  color: var(--muted);
-  text-align: right;
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
-.cell {
-  display: inline-flex;
-  align-items: center;
+.edit-stop {
+  justify-content: flex-start;
+  flex: 1;
+  min-width: 0;
+  flex-wrap: wrap;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.stop-fields {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-1);
+  padding: var(--space-1) 0;
+}
+.stop-fields label {
+  display: grid;
   gap: var(--space-1);
   min-width: 0;
-}
-.cell.lat,
-.cell.lon {
-  flex: 1 1 0;
-}
-.cell.altitude_m {
-  flex: 0 0 64px;
 }
 label {
   font-size: var(--text-xs);
@@ -505,7 +529,7 @@ input {
   font: inherit;
   font-size: var(--text-sm);
 }
-.stop input {
+.stop-fields input {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
 }

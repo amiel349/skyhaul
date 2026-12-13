@@ -6,7 +6,7 @@ import type { ChipView, Tone } from "./status";
 const TONE: Record<MissionState, Tone> = {
   PLANNED: "neutral",
   DISPATCHING: "warn",
-  ACTIVE: "ok",
+  ACTIVE: "accent",
   COMPLETED: "ok",
   ABORTED: "warn",
   FAILED: "crit",
@@ -15,7 +15,12 @@ const TONE: Record<MissionState, Tone> = {
 
 export const MISSION_STATES = Object.keys(TONE) as MissionState[];
 
-export const missionChip = (state: MissionState): ChipView => ({ state, text: humanize(state), tone: TONE[state] });
+export const missionChip = (state: MissionState): ChipView & { icon?: "check" } => ({
+  state,
+  text: humanize(state),
+  tone: TONE[state],
+  ...(state === "COMPLETED" ? { icon: "check" } : {}),
+});
 
 /** `waypoint_index` counts from zero, and equals the number of waypoints once the last one is reached. */
 export function waypointText({ waypoint_index, waypoints }: Mission): string {

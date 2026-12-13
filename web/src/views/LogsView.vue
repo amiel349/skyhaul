@@ -158,6 +158,28 @@ const eventQuery = computed<EventQuery>(() => ({
   until: toUtcIso(eTo.value),
 }));
 
+const commandFiltersOn = computed(() => Boolean(cNamespace.value || Object.values(commandQuery.value).some(Boolean)));
+const eventFiltersOn = computed(() => Boolean(eNamespace.value || eMission.value || Object.values(eventQuery.value).some(Boolean)));
+
+function clearCommandFilters(): void {
+  cDrone.value = "";
+  cType.value = "";
+  cStatus.value = "";
+  cFrom.value = "";
+  cTo.value = "";
+  cNamespace.value = "";
+}
+
+function clearEventFilters(): void {
+  eMissionDraft.value = "";
+  eMission.value = "";
+  eDrone.value = "";
+  eKind.value = "";
+  eFrom.value = "";
+  eTo.value = "";
+  eNamespace.value = "";
+}
+
 const RANGE_HINT = "From is after To: the list is not updated";
 const commandRangeBackwards = computed(() => rangeIsBackwards(commandQuery.value.since, commandQuery.value.until));
 const eventRangeBackwards = computed(() => rangeIsBackwards(eventQuery.value.since, eventQuery.value.until));
@@ -379,6 +401,20 @@ async function loadMore(which: LogTab): Promise<void> {
             empty-message="No commands"
             @retry="logs.loadCommands(commandQuery)"
           >
+            <template #empty>
+              <EmptyState
+                icon="info"
+                :text="commandFiltersOn ? 'No commands match these filters' : 'No commands have been sent in this workspace yet'"
+              >
+                <AppButton
+                  v-if="commandFiltersOn"
+                  size="sm"
+                  @click="clearCommandFilters"
+                >
+                  Clear filters
+                </AppButton>
+              </EmptyState>
+            </template>
             <template #filters>
               <AppSelect
                 id="logs-commands-drone"
@@ -595,6 +631,20 @@ async function loadMore(which: LogTab): Promise<void> {
             empty-message="No mission events"
             @retry="logs.loadEvents(eventQuery)"
           >
+            <template #empty>
+              <EmptyState
+                icon="info"
+                :text="eventFiltersOn ? 'No mission events match these filters' : 'Mission activity will appear here when a mission is created or its state changes'"
+              >
+                <AppButton
+                  v-if="eventFiltersOn"
+                  size="sm"
+                  @click="clearEventFilters"
+                >
+                  Clear filters
+                </AppButton>
+              </EmptyState>
+            </template>
             <template #filters>
               <div class="field">
                 <label for="logs-events-mission">Mission</label>

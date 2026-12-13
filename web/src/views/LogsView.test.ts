@@ -216,7 +216,19 @@ describe("LogsView", () => {
     it("says there are no commands when the log is empty", async () => {
       await render();
 
-      await expect.element(commandsPanel().getByText("No commands")).toBeInTheDocument();
+      await expect.element(commandsPanel().getByText("No commands have been sent in this workspace yet")).toBeInTheDocument();
+    });
+
+    it("offers Clear filters when a command search finds no matches", async () => {
+      fakeDb.logs.addCommands(command({ id: C1, type: "ARM" }));
+      await render();
+      await userEvent.selectOptions(commandsPanel().getByLabelText("Type"), "GOTO");
+
+      await expect.element(page.getByText("No commands match these filters")).toBeVisible();
+      await userEvent.click(button("Clear filters"));
+
+      await expect.element(commandsPanel().getByLabelText("Type")).toHaveValue("");
+      await expect.element(button("Clear filters")).not.toBeInTheDocument();
     });
 
     it("sends no filter at first, and asks for the newest page", async () => {
@@ -602,7 +614,7 @@ describe("LogsView", () => {
 
   it("stays on the page and says why when the signed-in role no longer reads the logs", async () => {
     const { router, pinia } = await render();
-    await expect.element(commandsPanel().getByText("No commands")).toBeInTheDocument();
+    await expect.element(commandsPanel().getByText("No commands have been sent in this workspace yet")).toBeInTheDocument();
 
     useAuthStore(pinia).user = userFaketory.build({ role: "dispatcher" });
 
@@ -613,7 +625,7 @@ describe("LogsView", () => {
   it("says so for the Mission events tab too, and offers no Refresh", async () => {
     const { pinia } = await render();
     await openEvents();
-    await expect.element(eventsPanel().getByText("No mission events")).toBeInTheDocument();
+    await expect.element(eventsPanel().getByText("Mission activity will appear here when a mission is created or its state changes")).toBeInTheDocument();
 
     useAuthStore(pinia).user = userFaketory.build({ role: "viewer" });
 
