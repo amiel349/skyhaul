@@ -1,4 +1,5 @@
 name: Stress test
+run-name: Stress ${{ inputs.test }} x ${{ inputs.runs }}
 
 # Runs one test many times in a row on a CI runner, without retries, to prove that a flaky
 # test is fixed (tools/stress.py). Started by hand only; link the run in the fix's pull

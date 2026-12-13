@@ -45,6 +45,9 @@ class Target:
 
 def parse_target(test: str, root: Path) -> Target:
     path, _, name = test.partition("::")
+    if path.startswith("./") or "//" in path or "/../" in path:
+        # The workflow picks its setup from the start of the path as typed.
+        raise StressError("TEST must be a plain path from the repository root, without ./ or ..")
     resolved = (root / path).resolve()
     if not path or path.startswith("-") or not resolved.is_relative_to(root.resolve()):
         raise StressError("TEST must start with the path of a test file of this repository")

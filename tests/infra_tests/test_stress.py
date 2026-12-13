@@ -41,7 +41,9 @@ def test_a_run_that_ran_no_test_is_never_a_pass(
         stress(PY, 3, tmp_path, run=run, log=lambda _: None)
 
 
-@pytest.mark.parametrize("test", ["", "-x", "../outside.py", "tools/missing.py"])
+@pytest.mark.parametrize(
+    "test", ["", "-x", "../outside.py", "tools/missing.py", "./tools/stress.py"]
+)
 def test_an_id_that_names_no_test_file_of_the_repository_is_refused(test: str) -> None:
     with pytest.raises(StressError):
         parse_target(test, ROOT)
