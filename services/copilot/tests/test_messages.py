@@ -220,12 +220,17 @@ class Chat:
     memory: Lists
 
     def post(
-        self, text: str, *, consent: bool = False, map_point: dict[str, float] | None = None
+        self,
+        text: str,
+        *,
+        consent: bool = False,
+        map_point: dict[str, float] | None = None,
+        edge: dict[str, str] | None = None,
     ) -> Any:
         body: dict[str, object] = {"text": text, "adult_notice_accepted": consent}
         if map_point is not None:
             body["map_point"] = map_point
-        return self.client.post(PATH, json=body, headers=self.headers)
+        return self.client.post(PATH, json=body, headers=self.headers | (edge or {}))
 
     def confirm(self, proposal_id: str) -> Any:
         return self.client.post(
@@ -253,7 +258,13 @@ def app_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FLEET_API_URL", "http://fleet/api/v1/")
     monkeypatch.setenv("REDIS_HOST", "redis")
     monkeypatch.setenv("COPILOT_REDIS_PASSWORD", secrets.token_urlsafe())
-    for option in ("COPILOT_ALLOW_UNKNOWN_COUNTRY", "COPILOT_GEMINI_RPM", "COPILOT_GEMINI_RPD"):
+    for option in (
+        "COPILOT_ALLOW_UNKNOWN_COUNTRY",
+        "COPILOT_GEMINI_RPM",
+        "COPILOT_GEMINI_RPD",
+        "TRUSTED_EDGE",
+        "EDGE_TOKEN",
+    ):
         monkeypatch.delenv(option, raising=False)
 
 
@@ -277,9 +288,12 @@ def chat_factory(app_environment: None, monkeypatch: pytest.MonkeyPatch) -> Call
         monkeypatch.setattr(redis.Redis, command, Mock(side_effect=getattr(memory, command)))
     monkeypatch.setattr("skyhaul_copilot.GeminiProvider", Mock(return_value=model))
 
-    def build(*, opt_in: bool = False) -> Chat:
+    def build(*, opt_in: bool = False, edge_token: str | None = None) -> Chat:
         if opt_in:
             monkeypatch.setenv("COPILOT_ALLOW_UNKNOWN_COUNTRY", "true")
+        if edge_token:
+            monkeypatch.setenv("TRUSTED_EDGE", "cloudflare")
+            monkeypatch.setenv("EDGE_TOKEN", edge_token)
         client = create_app(transport=httpx.MockTransport(fleet.respond)).test_client()
         return Chat(client, fleet, quota, model, secrets.token_urlsafe(), memory)
 
@@ -297,6 +311,32 @@ def test_unknown_country_defaults_to_rules(chat_factory: Any) -> None:
     response = chat.post("How many drones?", consent=True)
 
     assert response.json == {"kind": "text", "text": "Drones in your sandbox: 1."}
+    chat.model.parse.assert_not_called()
+
+
+EDGE_TOKEN = secrets.token_urlsafe(32)
+
+
+@pytest.mark.parametrize(("country", "uses_model"), [("US", True), ("DE", False), ("CN", False)])
+def test_behind_the_edge_the_visitors_country_decides_the_model(
+    chat_factory: Any, country: str, uses_model: bool
+) -> None:
+    chat = chat_factory(edge_token=EDGE_TOKEN)
+
+    chat.post(
+        "How many drones?",
+        consent=True,
+        edge={"X-Skyhaul-Country": country, "X-Skyhaul-Edge": EDGE_TOKEN},
+    )
+
+    assert chat.model.parse.called is uses_model
+
+
+def test_a_country_sent_without_nginxs_secret_gets_rules(chat_factory: Any) -> None:
+    chat = chat_factory(edge_token=EDGE_TOKEN)
+
+    chat.post("How many drones?", consent=True, edge={"X-Skyhaul-Country": "US"})
+
     chat.model.parse.assert_not_called()
 
 

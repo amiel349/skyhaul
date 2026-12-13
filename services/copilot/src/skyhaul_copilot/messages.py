@@ -13,6 +13,7 @@ from skyhaul_contracts.eta import Point
 from skyhaul_copilot.access import ChatError, Owner
 from skyhaul_copilot.budgets import GEMINI_LIMITS, ChatBudgets
 from skyhaul_copilot.context import model_context
+from skyhaul_copilot.edge import gemini_allowed
 from skyhaul_copilot.gemini import RETRYABLE, ProviderError
 from skyhaul_copilot.memory import Conversations, Turn, summary
 from skyhaul_copilot.places import MAP_PIN, PLACE_CHOICES, PLACES, in_demo_area
@@ -318,12 +319,15 @@ def reply_to_message(
     config: MessageConfig,
     gemini: Provider | None,
     request_id: str,
+    country: str | None = None,
 ) -> MessageReply:
+    """``country`` is the one the trusted edge vouches for (ADR 0027), None when unknown."""
     if retry_after := budgets.visitor(owner.user_id):
         raise ChatError(429, "chat_limit_reached", "Chat limit reached.", retry_after=retry_after)
-    # There is no trusted country input until M7. Browser/proxy country headers never opt in.
+    # A known country decides by Google's regions; an unknown one only where dev or E2E allow it.
+    region_ok = gemini_allowed(country) if country else config.allow_unknown_country
     eligible = (
-        config.allow_unknown_country
+        region_ok
         and message.adult_notice_accepted
         and gemini is not None
         and all(config.gemini_limits)
