@@ -13,7 +13,7 @@ from tests.infra.api.models import (
     Waypoint,
 )
 from tests.infra.drones.factory import DroneFactory, DroneReserve
-from tests.infra.skyhaul import Skyhaul
+from tests.ui.infra.facade import UiSkyhaul
 
 NORTH_DEGREES = 0.004
 """About 450 m: inside the geofence, and far enough that a real mission is still flying while
@@ -26,9 +26,9 @@ ABORT_BEYOND_M = 40
 """Far enough from home that being back there can only come from flying back."""
 
 
-class TestMissionPlanning:
+class TestMissions:
     def test_mission_planned_on_the_page_and_launched_reaches_the_drone_and_becomes_active(
-        self, skyhaul: Skyhaul
+        self, skyhaul: UiSkyhaul
     ) -> None:
         courier = skyhaul.drones.fake()
         target = GeoPoint(lat=round(courier.home.lat + NORTH_DEGREES, 6), lon=courier.home.lon)
@@ -54,16 +54,14 @@ class TestMissionPlanning:
             (target.lat, target.lon)
         ]
 
-
-@pytest.mark.real_sim
-class TestFlownMissions:
     @pytest.fixture(scope="class")
     @classmethod
     def reserve(cls, suite_drones: DroneFactory) -> DroneReserve:
         return suite_drones.reserve(2)
 
+    @pytest.mark.real_sim
     def test_launched_mission_flown_to_its_last_waypoint_is_shown_completed(
-        self, skyhaul: Skyhaul, reserve: DroneReserve
+        self, skyhaul: UiSkyhaul, reserve: DroneReserve
     ) -> None:
         courier = reserve.take()
         dispatcher = skyhaul.dispatcher
@@ -82,8 +80,9 @@ class TestFlownMissions:
         expect(detail.state.locators.text).to_have_attribute("data-state", "COMPLETED")
         expect(detail.locators.progress).to_have_text("100%")
 
+    @pytest.mark.real_sim
     def test_mission_aborted_with_return_home_ends_aborted_and_the_drone_lands_at_home(
-        self, skyhaul: Skyhaul, reserve: DroneReserve
+        self, skyhaul: UiSkyhaul, reserve: DroneReserve
     ) -> None:
         courier = reserve.take()
         dispatcher = skyhaul.dispatcher

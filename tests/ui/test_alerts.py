@@ -9,12 +9,12 @@ from __future__ import annotations
 import pytest
 from playwright.sync_api import expect
 
-from tests.infra.skyhaul import Skyhaul
+from tests.ui.infra.facade import UiSkyhaul
 
 
 class TestAlerts:
     def test_alert_a_drone_raises_reaches_the_open_page_and_the_dispatcher_acknowledges_it(
-        self, skyhaul: Skyhaul
+        self, skyhaul: UiSkyhaul
     ) -> None:
         courier = skyhaul.drones.fake()
         dispatcher = skyhaul.dispatcher
@@ -30,7 +30,7 @@ class TestAlerts:
         assert (stored.id, stored.acknowledged_by) == (alert.id, dispatcher.user.id)
 
     def test_removed_alert_leaves_the_server_and_a_colleagues_open_page(
-        self, skyhaul: Skyhaul
+        self, skyhaul: UiSkyhaul
     ) -> None:
         courier = skyhaul.drones.fake()
         alert = skyhaul.drones.raise_alert(courier, "GEOFENCE_BREACH")
@@ -49,7 +49,7 @@ class TestAlerts:
         assert dispatcher.api.alerts.list(drone_id=courier.id) == ()
 
     def test_low_battery_alert_leaves_the_open_alerts_once_the_battery_recovers(
-        self, skyhaul: Skyhaul
+        self, skyhaul: UiSkyhaul
     ) -> None:
         courier = skyhaul.drones.fake(battery_pct=18)
         fleet_page = skyhaul.dispatcher.ui.fleet.open()
@@ -65,11 +65,9 @@ class TestAlerts:
         (stored,) = skyhaul.api.alerts.list(drone_id=courier.id)
         assert stored.cleared_at is not None
 
-
-@pytest.mark.real_sim
-class TestLinkLossFault:
+    @pytest.mark.real_sim
     def test_link_loss_injected_into_a_simulated_drone_raises_an_alert_on_the_open_page(
-        self, skyhaul: Skyhaul
+        self, skyhaul: UiSkyhaul
     ) -> None:
         courier = skyhaul.drones.launch()
         alerts = skyhaul.dispatcher.ui.fleet.open().alerts

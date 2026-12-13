@@ -14,6 +14,7 @@ from tests.infra.api.domains.auth import AuthApi
 from tests.infra.api.domains.commands import CommandsApi
 from tests.infra.api.domains.copilot import CopilotApi
 from tests.infra.api.domains.drones import DronesApi
+from tests.infra.api.domains.feedback import FeedbackApi
 from tests.infra.api.domains.health import HealthApi
 from tests.infra.api.domains.missions import MissionsApi
 from tests.infra.api.domains.sandbox import SandboxApi
@@ -81,6 +82,7 @@ class SkyhaulApi:
         self.copilot = CopilotApi(copilot or transport)
         self.missions = MissionsApi(transport)
         self.sandbox = SandboxApi(transport)
+        self.feedback = FeedbackApi(transport)
 
 
 @dataclass(frozen=True)

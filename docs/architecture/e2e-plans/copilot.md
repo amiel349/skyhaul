@@ -17,4 +17,4 @@ confirms the card. The fleet page shows the drone flying without a reload, and t
 visitor’s mission reaches COMPLETED. The fixture replaces the default patrol with one
 landed drone near the destination to keep the flight bounded. Notice copy, individual
 errors and keyboard focus stay at the component and store layers.
-[test_visitor_confirms_a_chat_flight_to_azrieli_towers](../../../tests/ui/test_copilot_chat.py)
+[test_visitor_confirms_a_chat_flight_to_azrieli_towers](../../../tests/ui/test_visitor_simulation.py)

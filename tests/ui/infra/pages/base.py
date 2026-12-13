@@ -4,7 +4,7 @@ from typing import ClassVar, Self
 
 from playwright.sync_api import Locator, Page
 
-from tests.infra.ui.panels.app_nav import AppNav
+from tests.ui.infra.panels.app_nav import AppNav
 
 
 class BasePage:

@@ -116,20 +116,118 @@ NEEDS_THE_SIMULATOR = frozenset({"launch", "reserve", "take_off", "lose_link"})
 
 
 def unmarked_simulator_use_in(source: str) -> list[str]:
-    """Suites that use a simulated drone without ``@pytest.mark.real_sim``."""
+    """Tests that reach a simulated drone without ``@pytest.mark.real_sim`` on the test or on
+    its suite. A test reaches what its body calls, the suite's fixtures it asks for (by
+    argument or ``usefixtures``), the suite's autouse fixtures and ``self.`` helpers, and
+    whatever those reach in turn."""
     problems: list[str] = []
     for suite in (n for n in ast.parse(source).body if isinstance(n, ast.ClassDef)):
-        marked = any(ast.unparse(d) == "pytest.mark.real_sim" for d in suite.decorator_list)
-        used = {
-            node.func.attr
-            for node in ast.walk(suite)
-            if isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr in NEEDS_THE_SIMULATOR
+        if _marked_real_sim(suite):
+            continue
+        methods = {
+            m.name: m for m in suite.body if isinstance(m, ast.FunctionDef | ast.AsyncFunctionDef)
         }
-        if used and not marked:
-            problems.append(f"{suite.name} calls {', '.join(sorted(used))} without real_sim")
+        autouse = [n for n, m in methods.items() if "autouse=True" in _decorators(m)]
+        for test in (m for m in methods.values() if _is_test(m) and not _marked_real_sim(m)):
+            reached = _reached(test, methods, autouse)
+            used = set().union(*(_simulator_calls(methods.get(n, test)) for n in reached))
+            if used:
+                problems.append(f"{test.name} reaches {', '.join(sorted(used))} without real_sim")
     return problems
+
+
+def _decorators(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> str:
+    return " ".join(ast.unparse(d) for d in node.decorator_list)
+
+
+def _names_used(node: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
+    """Suite members a method may reach: its arguments, ``usefixtures`` and ``self.`` calls."""
+    names = {a.arg for a in (*node.args.args, *node.args.kwonlyargs)}
+    for decorator in node.decorator_list:
+        if isinstance(decorator, ast.Call) and ast.unparse(decorator.func).endswith("usefixtures"):
+            names |= {str(a.value) for a in decorator.args if isinstance(a, ast.Constant)}
+    for n in ast.walk(node):
+        if (
+            isinstance(n, ast.Attribute)
+            and isinstance(n.value, ast.Name)
+            and n.value.id in ("self", "cls")
+        ):
+            names.add(n.attr)
+    return names
+
+
+def _reached(
+    test: ast.FunctionDef | ast.AsyncFunctionDef,
+    methods: dict[str, ast.FunctionDef | ast.AsyncFunctionDef],
+    autouse: list[str],
+) -> set[str]:
+    reached, todo = {test.name}, [test.name, *autouse]
+    while todo:
+        name = todo.pop()
+        reached.add(name)
+        node = methods.get(name)
+        if node is not None:
+            todo += [n for n in _names_used(node) if n in methods and n not in reached]
+    return reached
+
+
+def _marked_real_sim(node: ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    return any(ast.unparse(d) == "pytest.mark.real_sim" for d in node.decorator_list)
+
+
+def _simulator_calls(node: ast.AST) -> set[str]:
+    return {
+        n.func.attr
+        for n in ast.walk(node)
+        if isinstance(n, ast.Call)
+        and isinstance(n.func, ast.Attribute)
+        and n.func.attr in NEEDS_THE_SIMULATOR
+    }
+
+
+MIN_TESTS_PER_SUITE = 2
+"""E2E tests are expensive: a suite shares its setup across several of them."""
+SINGLE_TEST_SUITES = {
+    "tests/api/test_copilot.py::TestCopilot": "the one API proof that a chat launch reaches the "
+    "simulator; no other API suite shares its visitor setup",
+}
+"""Suites allowed one test, each with the reason. Keep it short: merge a suite when it can."""
+
+
+def suite_size_problems_in(
+    source: str, *, one_suite: bool = True, allowed_single: frozenset[str] = frozenset()
+) -> list[str]:
+    """At least two tests in each ``Test`` class and, with ``one_suite`` (UI files), one such
+    class per file. A parametrized test counts once per case it lists."""
+    suites = [
+        n
+        for n in ast.parse(source).body
+        if isinstance(n, ast.ClassDef) and n.name.startswith("Test")
+    ]
+    problems = []
+    if one_suite and len(suites) > 1:
+        problems.append(
+            f"{len(suites)} Test classes ({', '.join(s.name for s in suites)}): one per file"
+        )
+    for suite in suites:
+        size = sum(_cases(m) for m in suite.body if _is_test(m))
+        if size < MIN_TESTS_PER_SUITE and suite.name not in allowed_single:
+            problems.append(f"{suite.name} has {size} test(s): at least {MIN_TESTS_PER_SUITE}")
+    return problems
+
+
+def _cases(test: ast.AST) -> int:
+    assert isinstance(test, ast.FunctionDef | ast.AsyncFunctionDef)
+    for decorator in test.decorator_list:
+        if (
+            isinstance(decorator, ast.Call)
+            and ast.unparse(decorator.func) == "pytest.mark.parametrize"
+        ):
+            values = decorator.args[1] if len(decorator.args) > 1 else None
+            if isinstance(values, ast.List | ast.Tuple):
+                return len(values.elts)
+            return MIN_TESTS_PER_SUITE  # cases built elsewhere: assume more than one
+    return 1
 
 
 def _is_test(node: ast.AST) -> bool:
@@ -139,10 +237,13 @@ def _is_test(node: ast.AST) -> bool:
 
 
 def _test_files() -> list[Path]:
+    """The tests and their helpers. Not tests/ui/infra, the browser layer of the framework,
+    nor a conftest, which is wiring."""
     return sorted(
         path
         for folder in ("api", "ui", "canary")
         for path in (REPOSITORY / "tests" / folder).rglob("*.py")
+        if path.name != "conftest.py" and "infra" not in path.relative_to(REPOSITORY).parts
     )
 
 
@@ -156,6 +257,64 @@ def test_every_e2e_test_sits_in_a_suite(path: Path) -> None:
     assert suite_problems_in(path.read_text()) == []
 
 
+def _suite_files() -> list[Path]:
+    """The E2E suites: the canary is one test on purpose."""
+    return [p for p in _test_files() if p.name.startswith("test_") and "canary" not in p.parts]
+
+
+@pytest.mark.parametrize("path", _suite_files(), ids=lambda p: str(p.relative_to(REPOSITORY)))
+def test_every_suite_holds_two_tests_or_more_and_a_ui_file_one_suite(path: Path) -> None:
+    relative = path.relative_to(REPOSITORY).as_posix()
+    allowed = frozenset(
+        s.partition("::")[2] for s in SINGLE_TEST_SUITES if s.startswith(f"{relative}::")
+    )
+
+    one_suite = relative.startswith("tests/ui/")
+    problems = suite_size_problems_in(path.read_text(), one_suite=one_suite, allowed_single=allowed)
+
+    assert problems == []
+
+
+def test_every_allowed_single_test_suite_still_has_one_test() -> None:
+    for suite in SINGLE_TEST_SUITES:
+        path, _, name = suite.partition("::")
+        source = (REPOSITORY / path).read_text()
+        assert f"class {name}:" in source, f"{suite}: gone, remove it from the list"
+        assert suite_size_problems_in(source, one_suite=False) != [], (
+            f"{suite}: has two tests now, remove it from the list"
+        )
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "class TestA:\n"
+        + "    def test_a(self): pass\n    def test_b(self): pass\n" * 2
+        + "class TestB:\n    def test_a(self): pass\n    def test_b(self): pass\n",
+        "class TestA:\n    def test_a(self): pass\n",
+        "class TestA:\n    @pytest.mark.parametrize('x', [1])\n    def test_a(self, x): pass\n",
+    ],
+)
+def test_the_check_refuses_two_suites_in_a_file_or_a_suite_of_one_test(source: str) -> None:
+    assert suite_size_problems_in(source) != []
+
+
+def test_the_check_allows_two_suites_in_an_api_file() -> None:
+    two = "    def test_a(self): pass\n    def test_b(self): pass\n"
+
+    assert suite_size_problems_in(f"class TestA:\n{two}class TestB:\n{two}", one_suite=False) == []
+
+
+def test_the_check_counts_cases_and_allows_helpers_and_listed_exceptions() -> None:
+    parametrized = "    @pytest.mark.parametrize('x', [1, 2])\n    def test_a(self, x): pass\n"
+
+    assert (
+        suite_size_problems_in("class Visit(NamedTuple): pass\nclass TestA:\n" + parametrized) == []
+    )
+    single = "class TestA:\n    def test_a(self): pass\n"
+    assert suite_size_problems_in(single, allowed_single=frozenset({"TestA"})) == []
+
+
 @pytest.mark.parametrize("path", _test_files(), ids=lambda p: str(p.relative_to(REPOSITORY)))
 def test_a_suite_that_uses_a_simulated_drone_is_marked_real_sim(path: Path) -> None:
     assert unmarked_simulator_use_in(path.read_text()) == []
@@ -165,6 +324,44 @@ def test_a_suite_that_uses_a_simulated_drone_is_marked_real_sim(path: Path) -> N
 def test_the_check_finds_an_unmarked_use_of_the_simulator(call: str) -> None:
     suite = f"class TestX:\n    def test_a(self, skyhaul):\n        skyhaul.drones.{call}"
 
+    assert unmarked_simulator_use_in(suite) != []
+    assert unmarked_simulator_use_in("@pytest.mark.real_sim\n" + suite) == []
+    on_the_test = suite.replace("    def test_a", "    @pytest.mark.real_sim\n    def test_a")
+    assert unmarked_simulator_use_in(on_the_test) == []
+
+
+def test_the_check_finds_a_simulator_reached_through_a_fixture_of_the_suite() -> None:
+    suite = (
+        "class TestX:\n"
+        "    def reserve(self, suite_drones):\n        return suite_drones.reserve(2)\n"
+        "    def test_a(self, reserve): pass\n"
+        "    def test_b(self): pass\n"
+    )
+
+    assert unmarked_simulator_use_in(suite) == ["test_a reaches reserve without real_sim"]
+
+
+_FLIES = "        skyhaul.drones.launch()\n"
+
+
+@pytest.mark.parametrize(
+    "suite",
+    [
+        "class TestX:\n    @pytest.fixture(autouse=True)\n    def fly(self, skyhaul):\n"
+        + _FLIES
+        + "    def test_a(self): pass\n",
+        "class TestX:\n    def reserve(self, suite_drones):\n        suite_drones.reserve(2)\n"
+        "    def drone(self, reserve): pass\n    def test_a(self, drone): pass\n",
+        "class TestX:\n    def fly(self, skyhaul):\n"
+        + _FLIES
+        + "    @pytest.mark.usefixtures('fly')\n    def test_a(self): pass\n",
+        "class TestX:\n    def _fly(self, skyhaul):\n"
+        + _FLIES
+        + "    def test_a(self, skyhaul):\n        self._fly(skyhaul)\n",
+    ],
+    ids=["autouse", "chain", "usefixtures", "helper"],
+)
+def test_the_check_follows_every_way_a_test_reaches_the_simulator(suite: str) -> None:
     assert unmarked_simulator_use_in(suite) != []
     assert unmarked_simulator_use_in("@pytest.mark.real_sim\n" + suite) == []
 
@@ -198,6 +395,7 @@ def test_the_check_finds_the_files() -> None:
     found = {str(p.relative_to(REPOSITORY / "tests")) for p in _test_files()}
 
     assert {"api/test_commands.py", "api/test_drones.py", "ui/test_alerts.py"} <= found
+    assert not any(name.startswith("ui/infra/") for name in found)
 
 
 @pytest.mark.parametrize(

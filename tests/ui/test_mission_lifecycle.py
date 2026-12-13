@@ -15,7 +15,7 @@ from playwright.sync_api import expect
 
 from tests.infra.api.models import GeoPoint, Mission, MissionState, Waypoint
 from tests.infra.drones.fake import FakeDrone
-from tests.infra.skyhaul import Skyhaul
+from tests.ui.infra.facade import UiSkyhaul
 
 NORTH_DEGREES = 0.004
 """About 450 m: inside the geofence."""
@@ -30,7 +30,7 @@ class Planned(NamedTuple):
 
 class TestMissionLifecycle:
     @pytest.fixture
-    def planned(self, skyhaul: Skyhaul) -> Planned:
+    def planned(self, skyhaul: UiSkyhaul) -> Planned:
         """A mission that was saved and never launched, for a fake drone of its own."""
         courier = skyhaul.drones.fake()
         mission = skyhaul.dispatcher.api.missions.create(
@@ -39,7 +39,7 @@ class TestMissionLifecycle:
         return Planned(courier, mission)
 
     @pytest.fixture
-    def aborted(self, skyhaul: Skyhaul) -> Planned:
+    def aborted(self, skyhaul: UiSkyhaul) -> Planned:
         """A mission that was launched, aborted and reported ABORTED by its drone."""
         courier = skyhaul.drones.fake()
         api = skyhaul.dispatcher.api.missions
@@ -50,7 +50,7 @@ class TestMissionLifecycle:
         return Planned(courier, skyhaul.missions.wait_for(mission.id, MissionState.ABORTED))
 
     def test_plan_saved_without_launching_stays_planned_and_can_be_renamed(
-        self, skyhaul: Skyhaul
+        self, skyhaul: UiSkyhaul
     ) -> None:
         courier = skyhaul.drones.fake()
         target = GeoPoint(lat=round(courier.home.lat + NORTH_DEGREES, 6), lon=courier.home.lon)
@@ -70,7 +70,7 @@ class TestMissionLifecycle:
         assert (mission.state, mission.name) == (MissionState.PLANNED, NEW_NAME)
 
     def test_mission_launched_from_the_missions_page_becomes_active(
-        self, skyhaul: Skyhaul, planned: Planned
+        self, skyhaul: UiSkyhaul, planned: Planned
     ) -> None:
         dispatcher = skyhaul.dispatcher
         missions_page = dispatcher.ui.missions.open()
@@ -85,7 +85,7 @@ class TestMissionLifecycle:
         assert dispatcher.api.missions.get(planned.mission.id).state is MissionState.ACTIVE
 
     def test_finished_mission_deleted_after_confirmation_is_gone_after_a_reload_and_soft_deleted(
-        self, skyhaul: Skyhaul, aborted: Planned
+        self, skyhaul: UiSkyhaul, aborted: Planned
     ) -> None:
         dispatcher = skyhaul.dispatcher
         missions_page = dispatcher.ui.missions.open()

@@ -1,11 +1,12 @@
 """The full pages of the console: reached from the top bar, what the Logs show, a bulk
-delete, and the guard on the Logs page.
+delete, the guard on the Logs page, and feedback sent from the header (issue 230).
 
 The tables list other tests' rows too: each test narrows them to its own drone or mission.
 """
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Iterator
 from typing import NamedTuple
 
@@ -18,10 +19,11 @@ from tests.infra.api.models import (
     Mission,
     MissionEvent,
     MissionState,
+    StaffRole,
     Waypoint,
 )
 from tests.infra.drones.fake import FakeDrone
-from tests.infra.skyhaul import Skyhaul
+from tests.ui.infra.facade import UiSkyhaul
 
 HOP_DEGREES = 0.0004
 """About 45 m: nothing flies here, the drone is played by the test."""
@@ -49,7 +51,7 @@ class Logged(NamedTuple):
 
 class TestConsolePages:
     @pytest.fixture
-    def history(self, skyhaul: Skyhaul) -> Iterator[History]:
+    def history(self, skyhaul: UiSkyhaul) -> Iterator[History]:
         """What a dispatcher left behind on one drone: two finished missions and a live one.
         Removed after the test, the live one once the drone has reported its end. Only quick
         API calls run before the yield; the waits are in ``logged``."""
@@ -72,7 +74,7 @@ class TestConsolePages:
             api.remove(mission.id)  # a bulk delete may have removed some already
 
     @pytest.fixture
-    def logged(self, skyhaul: Skyhaul, history: History) -> Logged:
+    def logged(self, skyhaul: UiSkyhaul, history: History) -> Logged:
         """Waits until the drone has answered every command and the ingestor has stored what
         followed, so the Logs page is compared with a settled server."""
         api = skyhaul.dispatcher.api
@@ -88,7 +90,7 @@ class TestConsolePages:
         return Logged(history, commands, tuple(reversed(events)))
 
     def test_admin_reaches_fleet_missions_alerts_and_logs_from_the_top_navigation(
-        self, skyhaul: Skyhaul
+        self, skyhaul: UiSkyhaul
     ) -> None:
         skyhaul.ui.fleet.open()
 
@@ -103,7 +105,7 @@ class TestConsolePages:
             expect(page.nav_link).to_have_attribute("aria-current", "page")
 
     def test_logs_list_the_drones_commands_newest_first(
-        self, skyhaul: Skyhaul, logged: Logged
+        self, skyhaul: UiSkyhaul, logged: Logged
     ) -> None:
         logs_page = skyhaul.ui.logs.open()
 
@@ -115,7 +117,7 @@ class TestConsolePages:
             expect(table.row_at(position, command.id)).to_be_visible()
 
     def test_logs_list_the_missions_events_newest_first(
-        self, skyhaul: Skyhaul, logged: Logged
+        self, skyhaul: UiSkyhaul, logged: Logged
     ) -> None:
         logs_page = skyhaul.ui.logs.open()
         logs_page.show_events()
@@ -128,7 +130,7 @@ class TestConsolePages:
             expect(table.row_at(position, str(event.id))).to_be_visible()
 
     def test_bulk_delete_removes_the_selected_finished_missions_and_keeps_the_live_one(
-        self, skyhaul: Skyhaul, history: History
+        self, skyhaul: UiSkyhaul, history: History
     ) -> None:
         dispatcher = skyhaul.dispatcher
         missions_page = dispatcher.ui.missions.open()
@@ -148,10 +150,28 @@ class TestConsolePages:
         assert kept is not None
         assert kept.deleted is False
 
-    def test_dispatcher_opening_the_logs_is_sent_to_the_map(self, skyhaul: Skyhaul) -> None:
+    def test_dispatcher_opening_the_logs_is_sent_to_the_map(self, skyhaul: UiSkyhaul) -> None:
         dispatcher = skyhaul.dispatcher
 
         dispatcher.ui.logs.visit()
 
         expect(dispatcher.ui.fleet.locators.fleet_map).to_be_visible()
         expect(dispatcher.ui.logs.locators.heading).to_have_count(0)
+
+    def test_user_sends_feedback_from_the_header_and_the_admin_receives_it(
+        self, skyhaul: UiSkyhaul
+    ) -> None:
+        # A user of the test's own: the per-user limit counts only what this test sends.
+        sender = skyhaul.new_actor(StaffRole.VIEWER)
+        marker = f"e2e-feedback-{uuid.uuid4().hex[:12]}"
+        missions_page = sender.ui.missions.open()
+
+        missions_page.feedback.send(4, f"The map is clear {marker}")
+
+        expect(missions_page.feedback.locators.thanks).to_have_text("Thanks, sent.")
+        (stored,) = skyhaul.api.feedback.matching(marker)
+        assert (stored.rating, stored.message, stored.role) == (
+            4,
+            f"The map is clear {marker}",
+            "viewer",
+        )

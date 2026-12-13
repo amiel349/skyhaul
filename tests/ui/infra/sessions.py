@@ -25,9 +25,9 @@ from tests.infra.api.models import StaffRole
 from tests.infra.api.session_probe import KeptSession
 from tests.infra.artifacts.redaction import Redactor
 from tests.infra.timeouts import Timeouts
-from tests.infra.ui.network import stay_on_origin
-from tests.infra.ui.session_secrets import BrowserSecrets, PasswordSentinel
-from tests.infra.ui.visitor_access import VisitorAccess
+from tests.ui.infra.network import stay_on_origin
+from tests.ui.infra.session_secrets import BrowserSecrets, PasswordSentinel
+from tests.ui.infra.visitor_access import VisitorAccess
 
 LOGIN_PATH: Final = "/api/v1/auth/login"
 AUTH_PATH: Final = "/api/v1/auth/"

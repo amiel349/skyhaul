@@ -16,9 +16,9 @@ from playwright.sync_api import expect
 
 from tests.infra.api.models import Sandbox, SandboxState
 from tests.infra.api.transport import ApiError
-from tests.infra.skyhaul import Skyhaul
-from tests.infra.ui.pages.fleet import FleetPage
-from tests.infra.visitor import Visitor
+from tests.ui.infra.facade import UiSkyhaul
+from tests.ui.infra.pages.fleet import FleetPage
+from tests.ui.infra.visitor import Visitor
 
 FLIGHT_STATE = re.compile(r"^[A-Z_]+$")
 """Any flight state in words. Which one a patrolling drone is in depends on the moment."""
@@ -37,7 +37,7 @@ class TwoVisits(NamedTuple):
     b: Visit
 
 
-def open_visit(skyhaul: Skyhaul) -> Visit:
+def open_visit(skyhaul: UiSkyhaul) -> Visit:
     visitor = skyhaul.new_visitor()
     page = visitor.ui.fleet.open()
     run = visitor.wait_for_simulation(SandboxState.RUNNING)
@@ -61,7 +61,7 @@ def expect_no_rows_of(fleet_page: FleetPage, drone_ids: tuple[str, ...]) -> None
 @pytest.mark.real_sim
 class TestVisitorIsolation:
     @pytest.fixture
-    def two_visits(self, skyhaul: Skyhaul) -> TwoVisits:
+    def two_visits(self, skyhaul: UiSkyhaul) -> TwoVisits:
         """Two visitors at once, each with a page open and a patrolling five-drone fleet. New
         for every test: the second test restarts one of them."""
         return TwoVisits(open_visit(skyhaul), open_visit(skyhaul))

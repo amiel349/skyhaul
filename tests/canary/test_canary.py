@@ -11,12 +11,12 @@ from __future__ import annotations
 import pytest
 from playwright.sync_api import expect
 
-from tests.infra.skyhaul import Skyhaul
+from tests.ui.infra.facade import UiSkyhaul
 
 
 class TestCanary:
     def test_canary_fails_on_purpose_after_commands_from_the_page_and_the_api(
-        self, skyhaul: Skyhaul
+        self, skyhaul: UiSkyhaul
     ) -> None:
         courier = skyhaul.drones.fake()
         dispatcher = skyhaul.dispatcher

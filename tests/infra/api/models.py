@@ -147,3 +147,12 @@ class Sandbox(ApiModel):
     state: SandboxState
     drone_count: int
     drone_ids: tuple[str, ...]
+
+
+class Feedback(ApiModel):
+    """One stored feedback (issue 230): what the sender gave and their role, nothing more."""
+
+    id: str
+    rating: int | None
+    message: str | None
+    role: str

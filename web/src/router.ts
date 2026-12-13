@@ -7,6 +7,7 @@ import DemoLimitView from "./views/DemoLimitView.vue";
 import DronesView from "./views/DronesView.vue";
 import FleetView from "./views/FleetView.vue";
 import LoginView from "./views/LoginView.vue";
+import FeedbackView from "./views/FeedbackView.vue";
 import LogsView from "./views/LogsView.vue";
 import MissionsView from "./views/MissionsView.vue";
 
@@ -32,6 +33,7 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
       { path: "/alerts", name: "alerts", component: AlertsView },
       // Admin only. The guard and the nav hide it by role; the server refuses the calls (403) anyway.
       { path: "/logs", name: "logs", component: LogsView, meta: { permission: "logs:read" } },
+      { path: "/feedback", name: "feedback", component: FeedbackView, meta: { permission: "feedback:read" } },
       { path: "/login", name: "login", component: LoginView, meta: { public: true } },
       { path: "/demo-limit", name: "demo-limit", component: DemoLimitView, meta: { public: true } },
       { path: "/:rest(.*)*", redirect: "/" },

@@ -10,6 +10,7 @@ import { useConnectionStore } from "./connection";
 import { useEtaStore } from "./eta";
 import { useFleetStore } from "./fleet";
 import { useFleetFilterStore } from "./fleetFilter";
+import { useFeedbackStore } from "./feedback";
 import { useLogsStore } from "./logs";
 import { useMapPickStore } from "./mapPick";
 import { useMissionsStore } from "./missions";
@@ -200,8 +201,9 @@ export const useAuthStore = defineStore("auth", () => {
     }
   }
 
-  /** Forget everything that belongs to the signed-in user. */
-  function clearData(): void {
+  /** Forget everything that belongs to the signed-in user. An expired session keeps the feedback draft:
+   *  the same person signs in again to send it. */
+  function clearData(reason?: "expired"): void {
     useSandboxStore().reset();
     useFleetStore().clear();
     useEtaStore().clear();
@@ -212,6 +214,7 @@ export const useAuthStore = defineStore("auth", () => {
     useAlertsStore().reset();
     useMissionsStore().reset();
     useLogsStore().reset();
+    useFeedbackStore().reset({ keepDraft: reason === "expired" });
   }
 
   /** Clear every store. `signOut` is the user's logout; this alone is what a dead session needs. */
@@ -224,7 +227,7 @@ export const useAuthStore = defineStore("auth", () => {
     user.value = null;
     csrfToken.value = null;
     notice.value = reason ?? null;
-    clearData();
+    clearData(reason);
     useConnectionStore().set("offline");
   }
 

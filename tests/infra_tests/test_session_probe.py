@@ -13,7 +13,7 @@ from tests.infra.api.session_probe import KeptSession
 from tests.infra.api.transport import ApiError
 from tests.infra.artifacts.framework_log import FrameworkLog
 from tests.infra.artifacts.redaction import PLACEHOLDER, Redactor, Secret
-from tests.infra.ui.session_secrets import BrowserSecrets, NoSessionError
+from tests.ui.infra.session_secrets import BrowserSecrets, NoSessionError
 
 
 def _canary(kind: str) -> str:
