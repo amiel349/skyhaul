@@ -5,6 +5,7 @@ import { formatPlanned } from "../eta/display";
 import { useCommandsStore } from "../stores/commands";
 import { useFleetStore } from "../stores/fleet";
 import AppButton from "./AppButton.vue";
+import Disclosure from "./Disclosure.vue";
 import AppIcon from "./AppIcon.vue";
 import { humanize } from "./format";
 import StatusChip from "./StatusChip.vue";
@@ -14,8 +15,10 @@ const props = defineProps<{
   result?: components["schemas"]["ConfirmReply"];
   consumed: boolean;
   busy: boolean;
+  cancelled?: boolean;
+  failed?: boolean;
 }>();
-defineEmits<{ confirm: [] }>();
+defineEmits<{ confirm: []; cancel: [] }>();
 const commands = useCommandsStore();
 const fleet = useFleetStore();
 
@@ -38,6 +41,32 @@ function droneOf(id: string): string {
   return name && name !== id ? name : id.split("-").slice(1).join("-") || id;
 }
 
+const redirect = computed(() => props.proposal.steps.some((step) => step.operation === "abort_return_home")
+  && props.proposal.steps.some((step) => step.operation === "goto"));
+const confirmLabel = computed(() => {
+  if (redirect.value) return "Confirm ending the patrol and redirecting";
+  if (props.proposal.steps.length === 1) return `Confirm ${actionOf(props.proposal.steps[0]!.operation).toLowerCase()}`;
+  return `Confirm ${props.proposal.steps.length} steps`;
+});
+const intro = computed(() => props.proposal.text.replace(/(?:^|\n)Review and confirm the proposed steps\.$/, "").trim());
+const oneAircraft = computed(() => new Set(props.proposal.steps.map((step) => step.drone_id)).size === 1);
+const heading = computed(() => {
+  if (props.cancelled) return "Proposal cancelled";
+  if (props.result?.failed) return props.result.accepted.length ? "Some steps accepted" : "Proposal interrupted";
+  if (props.result) return "Requests accepted";
+  if (props.consumed) return props.failed ? "Confirmation ended" : "Confirming proposal…";
+  return redirect.value ? "Redirect aircraft" : "Review proposed flight actions";
+});
+
+type Tracked = { row?: ReturnType<typeof commands.forDrone>[number] };
+function progressOf(tracked: Tracked[]): string {
+  const statuses = tracked.map(({ row }) => row?.status);
+  if (statuses.includes("NACKED")) return "Drone rejected a command. Check command details.";
+  if (statuses.includes("TIMED_OUT")) return "A command has no response. Check the aircraft.";
+  if (statuses.includes("FAILED")) return "A command was not sent. Check command details.";
+  return statuses.every((status) => status === "ACKED") ? "Drone accepted the commands." : "Waiting for the drone’s replies.";
+}
+
 const rows = computed(() => props.proposal.steps.map((step, index) => {
   const result = props.result;
   const outcome = result?.accepted[index] ?? (index === result?.accepted.length ? result.failed : undefined);
@@ -57,24 +86,47 @@ const rows = computed(() => props.proposal.steps.map((step, index) => {
     class="card"
     aria-label="Proposed steps"
   >
-    <p>{{ proposal.text }}</p>
-    <ol>
+    <h3>{{ heading }}</h3>
+    <p v-if="!consumed && intro">
+      {{ intro }}
+    </p>
+    <p
+      v-if="oneAircraft && proposal.steps.length"
+      class="drone"
+      data-testid="chat-proposal-drone"
+    >
+      {{ droneOf(proposal.steps[0]!.drone_id) }}
+    </p>
+    <p
+      v-if="!consumed && proposal.warning"
+      class="warning"
+      role="note"
+      data-testid="chat-proposal-warning"
+    >
+      <AppIcon name="alert" />{{ proposal.warning }}
+    </p>
+    <ol v-if="!cancelled">
       <li
         v-for="({ step, outcome, commands: tracked }, index) in rows"
         :key="index"
         class="step"
         data-testid="chat-proposal-step"
       >
-        <strong>{{ step.description }}</strong>
-        <div class="meta">
+        <strong><span class="step-number">{{ index + 1 }}.</span> {{ step.description }}</strong>
+        <div
+          v-if="!oneAircraft || step.eta_s !== undefined"
+          class="meta"
+        >
           <span
+            v-if="!oneAircraft"
             class="drone"
             data-testid="chat-proposal-drone"
           >{{ droneOf(step.drone_id) }}</span>
-          <span aria-hidden="true">·</span>
-          <span>{{ actionOf(step.operation) }}</span>
           <template v-if="step.eta_s !== undefined">
-            <span aria-hidden="true">·</span>
+            <span
+              v-if="!oneAircraft"
+              aria-hidden="true"
+            >·</span>
             <span
               class="eta"
               data-testid="chat-proposal-eta"
@@ -98,7 +150,7 @@ const rows = computed(() => props.proposal.steps.map((step, index) => {
             v-if="outcome?.status === 'accepted'"
             state="ACCEPTED"
             tone="ok"
-            text="Accepted by Fleet"
+            text="Request accepted by Fleet"
             testid="chat-proposal-result"
           />
           <template v-else-if="outcome?.status === 'failed'">
@@ -118,29 +170,34 @@ const rows = computed(() => props.proposal.steps.map((step, index) => {
             testid="chat-proposal-result"
           />
         </div>
-        <ul
-          v-if="tracked.length"
-          aria-label="Command updates"
+        <p
+          v-if="outcome?.status === 'accepted' && tracked.length"
+          class="note"
         >
-          <li
-            v-for="{ id, row } in tracked"
-            :key="id"
-          >
-            <template v-if="row">
-              <span class="command">{{ row.type }} · {{ row.status }}</span>
-              <span v-if="row.status === 'NACKED' && row.nack_reason === 'INJECTED'"> · Demo fault rejected this command.</span>
-              <span v-else-if="row.status === 'NACKED'"> · {{ row.nack_reason }} {{ row.nack_detail }}</span>
-            </template>
-            <template v-else>
-              Awaiting drone reply · {{ id }}
-            </template>
-          </li>
-        </ul>
+          {{ progressOf(tracked) }}
+        </p>
+        <Disclosure
+          v-if="tracked.length"
+          label="Command details"
+        >
+          <ul aria-label="Command updates">
+            <li
+              v-for="{ id, row } in tracked"
+              :key="id"
+            >
+              <template v-if="row">
+                <span class="command">{{ row.type }} · {{ row.status }}</span>
+                <span v-if="row.status === 'NACKED' && row.nack_reason === 'INJECTED'"> · Demo fault rejected this command.</span>
+                <span v-else-if="row.status === 'NACKED'"> · {{ row.nack_reason }} {{ row.nack_detail }}</span>
+              </template>
+              <template v-else>
+                Awaiting drone reply · {{ id }}
+              </template>
+            </li>
+          </ul>
+        </Disclosure>
       </li>
     </ol>
-    <p v-if="result">
-      {{ result.text }}
-    </p>
     <div
       v-if="!consumed"
       class="actions"
@@ -151,14 +208,16 @@ const rows = computed(() => props.proposal.steps.map((step, index) => {
         :disabled="busy"
         @click="$emit('confirm')"
       >
-        Confirm
+        {{ confirmLabel }}
       </AppButton>
-      <span
-        v-if="proposal.warning"
-        class="warning"
-        role="note"
-        data-testid="chat-proposal-warning"
-      ><AppIcon name="alert" />Warning: {{ proposal.warning }}</span>
+      <AppButton
+        variant="ghost"
+        size="sm"
+        :disabled="busy"
+        @click="$emit('cancel')"
+      >
+        Cancel proposal
+      </AppButton>
     </div>
   </section>
 </template>
@@ -172,8 +231,10 @@ const rows = computed(() => props.proposal.steps.map((step, index) => {
   border-radius: var(--radius-lg);
   background: var(--panel-2);
 }
+h3 { margin: 0; font-size: var(--text-md); }
 p { margin: 0; white-space: pre-wrap; }
 ol { display: grid; gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
+.step-number, .note { color: var(--muted); }
 .step { display: grid; gap: var(--space-1); }
 .meta { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); color: var(--muted); font-size: var(--text-xs); }
 .drone { font-family: var(--font-mono); }

@@ -17,6 +17,8 @@ describe("ChatProposal", () => {
     const proposal = reviewPatrol();
     await renderComponent(ChatProposal, { props: { proposal, consumed: false, busy: false } });
 
+    await expect.element(page.getByRole("button", { name: "Confirm ending the patrol and redirecting" })).toBeEnabled();
+    expect(page.getByTestId("chat-proposal-drone").elements()).toHaveLength(1);
     const steps = page.getByRole("listitem");
     await expect.element(steps.nth(0)).toMatchTextContent("End the patrol and return home.");
     await expect.element(steps.nth(1)).toMatchTextContent("Fly to Azrieli Towers.");
@@ -28,7 +30,7 @@ describe("ChatProposal", () => {
     });
     expect(view.emitted().confirm).toBeUndefined();
 
-    await userEvent.click(page.getByRole("button", { name: "Confirm" }));
+    await userEvent.click(page.getByRole("button", { name: /^Confirm / }));
 
     expect(view.emitted().confirm).toHaveLength(1);
   });
@@ -45,7 +47,7 @@ describe("ChatProposal", () => {
 
     const chips = page.getByTestId("chat-proposal-result");
     await expect.element(chips.nth(0)).toHaveAttribute("data-state", "ACCEPTED");
-    await expect.element(chips.nth(0)).toHaveTextContent("Accepted by Fleet");
+    await expect.element(chips.nth(0)).toHaveTextContent("Request accepted by Fleet");
     await expect.element(chips.nth(1)).toHaveAttribute("data-state", "FAILED");
     await expect.element(page.getByText("The fleet API denied this step.")).toBeInTheDocument();
   });
@@ -70,6 +72,7 @@ describe("ChatProposal", () => {
 
     await expect.element(page.getByTestId("chat-proposal-result")).toHaveAttribute("data-state", "UNCERTAIN");
     await expect.element(page.getByText("Check the fleet.")).toBeInTheDocument();
+    await userEvent.click(page.getByRole("button", { name: "Command details" }));
     await expect.element(page.getByText("ARM · NACKED")).toBeInTheDocument();
     await expect.element(page.getByText(expected)).toBeInTheDocument();
   });
@@ -104,8 +107,8 @@ describe("ChatProposal", () => {
 
     await renderComponent(ChatProposal, { props: { proposal, consumed: false, busy: false } });
 
-    await expect.element(page.getByTestId("chat-proposal-warning")).toHaveTextContent("Warning: Battery may not last the trip");
-    await expect.element(page.getByRole("button", { name: "Confirm" })).toBeEnabled();
+    await expect.element(page.getByTestId("chat-proposal-warning")).toHaveTextContent("Battery may not last the trip");
+    await expect.element(page.getByRole("button", { name: /^Confirm / })).toBeEnabled();
   });
 
   it("shows each step as drone, action and time", async () => {
@@ -116,7 +119,7 @@ describe("ChatProposal", () => {
     });
 
     await expect.element(page.getByTestId("chat-proposal-drone")).toHaveTextContent("d001");
-    await expect.element(page.getByTestId("chat-proposal-step")).toMatchTextContent(/d001.*Return home.*About 4 min/);
+    await expect.element(page.getByTestId("chat-proposal-step")).toMatchTextContent(/Return Courier 1 home.*About 4 min/);
   });
 
   it("marks a step the failure skipped", async () => {
@@ -135,7 +138,7 @@ describe("ChatProposal", () => {
 
     await renderComponent(ChatProposal, { props: { proposal, consumed: false, busy: false } });
 
-    await expect.element(page.getByText("<i>Fly</i>")).toBeInTheDocument();
+    await expect.element(page.getByRole("listitem").filter({ hasText: "<i>Fly</i>" })).toBeInTheDocument();
     await expect.element(page.getByText("<b>Review</b>")).toBeInTheDocument();
   });
 

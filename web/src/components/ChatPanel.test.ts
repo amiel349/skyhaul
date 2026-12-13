@@ -11,7 +11,7 @@ import ChatPanel from "./ChatPanel.vue";
 
 const message = () => page.getByRole("textbox", { name: "Message" });
 const acknowledgement = () => page.getByRole("checkbox", { name: /18 or older/ });
-const renderPanel = () => renderComponent(ChatPanel, { user: { role: "visitor" } });
+const renderPanel = () => renderComponent(ChatPanel, { route: "/", user: { role: "visitor" } });
 async function send(text = "Where is drone 1?") {
   await userEvent.fill(message(), text);
   await userEvent.click(page.getByRole("button", { name: "Send", exact: true }));
@@ -93,7 +93,7 @@ describe("ChatPanel", () => {
     worker.use(chatEndpoints.message(chatFaketory.proposal()));
     await renderPanel();
     await send("Send drone 1 to Azrieli Towers");
-    const confirm = page.getByRole("button", { name: "Confirm" });
+    const confirm = page.getByRole("button", { name: /^Confirm / });
     await expect.element(confirm).toBeEnabled();
     (confirm.element() as HTMLElement).focus(); // reached by keyboard in the browser; a component alone starts with no focus
     await expect.element(confirm).toHaveFocus();
@@ -103,15 +103,40 @@ describe("ChatPanel", () => {
     await expect.element(message()).toHaveFocus();
   });
 
+  it("cancels a proposal locally without confirming it", async () => {
+    worker.use(chatEndpoints.message(chatFaketory.proposal()));
+    await renderPanel();
+    await send("Send drone 1 to Azrieli Towers");
+
+    await userEvent.click(page.getByRole("button", { name: "Cancel proposal" }));
+
+    await expect.element(page.getByRole("heading", { name: "Proposal cancelled" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: /^Confirm / })).not.toBeInTheDocument();
+    await expect.element(message()).toHaveFocus();
+    expect(fakeDb.chat.confirms).toHaveLength(0);
+  });
+
+  it("directs an unsupported simple-mode question to the fleet without offering a flight", async () => {
+    worker.use(chatEndpoints.message(chatFaketory.text({
+      text: "Chat understands simple commands only right now. Try: Send drone 1 to Azrieli Towers.",
+    })));
+    await renderPanel();
+    await send("How much battery is left?");
+
+    await expect.element(page.getByRole("link", { name: "Open fleet" })).toHaveAttribute("href", "/drones");
+    await expect.element(page.getByRole("button", { name: /^Confirm / })).not.toBeInTheDocument();
+    await expect.element(message()).toHaveAttribute("placeholder", "Describe a flight action");
+  });
+
   it("shows the stale proposal message when Fleet reports a change", async () => {
     worker.use(chatEndpoints.message(chatFaketory.proposal()), chatEndpoints.rejectConfirm(409, "State changed."));
     await renderPanel();
     await send("Send drone 1 to Azrieli Towers");
 
-    await userEvent.click(page.getByRole("button", { name: "Confirm" }));
+    await userEvent.click(page.getByRole("button", { name: /^Confirm / }));
 
     await expect.element(page.getByRole("alert")).toHaveTextContent("Things changed. Please ask again.");
-    await expect.element(page.getByRole("button", { name: "Confirm" })).not.toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: /^Confirm / })).not.toBeInTheDocument();
   });
 
   it("starts a new chat: the server forgets the turns and the thread clears", async () => {
@@ -268,7 +293,7 @@ describe("ChatPanel", () => {
     worker.use(chatEndpoints.message(chatFaketory.proposal({ warning: "Battery may not last the trip" })));
     await renderPanel();
     await send("Send drone 1 to Azrieli Towers");
-    await expect.element(page.getByRole("button", { name: "Confirm" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: /^Confirm / })).toBeVisible();
     expect(await axeViolations()).toEqual([]);
 
     worker.use(chatEndpoints.rejectMessage(429, "Chat limit reached.", 30));
