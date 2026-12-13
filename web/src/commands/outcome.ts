@@ -1,6 +1,7 @@
 // What came of a command, in words, for the places that show it right where it was sent (the command
 // form, the alert's Go home). The log keeps its own compact rows.
-import type { Command, DirectCommandType } from "../api/types";
+import { humanize } from "../components/format";
+import type { Command, CommandStatus, CommandType, DirectCommandType } from "../api/types";
 
 /** The words a dispatcher uses for a command type: "Return home", not RETURN_HOME. */
 export const COMMAND_LABEL: Record<DirectCommandType, string> = {
@@ -11,6 +12,26 @@ export const COMMAND_LABEL: Record<DirectCommandType, string> = {
   LAND: "Land",
   SET_SPEED: "Set speed",
 };
+
+export const commandLabel = (type: CommandType): string =>
+  type === "START_MISSION" ? "Start mission" : COMMAND_LABEL[type];
+
+export const COMMAND_STATUS_LABEL: Record<CommandStatus, string> = {
+  PENDING: "Queued",
+  SENT: "Sent",
+  ACKED: "Accepted",
+  NACKED: "Rejected",
+  TIMED_OUT: "No response",
+  FAILED: "Not sent",
+};
+
+export function rejectionReason(reason: string | null): string {
+  if (!reason) return "Reason unavailable";
+  if (reason === "INJECTED") return "Simulated rejection";
+  if (reason === "INVALID_STATE") return "Invalid flight state";
+  if (reason === "BATTERY_TOO_LOW") return "Battery too low";
+  return humanize(reason);
+}
 
 export interface Outcome {
   text: string;
@@ -28,7 +49,7 @@ export function commandOutcome(command: Command, name: string): Outcome {
     case "NACKED": {
       if (command.nack_reason === "INJECTED") return { text: `Demo fault rejected ${name}.`, failed: true };
       // The reason and detail are drone text: the caller interpolates the result, never renders it as HTML.
-      const why = [command.nack_reason, command.nack_detail].filter(Boolean).join(": ");
+      const why = [command.nack_reason && rejectionReason(command.nack_reason), command.nack_detail].filter(Boolean).join(": ");
       return { text: `The drone refused ${name}. ${why}`.trim(), failed: true };
     }
     case "TIMED_OUT":

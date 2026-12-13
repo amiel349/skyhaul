@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { useSelectionStore } from "../stores/selection";
 import { useChatStore } from "../stores/chat";
 import { useMapPickStore, type Point } from "../stores/mapPick";
 import AppButton from "./AppButton.vue";
@@ -18,13 +19,22 @@ withDefaults(
 );
 defineEmits<{ close: []; newSimulation: [] }>();
 const chat = useChatStore();
+const selection = useSelectionStore();
 const mapPick = useMapPickStore();
 const now = useNow();
 const draft = ref("");
 const dialog = ref<HTMLDialogElement | null>(null);
 const input = ref<HTMLInputElement | null>(null);
 const history = ref<HTMLElement | null>(null);
-const suggestions = ["Where is drone 1?", "List places", "Send drone 1 to Azrieli Towers"];
+const smart = computed(() => chat.adultNoticeAccepted && status.value?.state !== "busy");
+const suggestions = computed(() => [
+  ...(smart.value ? ["Where is drone 1?"] : []),
+  "List places",
+  "Send drone 1 to Azrieli Towers",
+]);
+const fleetLink = computed(() => selection.selectedId
+  ? { name: "drone", params: { id: selection.selectedId } }
+  : { name: "drones" });
 const canSend = computed(() => !chat.busy && draft.value.trim().length > 0);
 
 // The consent card stays until the visitor has chosen (Continue, or sending a message); then it is one line.
@@ -35,6 +45,12 @@ const chosen = ref(chat.adultNoticeAccepted || chat.turns.length > 0);
 // the simple-mode answer, and the chat log announces it; so the busy line is not a live region, or a
 // screen reader would hear the fact twice. Only the limit line is announced (nothing else says it).
 const BUSY_PREFIX = "SkyhaulAI is busy, using simple mode";
+// The v1 service returns text for a no-match response. Match only its exact canned replies.
+const SIMPLE_FAILURES = new Set([
+  "Chat understands simple commands only right now. Try: Send drone 1 to Azrieli Towers.",
+  `${BUSY_PREFIX}. Try: Send drone 1 to Azrieli Towers.`,
+]);
+const needsFleetLink = (text: string): boolean => SIMPLE_FAILURES.has(text);
 const clock = (ms: number): string => {
   const at = new Date(ms);
   const sameDay = at.toDateString() === new Date(now.value).toDateString();
@@ -72,6 +88,11 @@ function send() {
 function confirm(turnId: number) {
   input.value?.focus();
   void chat.confirm(turnId);
+}
+
+function cancel(turnId: number) {
+  chat.cancel(turnId);
+  input.value?.focus();
 }
 
 function newChat() {
@@ -281,7 +302,12 @@ watch(
             v-if="turn.reply?.kind === 'text'"
             class="message"
           >
-            <b>SkyhaulAI</b>{{ turn.reply.text }}
+            <b>SkyhaulAI</b>{{ needsFleetLink(turn.reply.text) ? "Simple mode can propose flight actions. For battery, position and flight state, open the fleet." : turn.reply.text }}
+            <RouterLink
+              v-if="needsFleetLink(turn.reply.text)"
+              :to="fleetLink"
+              @click="$emit('close')"
+            >{{ selection.selectedId ? "Inspect selected aircraft" : "Open fleet" }}</RouterLink>
           </p>
           <ChatClarify
             v-if="turn.reply?.kind === 'text' && turn.reply.clarify && turn === chat.turns.at(-1)"
@@ -294,8 +320,11 @@ watch(
             :proposal="turn.reply"
             :result="turn.result"
             :consumed="turn.consumed"
+            :cancelled="turn.cancelled"
+            :failed="Boolean(turn.error)"
             :busy="chat.busy"
             @confirm="confirm(turn.id)"
+            @cancel="cancel(turn.id)"
           />
           <!-- A limit that still holds is said once, in the status line above the composer. -->
           <p
@@ -383,7 +412,7 @@ watch(
           type="text"
           maxlength="500"
           autocomplete="off"
-          placeholder="Ask about your fleet"
+          :placeholder="smart ? 'Ask about your fleet' : 'Describe a flight action'"
         >
         <AppButton
           class="send"

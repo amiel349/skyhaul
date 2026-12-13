@@ -23,6 +23,7 @@ from skyhaul_copilot.steps import ConflictingIntents, PlanUnavailable, UnknownMi
 
 EXAMPLE = "Try: Send drone 1 to Azrieli Towers."
 MISUNDERSTOOD = "I didn't understand. " + EXAMPLE
+# The web ChatPanel recognizes the two exact simple-mode no-match replies for its Fleet link.
 RULES_ONLY = "Chat understands simple commands only right now. " + EXAMPLE
 BUSY = "SkyhaulAI is busy, using simple mode."
 INVALID = "Enter a message of 1 to 500 characters."
