@@ -576,13 +576,13 @@ describe("AlertsView", () => {
       await expect.element(goHome()).toHaveAttribute("aria-busy", "true");
       await expect.element(goHome("CRITICAL_BATTERY")).toHaveAttribute("aria-busy", "true");
       useCommandsStore(pinia).applyUpdate(
-        commandFaketory.build({ id: "cmd-1", type: "RETURN_HOME", status: "NACKED", nack_reason: "INJECTED" }),
+        commandFaketory.build({ id: "cmd-1", type: "RETURN_HOME", status: "NACKED", nack_reason: "INVALID_STATE" }),
       );
 
-      await expect.element(page.getByText("The drone refused Return home. INJECTED")).toBeInTheDocument();
+      await expect.element(page.getByText("The drone refused Return home. INVALID_STATE")).toBeInTheDocument();
       await userEvent.click(goHome("CRITICAL_BATTERY"));
       await expect.element(page.getByText("Return home sent. Waiting for the drone.")).toBeInTheDocument();
-      await expect.element(page.getByText("The drone refused Return home. INJECTED")).toBeInTheDocument();
+      await expect.element(page.getByText("The drone refused Return home. INVALID_STATE")).toBeInTheDocument();
       expect(fakeDb.commands.requests).toHaveLength(2);
     });
 
