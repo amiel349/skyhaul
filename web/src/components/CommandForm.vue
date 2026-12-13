@@ -84,25 +84,34 @@ const outcome = computed(() => {
   return row ? commandOutcome(row, COMMAND_LABEL[row.type as DirectCommandType] ?? row.type) : null;
 });
 
-let edited = false;
-let generation = 0;
+let chosen = false;
+let aircraftGeneration = 0;
 const suggested = computed<DirectCommandType>(() => {
   // A lost link still has a last reported phase. Keep the controls available.
   if (!lastPhase.value || lastPhase.value === "LANDED") return "ARM";
   if (lastPhase.value === "ARMED") return "TAKEOFF";
   return reasons.value.get("GOTO") ? "RETURN_HOME" : "GOTO";
 });
+
 watch(() => props.droneId, () => {
-  edited = false;
+  aircraftGeneration++;
+  chosen = Boolean(lastPhase.value);
   sent.value = null;
   type.value = suggested.value;
 });
-watch(suggested, (next) => {
-  if (!edited) type.value = next;
+watch(lastPhase, (phase) => {
+  // Initialise from the first report if the operator has not interacted.
+  if (chosen || !phase) return;
+  chosen = true;
+  type.value = suggested.value;
 }, { immediate: true });
 
+const nextAction = computed(() =>
+  blocked.value && type.value !== suggested.value && !reasons.value.get(suggested.value) ? suggested.value : null,
+);
+
 function pick(value: string): void {
-  edited = true;
+  chosen = true;
   type.value = value as DirectCommandType;
 }
 
@@ -117,7 +126,6 @@ async function pickQuick(value: string): Promise<void> {
 
 // A new type or another drone starts a fresh form.
 watch([type, () => props.droneId], () => {
-  generation++;
   for (const key of Object.keys(values)) delete values[key as FieldName];
   fieldErrors.value = {};
   error.value = null;
@@ -144,7 +152,7 @@ watch(
 );
 
 onBeforeUnmount(() => {
-  generation++;
+  aircraftGeneration++;
   mapPick.resetTarget();
 });
 
@@ -154,7 +162,7 @@ function show(message: string): void {
 
 async function submit(): Promise<void> {
   if (sending.value || blocked.value) return;
-  if (fields.value.length > 0) edited = true;
+  chosen = true;
   error.value = null;
   sent.value = null;
   const checked = validatePayload(type.value, values);
@@ -163,15 +171,21 @@ async function submit(): Promise<void> {
     return;
   }
   fieldErrors.value = {};
-  const submitted = generation;
+  const submitted = aircraftGeneration;
+  const submittedType = type.value;
+  const label = COMMAND_LABEL[submittedType];
   const target = mapPick.target;
   sending.value = true;
   try {
-    const result = await commands.send(props.droneId, type.value, checked.payload);
-    if (submitted !== generation) return;
+    const result = await commands.send(props.droneId, submittedType, checked.payload);
+    if (submitted !== aircraftGeneration) return;
     if (result.ok) {
       sent.value = result.command;
-      sentTarget = type.value === "GOTO" && target?.lat === checked.payload.lat && target?.lon === checked.payload.lon ? target : null;
+      sentTarget = submittedType === "GOTO" && target?.lat === checked.payload.lat && target?.lon === checked.payload.lon ? target : null;
+      return;
+    }
+    if (type.value !== submittedType) {
+      show(`${label} could not be sent. ${result.message}`);
       return;
     }
     if (result.kind === "validation") {
@@ -219,7 +233,7 @@ async function submit(): Promise<void> {
           ref="infoButton"
           icon="info"
           label="Unavailable commands"
-          :tooltip="!ground && !info.open.value"
+          :tooltip="!info.open.value"
           :aria-expanded="info.open.value"
           :aria-controls="info.open.value ? infoId : undefined"
           data-testid="command-unavailable-toggle"
@@ -274,7 +288,6 @@ async function submit(): Promise<void> {
           :aria-invalid="fieldErrors[spec.name] ? 'true' : 'false'"
           :aria-describedby="fieldErrors[spec.name] ? `command-field-error-${spec.name}` : undefined"
           :data-testid="`command-field-${spec.name}`"
-          @focus="edited = true"
         >
         <span
           v-if="fieldErrors[spec.name]"
@@ -323,6 +336,8 @@ async function submit(): Promise<void> {
         :disabled="blocked !== null"
         :reason="blocked ?? undefined"
         data-testid="command-send"
+        @focus="chosen = true"
+        @pointerenter="chosen = true"
       >
         {{ sending ? "Sending…" : `Send ${COMMAND_LABEL[type]}` }}
       </AppButton>
@@ -335,6 +350,14 @@ async function submit(): Promise<void> {
     >
       {{ COMMAND_LABEL[type] }} is unavailable: {{ blocked }}.
     </p>
+    <AppButton
+      v-if="nextAction"
+      size="sm"
+      class="pick"
+      @click="pick(nextAction)"
+    >
+      Choose {{ COMMAND_LABEL[nextAction] }}
+    </AppButton>
     <p
       v-if="deliveryUncertain"
       class="note"

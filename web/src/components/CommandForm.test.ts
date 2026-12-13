@@ -293,10 +293,13 @@ describe("CommandForm", () => {
     await expect.element(send()).toHaveAccessibleName("Send Set speed");
   });
 
-  it("follows the last reported phase until the dispatcher selects a command", async () => {
+  it("offers the next phase as a choice without changing the Send action", async () => {
     const { view } = await renderFor({ flight_state: "LANDED" });
     await expect.element(send()).toHaveAccessibleName("Send Arm");
     await view.rerender({ liveState: liveStateFaketory.build({ flight_state: "ARMED" }) });
+    await expect.element(send()).toHaveAccessibleName("Send Arm");
+    await expect.element(send()).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(page.getByRole("button", { name: "Choose Take off" }));
     await expect.element(send()).toHaveAccessibleName("Send Take off");
 
     await view.rerender({ liveState: liveStateFaketory.build({ flight_state: "FLYING" }) });
@@ -336,6 +339,22 @@ describe("CommandForm", () => {
 
     await expect.element(page.getByText("A mission may still be running.", { exact: false })).toBeVisible();
     await expect.element(send()).toBeEnabled();
+  });
+
+  it("keeps the original outcome when the phase and action change in flight", async () => {
+    let release = (): void => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    worker.use(commandEndpoints.respondWith(202, { gate }));
+    const { view } = await renderFor({ flight_state: "LANDED" });
+    await send().click();
+    await expect.poll(() => fakeDb.commands.requests.length).toBe(1);
+
+    await view.rerender({ liveState: liveStateFaketory.build({ flight_state: "ARMED" }) });
+    await userEvent.click(page.getByRole("button", { name: "Choose Take off" }));
+    release();
+
+    await expect.element(send()).toHaveAccessibleName("Send Take off");
+    await expect.element(page.getByTestId("command-result")).toMatchTextContent("Arm sent. Waiting for the drone.");
   });
 
   it("keeps a late refusal out of another aircraft's form", async () => {
