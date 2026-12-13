@@ -44,8 +44,10 @@ const missions = useMissionsStore();
 const selection = useSelectionStore();
 
 const drone = computed(() => (selection.selectedId ? fleet.drones.get(selection.selectedId) : undefined));
-const rows = ref<Row[]>([]);
-const name = ref("");
+let draftOwner = selection.selectedId;
+const restored = draftOwner ? selection.missionDrafts.get(draftOwner) : undefined;
+const rows = ref<Row[]>(restored?.stops.map((stop, index) => ({ ...stop, key: index + 1 })) ?? []);
+const name = ref(restored?.name ?? "");
 /** The live mission the dispatcher is asked to replace, as it was when "Save and launch" was pressed. */
 const replacing = ref<Mission | null>(null);
 /** A replace is running (save, abort): the form stays shut until it is done. */
@@ -53,7 +55,8 @@ const working = ref(false);
 /** The server's 422 messages by field path; any change of the draft clears them. */
 const serverFields = ref<Record<string, string[]>>({});
 const error = ref<string | null>(null);
-let nextKey = 0;
+let nextKey = rows.value.length;
+let saved = false;
 let mounted = true;
 
 const checked = computed(() => rows.value.map((row) => validatePayload("GOTO", row)));
@@ -95,14 +98,27 @@ watch(
 );
 watch([rows, name], clearServerErrors, { deep: true });
 
-// A route is planned for one drone: another drone starts an empty one.
-watch(
-  () => drone.value?.id,
-  () => {
-    rows.value = [];
-    mapPick.endRoute();
-  },
-);
+function stashDraft(): void {
+  if (!draftOwner || working.value || saved) return;
+  if (rows.value.length || name.value.trim()) {
+    selection.missionDrafts.set(draftOwner, {
+      name: name.value,
+      stops: rows.value.map(({ lat, lon, altitude_m }) => ({ lat, lon, altitude_m })),
+    });
+  } else {
+    selection.missionDrafts.delete(draftOwner);
+  }
+}
+
+watch(() => selection.selectedId, (id) => {
+  stashDraft();
+  draftOwner = id;
+  const next = id ? selection.missionDrafts.get(id) : undefined;
+  rows.value = next?.stops.map((stop) => ({ ...stop, key: ++nextKey })) ?? [];
+  name.value = next?.name ?? "";
+  saved = false;
+  mapPick.endRoute();
+});
 
 // The map follows the draft; rows without a valid point are left out.
 watch(
@@ -112,6 +128,7 @@ watch(
 );
 
 onBeforeUnmount(() => {
+  if (selection.selectedId === draftOwner || (draftOwner && fleet.drones.has(draftOwner))) stashDraft();
   mounted = false;
   mapPick.endRoute();
   mapPick.setRoute(null);
@@ -135,6 +152,7 @@ async function save(start: boolean, replace: boolean): Promise<void> {
   mapPick.endRoute();
   clearServerErrors();
   working.value = true;
+  selection.missionDrafts.delete(target.id);
   const result = replace
     ? await missions.replaceLive(target.id, waypoints, sentName())
     : await missions.create(target.id, waypoints, start, sentName());
@@ -146,6 +164,7 @@ async function save(start: boolean, replace: boolean): Promise<void> {
     return;
   }
   if (result.ok) {
+    saved = true;
     missions.open(result.mission.id);
     return;
   }

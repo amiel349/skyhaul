@@ -24,6 +24,7 @@ import { useConnectionStore } from "../stores/connection";
 import { useFleetStore } from "../stores/fleet";
 import { useEtaStore } from "../stores/eta";
 import { isLive, isRemovable, useMissionsStore } from "../stores/missions";
+import { useSelectionStore } from "../stores/selection";
 import { useSandboxStore } from "../stores/sandbox";
 
 const auth = useAuthStore();
@@ -33,6 +34,13 @@ const missions = useMissionsStore();
 const etaStore = useEtaStore();
 const sandbox = useSandboxStore();
 const router = useRouter();
+const selection = useSelectionStore();
+const planLink = computed(() => selection.selectedId
+  ? { name: "drone", params: { id: selection.selectedId }, query: { plan: "new" } }
+  : { name: "fleet", query: { plan: "new" } });
+const mapLink = (mission: Mission) => fleet.drones.has(mission.drone_id)
+  ? { name: "drone", params: { id: mission.drone_id }, query: { mission: mission.id } }
+  : { name: "fleet", query: { mission: mission.id } };
 
 const canLaunch = computed(() => auth.can("mission:write"));
 const canRemove = computed(() => auth.can("mission:remove"));
@@ -159,7 +167,7 @@ function menuItems(mission: Mission): RowMenuItem[] {
 const renamingId = ref<string | null>(null);
 const renaming = computed(() => (renamingId.value ? missions.byId.get(renamingId.value) : undefined));
 function onMenu(mission: Mission, key: string): void {
-  if (key === "open") void router.push({ name: "drone", params: { id: mission.drone_id } });
+  if (key === "open") void router.push(mapLink(mission));
   else if (key === "rename") renamingId.value = mission.id;
   else if (key === "delete") deletingId.value = mission.id;
 }
@@ -269,6 +277,10 @@ async function loadMore(): Promise<void> {
       >
         Missions
       </h1>
+      <RouterLink
+        v-if="canLaunch"
+        :to="planLink"
+      >New mission</RouterLink>
       <p
         class="muted"
         role="status"
@@ -300,6 +312,9 @@ async function loadMore(): Promise<void> {
         empty-message="No missions"
         @retry="void missions.loadAll(query())"
       >
+        <template #cell-title="{ row }">
+          <RouterLink :to="mapLink(row)">{{ titleOf(row) }}</RouterLink>
+        </template>
         <template #filters>
           <AppSelect
             id="missions-page-state"

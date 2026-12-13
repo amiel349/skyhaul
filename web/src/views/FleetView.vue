@@ -57,7 +57,6 @@ const sandbox = useSandboxStore();
 const mapPick = useMapPickStore();
 
 /** What the right column shows. The page, its socket and the map stay as they are. */
-const side = ref<"drone" | "missions">("drone");
 const SIDES: SegmentOption<"drone" | "missions">[] = [
   { value: "drone", label: "Drone", testid: "side-drone" },
   { value: "missions", label: "Missions", testid: "side-missions" },
@@ -69,11 +68,34 @@ const showScreen = computed(() => auth.isVisitor && sandbox.screen !== null && !
 
 // The URL and the selection follow each other: /drones/:id selects, selecting updates the URL.
 const routeId = () => (typeof route.params.id === "string" ? route.params.id : null);
+const linkError = ref("");
 watch(
-  routeId,
-  (id) => {
-    if (id) void selection.open(id);
+  () => [routeId(), route.query.mission, route.query.plan] as const,
+  async ([id, missionId, plan], _, onCleanup) => {
+    if (route.name !== "fleet" && route.name !== "drone") return;
+    let current = true;
+    onCleanup(() => { current = false; });
+    if (plan || missionId) linkError.value = "";
+    if (id) await selection.open(id);
     else if (selection.selectedId) selection.select(null);
+    if (!current) return;
+
+    if (plan === "new" && auth.can("mission:write")) {
+      missions.close();
+      selection.inspector = "missions";
+    } else if (typeof missionId === "string") {
+      if (!missions.byId.has(missionId)) await missions.fetchOne(missionId);
+      if (!current) return;
+      const mission = missions.byId.get(missionId);
+      const owner = mission && fleet.drones.has(mission.drone_id) ? mission.drone_id : null;
+      if (!mission || owner !== selection.selectedId) {
+        linkError.value = "Could not open this mission on the map.";
+      } else {
+        selection.inspector = "missions";
+        void missions.open(missionId);
+      }
+    }
+    if (plan || missionId) void router.replace({ name: id ? "drone" : "fleet", params: id ? { id } : {} });
   },
   { immediate: true },
 );
@@ -173,7 +195,7 @@ onBeforeUnmount(() => {
       />
       <div class="side">
         <SegmentedControl
-          v-model="side"
+          v-model="selection.inspector"
           label="Side panel"
           :options="SIDES"
         />
@@ -193,7 +215,14 @@ onBeforeUnmount(() => {
             Dismiss
           </AppButton>
         </div>
-        <MissionPanel v-if="side === 'missions'" />
+        <p
+          v-if="linkError"
+          class="save-notice"
+          role="alert"
+        >
+          {{ linkError }}
+        </p>
+        <MissionPanel v-if="selection.inspector === 'missions'" />
         <DronePanel v-else />
       </div>
     </main>

@@ -357,6 +357,21 @@ describe("CommandForm", () => {
     await expect.element(page.getByTestId("command-result")).toMatchTextContent("Arm sent. Waiting for the drone.");
   });
 
+  it("restores a Go to draft only when returning to the aircraft that owns it", async () => {
+    const { view } = await renderFor({ flight_state: "FLYING" });
+    await userEvent.fill(field("Latitude (deg)"), "32.1");
+    await userEvent.fill(field("Longitude (deg)"), "34.8");
+
+    await view.rerender({ droneId: "d2" });
+    await expect.element(field("Latitude (deg)")).toHaveValue("");
+    await view.rerender({ droneId: "d1" });
+
+    await expect.element(field("Latitude (deg)")).toHaveValue("32.1");
+    await expect.element(field("Longitude (deg)")).toHaveValue("34.8");
+    await expect.element(pickButton()).toHaveAttribute("aria-pressed", "false");
+    expect(fakeDb.commands.requests).toHaveLength(0);
+  });
+
   it("keeps a late refusal out of another aircraft's form", async () => {
     let release = (): void => {};
     const gate = new Promise<void>((resolve) => (release = resolve));
