@@ -8,7 +8,9 @@ import { useChatStore } from "../stores/chat";
 import { MESSAGE_MAX, RATINGS, messageLength, useFeedbackStore, type FeedbackContext } from "../stores/feedback";
 import { useSandboxStore } from "../stores/sandbox";
 import ConfirmDialog from "./ConfirmDialog.vue";
-import IconButton from "./IconButton.vue";
+import AppButton from "./AppButton.vue";
+import AppIcon from "./AppIcon.vue";
+import AppTooltip from "./AppTooltip.vue";
 import SegmentedControl from "./SegmentedControl.vue";
 
 const THANKS_MS = 5000;
@@ -73,12 +75,26 @@ async function submit(): Promise<void> {
 
 <template>
   <div class="feedback">
-    <IconButton
-      icon="message"
-      label="Send feedback"
-      data-testid="feedback-open"
-      @click="start"
-    />
+    <AppTooltip
+      class="open-tip"
+      text="Send feedback"
+    >
+      <AppButton
+        variant="ghost"
+        class="open"
+        aria-label="Send feedback"
+        data-testid="feedback-open"
+        @click="start"
+      >
+        <template #icon>
+          <AppIcon
+            name="message"
+            :size="16"
+          />
+        </template>
+        <span class="open-label">Feedback</span>
+      </AppButton>
+    </AppTooltip>
     <p
       class="thanks"
       role="status"
@@ -149,6 +165,36 @@ async function submit(): Promise<void> {
 </template>
 
 <style scoped>
+/* Wide, the button says "Feedback" so visitors notice it. Under 1280 px it drops the text (the header has
+   no room for it beside the Ask SkyhaulAI label and the long offline badge) and is a 28 px icon button (the size of IconButton); under
+   1100 px, where the Ask SkyhaulAI launcher drops its text too, a 44 px touch target. The same element keeps its
+   name and a tooltip. Pure CSS, so a focused button keeps the focus when the window crosses a line. */
+@media (max-width: 1279px) {
+  .open.btn {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+  }
+  .open-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+@media (max-width: 1099px) {
+  .open.btn {
+    width: 44px;
+    height: 44px;
+  }
+}
+/* Wide, the label says it already: no tooltip. */
+@media (min-width: 1280px) {
+  .open-tip :deep(.tip) {
+    display: none !important;
+  }
+}
 .feedback {
   position: relative;
   display: flex;

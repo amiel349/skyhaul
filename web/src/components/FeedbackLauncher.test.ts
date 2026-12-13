@@ -1,5 +1,6 @@
 import { page, userEvent } from "vitest/browser";
 import { describe, expect, it, vi } from "vitest";
+import { THEMES, axeViolations, useTheme } from "../../tests/axe";
 import { fakeDb } from "../../tests/fake-db";
 import { feedbackEndpoints } from "../../tests/fake-endpoints";
 import { renderComponent } from "../../tests/render";
@@ -74,5 +75,36 @@ describe("FeedbackLauncher", () => {
     await vi.advanceTimersByTimeAsync(5000);
 
     await expect.element(page.getByText("Thanks, sent.")).not.toBeInTheDocument();
+  });
+
+  it("says Feedback on a wide screen, so visitors notice it", async () => {
+    await page.viewport(1280, 800);
+
+    await render();
+
+    await expect.element(page.getByRole("button", { name: "Send feedback" })).toHaveTextContent("Feedback");
+    await expect.element(page.getByText("Feedback", { exact: true })).toBeVisible();
+  });
+
+  it.each([
+    [1100, 28],
+    [390, 44],
+  ])("keeps only the icon at %i px, with its name, as a %i px square", async (width, size) => {
+    await page.viewport(width, 800);
+
+    await render();
+
+    const button = page.getByRole("button", { name: "Send feedback" });
+    await expect.element(button).toBeVisible();
+    const box = button.element().getBoundingClientRect();
+    expect([box.width, box.height]).toEqual([size, size]);
+  });
+
+  it.each(THEMES)("has no accessibility violations in the %s theme", async (theme) => {
+    useTheme(theme);
+
+    await render();
+
+    expect(await axeViolations()).toEqual([]);
   });
 });
