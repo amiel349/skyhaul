@@ -315,7 +315,7 @@ Never CSS classes, tags, structure or XPath. A hook that is missing is the front
 
 Each is real code from `tests/infra` (the core) or `tests/ui/infra` (the browser layer). Copy the shape, and add only what a test uses.
 
-**Where framework code goes.** Anything that touches Playwright (a page, panel, widget, browser fixture, browser artifact) goes in `tests/ui/infra`. Everything else goes in `tests/infra`, which never imports Playwright or `tests.ui`, so an API run loads no browser code. `tests/ui/infra` builds on `tests/infra` and never on a suite. `make test-infra` checks the imports (`tests/infra_tests/test_layers.py`).
+**Where framework code goes.** Anything that touches Playwright (a page, panel, widget, browser fixture, browser artifact) goes in `tests/ui/infra`. Everything else goes in `tests/infra`, which never imports Playwright or `tests.ui`, so no browser code reaches an API test. `tests/ui/infra` builds on `tests/infra` and never on a suite. `make test-infra` checks the imports (`tests/infra_tests/test_layers.py`).
 
 ### Locators class and panel
 

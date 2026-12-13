@@ -51,9 +51,9 @@ Each layer only knows the one below it. The browser is a layer of its own, on to
 
 - `tests/infra` is the core: the API, the database, drones, the simulator, events, artifacts, and the facade `Skyhaul` with its `Actor`. It never imports Playwright or the browser layer.
 - `tests/ui/infra` is the browser layer: pages, panels, widgets, the browser and its sessions, the browser fixtures (`fixtures.py`), and `UiSkyhaul` and `UiActor` (`facade.py`, `actor.py`), which extend the core's with a browser tab. It builds on the core and never on a suite.
-- `tests/api` uses only the core. There `skyhaul` is a `Skyhaul`, which has no `ui`, so a browser in an API test is a type error, and an API run loads no browser code. `tests/ui/conftest.py` gives a `UiSkyhaul` under the same fixture name.
+- `tests/api` uses only the core. There `skyhaul` is a `Skyhaul`, which has no `ui`, so a browser in an API test is a type error, and no browser module or fixture reaches an API test. `tests/ui/conftest.py` gives a `UiSkyhaul` under the same fixture name.
 
-`tests/infra_tests/test_layers.py` reads every import against these rules, and loads the API suites in a fresh interpreter to show that no Playwright module comes with them. Every class receives what it needs in its constructor and fixtures do the wiring. Only `Settings` reads the environment, so any piece can be replaced by a fake in the test infrastructure's own unit tests.
+`tests/infra_tests/test_layers.py` reads every import against these rules, and loads the API suites in a fresh interpreter to show that their code imports no Playwright module. The pytest-playwright plugin itself still loads with pytest, as every installed plugin does. Every class receives what it needs in its constructor and fixtures do the wiring. Only `Settings` reads the environment, so any piece can be replaced by a fake in the test infrastructure's own unit tests.
 
 | Layer | Contents |
 |---|---|
