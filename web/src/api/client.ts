@@ -25,6 +25,24 @@ export function configureApi(next: AuthHooks): void {
   hooks = next;
 }
 
+/** Marks the reads the app makes by itself: the API does not count them as sandbox activity (issue 123). */
+export const AUTOMATIC_HEADER = "X-Skyhaul-Automatic";
+let automaticDepth = 0;
+
+/**
+ * Runs `work` with every API request it starts marked as automatic, such as the resync after a
+ * reconnect or a token refresh, so a forgotten tab still idles out. A click that lands while it
+ * runs is marked too; it only misses one activity write, which the next request makes up.
+ */
+export async function automatically<T>(work: () => Promise<T>): Promise<T> {
+  automaticDepth++;
+  try {
+    return await work();
+  } finally {
+    automaticDepth--;
+  }
+}
+
 // The calls that may need a retry, by request id: a copy of the request (its body is spent once
 // sent) and the token it carried.
 const inflight = new Map<string, { request: Request; token: string }>();
@@ -40,6 +58,7 @@ const authMiddleware: Middleware = {
   onRequest({ request, id }) {
     const token = hooks.getToken();
     if (token) request.headers.set("Authorization", `Bearer ${token}`);
+    if (automaticDepth > 0) request.headers.set(AUTOMATIC_HEADER, "1");
     if (token && !isAuthCall(request)) inflight.set(id, { request: request.clone(), token });
     return request;
   },
