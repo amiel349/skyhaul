@@ -14,6 +14,9 @@ import type { Tone } from "./status";
 import { useNow } from "./useNow";
 import { usePopover } from "./usePopover";
 
+defineProps<{ replayAvailable?: boolean }>();
+const emit = defineEmits<{ replay: [] }>();
+
 const auth = useAuthStore();
 const sandbox = useSandboxStore();
 const now = useNow();
@@ -59,7 +62,10 @@ const popover = usePopover(root, () => button.value?.$el.focus());
 const panelId = useId();
 
 // The fleet page's empty state opens the same dialog as the menu's New simulation.
-defineExpose({ openNew: (): void => { if (sandbox.available && !busy.value) creating.value = true; } });
+defineExpose({
+  openNew: (): void => { if (sandbox.available && !busy.value) creating.value = true; },
+  focusTrigger: (): void => button.value?.$el.focus(),
+});
 
 function closeCreate(): void {
   creating.value = false;
@@ -169,6 +175,13 @@ async function stop(): Promise<void> {
         {{ idleText }}
       </p>
       <div class="actions">
+        <AppButton
+          v-if="replayAvailable && state === 'RUNNING'"
+          size="sm"
+          @click="popover.close(); emit('replay')"
+        >
+          Replay checklist
+        </AppButton>
         <AppButton
           size="sm"
           :disabled="busy"

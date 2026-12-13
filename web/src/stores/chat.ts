@@ -18,6 +18,7 @@ export interface ChatTurn {
   /** Set when the server refused with 429: `until` is when to try again (server clock, ms), or null when it did not say. */
   limit?: { until: number | null };
   consumed: boolean;
+  cancelled?: boolean;
 }
 
 const CHANGED = "Things changed. Please ask again.";
@@ -82,6 +83,13 @@ export const useChatStore = defineStore("chat", () => {
     } finally {
       if (!signal.aborted) busy.value = false;
     }
+  }
+
+  function cancel(id: number): void {
+    const turn = turns.value.find((item) => item.id === id);
+    if (!turn || turn.reply?.kind !== "proposal" || turn.consumed || busy.value) return;
+    turn.consumed = true;
+    turn.cancelled = true;
   }
 
   async function confirm(id: number): Promise<void> {
@@ -182,5 +190,5 @@ export const useChatStore = defineStore("chat", () => {
     adultNoticeAccepted.value = false;
     useMapPickStore().clearPin();
   }
-  return { turns, adultNoticeAccepted, busy, newChatError, send, confirm, newChat, reloadPendingCommands, reset };
+  return { turns, adultNoticeAccepted, busy, newChatError, send, confirm, cancel, newChat, reloadPendingCommands, reset };
 });

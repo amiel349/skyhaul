@@ -19,6 +19,8 @@ defineEmits<{ toggleChat: [] }>();
 
 const auth = useAuthStore();
 const launcher = ref<InstanceType<typeof AppButton> | null>(null);
+const checklist = ref<InstanceType<typeof TryThis> | null>(null);
+const replayAvailable = ref(false);
 const simulation = ref<InstanceType<typeof SimulationMenu> | null>(null);
 defineExpose({
   focusLauncher: (): void => launcher.value?.$el.focus(),
@@ -37,7 +39,11 @@ defineExpose({
     <AppNav />
     <div class="spacer" />
     <ConnectionBadge />
-    <TryThis />
+    <TryThis
+      ref="checklist"
+      @replay-available="replayAvailable = $event"
+      @focus-simulation="simulation?.focusTrigger()"
+    />
     <AppTooltip
       v-if="auth.can('sandbox:use')"
       class="launcher-tip"
@@ -64,7 +70,11 @@ defineExpose({
         </AppButton>
       </template>
     </AppTooltip>
-    <SimulationMenu ref="simulation" />
+    <SimulationMenu
+      ref="simulation"
+      :replay-available="replayAvailable"
+      @replay="void checklist?.replay()"
+    />
     <FeedbackLauncher />
     <UserMenu />
   </header>
