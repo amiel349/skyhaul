@@ -23,7 +23,7 @@ const visible = computed(
 );
 
 const confirmingDrain = ref(false);
-const pending = ref<SandboxFaultAction | null>(null);
+const pending = computed(() => sandbox.pendingFaults.get(props.droneId) ?? null);
 const result = ref<FaultResult | null>(null);
 
 // A response can arrive after switching away and back to the same aircraft.
@@ -33,7 +33,6 @@ watch(
   () => {
     generation++;
     confirmingDrain.value = false;
-    pending.value = null;
     result.value = null;
   },
 );
@@ -50,11 +49,9 @@ function confirmDrain(): void {
 async function inject(action: SandboxFaultAction): Promise<void> {
   if (pending.value) return;
   const started = generation;
-  pending.value = action;
   result.value = null;
   const answer = await sandbox.injectFault(props.droneId, action);
   if (started !== generation) return;
-  pending.value = null;
   result.value = answer;
 }
 </script>

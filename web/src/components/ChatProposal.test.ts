@@ -50,11 +50,14 @@ describe("ChatProposal", () => {
     await expect.element(page.getByText("The fleet API denied this step.")).toBeInTheDocument();
   });
 
-  it("shows an uncertain launch with its confirmed command's eventual NACK", async () => {
+  it.each([
+    ["INVALID_STATE", "<b>already armed</b>", /INVALID_STATE <b>already armed<\/b>/],
+    ["INJECTED", "NACK_NEXT", /Demo fault rejected this command/],
+  ] as const)("shows an uncertain launch with its confirmed command's %s refusal", async (reason, detail, expected) => {
     const step = chatFaketory.step({ operation: "create_and_start_mission" });
     const proposal = chatFaketory.proposal({ steps: [step] });
     const command = commandFaketory.build({
-      drone_id: step.drone_id, type: "ARM", status: "NACKED", nack_reason: "INVALID_STATE", nack_detail: "<b>already armed</b>",
+      drone_id: step.drone_id, type: "ARM", status: "NACKED", nack_reason: reason, nack_detail: detail,
     });
     const result = chatFaketory.confirmed({
       text: "Stopped at the first failed step.",
@@ -68,7 +71,7 @@ describe("ChatProposal", () => {
     await expect.element(page.getByTestId("chat-proposal-result")).toHaveAttribute("data-state", "UNCERTAIN");
     await expect.element(page.getByText("Check the fleet.")).toBeInTheDocument();
     await expect.element(page.getByText("ARM · NACKED")).toBeInTheDocument();
-    await expect.element(page.getByText(/INVALID_STATE <b>already armed<\/b>/)).toBeInTheDocument();
+    await expect.element(page.getByText(expected)).toBeInTheDocument();
   });
 
   it("shows the time of a step, and each stop and the total of a mission", async () => {

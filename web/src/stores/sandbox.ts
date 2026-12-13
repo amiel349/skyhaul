@@ -2,7 +2,7 @@
 // through STARTING, RUNNING, STOPPING, STOPPED and FAILED. `sandbox.updated` pushes the changes;
 // GET /sandbox is the source of truth, read after a (re)connect and polled while a change is due.
 import { defineStore } from "pinia";
-import { computed, ref, watch } from "vue";
+import { computed, ref, shallowReactive, watch } from "vue";
 import { anonymousApi, api } from "../api/client";
 import { serverNow } from "../api/serverClock";
 import type { Sandbox, SandboxFaultAction, SandboxStart, SandboxState } from "../api/types";
@@ -266,16 +266,26 @@ export const useSandboxStore = defineStore("sandbox", () => {
     return { ok: false, message };
   }
 
+  const pendingFaults = shallowReactive(new Map<string, SandboxFaultAction>());
+
   /** Break one of our drones on purpose; the effect arrives as telemetry, alerts and NACKs. */
   async function injectFault(droneId: string, action: SandboxFaultAction): Promise<FaultResult> {
+    if (pendingFaults.has(droneId)) return { ok: false, message: "A demo fault is already pending." };
+    const started = epoch;
+    pendingFaults.set(droneId, action);
     try {
-      const { response } = await api.POST("/sandbox/faults", { body: { drone_id: droneId, action } });
+      const { response } = await api.POST("/sandbox/faults", {
+        body: { drone_id: droneId, action },
+        signal: AbortSignal.timeout(30_000),
+      });
       if (response.ok) return { ok: true, message: FAULT_DONE[action], receivedAt: new Date(serverNow()).toISOString() };
       // 404: the run may be over and we missed the push.
-      if (response.status === 404) void refresh();
+      if (started === epoch && response.status === 404) void refresh();
       return { ok: false, message: faultFailure(response.status, Number(response.headers.get("Retry-After"))) };
     } catch {
       return { ok: false, message: "Could not reach the server" };
+    } finally {
+      if (started === epoch) pendingFaults.delete(droneId);
     }
   }
 
@@ -329,6 +339,7 @@ export const useSandboxStore = defineStore("sandbox", () => {
   }
 
   function reset(): void {
+    pendingFaults.clear();
     epoch += 1;
     leave();
     initing = null;
@@ -364,6 +375,7 @@ export const useSandboxStore = defineStore("sandbox", () => {
     refresh,
     start,
     stop,
+    pendingFaults,
     injectFault,
     init,
     retry,

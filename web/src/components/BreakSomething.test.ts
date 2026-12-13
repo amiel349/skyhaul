@@ -76,6 +76,7 @@ describe("BreakSomething", () => {
     await view.rerender({ droneId: `${NS}-d002` });
     await expect.element(button("Drain battery")).toBeEnabled();
     await view.rerender({ droneId: OWN });
+    await expect.element(button("Reject next command")).toBeDisabled();
     release();
 
     // The 404 triggers a refresh, so the old request has finished by this point.
