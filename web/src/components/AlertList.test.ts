@@ -352,9 +352,43 @@ describe("AlertList", () => {
       commandFaketory.build({ id: "cmd-1", drone_id: "d1", type: "RETURN_HOME", status: "ACKED" }),
     );
     await expect.element(page.getByText("The drone accepted Return home.")).toBeInTheDocument();
+    await expect.element(goHome()).toBeEnabled();
     await expect.element(page.getByRole("button", { name: /Acknowledge LOW_BATTERY/ })).toBeInTheDocument();
     expect(fakeDb.alerts.acked).toEqual([]);
     expect(fakeDb.alerts.deleted).toEqual([]);
+  });
+
+  it("holds both battery actions pending, then permits retry after a refusal", async () => {
+    fakeDb.alerts.add(alertOf({ id: A1 }), alertOf({ id: A2, code: "CRITICAL_BATTERY", severity: "CRITICAL" }));
+    const { pinia } = await render();
+
+    await userEvent.click(goHome());
+    await expect.element(page.getByText("Return home sent. Waiting for the drone.")).toBeInTheDocument();
+    await expect.element(goHome()).toHaveAttribute("aria-busy", "true");
+    await expect.element(goHome("CRITICAL_BATTERY")).toHaveAttribute("aria-busy", "true");
+    useCommandsStore(pinia).applyUpdate(
+      commandFaketory.build({ id: "cmd-1", type: "RETURN_HOME", status: "NACKED", nack_reason: "INJECTED" }),
+    );
+
+    await expect.element(page.getByText("The drone refused Return home. INJECTED")).toBeInTheDocument();
+    await userEvent.click(goHome("CRITICAL_BATTERY"));
+    await expect.element(page.getByText("Return home sent. Waiting for the drone.")).toBeInTheDocument();
+    await expect.element(page.getByText("The drone refused Return home. INJECTED")).toBeInTheDocument();
+    expect(fakeDb.commands.requests).toHaveLength(2);
+  });
+
+  it("explains on both battery rows that the drone is already returning", async () => {
+    const state = liveStateFaketory.build({ flight_state: "RETURNING", last_seen_at: new Date().toISOString() });
+    fakeDb.drones.add(droneFaketory.build({ name: "d1", state }));
+    fakeDb.alerts.add(alertOf({ id: A1 }), alertOf({ id: A2, code: "CRITICAL_BATTERY", severity: "CRITICAL" }));
+    const { pinia } = await render();
+    await useFleetStore(pinia).loadAll();
+
+    useConnectionStore(pinia).set("live");
+
+    await expect.element(goHome()).toHaveAttribute("aria-disabled", "true");
+    await expect.element(goHome("CRITICAL_BATTERY")).toHaveAttribute("aria-disabled", "true");
+    expect(page.getByText("Go home is unavailable: Already returning home.").elements()).toHaveLength(2);
   });
 
   it("shows on the alert why Go home did not work", async () => {
