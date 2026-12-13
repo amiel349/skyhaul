@@ -1,10 +1,11 @@
 // Missions (issue 41): the list, the open mission and its history. `mission.updated` and REST answers
 // are merged by id in any order; REST is the source of truth after a reconnect or a refused action.
 import { defineStore } from "pinia";
-import { computed, reactive, ref, shallowReactive } from "vue";
+import { computed, reactive, ref, shallowReactive, watch } from "vue";
 import { api } from "../api/client";
 import type { ApiError, Mission, MissionAbortAction, MissionEvent, MissionState, Waypoint } from "../api/types";
 import { missionTitle } from "../missions/title";
+import { useSelectionStore } from "./selection";
 import { useFleetStore } from "./fleet";
 import { namespaceOf, retiredNamespaces } from "./namespace";
 
@@ -93,6 +94,7 @@ export const useMissionsStore = defineStore("missions", () => {
   /** Missions whose abort command the server took; the final state comes from the drone. */
   const abortSent = shallowReactive(new Set<string>());
   const saving = ref(false);
+  const saveNotice = ref<{ droneId: string; text: string } | null>(null);
   const removing = shallowReactive(new Set<string>());
   const removeError = shallowReactive(new Map<string, string>());
   /** Said after someone else removed a mission whose delete dialog was open; cleared by the next open or delete. */
@@ -313,9 +315,9 @@ export const useMissionsStore = defineStore("missions", () => {
       if (data) {
         applyUpdate(data);
         checkWaiting(data.drone_id);
-      } else if (!byId.has(id)) openError.value = "Could not load the mission";
+      } else if (openId.value === id && !byId.has(id)) openError.value = "Could not load the mission";
     } catch {
-      if (started === epoch && !byId.has(id)) openError.value = UNREACHABLE;
+      if (started === epoch && openId.value === id && !byId.has(id)) openError.value = UNREACHABLE;
     }
   }
 
@@ -347,12 +349,25 @@ export const useMissionsStore = defineStore("missions", () => {
     if (again) await loadEvents(id);
   }
 
-  function open(id: string): void {
+  // Keep this active even when the Drone tab has unmounted the mission inspector.
+  const selection = useSelectionStore();
+  watch(
+    () => selection.selectedId,
+    (owner) => {
+      const id = openId.value;
+      if (id && (!owner || byId.get(id)?.drone_id !== owner)) close();
+    },
+    { flush: "sync" },
+  );
+
+  async function open(id: string): Promise<void> {
+    // Both the list and planner have the mission already. History can outlive its aircraft.
+    const owner = byId.get(id)?.drone_id;
+    selection.select(owner && useFleetStore().drones.has(owner) ? owner : null);
     removedNotice.value = "";
     openId.value = id;
     openError.value = null;
-    void fetchOne(id);
-    void loadEvents(id);
+    await Promise.all([fetchOne(id), loadEvents(id)]);
   }
 
   function close(): void {
@@ -389,9 +404,10 @@ export const useMissionsStore = defineStore("missions", () => {
         params: { header: { "Idempotency-Key": attempt.key } },
         body: { drone_id: droneId, waypoints, start, ...(name ? { name } : {}) },
       });
+      if (started !== epoch || retired.holds(droneId)) return null;
       if (data) {
         attempt = null;
-        if (started === epoch) applyUpdate(data.mission);
+        applyUpdate(data.mission);
         return { ok: true, mission: data.mission };
       }
       const body = error as ApiError | undefined;
@@ -400,13 +416,15 @@ export const useMissionsStore = defineStore("missions", () => {
       // FAILED, and the same key would only return it. After a 429 or another 5xx the key is kept.
       if (notSent || (response.status < 500 && response.status !== 429)) attempt = null;
       // Show what the server holds now: the live mission in the way, or the one that failed.
-      if ((notSent || response.status === 409) && started === epoch) await load();
+      if (notSent || response.status === 409) await load();
+      if (started !== epoch || retired.holds(droneId)) return null;
       return {
         ok: false,
         message: failureText(response, body, "Could not save the mission"),
         fields: response.status === 422 ? body?.fields : undefined,
       };
     } catch {
+      if (started !== epoch || retired.holds(droneId)) return null;
       return { ok: false, message: UNREACHABLE };
     } finally {
       if (started === epoch) saving.value = false;
@@ -612,6 +630,7 @@ export const useMissionsStore = defineStore("missions", () => {
   /** A sandbox run is over or was replaced: its missions are gone. */
   function purgeNamespace(namespace: string): void {
     retired.retire(namespace);
+    if (saveNotice.value && namespaceOf(saveNotice.value.droneId) === namespace) saveNotice.value = null;
     for (const mission of [...byId.values()]) {
       if (namespaceOf(mission.drone_id) !== namespace) continue;
       byId.delete(mission.id);
@@ -639,6 +658,7 @@ export const useMissionsStore = defineStore("missions", () => {
     Object.assign(listing, { cursor: null, forKey: "", loading: false, failed: false, moreFailed: false, loaded: false, query: {} });
     removedNotice.value = "";
     saving.value = false;
+    saveNotice.value = null;
     close();
   }
 
@@ -654,6 +674,7 @@ export const useMissionsStore = defineStore("missions", () => {
     actionError,
     abortSent,
     saving,
+    saveNotice,
     removing,
     removeError,
     removedNotice,

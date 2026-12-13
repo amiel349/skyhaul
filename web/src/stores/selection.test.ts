@@ -72,6 +72,18 @@ describe("selection store", () => {
     expect(selection.selectedId).toBe("d1");
   });
 
+  it("keeps a direct selection when an earlier URL finishes loading", async () => {
+    server.use(http.get(url("/drones/slow"), () => HttpResponse.json(droneFaketory.build({ id: "slow" }))));
+    const selection = useSelectionStore();
+    useFleetStore().drones.set("d1", droneFaketory.build({ id: "d1" }));
+
+    const loading = selection.open("slow");
+    selection.select("d1");
+    await loading;
+
+    expect(selection.selectedId).toBe("d1");
+  });
+
   it("ignores a slow answer for an id that is no longer the one asked for", async () => {
     let finishSlow = () => {};
     server.use(

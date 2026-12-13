@@ -12,7 +12,7 @@ import { fake } from "../../tests/fake-socket";
 import { renderComponent } from "../../tests/render";
 import { worker } from "../../tests/worker";
 import { fakeDb } from "../../tests/fake-db";
-import { droneEndpoints } from "../../tests/fake-endpoints";
+import { droneEndpoints, missionEndpoints } from "../../tests/fake-endpoints";
 import FleetView from "./FleetView.vue";
 
 vi.mock("../realtime/socket", async () => await import("../../tests/fake-socket"));
@@ -362,6 +362,52 @@ describe("FleetView", () => {
     await useAuthStore(pinia).refresh();
 
     await expect.element(button(/Courier/).first()).toBeInTheDocument();
+  });
+
+  it("reports a failed save against its original aircraft after the dispatcher switches", async () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    worker.use(missionEndpoints.respondWith("create", 422, { detail: "Invalid route", gate }));
+    fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Alpha" }), droneFaketory.build({ id: "d2", name: "Bravo" }));
+    await renderView("/drones/d1");
+    await userEvent.click(button("Missions"));
+    await userEvent.click(button("Add waypoint"));
+    await userEvent.fill(page.getByRole("textbox", { name: "Latitude" }), "32.01");
+    await userEvent.fill(page.getByRole("textbox", { name: "Longitude" }), "34.81");
+    await userEvent.click(button("Save plan"));
+    await expect.poll(() => fakeDb.missions.requests.length).toBe(1);
+
+    await userEvent.click(button(/ID d2\./));
+    await expect.element(page.getByText("For Bravo")).toBeInTheDocument();
+    release();
+
+    const failure = page.getByText("Mission request for Alpha failed. Invalid route");
+    await expect.element(failure).toBeVisible();
+    await expect.element(button(/ID d2\./)).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(button("Dismiss"));
+    await expect.element(failure).not.toBeInTheDocument();
+  });
+
+  it.each(["Drone", "Missions"])("drops the old mission route after selecting another aircraft on the %s tab", async (tab) => {
+    fakeDb.drones.add(droneFaketory.build({ id: "d3", name: "Alpha" }), droneFaketory.build({ id: "d5", name: "Bravo" }));
+    fakeDb.missions.add(missionFaketory.build({ drone_id: "d3", name: "Harbour run", state: "ABORTED" }));
+    const { router } = await renderView("/drones/d5");
+    const routeLabel = page.getByTestId("map-waypoint-label-1");
+    await expect.element(button(/ID d5\./)).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(button("Missions"));
+    await userEvent.click(button(/Harbour run.*Aborted/));
+
+    await expect.element(button(/ID d3\./)).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(() => router.currentRoute.value.fullPath).toBe("/drones/d3");
+    await expect.element(routeLabel).toBeInTheDocument();
+
+    if (tab === "Drone") await userEvent.click(button("Drone"));
+    await userEvent.click(button(/ID d5\./));
+    if (tab === "Drone") await userEvent.click(button("Missions"));
+
+    await expect.element(page.getByText("For Bravo")).toBeInTheDocument();
+    await expect.element(routeLabel).not.toBeInTheDocument();
+    await expect.poll(() => router.currentRoute.value.fullPath).toBe("/drones/d5");
   });
 
   it("swaps the right column for the missions, keeps the map, and applies mission.updated", async () => {
