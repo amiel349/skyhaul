@@ -432,3 +432,41 @@ class RefreshToken(Base):
     used_at: Mapped[datetime | None]
     revoked_at: Mapped[datetime | None]
     replaced_by: Mapped[uuid.UUID | None]
+
+
+FEEDBACK_MESSAGE_MAX = 1000
+COPILOT_MODES = ("simple", "gemini")
+
+
+class Feedback(Base):
+    """What a user of the demo thought (issue 230). It holds no user id, email, IP or token:
+    the row outlives a pruned visitor and holds no personal data of ours, apart from what a
+    sender types into the message. The reaper deletes rows older than 90 days."""
+
+    __tablename__ = "feedback"
+    __table_args__ = (
+        Index("ix_feedback_created_at", text("created_at DESC")),
+        CheckConstraint("rating IS NULL OR rating BETWEEN 1 AND 5", name="rating"),
+        CheckConstraint(
+            f"message IS NULL OR char_length(message) BETWEEN 1 AND {FEEDBACK_MESSAGE_MAX}",
+            name="message",
+        ),
+        CheckConstraint("rating IS NOT NULL OR message IS NOT NULL", name="not_empty"),
+        CheckConstraint(
+            "copilot_mode IS NULL OR copilot_mode IN ("
+            + ", ".join(f"'{mode}'" for mode in COPILOT_MODES)
+            + ")",
+            name="copilot_mode",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    created_at: Mapped[datetime] = _created_at()
+    rating: Mapped[int | None]
+    message: Mapped[str | None]
+    # Context the app attaches, and the sender's role as the server knows it.
+    role: Mapped[str]
+    route: Mapped[str | None]
+    app_version: Mapped[str | None]
+    copilot_mode: Mapped[str | None]
+    sandbox_state: Mapped[str | None]
