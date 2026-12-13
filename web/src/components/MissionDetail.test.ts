@@ -118,6 +118,8 @@ describe("MissionDetail", () => {
     const entries = () => page.getByRole("list", { name: "Timeline" }).getByRole("listitem");
     await expect.element(entries().nth(0)).toMatchTextContent("Mission created: Planned");
     await expect.element(entries().nth(1)).toMatchTextContent("Start mission requested");
+    await userEvent.hover(page.getByText("Start mission requested", { exact: true }));
+    await expect.element(page.getByRole("tooltip")).toHaveTextContent("command · type START_MISSION");
     fakeDb.missions.addEvents(
       entry({ id: 3, ts: "2026-01-01T00:00:07Z", kind: "state_changed", data: data({ state: "ACTIVE" }) }),
       entry({ id: 4, ts: "2026-01-01T00:00:08Z", kind: "status", data: data({ state: "ACTIVE" }) }),

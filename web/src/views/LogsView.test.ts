@@ -195,6 +195,7 @@ describe("LogsView", () => {
       await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
       await expect.element(page.getByText("00000000-0000-4000-8000-0000000000e9", { exact: true })).toBeInTheDocument();
       await expect.element(page.getByText("INVALID_STATE", { exact: true })).toBeInTheDocument();
+      await expect.element(page.getByText("ARM · NACKED", { exact: true })).toBeInTheDocument();
       // Drone text is shown as text, never as HTML.
       await expect.element(page.getByText("<b>not armed</b>", { exact: true })).toBeInTheDocument();
       await expect.element(page.getByText("2026-01-01 00:00:02 UTC", { exact: true })).toBeInTheDocument();
@@ -386,7 +387,7 @@ describe("LogsView", () => {
       fakeDb.logs.addEvents(event({ id: 1, kind: "state_changed", data }));
       await render();
       await openEvents();
-      await expect.element(eventsTable().getByText("State changed: Completed", { exact: true })).toBeInTheDocument();
+      await expect.element(eventsTable().getByText(/^State changed: Completed · X+/)).toBeInTheDocument();
 
       await userEvent.click(button(/^Details of State changed/));
 

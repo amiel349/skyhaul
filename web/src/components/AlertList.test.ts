@@ -187,6 +187,8 @@ describe("AlertList", () => {
 
     await expect.element(page.getByText("Battery at 13%", { exact: true })).toBeVisible();
     await expect.element(page.getByText("battery low", { exact: true })).not.toBeInTheDocument();
+    await userEvent.hover(page.getByTestId(`alert-code-${A1}`));
+    await expect.element(page.getByRole("tooltip")).toHaveTextContent("LOW_BATTERY");
   });
 
   it("prioritizes a still-open critical alert over a newer unacknowledged warning", async () => {

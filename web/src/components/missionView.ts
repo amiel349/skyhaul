@@ -27,7 +27,6 @@ export function waypointText({ waypoint_index, waypoints }: Mission): string {
 
 export const progressText = (pct: number | null): string => (pct === null ? NO_DATA : `${Math.round(pct)}%`);
 
-/** `data` is untyped in the contract: only strings and numbers are shown, as text. */
 export const MISSION_EVENT_LABEL: Record<MissionEventKind, string> = {
   created: "Created",
   command: "Command requested",
@@ -36,6 +35,7 @@ export const MISSION_EVENT_LABEL: Record<MissionEventKind, string> = {
   renamed: "Renamed",
 };
 
+/** `data` is untyped in the contract: only strings and numbers are shown, as text. */
 export function eventText({ kind, data }: Pick<MissionEvent, "kind" | "data">): string {
   const values = data as Record<string, unknown>;
   const text = (key: string): string => {
@@ -46,12 +46,13 @@ export function eventText({ kind, data }: Pick<MissionEvent, "kind" | "data">): 
   switch (kind) {
     case "created":
       return detail("Mission created", humanize(text("state")));
-    case "command":
+    case "command": {
       const type = text("type");
       const label = commandLabel(type as CommandType) ?? humanize(type);
       return label ? `${label} requested` : "Command requested";
+    }
     case "state_changed":
-      return detail("State changed", humanize(text("to") || text("state")));
+      return detail("State changed", [humanize(text("to") || text("state")), humanize(text("reason"))].filter(Boolean).join(" · "));
     case "status":
       return detail("Drone reported", humanize(text("state")));
     case "renamed":

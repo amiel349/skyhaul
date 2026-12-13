@@ -61,6 +61,17 @@ describe("AlertsView", () => {
     await expect.element(page.getByRole("link", { name: "unknown" })).not.toBeInTheDocument();
   });
 
+  it("finds the battery percentage shown in the table and exposes the protocol code", async () => {
+    fakeDb.alerts.add(alertFaketory.build({ id: A1, message: "battery low", value: 13 }));
+    await render();
+
+    await userEvent.fill(page.getByRole("searchbox", { name: "Search" }), "13%");
+    const title = page.getByTestId(`alerts-page-code-${A1}`);
+    await expect.element(title).toHaveTextContent("Low battery");
+    await userEvent.hover(title);
+    await expect.element(page.getByRole("tooltip")).toHaveTextContent("LOW_BATTERY");
+  });
+
   it("shows the exact time of the raise in a tooltip", async () => {
     fakeDb.alerts.add(alertFaketory.build({ id: A1 }));
     await render();

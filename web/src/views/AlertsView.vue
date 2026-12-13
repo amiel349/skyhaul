@@ -63,7 +63,7 @@ const home = useAlertGoHome(computed(() => alerts.visible));
 
 const columns = computed<Column<Alert>[]>(() => [
   { key: "severity", header: "Severity", sortable: true, cell: (a) => a.severity, sortValue: (a) => SEVERITY_RANK[a.severity] },
-  { key: "alert", header: "Alert", sortable: true, cell: (a) => `${alertTitle(a.code)} ${a.message}`, sortValue: (a) => alertTitle(a.code) },
+  { key: "alert", header: "Alert", sortable: true, cell: (a) => `${alertTitle(a.code)} ${alertDetail(a)}`, sortValue: (a) => alertTitle(a.code) },
   { key: "drone", header: "Drone", sortable: true, cell: (a) => droneName(a.drone_id) },
   { key: "raised", header: "Raised", sortable: true, cell: (a) => a.raised_at, sortValue: (a) => a.raised_at },
   { key: "status", header: "Status", sortable: true, cell: statusText, sortValue: group },
@@ -94,7 +94,7 @@ const rows = computed(() => {
   if (!text) return alerts.visible;
   // The cell shows the humanised code ("Low battery"), so that spelling is searchable too; the raw code still matches.
   return alerts.visible.filter((a) =>
-    `${alertTitle(a.code)} ${a.code} ${a.message}`.toLowerCase().includes(text),
+    `${alertTitle(a.code)} ${a.code} ${a.message} ${alertDetail(a)}`.toLowerCase().includes(text),
   );
 });
 
