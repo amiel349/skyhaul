@@ -65,9 +65,7 @@ class TestAlerts:
         (stored,) = skyhaul.api.alerts.list(drone_id=courier.id)
         assert stored.cleared_at is not None
 
-
-@pytest.mark.real_sim
-class TestLinkLossFault:
+    @pytest.mark.real_sim
     def test_link_loss_injected_into_a_simulated_drone_raises_an_alert_on_the_open_page(
         self, skyhaul: Skyhaul
     ) -> None:

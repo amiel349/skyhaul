@@ -52,9 +52,7 @@ class TestLiveFleet:
             description=f"the marker of {courier.id} to be drawn north of its home",
         )
 
-
-@pytest.mark.real_sim
-class TestRealFlight:
+    @pytest.mark.real_sim
     def test_drone_marker_moves_north_on_the_open_map_after_a_go_to_north(
         self, skyhaul: Skyhaul
     ) -> None:

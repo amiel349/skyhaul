@@ -60,9 +60,7 @@ class TestDispatcherCommands:
         (stored,) = dispatcher.api.drones.commands(courier.id)
         assert (stored.status, stored.nack_reason) == (CommandStatus.NACKED, "BATTERY_TOO_LOW")
 
-
-@pytest.mark.real_sim
-class TestRealDroneCommands:
+    @pytest.mark.real_sim
     def test_arm_then_take_off_from_the_form_are_acked_and_the_drone_leaves_the_ground(
         self, skyhaul: Skyhaul
     ) -> None:

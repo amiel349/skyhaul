@@ -116,20 +116,79 @@ NEEDS_THE_SIMULATOR = frozenset({"launch", "reserve", "take_off", "lose_link"})
 
 
 def unmarked_simulator_use_in(source: str) -> list[str]:
-    """Suites that use a simulated drone without ``@pytest.mark.real_sim``."""
+    """Tests that use a simulated drone, in their body or through a fixture of their suite,
+    without ``@pytest.mark.real_sim`` on the test or on its suite."""
     problems: list[str] = []
     for suite in (n for n in ast.parse(source).body if isinstance(n, ast.ClassDef)):
-        marked = any(ast.unparse(d) == "pytest.mark.real_sim" for d in suite.decorator_list)
-        used = {
-            node.func.attr
-            for node in ast.walk(suite)
-            if isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr in NEEDS_THE_SIMULATOR
-        }
-        if used and not marked:
-            problems.append(f"{suite.name} calls {', '.join(sorted(used))} without real_sim")
+        if _marked_real_sim(suite):
+            continue
+        methods = [n for n in suite.body if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)]
+        fixtures = {m.name for m in methods if not _is_test(m) and _simulator_calls(m)}
+        for test in (m for m in methods if _is_test(m) and not _marked_real_sim(m)):
+            used = _simulator_calls(test)
+            used |= {f"{a.arg} (fixture)" for a in test.args.args if a.arg in fixtures}
+            if used:
+                problems.append(f"{test.name} uses {', '.join(sorted(used))} without real_sim")
     return problems
+
+
+def _marked_real_sim(node: ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    return any(ast.unparse(d) == "pytest.mark.real_sim" for d in node.decorator_list)
+
+
+def _simulator_calls(node: ast.AST) -> set[str]:
+    return {
+        n.func.attr
+        for n in ast.walk(node)
+        if isinstance(n, ast.Call)
+        and isinstance(n.func, ast.Attribute)
+        and n.func.attr in NEEDS_THE_SIMULATOR
+    }
+
+
+MIN_TESTS_PER_SUITE = 2
+"""E2E tests are expensive: a suite shares its setup across several of them."""
+SINGLE_TEST_SUITES = {
+    "tests/api/test_copilot.py::TestCopilot": "the one API proof that a chat launch reaches the "
+    "simulator; no other API suite shares its visitor setup",
+}
+"""Suites allowed one test, each with the reason. Keep it short: merge a suite when it can."""
+
+
+def suite_size_problems_in(
+    source: str, *, allowed_single: frozenset[str] = frozenset()
+) -> list[str]:
+    """One ``Test`` class per file, and at least two tests in it. A parametrized test counts
+    once per case it lists."""
+    suites = [
+        n
+        for n in ast.parse(source).body
+        if isinstance(n, ast.ClassDef) and n.name.startswith("Test")
+    ]
+    problems = []
+    if len(suites) > 1:
+        problems.append(
+            f"{len(suites)} Test classes ({', '.join(s.name for s in suites)}): one per file"
+        )
+    for suite in suites:
+        size = sum(_cases(m) for m in suite.body if _is_test(m))
+        if size < MIN_TESTS_PER_SUITE and suite.name not in allowed_single:
+            problems.append(f"{suite.name} has {size} test(s): at least {MIN_TESTS_PER_SUITE}")
+    return problems
+
+
+def _cases(test: ast.AST) -> int:
+    assert isinstance(test, ast.FunctionDef | ast.AsyncFunctionDef)
+    for decorator in test.decorator_list:
+        if (
+            isinstance(decorator, ast.Call)
+            and ast.unparse(decorator.func) == "pytest.mark.parametrize"
+        ):
+            values = decorator.args[1] if len(decorator.args) > 1 else None
+            if isinstance(values, ast.List | ast.Tuple):
+                return len(values.elts)
+            return MIN_TESTS_PER_SUITE  # cases built elsewhere: assume more than one
+    return 1
 
 
 def _is_test(node: ast.AST) -> bool:
@@ -156,6 +215,51 @@ def test_every_e2e_test_sits_in_a_suite(path: Path) -> None:
     assert suite_problems_in(path.read_text()) == []
 
 
+def _suite_files() -> list[Path]:
+    """The E2E suites: the canary is one test on purpose."""
+    return [p for p in _test_files() if p.name.startswith("test_") and "canary" not in p.parts]
+
+
+@pytest.mark.parametrize("path", _suite_files(), ids=lambda p: str(p.relative_to(REPOSITORY)))
+def test_every_e2e_file_holds_one_suite_of_two_tests_or_more(path: Path) -> None:
+    relative = path.relative_to(REPOSITORY).as_posix()
+    allowed = frozenset(
+        s.partition("::")[2] for s in SINGLE_TEST_SUITES if s.startswith(f"{relative}::")
+    )
+
+    assert suite_size_problems_in(path.read_text(), allowed_single=allowed) == []
+
+
+def test_every_allowed_single_test_suite_still_exists() -> None:
+    for suite in SINGLE_TEST_SUITES:
+        path, _, name = suite.partition("::")
+        assert f"class {name}:" in (REPOSITORY / path).read_text(), suite
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "class TestA:\n"
+        + "    def test_a(self): pass\n    def test_b(self): pass\n" * 2
+        + "class TestB:\n    def test_a(self): pass\n    def test_b(self): pass\n",
+        "class TestA:\n    def test_a(self): pass\n",
+        "class TestA:\n    @pytest.mark.parametrize('x', [1])\n    def test_a(self, x): pass\n",
+    ],
+)
+def test_the_check_refuses_two_suites_in_a_file_or_a_suite_of_one_test(source: str) -> None:
+    assert suite_size_problems_in(source) != []
+
+
+def test_the_check_counts_cases_and_allows_helpers_and_listed_exceptions() -> None:
+    parametrized = "    @pytest.mark.parametrize('x', [1, 2])\n    def test_a(self, x): pass\n"
+
+    assert (
+        suite_size_problems_in("class Visit(NamedTuple): pass\nclass TestA:\n" + parametrized) == []
+    )
+    single = "class TestA:\n    def test_a(self): pass\n"
+    assert suite_size_problems_in(single, allowed_single=frozenset({"TestA"})) == []
+
+
 @pytest.mark.parametrize("path", _test_files(), ids=lambda p: str(p.relative_to(REPOSITORY)))
 def test_a_suite_that_uses_a_simulated_drone_is_marked_real_sim(path: Path) -> None:
     assert unmarked_simulator_use_in(path.read_text()) == []
@@ -167,6 +271,19 @@ def test_the_check_finds_an_unmarked_use_of_the_simulator(call: str) -> None:
 
     assert unmarked_simulator_use_in(suite) != []
     assert unmarked_simulator_use_in("@pytest.mark.real_sim\n" + suite) == []
+    on_the_test = suite.replace("    def test_a", "    @pytest.mark.real_sim\n    def test_a")
+    assert unmarked_simulator_use_in(on_the_test) == []
+
+
+def test_the_check_finds_a_simulator_reached_through_a_fixture_of_the_suite() -> None:
+    suite = (
+        "class TestX:\n"
+        "    def reserve(self, suite_drones):\n        return suite_drones.reserve(2)\n"
+        "    def test_a(self, reserve): pass\n"
+        "    def test_b(self): pass\n"
+    )
+
+    assert unmarked_simulator_use_in(suite) == ["test_a uses reserve (fixture) without real_sim"]
 
 
 _TWO_TESTS = "    def test_a(self): pass\n    def test_b(self): pass\n"

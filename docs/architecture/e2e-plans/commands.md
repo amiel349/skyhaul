@@ -52,7 +52,7 @@
 
 **API · real simulator.** Launch a landed drone and subscribe as the dispatcher. Cut the link and confirm an open LINK_LOST alert for that drone. Send ARM and assert SENT, then match the TIMED_OUT socket event and REST state to the command ID. This exercises the command path during an actual outage. The launch, heartbeat silence and three-second command timeout drive the test's duration. Namespace reset clears the fault.
 
-[test_command_sent_while_the_link_is_lost_is_accepted_and_ends_timed_out](../../../tests/api/test_link_loss.py)
+[test_command_sent_while_the_link_is_lost_is_accepted_and_ends_timed_out](../../../tests/api/test_command_outcomes.py)
 
 ## Planned API tests
 
