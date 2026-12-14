@@ -4,6 +4,10 @@
 [![E2E](https://github.com/amiel349/skyhaul/actions/workflows/e2e.yml/badge.svg)](https://github.com/amiel349/skyhaul/actions/workflows/e2e.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
+**Live demo: <https://skyhaul.dev>.** No sign-up: you get a private simulation of your own.
+
+A portfolio project, not a real company (skyhaul.com belongs to someone else). It runs on a cloud free trial, so it may be offline after mid-March 2027.
+
 A drone delivery operations platform. Dispatchers watch a live fleet, send commands, plan missions and handle alerts. The drones are a separate system behind a message contract, so a multithreaded simulator plays their part and can inject faults.
 
 It is built to show three things end to end:
@@ -16,9 +20,9 @@ It is built to show three things end to end:
 
 **The problem.** A dispatcher needs a live picture of aircraft they do not operate. Skyhaul is the console in front of a message contract: commands go out, telemetry comes back, and the UI never talks to a drone directly. A simulator stands in for the fleet, so the product and its tests run without aircraft.
 
-**The demo.** A visitor gets a private simulation with no account. The recording opens on the selected drone and drops its link: a LINK_LOST alert appears, then the link returns. SkyhaulAI, in simple mode (the rules parser), proposes ending the patrol and flying to Azrieli Towers. After Confirm, the fleet API accepts the steps and the drone flies to the towers. Red rings mark each click, and the waits are fast-forwarded, as the label in the recording says. Gemini is used when a key is configured and the visitor agrees to send the message to Google ([ADR 0022](docs/adr/0022-skyhaul-ai-chat.md)).
+**The demo.** A visitor gets a private simulation with no account: five drones flying patrols. In the recording the visitor picks Sandbox drone 3 in the fleet list, and the map centres on it. After one zoom step, Go to and Pick on map set a point: a dashed line joins the drone to a ring at the target, with a house at its home. Sending Go to ends the drone's patrol ("Mission aborted"), and the flight is fast-forwarded 15×, as the label says. On arrival a pop-up says "Arrived · Sandbox drone 3", the drone's row shows Arrived, and the bell counts the unread events. Opening the bell lists them, with the other drones' finished patrols. Red rings mark each click. The recording was made on a local stack, as an anonymous visitor.
 
-![Visitor demo: a dropped link and its LINK_LOST alert, a confirmed SkyhaulAI flight, and the drone flying to Azrieli Towers, with red rings on each click and the waits fast-forwarded](docs/images/visitor-demo.gif)
+![Visitor demo: Sandbox drone 3 picked in the fleet list and centred on the map, a Go to point picked on the map with a dashed line, a home house and a target ring, the flight fast-forwarded 15×, then the Arrived pop-up, the row's Arrived chip and the notification bell, with red rings on each click](docs/images/visitor-demo.gif)
 
 **The architecture.** SkyhaulAI is its own service so a slow model call cannot block the fleet API. It holds the model key and a Redis user limited to `copilot:*`. It has no database and no broker credentials. It calls Gemini (`gemini-3.5-flash-lite` by default) only for an eligible request; otherwise the rules parser handles a small set of commands. Either way a flight is a proposal until the visitor presses Confirm ([ADR 0022](docs/adr/0022-skyhaul-ai-chat.md), [ADR 0025](docs/adr/0025-skyhaul-ai-v2.md)).
 
@@ -43,6 +47,8 @@ flowchart LR
   PW -- faults --> SIM
   MCP[MCP server] -- control API --> SIM
 ```
+
+**The deployment.** [skyhaul.dev](https://skyhaul.dev) is one Google Cloud VM running the same Compose project. CI builds the images on every merge to `main` and pushes them to GHCR, tagged with the commit SHA; the VM pulls a chosen SHA and never builds. A Cloudflare Tunnel is the only way in: no inbound ports, and SSH only through Google's IAP. nginx passes Cloudflare's client IP and country to the API and SkyhaulAI only with a secret edge token, and sends a CSP and security headers. The country decides who may use Gemini. Decision: [ADR 0027](docs/adr/0027-public-demo-hosting.md). Plan: [`docs/architecture/m7-deploy.md`](docs/architecture/m7-deploy.md). Runbook: [`docs/operations/deploy.md`](docs/operations/deploy.md).
 
 **The tests.** Every check sits at the lowest layer that can prove it. The wide layers run in the [CI workflow](.github/workflows/ci.yml). The top runs on a stack of its own in the [E2E workflow](.github/workflows/e2e.yml).
 
@@ -93,18 +99,20 @@ A team of Claude Code subagents in [`.claude/agents/`](.claude/agents) (product,
 
 ## What you can do in the app
 
-- Watch drones move on a live map, with fading trails and home points.
-- Send commands (arm, take off, go to, return home, land). Commands the drone is sure to refuse are disabled, with the reason.
+- Watch drones move on a live map, with fading trails. The selected drone's home is a house and its Go to target a ring. Picking a drone in the list centres the map on it.
+- Send commands (arm, take off, go to, return home, land). Go to a point takes a landed drone there in one request (arm, take off and go), and redirects a drone that is flying a mission, ending it. Commands the drone is sure to refuse are disabled, with the reason.
 - Plan a mission by clicking the map, name it, launch it, follow it, and abort or remove it.
-- Handle alerts: acknowledge, remove one or many, send a drone home from a low-battery alert.
+- See how each flight ended (arrived, mission completed, aborted or failed) on the drone's row, in a short pop-up and behind the notification bell. A command the drone refused or never answered pops up too while you look at another drone. When commands from one SkyhaulAI request fail, one summary says how many were done and refused.
+- Handle alerts: acknowledge, remove one or many, send a drone home from a low-battery alert. A failed mission raises a MISSION_FAILED warning.
 - Ask SkyhaulAI, in the visitor demo, for an answer or a flight. Confirm runs it, and the card shows whether the fleet API accepted the step.
+- Send feedback from any page. It is stored without the sender's identity, and an admin reads it.
 - As a visitor, get a private simulation with no sign-up, and break things: drop a link, reject a command, drain a battery.
 
-![Live fleet over Tel Aviv, with the selected drone's telemetry and command form](docs/images/live-fleet.jpg)
+![Live fleet over Tel Aviv: the selected drone centred on the map with its home, its telemetry, the Go to form and its command log](docs/images/live-fleet.jpg)
 
 | A lost link raises an alert | Missions with live progress |
 |---|---|
-| ![A drone with a lost link and the alert it raised](docs/images/link-lost.jpg) | ![The missions panel beside the live map](docs/images/missions.jpg) |
+| ![A drone with a lost link: its row, its panel and the open alert under the map](docs/images/link-lost.jpg) | ![The missions page: five patrols with their state, progress and time left](docs/images/missions.jpg) |
 
 ## Progress
 
@@ -114,14 +122,14 @@ A team of Claude Code subagents in [`.claude/agents/`](.claude/agents) (product,
 | M1 | Message contracts and the drone simulator, with an MCP server | Done |
 | M2 | Fleet backend: API, ingestor, PostgreSQL, Redis, realtime | Done |
 | M3 | Dispatcher UI: live map, commands, missions, alerts, sessions | Done |
-| M3b | Visitor demo: a private simulation per visitor, fault buttons, idle expiry | Done, runs locally |
+| M3b | Visitor demo: a private simulation per visitor, fault buttons, idle expiry | Done |
 | M4 | End-to-end test framework: isolated stack, Playwright, Allure, quarantine | Done |
 | M5 | SkyhaulAI: Gemini with a rules fallback, confirmation, memory, evals | Done |
 | M5b | Console v2: mission names and removal, fleet, alerts and logs pages | Done |
 | M6 | AI failure triage | Plan only ([`docs/product/m6-failure-triage.md`](docs/product/m6-failure-triage.md)) |
-| M7 | Public demo deployment | Not started |
+| M7 | Public demo deployment | Live at [skyhaul.dev](https://skyhaul.dev) |
 
-M5's evals score fake model replies on every pull request and Gemini on a schedule ([`.github/workflows/copilot-evals.yml`](.github/workflows/copilot-evals.yml)). There is no deployment manifest for M7.
+M5's evals score fake model replies on every pull request and Gemini on a schedule ([`.github/workflows/copilot-evals.yml`](.github/workflows/copilot-evals.yml)). M7 runs from [`deploy/compose.prod.yaml`](deploy/compose.prod.yaml) with `make prod-up TAG=<sha>` ([runbook](docs/operations/deploy.md)).
 
 ## Run it
 
