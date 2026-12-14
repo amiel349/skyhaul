@@ -82,7 +82,7 @@ Every numeric field has a unit in its name or description and both bounds (contr
 |---|---|---|---|---|
 | `ARM` | `{}` | LANDED. `battery_pct ≥ 15` (else BATTERY_TOO_LOW) | Simple reply | → ARMED |
 | `TAKEOFF` | `{altitude_m: AltitudeM}` | ARMED. Battery above critical (BATTERY_TOO_LOW) | Moving | → TAKING_OFF → HOVERING. Starts the POSITION job |
-| `GOTO` | `{lat, lon, altitude_m: AltitudeM, speed_mps?: SpeedMps}` | Airborne. Battery above critical (BATTERY_TOO_LOW). No active mission (MISSION_ACTIVE). Target inside the geofence (OUT_OF_BOUNDS) | Moving | → FLYING → HOVERING at the target |
+| `GOTO` | `{lat, lon, altitude_m: AltitudeM, speed_mps?: SpeedMps, abort_mission?: bool}` | Airborne. Battery above critical (BATTERY_TOO_LOW). No active mission (MISSION_ACTIVE), unless `abort_mission` (#272): then, once every check passed, the mission ends with its final ABORTED status. Target inside the geofence (OUT_OF_BOUNDS) | Moving | → FLYING → HOVERING at the target |
 | `RETURN_HOME` | `{}` | Airborne | Moving | → RETURNING → LANDING → LANDED (disarmed). Aborts any mission: the reply is `[ACK, final MISSION_STATUS ABORTED]` |
 | `LAND` | `{}` | Airborne | Simple reply (motion via the existing POSITION job) | → LANDING → LANDED (disarmed). Aborts any mission: the reply is `[ACK, final MISSION_STATUS ABORTED]` |
 | `SET_SPEED` | `{speed_mps: SpeedMps}` | Any state. Battery above critical (BATTERY_TOO_LOW) | Simple reply | Sets the cruise speed |
