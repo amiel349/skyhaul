@@ -1,4 +1,4 @@
-import { alertFaketory, droneFaketory, missionFaketory, sandboxFaketory, userFaketory } from "../../tests/faketories";
+import { alertFaketory, droneFaketory, droneStateEventFaketory, liveStateFaketory, missionFaketory, sandboxFaketory, userFaketory } from "../../tests/faketories";
 import { page, userEvent } from "vitest/browser";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { User } from "../api/types";
@@ -170,6 +170,29 @@ describe("FleetView", () => {
     await renderView();
 
     await expect.element(page.getByTestId("fleet-error")).toHaveTextContent("Could not load the drones");
+  });
+
+  it("keeps the destination on the map when a sent Go to is accepted and observed", async () => {
+    fakeDb.drones.add(droneFaketory.build({ id: "d1", state: liveStateFaketory.build({ flight_state: "FLYING" }) }));
+    await renderView("/drones/d1");
+    const map = page.getByRole("region", { name: "Fleet map" });
+    const form = page.getByRole("form", { name: "Send a command" });
+    await userEvent.fill(form.getByRole("textbox", { name: "Latitude (deg)" }), "32.03");
+    await userEvent.fill(form.getByRole("textbox", { name: "Longitude (deg)" }), "34.81");
+    await userEvent.fill(form.getByRole("textbox", { name: "Altitude (m)" }), "30");
+    await expect.element(map.getByText("Target", { exact: true })).toBeVisible();
+    await userEvent.click(form.getByRole("button", { name: "Send Go to" }));
+    await expect.element(form.getByText("Go to sent. Waiting for the drone.")).toBeVisible();
+
+    const sent = fakeDb.commands.forDrone("d1")[0]!;
+    fake.handlers!.onCommandUpdated({ ...sent, status: "ACKED" });
+    fake.handlers!.onDroneState(droneStateEventFaketory.build({
+      drone_id: "d1",
+      state: liveStateFaketory.build({ ts: new Date().toISOString(), flight_state: "FLYING", target: { lat: 32.03, lon: 34.81 } }),
+    }));
+
+    await expect.element(map.getByText("Go to target", { exact: true })).toBeVisible();
+    await expect.element(map.getByText("Target", { exact: true })).not.toBeInTheDocument();
   });
 
   it("drops an unknown mission intent and reports the error on the map", async () => {

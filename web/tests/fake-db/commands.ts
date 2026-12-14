@@ -28,6 +28,7 @@ export const commandsDb = {
       id: `cmd-${this.requests.length}`,
       drone_id: droneId,
       type: body.type,
+      payload: body.payload,
       status: "SENT",
     });
     this.commands.push(command);

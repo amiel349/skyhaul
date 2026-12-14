@@ -66,6 +66,36 @@ describe("commands store", () => {
     expect(store.forDrone("d1")[0]?.status).toBe("ACKED");
   });
 
+  it("looks past the first page when speed changes hide the accepted movement", async () => {
+    server.use(
+      http.get(url("/drones/d1/commands"), ({ request }) =>
+        HttpResponse.json(new URL(request.url).searchParams.get("cursor")
+          ? { items: [status("go", { type: "GOTO", status: "ACKED" })], next_cursor: null }
+          : { items: [status("speed", { type: "SET_SPEED", status: "ACKED" })], next_cursor: "older" }),
+      ),
+    );
+    const commands = useCommandsStore();
+
+    await commands.loadMovement("d1", () => true);
+
+    expect(commands.forDrone("d1").map((row) => row.type)).toContain("GOTO");
+  });
+
+  it("shares the first page request between the log and the map", async () => {
+    let requests = 0;
+    server.use(
+      http.get(url("/drones/d1/commands"), () => {
+        requests++;
+        return HttpResponse.json({ items: [], next_cursor: null });
+      }),
+    );
+    const commands = useCommandsStore();
+
+    await Promise.all([commands.load("d1"), commands.loadMovement("d1", () => true)]);
+
+    expect(requests).toBe(1);
+  });
+
   it("loads the history newest first", async () => {
     server.use(
       http.get(url("/drones/d1/commands"), () =>

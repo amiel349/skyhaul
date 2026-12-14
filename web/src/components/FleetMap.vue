@@ -3,8 +3,12 @@ import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
 import area from "../../../contracts/geo/demo-area.v1.json";
+import { automatically } from "../api/client";
+import { activeGoto, reportedGotoCandidate } from "../commands/activeGoto";
+import { useCommandsStore } from "../stores/commands";
+import { useConnectionStore } from "../stores/connection";
 import { useFleetStore } from "../stores/fleet";
-import { useMapPickStore } from "../stores/mapPick";
+import { useMapPickStore, type Point } from "../stores/mapPick";
 import { useSelectionStore } from "../stores/selection";
 import { token, useThemeStore } from "../theme/theme";
 import AppSelect from "./AppSelect.vue";
@@ -42,6 +46,31 @@ function tileUrl(): string | undefined {
 const fleet = useFleetStore();
 const selection = useSelectionStore();
 const mapPick = useMapPickStore();
+const commands = useCommandsStore();
+const connection = useConnectionStore();
+const selectedState = computed(() => selection.selectedId ? fleet.drones.get(selection.selectedId)?.state : null);
+const targetKey = computed(() => {
+  const point = reportedGotoCandidate(selectedState.value);
+  return point ? `${point.lat},${point.lon}` : null;
+});
+watch(
+  [() => selection.selectedId, targetKey, () => connection.status],
+  ([id, point, status], _, onCleanup) => {
+    if (!id || !point || status === "reconnecting") return;
+    let current = true;
+    onCleanup(() => { current = false; });
+    void automatically(() => commands.loadMovement(id, () => current));
+  },
+  { immediate: true },
+);
+
+const flightTarget = computed(() => {
+  if (!selection.selectedId) return null;
+  const point = activeGoto(selectedState.value, commands.forDrone(selection.selectedId));
+  const draft = mapPick.target;
+  if (point && draft?.lat === point.lat && draft.lon === point.lon) return null;
+  return point;
+});
 const theme = useThemeStore();
 const container = ref<HTMLElement | null>(null);
 const markerCount = ref(0);
@@ -68,6 +97,7 @@ let tiles: L.TileLayer | null = null;
 let sizeObserver: ResizeObserver | null = null;
 const markers = new Map<string, L.CircleMarker>();
 let targetMarker: L.CircleMarker | null = null;
+let flightTargetMarker: L.CircleMarker | null = null;
 let pinMarker: L.CircleMarker | null = null;
 let placementLayer: L.LayerGroup | null = null;
 let trailLayer: ReturnType<typeof createTrailLayer> | null = null;
@@ -261,35 +291,38 @@ function createOverlayLayers(target: L.Map): void {
   homeLayer = createHomeLayer(target, { iconPane: "homes", lineRenderer });
 }
 
-/** The GoTo target marker: drawn while the store holds a target, with its position as data attributes. */
-function syncTarget(): void {
-  if (!map) return;
-  const point = mapPick.target;
+function drawTarget(marker: L.CircleMarker | null, point: Point | null, active: boolean): L.CircleMarker | null {
+  if (!map) return marker;
   if (!point) {
-    targetMarker?.remove();
-    targetMarker = null;
-    return;
+    marker?.remove();
+    return null;
   }
   const at = L.latLng(point.lat, point.lon);
   const label = document.createElement("span");
-  label.textContent = "Target";
-  label.dataset.testid = "map-target-label";
+  label.textContent = active ? "Go to target" : "Target";
+  label.dataset.testid = active ? "map-active-goto" : "map-target-label";
   label.dataset.lat = String(point.lat);
   label.dataset.lon = String(point.lon);
-  if (targetMarker) {
-    targetMarker.setLatLng(at);
-    targetMarker.setTooltipContent(label);
-    return;
+  const style = {
+    color: token("--panel"),
+    fillColor: token(active ? "--accent" : "--crit"),
+  };
+  if (marker) {
+    marker.setLatLng(at).setStyle(style).setTooltipContent(label);
+    return marker;
   }
-  targetMarker = L.circleMarker(at, {
+  return L.circleMarker(at, {
+    ...style,
     radius: 7,
-    color: "#ffffff",
     weight: 2,
-    fillColor: "#e5484d",
     fillOpacity: 1,
-    interactive: false, // a click on the target goes to the map, so it can be picked again
-  }).addTo(map);
-  targetMarker.bindTooltip(label, { permanent: true, direction: "top", offset: [0, -8], className: "drone-tag" });
+    interactive: false, // a target is never a hit target for picking
+  }).addTo(map).bindTooltip(label, { permanent: true, direction: "top", offset: [0, -8], className: "drone-tag" });
+}
+
+function syncTargets(): void {
+  targetMarker = drawTarget(targetMarker, mapPick.target, false);
+  flightTargetMarker = drawTarget(flightTargetMarker, flightTarget.value, true);
 }
 
 /** The point picked for the next SkyhaulAI message, while it is pending. */
@@ -389,7 +422,7 @@ onMounted(() => {
   map.on("click", (event: L.LeafletMouseEvent) => {
     if (mapPick.active) mapPick.pick(event.latlng.lat, event.latlng.lng);
   });
-  syncTarget();
+  syncTargets();
   syncPin();
   syncPlacement();
   syncRoute();
@@ -420,7 +453,7 @@ onMounted(() => {
 watch(() => fleet.list, () => sync(), { flush: "post" });
 watch(() => selection.selectedId, () => sync(), { flush: "post" });
 watch(() => selection.follow, () => sync(), { flush: "post" }); // turning Follow on centres at once
-watch(() => mapPick.target, () => syncTarget(), { flush: "post" });
+watch([() => mapPick.target, flightTarget], syncTargets, { flush: "post" });
 watch(() => mapPick.route, () => syncRoute(), { flush: "post" });
 watch(() => mapPick.pin, () => syncPin(), { flush: "post" });
 watch(() => [mapPick.positions, mapPick.placing, mapPick.pinning] as const, () => syncPlacement(), { flush: "post" });
@@ -440,6 +473,7 @@ watch(
   () => {
     applyTiles();
     sync(true);
+    syncTargets();
     syncPin();
     syncPlacement();
     syncRoute();
@@ -449,6 +483,7 @@ watch(
 
 onBeforeUnmount(() => {
   targetMarker = null;
+  flightTargetMarker = null;
   pinMarker = null;
   placementLayer = null;
   trailLayer = null;
