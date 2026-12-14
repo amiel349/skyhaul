@@ -1045,4 +1045,60 @@ describe("FleetMap", () => {
     await expect.element(label).not.toBeInTheDocument();
     await settleCanvas();
   });
+
+  it("centres a drone picked in the list once, animated, at the same zoom, without turning on Follow", async () => {
+    const { pinia } = await renderMap(
+      droneFaketory.build({ id: "d1", state: liveStateFaketory.build({ position: at(32.0, 34.8) }) }),
+      droneFaketory.build({ id: "d2", name: "Bravo", state: liveStateFaketory.build({ position: at(32.05, 34.85) }) }),
+    );
+    await expect.element(marker("Bravo")).toBeInTheDocument();
+    const selection = useSelectionStore(pinia);
+    const pan = vi.spyOn(L.Map.prototype, "panTo");
+    const zoomed = vi.spyOn(L.Map.prototype, "setZoom");
+    pan.mockClear();
+
+    selection.select("d2", { centre: true });
+
+    await vi.waitFor(() => expect(pan).toHaveBeenCalledTimes(1));
+    expect(pan).toHaveBeenCalledWith([32.05, 34.85], { animate: true });
+    expect(zoomed).not.toHaveBeenCalled();
+    expect(selection.follow).toBe(false);
+    await settleCanvas();
+  });
+
+  it("does not move the map for a marker selection, a drone with no position, or while picking", async () => {
+    const { pinia } = await renderMap(
+      droneFaketory.build({ id: "d1", name: "Alpha", state: liveStateFaketory.build({ position: at(32.0, 34.8) }) }),
+      droneFaketory.build({ id: "d2", name: "Unplaced", state: liveStateFaketory.build({ position: null }) }),
+    );
+    await expect.element(marker("Alpha")).toBeInTheDocument();
+    const selection = useSelectionStore(pinia);
+    const pan = vi.spyOn(L.Map.prototype, "panTo");
+    pan.mockClear();
+
+    selection.select("d1"); // what a marker click does
+    await expect.element(marker("Alpha")).toHaveAttribute("data-selected", "true");
+    selection.select("d2", { centre: true });
+    useMapPickStore(pinia).start();
+    selection.select("d1", { centre: true });
+    await settleCanvas();
+
+    expect(pan).not.toHaveBeenCalled();
+  });
+
+  it("centres without animation when the user asks for reduced motion", async () => {
+    // Vitest's browser page cannot emulate a media feature, so the query's answer is stubbed for this one test.
+    const real = window.matchMedia.bind(window);
+    vi.spyOn(window, "matchMedia").mockImplementation((query) =>
+      query === "(prefers-reduced-motion: reduce)" ? { ...real(query), matches: true, addEventListener() {}, removeEventListener() {} } : real(query));
+    const { pinia } = await renderMap(droneFaketory.build({ id: "d1", name: "Alpha", state: liveStateFaketory.build({ position: at(32.0, 34.8) }) }));
+    await expect.element(marker("Alpha")).toBeInTheDocument();
+    const pan = vi.spyOn(L.Map.prototype, "panTo");
+    pan.mockClear();
+
+    useSelectionStore(pinia).select("d1", { centre: true });
+
+    await vi.waitFor(() => expect(pan).toHaveBeenCalledWith([32.0, 34.8], { animate: false }));
+    await settleCanvas();
+  });
 });

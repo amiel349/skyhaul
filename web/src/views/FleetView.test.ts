@@ -1,3 +1,4 @@
+import L from "leaflet";
 import { alertFaketory, droneFaketory, droneStateEventFaketory, liveStateFaketory, missionFaketory, sandboxFaketory, userFaketory } from "../../tests/faketories";
 import { page, userEvent } from "vitest/browser";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -112,6 +113,24 @@ describe("FleetView", () => {
 
     await expect.poll(() => useSelectionStore(pinia).selectedId).toBe("d1");
     expect(useFleetStore(pinia).drones.get("d1")?.name).toBe("Alpha");
+  });
+
+  it("centres the map once on a drone picked in the fleet list, with the keyboard too", async () => {
+    fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Courier", state: liveStateFaketory.build({ position: { lat: 32.04, lon: 34.83, altitude_m: 20, heading_deg: 0, ground_speed_mps: 5 } }) }));
+    const { pinia, router } = await renderView();
+    const row = page.getByRole("button", { name: /ID d1\./ });
+    await expect.element(row).toBeInTheDocument();
+    const pan = vi.spyOn(L.Map.prototype, "panTo");
+    pan.mockClear();
+
+    (row.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+
+    await expect.poll(() => router.currentRoute.value.fullPath).toBe("/drones/d1");
+    expect(pan).toHaveBeenCalledTimes(1);
+    expect(pan).toHaveBeenCalledWith([32.04, 34.83], expect.anything());
+    expect(useSelectionStore(pinia).follow).toBe(false);
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   });
 
   it("flags an id in the URL that the API does not know", async () => {

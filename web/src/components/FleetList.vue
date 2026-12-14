@@ -103,7 +103,7 @@ const etaOf = (drone: FleetDrone): string | null => eta.forDrone(drone.id);
           :aria-pressed="selection.selectedId === drone.id"
           :data-selected="selection.selectedId === drone.id"
           :data-testid="`fleet-row-${drone.id}`"
-          @click="selection.select(drone.id)"
+          @click="selection.select(drone.id, { centre: true })"
         >
           <span class="details">
             <span class="identity">

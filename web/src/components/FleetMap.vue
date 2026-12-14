@@ -10,6 +10,7 @@ import { useConnectionStore } from "../stores/connection";
 import { useEtaStore } from "../stores/eta";
 import { useFleetStore } from "../stores/fleet";
 import { useMapPickStore } from "../stores/mapPick";
+import { useMediaQuery } from "../layout/useMediaQuery";
 import { useSelectionStore } from "../stores/selection";
 import { token, useThemeStore } from "../theme/theme";
 import AppIcon from "./AppIcon.vue";
@@ -50,6 +51,7 @@ function tileUrl(): string | undefined {
 const fleet = useFleetStore();
 const selection = useSelectionStore();
 const mapPick = useMapPickStore();
+const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
 const commands = useCommandsStore();
 const connection = useConnectionStore();
 const eta = useEtaStore();
@@ -453,6 +455,14 @@ onMounted(() => {
 watch(() => fleet.list, () => sync(), { flush: "post" });
 watch(() => selection.selectedId, () => sync(), { flush: "post" });
 watch(() => selection.follow, () => sync(), { flush: "post" }); // turning Follow on centres at once
+// A drone picked in the fleet list comes into view once, at the current zoom (#285). A marker click
+// does not ask: the drone is already in view. Not while picking, so the map stays under the click.
+watch(() => selection.centreRequest, (request) => {
+  const position = request && fleet.drones.get(request.id)?.state?.position;
+  if (!map || !position || mapPick.active) return;
+  takeOver();
+  map.panTo([position.lat, position.lon], { animate: !reducedMotion.value });
+}, { flush: "post" });
 watch(
   [selectedDrone, () => mapPick.target, flightTarget, () => theme.resolved],
   syncSelectedPoints,
