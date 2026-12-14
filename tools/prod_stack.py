@@ -208,6 +208,8 @@ def edge_snippet(token: str) -> str:
         "set $skyhaul_client_ip $http_cf_connecting_ip;\n"
         "set $skyhaul_country $http_cf_ipcountry;\n"
         f'set $skyhaul_edge "{token}";\n'
+        "# Visitors reach Cloudflare over https only: the live updates' origin check needs it.\n"
+        "set $skyhaul_proto https;\n"
     )
 
 

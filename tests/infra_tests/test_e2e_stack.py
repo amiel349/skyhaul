@@ -187,8 +187,10 @@ def test_the_proxy_keeps_the_browsers_host_and_drops_forwarding_claims(location:
 
     assert "proxy_set_header Host $http_host;" in block
     assert "proxy_set_header Origin" not in block
-    for header in ("Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto"):
+    for header in ("Forwarded", "X-Forwarded-For", "X-Forwarded-Host"):
         assert f'proxy_set_header {header} "";' in block
+    # The scheme only from nginx's own variable: blank unless the demo host's snippet sets it.
+    assert "proxy_set_header X-Forwarded-Proto $skyhaul_proto;" in block
     # The trusted edge's headers come only from nginx's own variables (ADR 0027).
     for header, variable in (
         ("X-Skyhaul-Client-IP", "$skyhaul_client_ip"),
@@ -202,9 +204,10 @@ def test_the_trusted_edge_variables_are_empty_unless_the_demo_host_mounts_its_sn
     conf = (e2e_stack.ROOT / "deploy/web/nginx.conf").read_text()
     server = conf.split("location ")[0]
 
-    for variable in ("$skyhaul_client_ip", "$skyhaul_country", "$skyhaul_edge"):
+    include = server.index("include /etc/nginx/edge.d/*.conf;")
+    for variable in ("$skyhaul_client_ip", "$skyhaul_country", "$skyhaul_edge", "$skyhaul_proto"):
         assert f'set {variable} "";' in server
-    assert server.index('set $skyhaul_edge "";') < server.index("include /etc/nginx/edge.d/*.conf;")
+        assert server.index(f'set {variable} "";') < include
 
 
 def test_no_e2e_port_is_a_dev_port() -> None:
