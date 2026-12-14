@@ -45,6 +45,39 @@ function post(status: number, options: RespondWithOptions) {
   });
 }
 
+interface FlyToRespondWithOptions extends Pick<RespondWithOptions, "retryAfter" | "detail" | "fields"> {
+  confirmed?: number;
+  dispatchUncertain?: boolean;
+}
+
+function postFlyTo(status: number, options: FlyToRespondWithOptions) {
+  return http.post(apiUrl("/drones/:id/fly-to"), async ({ params, request }) => {
+    const body = (await request.json()) as Body<"/drones/{drone_id}/fly-to", "post">;
+    const droneId = String(params.id);
+    fakeDb.commands.flyToRequests.push({ droneId, body });
+    if (status === 202) {
+      return HttpResponse.json<Ok<"/drones/{drone_id}/fly-to", "post", 202>>(
+        { commands: fakeDb.commands.createFlyTo(droneId, body, 3) }, { status },
+      );
+    }
+    const error: ApiError = {
+      error: status === 409 ? "drone_not_landed" : (errorCodes[status] ?? "error"),
+      detail: options.detail ?? "Could not send the flight",
+      fields: options.fields,
+      request_id: "00000000-0000-4000-8000-0000000000f2",
+    };
+    const headers = new Headers();
+    if (options.retryAfter !== undefined) headers.set("Retry-After", String(options.retryAfter));
+    if (status === 503) {
+      const confirmed = options.confirmed ?? 0;
+      const rows = fakeDb.commands.createFlyTo(droneId, body, confirmed);
+      headers.set("X-Confirmed-Command-Ids", rows.slice(0, confirmed).map(({ id }) => id).join(","));
+      headers.set("X-Dispatch-Uncertain", String(options.dispatchUncertain ?? false));
+    }
+    return HttpResponse.json(error, { status, headers });
+  });
+}
+
 export const commandEndpoints = {
   /** Registered once for every test by the browser setup. */
   happyPath: [
@@ -62,10 +95,14 @@ export const commandEndpoints = {
       });
     }),
     post(202, {}),
+    postFlyTo(202, {}),
   ],
   /** Override: POST answers `status` (202 stores a SENT command). Use with `worker.use(...)`. */
   respondWith(status: number, options: RespondWithOptions = {}) {
     return post(status, options);
+  },
+  flyToRespondWith(status: number, options: FlyToRespondWithOptions = {}) {
+    return postFlyTo(status, options);
   },
   /** Override: GET of a command history answers `status` with no body. */
   listRespondWith(status: number) {

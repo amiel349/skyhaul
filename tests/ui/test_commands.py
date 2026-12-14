@@ -7,12 +7,26 @@ import re
 import pytest
 from playwright.sync_api import expect
 
-from tests.infra.api.models import CommandStatus, GeoPoint
+from tests.infra.api.models import CommandStatus, Drone, GeoPoint
+from tests.infra.drones.factory import DroneFactory, DroneReserve
 from tests.infra.drones.replies import Nack
+from tests.infra.utils.geo import distance_m
 from tests.ui.infra.facade import UiSkyhaul
 
 NORTH_DEGREES = 0.002
 REFUSAL = "battery reserve too small for this flight"
+SHORT_FLIGHT_DEGREES = 0.001
+ARRIVAL_RADIUS_M = 3
+
+
+def _hovering_at(drone: Drone, target: GeoPoint) -> bool:
+    state = drone.state
+    return (
+        state is not None
+        and state.flight_state == "HOVERING"
+        and state.position is not None
+        and distance_m(state.position, target) <= ARRIVAL_RADIUS_M
+    )
 
 
 class TestDispatcherCommands:
@@ -24,7 +38,9 @@ class TestDispatcherCommands:
         target = GeoPoint(lat=round(courier.home.lat + NORTH_DEGREES, 6), lon=courier.home.lon)
         dispatcher = skyhaul.dispatcher
         fleet_page = dispatcher.ui.fleet.open()
-        fleet_page.fleet_list.row(courier.id).select()
+        row = fleet_page.fleet_list.row(courier.id)
+        row.select()
+        expect(row.locators.flight_state).to_have_attribute("data-state", "HOVERING")
 
         fleet_page.command_form.send(
             "GOTO", {"lat": target.lat, "lon": target.lon, "altitude_m": 15}
@@ -60,11 +76,16 @@ class TestDispatcherCommands:
         (stored,) = dispatcher.api.drones.commands(courier.id)
         assert (stored.status, stored.nack_reason) == (CommandStatus.NACKED, "BATTERY_TOO_LOW")
 
+    @pytest.fixture(scope="class")
+    @classmethod
+    def reserve(cls, suite_drones: DroneFactory) -> DroneReserve:
+        return suite_drones.reserve(2)
+
     @pytest.mark.real_sim
     def test_arm_then_take_off_from_the_form_are_acked_and_the_drone_leaves_the_ground(
-        self, skyhaul: UiSkyhaul
+        self, skyhaul: UiSkyhaul, reserve: DroneReserve
     ) -> None:
-        courier = skyhaul.drones.launch()
+        courier = reserve.take()
         dispatcher = skyhaul.dispatcher
         fleet_page = dispatcher.ui.fleet.open()
         row = fleet_page.fleet_list.row(courier.id)
@@ -86,3 +107,38 @@ class TestDispatcherCommands:
             ("TAKEOFF", CommandStatus.ACKED, dispatcher.user.id),
             ("ARM", CommandStatus.ACKED, dispatcher.user.id),
         ]
+
+    @pytest.mark.real_sim
+    def test_one_go_to_takes_a_landed_drone_to_its_destination(
+        self, skyhaul: UiSkyhaul, reserve: DroneReserve
+    ) -> None:
+        courier = reserve.take()
+        target = GeoPoint(
+            lat=round(courier.home.lat + SHORT_FLIGHT_DEGREES, 6), lon=round(courier.home.lon, 6)
+        )
+        dispatcher = skyhaul.dispatcher
+        fleet_page = dispatcher.ui.fleet.open()
+        row = fleet_page.fleet_list.row(courier.id)
+        row.select()
+        expect(row.locators.flight_state).to_have_attribute("data-state", "LANDED")
+
+        fleet_page.command_form.send(
+            "GOTO", {"lat": target.lat, "lon": target.lon, "altitude_m": 8}
+        )
+
+        latest = fleet_page.command_log.latest
+        expect(latest.locators.type).to_have_text("Go to")
+        expect(latest.status.locators.text).to_have_attribute("data-state", "ACKED")
+        skyhaul.drones.wait_for_flight(
+            lambda: dispatcher.api.drones.get(courier.id),
+            lambda drone: _hovering_at(drone, target),
+            description=f"{courier.id} to take off and hover at the Go to point",
+        )
+        expect(row.locators.flight_state).to_have_attribute("data-state", "HOVERING")
+        sent = dispatcher.api.drones.commands(courier.id)
+        assert [(command.type, command.status) for command in sent] == [
+            ("GOTO", CommandStatus.ACKED),
+            ("TAKEOFF", CommandStatus.ACKED),
+            ("ARM", CommandStatus.ACKED),
+        ]
+        assert len({command.correlation_id for command in sent}) == 1

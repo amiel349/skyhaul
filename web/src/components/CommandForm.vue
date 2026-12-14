@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, useId, useTemplateRef, watch } from "vue";
 import type { Command, DirectCommandType, DroneLiveState, Mission } from "../api/types";
 import { blockedReason } from "../commands/availability";
-import { COMMAND_LABEL, commandOutcome } from "../commands/outcome";
+import { COMMAND_LABEL, FLY_TO_LABEL, commandLabel, commandOutcome, flyToOutcome } from "../commands/outcome";
 import { COMMAND_TYPES, FIELDS, parsePoint, validatePayload, type FieldErrors, type FieldName } from "../commands/payload";
 import { useCommandsStore } from "../stores/commands";
 import { useConnectionStore } from "../stores/connection";
@@ -49,27 +49,41 @@ const reportedMission = computed(() => {
   const mission = id ? missions.byId.get(id) : undefined;
   return mission?.drone_id === props.droneId ? mission : undefined;
 });
-const redirect = computed(() => {
-  if (type.value !== "GOTO") return null;
+const liveMission = computed(() => {
   const reported = reportedMission.value;
-  const current = props.abortMission ?? (reported && isLive(reported.state) ? reported : missions.liveOf(props.droneId));
-  return current ? { id: current.id, title: missions.titleOf(current) } : null;
+  return props.abortMission ?? (reported && isLive(reported.state) ? reported : missions.liveOf(props.droneId));
 });
-const missionUnknown = computed(() =>
-  type.value === "GOTO" && !redirect.value && Boolean(props.liveState?.mission_id) && !reportedMission.value,
+const redirect = computed(() => {
+  const current = liveMission.value;
+  return type.value === "GOTO" && current ? { id: current.id, title: missions.titleOf(current) } : null;
+});
+const unknownMission = computed(() =>
+  !liveMission.value && Boolean(props.liveState?.mission_id) && !reportedMission.value,
 );
 const gotoTargetFields = FIELDS.GOTO.filter(({ name }) => name !== "speed_mps");
 
 const updatesLive = computed(() => connection.status === "live" && !props.linkLost && props.liveState?.link !== "LOST");
 const lastPhase = computed(() => props.liveState?.flight_state);
 const ground = computed(() => lastPhase.value === "LANDED" || lastPhase.value === "ARMED");
+const landedGoTo = computed(() => lastPhase.value === "LANDED" && !liveMission.value && !unknownMission.value);
+const actionLabel = (command: DirectCommandType): string =>
+  command === "GOTO" && landedGoTo.value ? FLY_TO_LABEL : COMMAND_LABEL[command];
+const submitLabel = computed(() => {
+  if (sending.value) return "Sending…";
+  if (props.abortMission) return "Review Go to";
+  if (landedGoTo.value && type.value === "GOTO") return FLY_TO_LABEL;
+  return `Send ${COMMAND_LABEL[type.value]}`;
+});
 const fields = computed(() => redirect.value ? gotoTargetFields : FIELDS[type.value]);
 
 // What the drone is certain to refuse now (commands/availability.ts).
 const reasons = computed(
   () =>
     new Map(
-      COMMAND_TYPES.map((name) => [name, blockedReason(name, props.liveState, updatesLive.value)] as const),
+      COMMAND_TYPES.map((name) => {
+        const checked = name === "GOTO" && landedGoTo.value ? "ARM" : name;
+        return [name, blockedReason(checked, props.liveState, updatesLive.value)] as const;
+      }),
     ),
 );
 // The three commands a dispatcher sends most. Every command stays under More commands.
@@ -82,7 +96,7 @@ const quickOptions = computed(() => QUICK.map((option) => ({ ...option, disabled
 const typeOptions = computed(() =>
   COMMAND_TYPES.map((name) => ({
     value: name,
-    label: COMMAND_LABEL[name],
+    label: actionLabel(name),
     disabled: Boolean(reasons.value.get(name)),
   })),
 );
@@ -90,7 +104,7 @@ const typeOptions = computed(() =>
 const unavailable = computed(() => {
   const byReason = new Map<string, string[]>();
   for (const [name, reason] of reasons.value) {
-    if (reason) byReason.set(reason, [...(byReason.get(reason) ?? []), COMMAND_LABEL[name]]);
+    if (reason) byReason.set(reason, [...(byReason.get(reason) ?? []), actionLabel(name)]);
   }
   return [...byReason].map(([reason, names]) => ({ reason, names: names.join(", ") }));
 });
@@ -102,11 +116,6 @@ const redirectBusy = computed(() => {
   const latest = commands.forDrone(props.droneId).find((row) => row.mission_id === id && row.type === "GOTO");
   return latest?.status === "PENDING" || latest?.status === "SENT";
 });
-const blocked = computed(() =>
-  reasons.value.get(type.value)
-    ?? (missionUnknown.value ? "Mission details are unavailable" : null)
-    ?? (redirectBusy.value ? "Waiting for the drone’s reply" : null),
-);
 
 const infoRoot = ref<HTMLElement | null>(null);
 const infoButton = ref<InstanceType<typeof IconButton> | null>(null);
@@ -114,11 +123,20 @@ const info = usePopover(infoRoot, () => infoButton.value?.focus());
 const infoId = useId();
 
 // The answer to the command just sent shows right under the action, and follows it to its ACK, NACK or timeout.
-const sent = shallowRef<Command | null>(null);
-const lastResult = computed(() => {
-  const command = sent.value;
-  return command ? commands.forDrone(command.drone_id).find((row) => row.id === command.id) ?? command : null;
-});
+const sent = shallowRef<Command[]>([]);
+const liveResults = computed(() => sent.value.map((command) =>
+  commands.forDrone(command.drone_id).find((row) => row.id === command.id) ?? command,
+));
+const lastResult = computed(() => liveResults.value.at(-1));
+const waitingForFlyTo = computed(() =>
+  type.value === "GOTO" && liveResults.value.length > 1
+  && liveResults.value.some(({ status }) => status === "PENDING" || status === "SENT"),
+);
+const blocked = computed(() =>
+  reasons.value.get(type.value)
+    ?? (type.value === "GOTO" && unknownMission.value ? "Mission details are unavailable" : null)
+    ?? ((redirectBusy.value || waitingForFlyTo.value) ? "Waiting for the drone’s reply" : null),
+);
 let sentTarget: typeof mapPick.target = null;
 watch(() => lastResult.value?.status, (status) => {
   if (status === "ACKED" && type.value === "GOTO" && sentTarget && mapPick.target === sentTarget) mapPick.setTarget(null);
@@ -126,7 +144,10 @@ watch(() => lastResult.value?.status, (status) => {
 
 const outcome = computed(() => {
   const row = lastResult.value;
-  return row ? commandOutcome(row, COMMAND_LABEL[row.type as DirectCommandType] ?? row.type) : null;
+  if (!row) return null;
+  return liveResults.value.length > 1
+    ? flyToOutcome(liveResults.value)
+    : commandOutcome(row, commandLabel(row.type));
 });
 
 const showRedirectWarning = computed(() => redirect.value && (!outcome.value || !redirectBusy.value));
@@ -144,7 +165,7 @@ let submittedDraft: { type: DirectCommandType; values: Partial<Record<FieldName,
 function stashDraft(): void {
   const sentValues = submittedDraft?.values;
   const matchesSent = submittedDraft?.type === type.value && FIELDS[type.value].every((field) => values[field.name] === sentValues?.[field.name]);
-  if (matchesSent && (sending.value || (lastResult.value && lastResult.value.status !== "NACKED"))) {
+  if (matchesSent && (sending.value || (lastResult.value && !liveResults.value.some((row) => row.status === "NACKED")))) {
     selection.commandDrafts.delete(draftOwner);
   } else if (Object.values(values).some((value) => value.trim())) {
     selection.commandDrafts.set(draftOwner, { type: type.value, values: { ...values } });
@@ -160,7 +181,7 @@ watch(() => props.droneId, (id) => {
   restored = selection.commandDrafts.get(id);
   aircraftGeneration++;
   chosen = Boolean(restored || lastPhase.value);
-  sent.value = null;
+  sent.value = [];
   type.value = restored?.type ?? suggested.value;
 });
 watch(lastPhase, (phase) => {
@@ -242,7 +263,7 @@ async function submit(confirmed = false): Promise<void> {
   if (sending.value || blocked.value) return;
   chosen = true;
   error.value = null;
-  sent.value = null;
+  sent.value = [];
   const mission = redirect.value;
   const checked = validatePayload(type.value, mission ? { ...values, speed_mps: undefined } : values);
   if (!checked.ok) {
@@ -259,29 +280,34 @@ async function submit(confirmed = false): Promise<void> {
   const submitted = aircraftGeneration;
   const submittedType = type.value;
   submittedDraft = { type: submittedType, values: { ...values } };
-  const label = COMMAND_LABEL[submittedType];
+  const label = actionLabel(submittedType);
+  const isFlyTo = submittedType === "GOTO" && landedGoTo.value;
   const target = mapPick.target;
   sending.value = true;
   try {
-    if (mission) {
-      const { lat, lon, altitude_m } = checked.payload;
-      if (lat === undefined || lon === undefined || altitude_m === undefined) return;
+    const { lat, lon, altitude_m, speed_mps } = checked.payload;
+    const point = lat === undefined || lon === undefined || altitude_m === undefined
+      ? null : { lat, lon, altitude_m };
+    if ((mission || isFlyTo) && !point) return;
+    if (mission && point) {
       const [command] = await missions.act(mission.id, "abort", {
         action: "GOTO",
-        target: { lat, lon, altitude_m },
+        target: point,
       }) ?? [];
       if (submitted !== aircraftGeneration) return;
       if (command) {
         sentTarget = target?.lat === lat && target?.lon === lon ? target : null;
-        sent.value = command;
+        sent.value = [command];
       } else show(missions.actionError.get(mission.id) ?? "Could not send Go to");
       return;
     }
-    const result = await commands.send(props.droneId, submittedType, checked.payload);
+    const result = isFlyTo && point
+      ? await commands.flyTo(props.droneId, { ...point, speed_mps })
+      : await commands.send(props.droneId, submittedType, checked.payload);
     if (submitted !== aircraftGeneration) return;
     if (result.ok) {
-      sent.value = result.command;
-      sentTarget = submittedType === "GOTO" && target?.lat === checked.payload.lat && target?.lon === checked.payload.lon ? target : null;
+      sentTarget = submittedType === "GOTO" && target?.lat === lat && target?.lon === lon ? target : null;
+      sent.value = "commands" in result ? result.commands : [result.command];
       return;
     }
     if (type.value !== submittedType) {
@@ -326,6 +352,16 @@ async function submit(confirmed = false): Promise<void> {
         :options="quickOptions"
         @update:model-value="void pickQuick($event)"
       />
+      <AppButton
+        v-else-if="landedGoTo && type !== 'GOTO'"
+        size="sm"
+        :disabled="Boolean(reasons.get('GOTO'))"
+        :reason="reasons.get('GOTO') ?? undefined"
+        data-testid="command-quick-goto"
+        @click="void pickQuick('GOTO')"
+      >
+        {{ FLY_TO_LABEL }}…
+      </AppButton>
       <span
         v-if="unavailable.length > 0"
         ref="infoRoot"
@@ -446,7 +482,7 @@ async function submit(confirmed = false): Promise<void> {
         @focus="chosen = true"
         @pointerenter="chosen = true"
       >
-        {{ sending ? "Sending…" : abortMission ? "Review Go to" : `Send ${COMMAND_LABEL[type]}` }}
+        {{ submitLabel }}
       </AppButton>
       <AppButton
         v-if="abortMission"
@@ -459,12 +495,12 @@ async function submit(confirmed = false): Promise<void> {
       </AppButton>
     </div>
     <p
-      v-if="blocked && (!redirectBusy || !outcome)"
+      v-if="blocked && (!(redirectBusy || waitingForFlyTo) || !outcome)"
       class="note warn"
       role="status"
       data-testid="command-blocked"
     >
-      {{ COMMAND_LABEL[type] }} is unavailable: {{ blocked }}.
+      {{ actionLabel(type) }} is unavailable: {{ blocked }}.
     </p>
     <AppButton
       v-if="nextAction"
@@ -472,7 +508,7 @@ async function submit(confirmed = false): Promise<void> {
       class="pick"
       @click="pick(nextAction)"
     >
-      Choose {{ COMMAND_LABEL[nextAction] }}
+      Choose {{ actionLabel(nextAction) }}
     </AppButton>
     <p
       v-if="deliveryUncertain"

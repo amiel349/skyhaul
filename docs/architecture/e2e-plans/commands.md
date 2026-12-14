@@ -48,6 +48,12 @@
 
 [test_arm_then_take_off_from_the_form_are_acked_and_the_drone_leaves_the_ground](../../../tests/ui/test_commands.py)
 
+## One Go to takes a landed drone to its destination
+
+**UI · real simulator.** Use a landed drone from the class reserve. Submit one point and altitude in the Go to form. Verify the live Go to acknowledgement, then wait for the drone to hover at the point and check the three accepted commands share one correlation ID. A short route and low altitude bound the flight time. The simulator journey proves the actual takeoff and travel through the deployed endpoint.
+
+[test_one_go_to_takes_a_landed_drone_to_its_destination](../../../tests/ui/test_commands.py)
+
 ## Command sent during confirmed link loss times out
 
 **API · real simulator.** Launch a landed drone and subscribe as the dispatcher. Cut the link and confirm an open LINK_LOST alert for that drone. Send ARM and assert SENT, then match the TIMED_OUT socket event and REST state to the command ID. This exercises the command path during an actual outage. The launch, heartbeat silence and three-second command timeout drive the test's duration. Namespace reset clears the fault.

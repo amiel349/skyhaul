@@ -27,7 +27,9 @@ class CommandFormLocators:
 
     @property
     def send_button(self) -> Locator:
-        return self._root.get_by_role("button", name=re.compile(r"^Send"))
+        return self._root.get_by_role(
+            "button", name=re.compile(r"^(Send .+|Arm, take off and go)$")
+        )
 
 
 class CommandForm:
