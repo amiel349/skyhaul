@@ -1,6 +1,6 @@
 import type { components } from "@contracts/api/copilot-api.v1";
 import { defineStore } from "pinia";
-import { reactive, ref } from "vue";
+import { reactive, ref, watch } from "vue";
 import { api, copilotApi } from "../api/client";
 import { serverNow } from "../api/serverClock";
 import { useCommandsStore } from "./commands";
@@ -44,9 +44,33 @@ function messageError(response: Response, error?: Schemas["Error"]): string {
   return error?.message || "Chat is unavailable.";
 }
 
+/**
+ * The visitor's acknowledgement of the Google data and age notice, kept in this browser until they
+ * untick it: a new simulation or chat does not ask again. Only this flag is saved; the server never
+ * reads it (each message carries it). Change the version when the notice's terms change, so that
+ * everyone is asked again.
+ */
+const NOTICE_KEY = "skyhaul.chat.googleNotice.v1";
+
+function savedNotice(): boolean {
+  try {
+    return localStorage.getItem(NOTICE_KEY) === "accepted";
+  } catch {
+    return false; // storage blocked: ask on each visit
+  }
+}
+
 export const useChatStore = defineStore("chat", () => {
   const turns = ref<ChatTurn[]>([]);
-  const adultNoticeAccepted = ref(false);
+  const adultNoticeAccepted = ref(savedNotice());
+  watch(adultNoticeAccepted, (accepted) => {
+    try {
+      if (accepted) localStorage.setItem(NOTICE_KEY, "accepted");
+      else localStorage.removeItem(NOTICE_KEY);
+    } catch {
+      // Not saved; the choice still applies for this visit.
+    }
+  });
   const busy = ref(false);
   const newChatError = ref("");
   let nextId = 0;
@@ -187,7 +211,7 @@ export const useChatStore = defineStore("chat", () => {
     turns.value = [];
     busy.value = false;
     newChatError.value = "";
-    adultNoticeAccepted.value = false;
+    // The notice's acknowledgement stays: it is the person's, not the simulation's.
     useMapPickStore().clearPin();
   }
   return { turns, adultNoticeAccepted, busy, newChatError, send, confirm, cancel, newChat, reloadPendingCommands, reset };

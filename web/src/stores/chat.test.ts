@@ -1,5 +1,6 @@
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, describe, expect, it as base, vi } from "vitest";
+import { nextTick } from "vue";
 import { noteServerDate, resetServerClock } from "../api/serverClock";
 import { fakeDb } from "../../tests/fake-db";
 import { chatEndpoints, commandEndpoints } from "../../tests/fake-endpoints";
@@ -70,13 +71,33 @@ describe("chat store", () => {
     expect(chat.turns).toEqual([]);
   });
 
-  it("requires fresh consent after a scope change", async ({ chat }) => {
+  it("keeps the visitor's consent after a scope change", async ({ chat }) => {
     chat.adultNoticeAccepted = true;
 
     chat.reset();
     await chat.send(text);
 
-    expect(fakeDb.chat.messages[0]?.adult_notice_accepted).toBe(false);
+    expect(fakeDb.chat.messages[0]?.adult_notice_accepted).toBe(true);
+  });
+
+  it("remembers the consent in this browser, for the next visit", async ({ chat }) => {
+    chat.adultNoticeAccepted = true;
+    await nextTick();
+
+    setActivePinia(createPinia());
+
+    expect(useChatStore().adultNoticeAccepted).toBe(true);
+  });
+
+  it("forgets the consent when the visitor unticks it", async ({ chat }) => {
+    chat.adultNoticeAccepted = true;
+    await nextTick();
+    chat.adultNoticeAccepted = false;
+    await nextTick();
+
+    setActivePinia(createPinia());
+
+    expect(useChatStore().adultNoticeAccepted).toBe(false);
   });
 
   it("sends the displayed proposal ID only once", async ({ chat, proposed }) => {
