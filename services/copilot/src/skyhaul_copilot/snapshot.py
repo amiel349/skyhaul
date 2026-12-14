@@ -23,6 +23,8 @@ ALERT_CODES = (
     "MISSION_FAILED",
 )
 ALERT_SEVERITIES = ("INFO", "WARNING", "CRITICAL")
+ALERT_PAGE = 20
+RECENT_ALERTS_MAX = 25
 
 
 @dataclass(frozen=True)
@@ -150,21 +152,27 @@ def load_snapshot(client: httpx.Client, owner: Owner) -> Snapshot:
 
 
 def with_recent_alerts(client: httpx.Client, snapshot: Snapshot) -> Snapshot:
-    # Three open alerts per sandbox drone keeps the sample bounded even for staff admins.
+    """The newest open alert of each code per drone, from its ALERT_PAGE newest open alerts.
+    One per code: a drone's repeated MISSION_FAILED (which never clears by itself, #283)
+    cannot push its LOW_BATTERY out of the sample. The sample stays bounded for staff admins:
+    at most one row per code and drone, and RECENT_ALERTS_MAX in all."""
     alerts: list[tuple[str, dict[str, str]]] = []
     truncated = False
     for drone in snapshot.drones:
         page = fleet_get(
-            client, "alerts", params={"limit": 3, "open": "true", "drone_id": drone.id}
+            client, "alerts", params={"limit": ALERT_PAGE, "open": "true", "drone_id": drone.id}
         )
         truncated |= bool(page.get("next_cursor"))
-        for row in _items(page):
+        seen: set[object] = set()
+        for row in _items(page):  # newest first
             code, severity = row.get("code"), row.get("severity")
             if (
                 row.get("drone_id") == drone.id
                 and code in ALERT_CODES
                 and severity in ALERT_SEVERITIES
+                and code not in seen
             ):
+                seen.add(code)
                 alerts.append(
                     (
                         str(row.get("raised_at", "")),
@@ -174,8 +182,8 @@ def with_recent_alerts(client: httpx.Client, snapshot: Snapshot) -> Snapshot:
     recent = sorted(alerts, key=lambda alert: alert[0], reverse=True)
     return replace(
         snapshot,
-        recent_alerts=tuple(alert for _, alert in recent[:25]),
-        alerts_truncated=truncated or len(recent) > 25,
+        recent_alerts=tuple(alert for _, alert in recent[:RECENT_ALERTS_MAX]),
+        alerts_truncated=truncated or len(recent) > RECENT_ALERTS_MAX,
     )
 
 
