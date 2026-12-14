@@ -4,6 +4,7 @@ import { useRoute, useRouter } from "vue-router";
 import AppHeader from "./components/AppHeader.vue";
 import ChatPanel from "./components/ChatPanel.vue";
 import IdleBanner from "./components/IdleBanner.vue";
+import { useDocumentTitle } from "./layout/useDocumentTitle";
 import { useAuthStore } from "./stores/auth";
 import { useChatStore } from "./stores/chat";
 import { useMapPickStore } from "./stores/mapPick";
@@ -17,6 +18,7 @@ const sandbox = useSandboxStore();
 const chat = useChatStore();
 const mapPick = useMapPickStore();
 useThemeStore().init();
+useDocumentTitle();
 
 // Token gone (logout, 401, socket auth error): leave any protected page for the login page. That page
 // never starts a visitor session by itself (ADR 0019).

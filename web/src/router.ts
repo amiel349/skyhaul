@@ -17,6 +17,8 @@ declare module "vue-router" {
     permission?: Permission;
     /** The page fills the window and scrolls inside its own columns (the map page). */
     fill?: boolean;
+    /** The page's name in the browser tab: "<title> · Skyhaul" (layout/useDocumentTitle.ts). */
+    title?: string;
   }
 }
 
@@ -24,18 +26,18 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
   const router = createRouter({
     history,
     routes: [
-      { path: "/", name: "fleet", component: FleetView, meta: { fill: true } },
+      { path: "/", name: "fleet", component: FleetView, meta: { fill: true, title: "Map" } },
       // Same component as "/": the page (and its socket) stays mounted while the selection moves.
-      { path: "/drones/:id", name: "drone", component: FleetView, meta: { fill: true } },
+      { path: "/drones/:id", name: "drone", component: FleetView, meta: { fill: true, title: "Map" } },
       // The drones table. The route named "fleet" is the map page, so this one is "drones".
-      { path: "/drones", name: "drones", component: DronesView },
-      { path: "/missions", name: "missions", component: MissionsView },
-      { path: "/alerts", name: "alerts", component: AlertsView },
+      { path: "/drones", name: "drones", component: DronesView, meta: { title: "Fleet" } },
+      { path: "/missions", name: "missions", component: MissionsView, meta: { title: "Missions" } },
+      { path: "/alerts", name: "alerts", component: AlertsView, meta: { title: "Alerts" } },
       // Admin only. The guard and the nav hide it by role; the server refuses the calls (403) anyway.
-      { path: "/logs", name: "logs", component: LogsView, meta: { permission: "logs:read" } },
-      { path: "/feedback", name: "feedback", component: FeedbackView, meta: { permission: "feedback:read" } },
-      { path: "/login", name: "login", component: LoginView, meta: { public: true } },
-      { path: "/demo-limit", name: "demo-limit", component: DemoLimitView, meta: { public: true } },
+      { path: "/logs", name: "logs", component: LogsView, meta: { permission: "logs:read", title: "Logs" } },
+      { path: "/feedback", name: "feedback", component: FeedbackView, meta: { permission: "feedback:read", title: "Feedback" } },
+      { path: "/login", name: "login", component: LoginView, meta: { public: true, title: "Sign in" } },
+      { path: "/demo-limit", name: "demo-limit", component: DemoLimitView, meta: { public: true, title: "Demo limit" } },
       { path: "/:rest(.*)*", redirect: "/" },
     ],
   });
