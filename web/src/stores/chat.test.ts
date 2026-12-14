@@ -1,11 +1,13 @@
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, describe, expect, it as base, vi } from "vitest";
+import { nextTick } from "vue";
 import { noteServerDate, resetServerClock } from "../api/serverClock";
 import { fakeDb } from "../../tests/fake-db";
 import { chatEndpoints, commandEndpoints } from "../../tests/fake-endpoints";
-import { chatFaketory, commandFaketory } from "../../tests/faketories";
+import { chatFaketory, commandFaketory, userFaketory } from "../../tests/faketories";
 import { server } from "../../tests/node-server";
 import { useChatStore } from "./chat";
+import { useAuthStore } from "./auth";
 import { useCommandsStore } from "./commands";
 import { useMapPickStore } from "./mapPick";
 
@@ -39,6 +41,10 @@ const it = base.extend<{
 
 afterEach(resetServerClock);
 
+function signIn(role: "visitor" | "admin"): void {
+  useAuthStore().user = userFaketory.build({ role });
+}
+
 describe("chat store", () => {
   it("sends only the current message with no consent by default", async ({ chat }) => {
     await chat.send("Hello");
@@ -70,10 +76,56 @@ describe("chat store", () => {
     expect(chat.turns).toEqual([]);
   });
 
-  it("requires fresh consent after a scope change", async ({ chat }) => {
+  it("keeps the visitor's consent after a scope change", async ({ chat }) => {
     chat.adultNoticeAccepted = true;
 
     chat.reset();
+    await chat.send(text);
+
+    expect(fakeDb.chat.messages[0]?.adult_notice_accepted).toBe(true);
+  });
+
+  it("remembers the consent in this browser, for the next visit", async ({ chat }) => {
+    signIn("visitor");
+    chat.adultNoticeAccepted = true;
+    await nextTick();
+
+    setActivePinia(createPinia());
+    signIn("visitor");
+
+    expect(useChatStore().adultNoticeAccepted).toBe(true);
+  });
+
+  it("forgets the consent when the visitor unticks it", async ({ chat }) => {
+    signIn("visitor");
+    chat.adultNoticeAccepted = true;
+    await nextTick();
+    chat.adultNoticeAccepted = false;
+    await nextTick();
+
+    setActivePinia(createPinia());
+    signIn("visitor");
+
+    expect(useChatStore().adultNoticeAccepted).toBe(false);
+  });
+
+  it("does not hand one role's consent to another on the same browser", async ({ chat }) => {
+    signIn("visitor");
+    chat.adultNoticeAccepted = true;
+    await nextTick();
+
+    signIn("admin");
+
+    expect(chat.adultNoticeAccepted).toBe(false);
+  });
+
+  it("stops sending to Google when the consent is withdrawn in another tab", async ({ chat }) => {
+    signIn("visitor");
+    chat.adultNoticeAccepted = true;
+    await nextTick();
+
+    localStorage.removeItem("skyhaul.chat.googleNotice.v1.visitor"); // what the other tab did
+    window.dispatchEvent(new StorageEvent("storage", { key: "skyhaul.chat.googleNotice.v1.visitor" }));
     await chat.send(text);
 
     expect(fakeDb.chat.messages[0]?.adult_notice_accepted).toBe(false);

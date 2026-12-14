@@ -1,8 +1,9 @@
 import type { components } from "@contracts/api/copilot-api.v1";
 import { defineStore } from "pinia";
-import { reactive, ref } from "vue";
+import { computed, getCurrentScope, onScopeDispose, reactive, ref, watch } from "vue";
 import { api, copilotApi } from "../api/client";
 import { serverNow } from "../api/serverClock";
+import { useAuthStore } from "./auth";
 import { useCommandsStore } from "./commands";
 import { useMapPickStore, type Point } from "./mapPick";
 
@@ -44,9 +45,48 @@ function messageError(response: Response, error?: Schemas["Error"]): string {
   return error?.message || "Chat is unavailable.";
 }
 
+/**
+ * The acknowledgement of the Google data and age notice, kept in this browser per role until it is
+ * unticked: a new simulation or chat does not ask again, and a visitor and an admin on one browser
+ * never inherit each other's. Only the flag is saved; the server never reads it (each message
+ * carries it). Change the version when the notice's terms change, so that everyone is asked again.
+ */
+const NOTICE_KEY = "skyhaul.chat.googleNotice.v1";
+const noticeKey = (role: string): string => `${NOTICE_KEY}.${role}`;
+
+function savedNotice(role: string | undefined): boolean {
+  if (!role) return false; // signed out: nobody has agreed
+  try {
+    return localStorage.getItem(noticeKey(role)) === "accepted";
+  } catch {
+    return false; // storage blocked: ask on each visit
+  }
+}
+
 export const useChatStore = defineStore("chat", () => {
   const turns = ref<ChatTurn[]>([]);
-  const adultNoticeAccepted = ref(false);
+  const auth = useAuthStore();
+  const role = computed(() => auth.user?.role);
+  const adultNoticeAccepted = ref(savedNotice(role.value));
+  // Another role signed in: its own choice, never the previous person's.
+  watch(role, (next) => { adultNoticeAccepted.value = savedNotice(next); }, { flush: "sync" });
+  watch(adultNoticeAccepted, (accepted) => {
+    if (!role.value) return;
+    try {
+      if (accepted) localStorage.setItem(noticeKey(role.value), "accepted");
+      else localStorage.removeItem(noticeKey(role.value));
+    } catch {
+      // Not saved; the choice still applies for this visit.
+    }
+  });
+  // Unticked in another tab: stop sending to Google from this one too.
+  const followOtherTabs = (event: StorageEvent): void => {
+    if (event.key === null || (role.value && event.key === noticeKey(role.value))) {
+      adultNoticeAccepted.value = savedNotice(role.value);
+    }
+  };
+  window.addEventListener("storage", followOtherTabs);
+  if (getCurrentScope()) onScopeDispose(() => window.removeEventListener("storage", followOtherTabs));
   const busy = ref(false);
   const newChatError = ref("");
   let nextId = 0;
@@ -187,7 +227,7 @@ export const useChatStore = defineStore("chat", () => {
     turns.value = [];
     busy.value = false;
     newChatError.value = "";
-    adultNoticeAccepted.value = false;
+    // The notice's acknowledgement stays: it is the person's, not the simulation's.
     useMapPickStore().clearPin();
   }
   return { turns, adultNoticeAccepted, busy, newChatError, send, confirm, cancel, newChat, reloadPendingCommands, reset };
