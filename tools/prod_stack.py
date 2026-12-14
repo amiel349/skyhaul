@@ -3,9 +3,10 @@
 
     prod_stack.py check          read `docker compose config --format json` of the production
                                  overlay on stdin; exit 1 with the problems if it must not start
-    prod_stack.py edge-conf ENV OUT
+    prod_stack.py edge-conf ENV OUT [--owner-only]
                                  write nginx's trusted-edge snippet to OUT from EDGE_TOKEN in
-                                 the env file ENV, readable by nginx's group only (run with sudo)
+                                 the env file ENV, readable by nginx's group only (run with sudo);
+                                 --owner-only: the user's own, mode 600 (Docker Desktop on a Mac)
 
 `make prod-up` runs both before every start, and CI runs `check` on the same rendered config, so
 the overlay cannot drift from the rules below without a red build:
@@ -110,23 +111,38 @@ def _image_problems(services: Mapping[str, Any]) -> list[str]:
 
 
 def _network_problems(config: Mapping[str, Any], services: Mapping[str, Any]) -> list[str]:
+    """Membership by the Docker network each key resolves to, not by its Compose key: two keys
+    with one ``name:`` are one network, and an external key can be any network on the host."""
     found: list[str] = []
-    members: dict[str, set[str]] = {}
-    for name, service in services.items():
-        for network in service.get("networks") or {}:
-            members.setdefault(str(network), set()).add(name)
-    tunnels = {name for name in TUNNELS if name in services}
-    if members.get("tunnel", set()) != TUNNEL_MEMBERS | tunnels:
-        found.append("the tunnel network must hold web and cloudflared only")
-    if members.get("proxy", set()) != PROXY_MEMBERS:
-        found.append("the proxy network must hold web, api and copilot only")
-    web_networks = set(services.get("web", {}).get("networks") or {})
-    if web_networks != {"tunnel", "proxy"}:
-        found.append("web must be on the tunnel and proxy networks only")
     networks: Mapping[str, Any] = config.get("networks") or {}
-    for name in ("proxy", "sandbox"):
-        if not (networks.get(name) or {}).get("internal"):
-            found.append(f"the {name} network must be internal")
+
+    def resolved(key: str) -> str:
+        return str((networks.get(key) or {}).get("name") or f"{PROJECT}_{key}")
+
+    for key, network in sorted(networks.items()):
+        if (network or {}).get("external"):
+            found.append(f"the {key} network is external")
+    for key in ("tunnel", "proxy"):
+        if resolved(key) != f"{PROJECT}_{key}":
+            found.append(f"the {key} network must be named {PROJECT}_{key}")
+    members: dict[str, set[str]] = {}
+    for name, service in sorted(services.items()):
+        if "network_mode" in service:
+            # host, or service:web, would share a network stack without joining any network.
+            found.append(f"{name} sets network_mode")
+        for key in service.get("networks") or {}:
+            members.setdefault(resolved(str(key)), set()).add(name)
+    tunnels = {name for name in TUNNELS if name in services}
+    if members.get(f"{PROJECT}_tunnel", set()) != TUNNEL_MEMBERS | tunnels:
+        found.append("the tunnel network must hold web and cloudflared only")
+    if members.get(f"{PROJECT}_proxy", set()) != PROXY_MEMBERS:
+        found.append("the proxy network must hold web, api and copilot only")
+    web_networks = {resolved(str(key)) for key in services.get("web", {}).get("networks") or {}}
+    if web_networks != {f"{PROJECT}_tunnel", f"{PROJECT}_proxy"}:
+        found.append("web must be on the tunnel and proxy networks only")
+    for key in ("proxy", "sandbox"):
+        if not (networks.get(key) or {}).get("internal"):
+            found.append(f"the {key} network must be internal")
     return found
 
 
@@ -196,24 +212,38 @@ def edge_snippet(token: str) -> str:
 
 
 def env_value(env_file: Path, name: str) -> str:
-    """One setting of an env file, without reading the others into anything that prints."""
+    """One setting of an env file, without reading the others into anything that prints.
+
+    A second line for it is refused: Compose would take the last and this the first, and nginx's
+    token would then never match the services' (every visitor one unknown client)."""
     prefix = f"{name}="
-    for line in env_file.read_text(encoding="utf-8").splitlines():
-        if line.startswith(prefix):
-            return line[len(prefix) :].strip()
-    raise ProdStackError(f"{name} is not in {env_file.name}")
+    values = [
+        line[len(prefix) :].strip()
+        for line in env_file.read_text(encoding="utf-8").splitlines()
+        if line.startswith(prefix)
+    ]
+    if not values:
+        raise ProdStackError(f"{name} is not in {env_file.name}")
+    if len(values) > 1:
+        raise ProdStackError(f"{name} is set more than once in {env_file.name}: keep one line")
+    return values[0]
 
 
-def write_edge_conf(out: Path, token: str, *, gid: int = NGINX_GID) -> None:
-    """Replace ``out`` with the snippet, mode 640, group ``gid``: nginx reads it, others cannot."""
+def write_edge_conf(out: Path, token: str, *, gid: int | None = NGINX_GID) -> None:
+    """Replace ``out`` with the snippet, mode 640, group ``gid``: nginx reads it, others cannot.
+
+    ``gid=None`` (``--owner-only``, the rehearsal on a Mac): mode 600, the user's own. Docker
+    Desktop opens a bind mount's source as the Mac user and shows it to the container as owned by
+    the container's user, so nginx reads it; macOS has no group 101 to give it to."""
     text = edge_snippet(token)
     out.parent.mkdir(parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(dir=out.parent, prefix=".edge-")
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as file:
             file.write(text)
-        os.chown(temporary, -1, gid)
-        os.chmod(temporary, 0o640)
+        if gid is not None:
+            os.chown(temporary, -1, gid)
+        os.chmod(temporary, 0o600 if gid is None else 0o640)
         os.replace(temporary, out)
     except BaseException:
         # It holds the token: never leave it behind (without sudo, chown is refused).
@@ -231,9 +261,10 @@ def main(argv: Sequence[str], stdin: Any = sys.stdin) -> int:
             return 1
         print("prod_stack: the production config passes every check")
         return 0
-    if len(argv) == 3 and argv[0] == "edge-conf":
+    if argv[:1] == ["edge-conf"] and len(argv) in (3, 4) and argv[3:] in ([], ["--owner-only"]):
+        gid = None if argv[3:] else NGINX_GID
         try:
-            write_edge_conf(Path(argv[2]), env_value(Path(argv[1]), "EDGE_TOKEN"))
+            write_edge_conf(Path(argv[2]), env_value(Path(argv[1]), "EDGE_TOKEN"), gid=gid)
         except ProdStackError as error:
             print(f"prod_stack: {error}", file=sys.stderr)
             return 1

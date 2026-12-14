@@ -6,7 +6,7 @@ repos:
         args: [--allow-multiple-documents]
         # The overlays use Compose's !override and !reset tags, which this parser does not know.
         # `docker compose config` parses them before every `make e2e-up` (tools/e2e_stack.py) and
-        # every `make prod-up`, and CI's Compose job renders both (tools/prod_stack.py).
+        # every `make prod-up`; CI's E2E and Compose jobs render one each.
         exclude: '^deploy/compose\.(e2e|prod)\.yaml$'
       - id: check-toml
       - id: end-of-file-fixer

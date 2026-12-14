@@ -190,6 +190,40 @@ def test_a_config_that_breaks_a_rule_is_refused(config: dict[str, Any], expected
     assert expected in problems(config)
 
 
+def _with_network(key: str, **network: Any) -> dict[str, Any]:
+    config = _config()
+    config["networks"][key] = network
+    return config
+
+
+@pytest.mark.parametrize(
+    ("config", "expected"),
+    [
+        # A second key with the tunnel's Docker name is the same network.
+        (
+            _with_network("edge", name="skyhaul-prod_tunnel")
+            | {"services": _service("ingestor", networks={"edge": None})["services"]},
+            "the tunnel network must hold web and cloudflared only",
+        ),
+        # Sharing web's network stack, or the host's, joins no network at all.
+        (_service("ingestor", network_mode="service:web"), "ingestor sets network_mode"),
+        (_service("ingestor", network_mode="host"), "ingestor sets network_mode"),
+        # An external tunnel can be the network every service is on.
+        (
+            _with_network("tunnel", external=True, name="skyhaul-prod_default"),
+            "the tunnel network is external",
+        ),
+        (
+            _with_network("proxy", internal=True, name="other"),
+            "the proxy network must be named skyhaul-prod_proxy",
+        ),
+    ],
+)
+def test_a_way_round_the_network_rule_is_refused(config: dict[str, Any], expected: str) -> None:
+    """The reviewer's cases on #261, each rendered by Compose and passed by the first check."""
+    assert expected in problems(config)
+
+
 def test_an_unlisted_internal_network_is_refused() -> None:
     config = _config()
     config["networks"]["proxy"] = {}
@@ -249,6 +283,35 @@ def test_the_snippet_is_readable_by_nginxs_group_only(tmp_path: Path) -> None:
     assert [p.name for p in out.parent.iterdir()] == ["edge.conf"]  # no temporary file left
 
 
+def test_a_token_set_twice_is_refused(tmp_path: Path) -> None:
+    """Compose takes the last line and a first-match reader the first: nginx's token would then
+    never match, and every visitor would be one unknown client."""
+    env = tmp_path / ".env"
+    env.write_text(f"EDGE_TOKEN={TOKEN}\nEDGE_TOKEN={secrets.token_hex(32)}\n", encoding="utf-8")
+
+    with pytest.raises(ProdStackError, match="set more than once"):
+        prod_stack.env_value(env, "EDGE_TOKEN")
+
+
+def test_on_a_mac_the_snippet_is_the_users_own(tmp_path: Path) -> None:
+    out = tmp_path / "edge.conf"
+
+    write_edge_conf(out, TOKEN, gid=None)
+
+    assert stat.S_IMODE(out.stat().st_mode) == 0o600
+    assert out.read_text(encoding="utf-8") == edge_snippet(TOKEN)
+
+
+def test_edge_conf_writes_the_owner_only_snippet_from_the_env_file(tmp_path: Path) -> None:
+    env = tmp_path / ".env"
+    env.write_text(f"EDGE_TOKEN={TOKEN}\n", encoding="utf-8")
+    out = tmp_path / "edge.conf"
+
+    assert prod_stack.main(["edge-conf", str(env), str(out), "--owner-only"]) == 0
+    assert stat.S_IMODE(out.stat().st_mode) == 0o600
+    assert prod_stack.main(["edge-conf", str(env), str(out), "--other"]) == 2
+
+
 def test_the_token_is_read_from_its_own_line_only(tmp_path: Path) -> None:
     env = tmp_path / ".env"
     env.write_text(f"JWT_SECRET=other\nEDGE_TOKEN={TOKEN}\n", encoding="utf-8")
@@ -264,7 +327,7 @@ def test_a_snippet_that_cannot_be_given_to_nginx_leaves_no_copy_of_the_token(
     def refuse(*_: object) -> None:
         raise PermissionError("chown needs root")
 
-    monkeypatch.setattr(prod_stack.os, "chown", refuse)
+    monkeypatch.setattr(os, "chown", refuse)
 
     with pytest.raises(PermissionError):
         write_edge_conf(tmp_path / "edge.conf", TOKEN, gid=101)

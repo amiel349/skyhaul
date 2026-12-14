@@ -177,14 +177,25 @@ check: lint typecheck test test-infra test-counts web-components web-tests-check
 # commit SHA whose images images.yml pushed; prod-up records it in .prod-tag for the others.
 PROD_IMAGES ?= ghcr.io/amiel349
 PROD_TUNNEL ?= named
+# On the VM the snippet is root's, readable by nginx's group (101). Docker Desktop on a Mac opens a
+# bind mount's source as the Mac user, who is not in that group: there it is the user's own file.
+ifeq ($(shell uname -s),Darwin)
+PROD_EDGE_CONF ?= $(HOME)/.skyhaul/edge.conf
+PROD_EDGE_WRITE = python3 tools/prod_stack.py edge-conf .env $(PROD_EDGE_CONF) --owner-only
+else
 PROD_EDGE_CONF ?= /etc/skyhaul/edge.conf
+PROD_EDGE_WRITE = sudo python3 tools/prod_stack.py edge-conf .env $(PROD_EDGE_CONF)
+endif
 TAG ?= $(shell cat .prod-tag 2>/dev/null)
-PROD_COMPOSE = SKYHAUL_IMAGES=$(PROD_IMAGES) SKYHAUL_TAG=$(TAG) SKYHAUL_EDGE_CONF=$(PROD_EDGE_CONF) \
+# down, ps and logs find the containers by project, whatever their images: a stack whose first
+# start failed (no .prod-tag yet) can still be read and stopped.
+PROD_COMPOSE = SKYHAUL_IMAGES=$(PROD_IMAGES) SKYHAUL_TAG=$(or $(TAG),none) SKYHAUL_EDGE_CONF=$(PROD_EDGE_CONF) \
 	docker compose --env-file .env -f deploy/compose.yaml -f deploy/compose.prod.yaml --profile demo
 
 prod-up: ## Demo host: check, then start or update the demo at TAG=<commit sha>
 	@echo "$(TAG)" | grep -qE '^[0-9a-f]{40}$$' || { echo "TAG must be a full commit SHA that images.yml built" >&2; exit 1; }
-	sudo python3 tools/prod_stack.py edge-conf .env $(PROD_EDGE_CONF)
+	@test -z "$$EDGE_TOKEN" || { echo "EDGE_TOKEN is exported in this shell: it would beat .env for Compose but not for nginx's snippet. Unset it." >&2; exit 1; }
+	$(PROD_EDGE_WRITE)
 	$(PROD_COMPOSE) --profile $(PROD_TUNNEL) config --format json | python3 tools/prod_stack.py check
 	$(PROD_COMPOSE) --profile $(PROD_TUNNEL) pull --quiet
 	$(PROD_COMPOSE) --profile $(PROD_TUNNEL) up -d --no-build --wait
@@ -194,9 +205,9 @@ prod-up: ## Demo host: check, then start or update the demo at TAG=<commit sha>
 prod-down: ## Demo host: stop the demo (both tunnels); the data stays in the volumes
 	$(PROD_COMPOSE) --profile named --profile quick down
 
-prod-status: ## Demo host: the tag running, containers, health and memory
-	@echo "Tag: $(TAG)"
-	@$(PROD_COMPOSE) --profile named --profile quick ps --format 'table {{.Service}}\t{{.Status}}'
+prod-status: ## Demo host: the tag of the last good prod-up, each container's image, health and memory
+	@echo "Last good prod-up: $(or $(TAG),none yet)"
+	@$(PROD_COMPOSE) --profile named --profile quick ps --format 'table {{.Service}}\t{{.Image}}\t{{.Status}}'
 	@docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' \
 	  $$($(PROD_COMPOSE) --profile named --profile quick ps -q)
 
