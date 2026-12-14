@@ -426,8 +426,9 @@ def test_the_overlay_turns_the_sandboxes_on_for_the_e2e_simulator_and_nothing_el
     assert e2e_stack.DEMO_SIM_SERVICE not in services
 
 
-def test_only_the_e2e_overlay_turns_the_sandboxes_on() -> None:
-    """Dev, the demo and a plain `docker compose up` read compose.yaml: it keeps them off."""
+def test_only_the_e2e_and_production_overlays_turn_the_sandboxes_on() -> None:
+    """Dev and a plain `docker compose up` read compose.yaml: it keeps them off. The E2E stack
+    and the public demo (ADR 0019, 0027) are the only overlays that turn them on."""
     base = yaml.safe_load((e2e_stack.ROOT / "deploy/compose.yaml").read_text())
     api = base["services"]["api"]["environment"]
     turned_on = {
@@ -438,7 +439,7 @@ def test_only_the_e2e_overlay_turns_the_sandboxes_on() -> None:
 
     assert api["SANDBOX_ENABLED"] == "${SANDBOX_ENABLED:-false}"
     assert api["SIM_CONTROL_URL"] == "${SANDBOX_SIM_URL:-http://drone-sim-demo:8100}"
-    assert turned_on == {"compose.e2e.yaml"}
+    assert turned_on == {"compose.e2e.yaml", "compose.prod.yaml"}
 
 
 @pytest.fixture

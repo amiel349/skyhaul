@@ -1,0 +1,157 @@
+# Production overlay for the public demo (ADR 0027, docs/architecture/m7-deploy.md). Layered over
+# compose.yaml by `make prod-up` on the demo host, never by hand, and checked before every start by
+# tools/prod_stack.py (CI checks the same rendered config):
+#
+#   docker compose --env-file .env -f deploy/compose.yaml -f deploy/compose.prod.yaml \
+#     --profile demo --profile <named|quick> ...
+#
+# - Nothing is published on the host. Visitors arrive through Cloudflare's tunnel: cloudflared
+#   dials out, and is the only container that can reach web. `ports: !reset []` removes the base
+#   file's ports; leaving ports out, or `ports: []`, would keep them (Compose merges lists).
+# - nginx vouches for the CF-* headers that reach it, so web shares the `tunnel` network with
+#   cloudflared only and the internal `proxy` network with api and copilot only. The ingestor,
+#   the simulator and the data stores cannot reach it.
+# - Images come from GHCR at one tag, the commit SHA (images.yml). Nothing is built here.
+# - The demo is on: visitor sandboxes with at most 20 drones, Secure cookies, the trusted edge.
+# - Each long-running container restarts when it exits, has a memory cap (the VM has 4 GB; the
+#   whole stack used about 480 MB with 25 drones) and keeps at most 30 MB of logs.
+name: skyhaul-prod
+
+x-logging: &logging
+  # Bounded logs: the VM's disk is 20 GB for 90 days.
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+x-api-image: &api-image ${SKYHAUL_IMAGES:?run make prod-up}/skyhaul-api:${SKYHAUL_TAG:?run make prod-up TAG=<sha>}
+
+services:
+  postgres:
+    ports: !reset []
+    restart: unless-stopped
+    mem_limit: 768m
+    logging: *logging
+
+  rabbitmq:
+    ports: !reset []
+    restart: unless-stopped
+    mem_limit: 768m
+    logging: *logging
+
+  redis:
+    ports: !reset []
+    restart: unless-stopped
+    mem_limit: 256m
+    logging: *logging
+
+  migrate:
+    image: *api-image
+    build: !reset null
+    logging: *logging
+
+  broker-init:
+    image: *api-image
+    build: !reset null
+    logging: *logging
+
+  api:
+    image: *api-image
+    build: !reset null
+    ports: !reset []
+    environment:
+      AUTH_COOKIE_SECURE: "true"
+      SANDBOX_ENABLED: "true"
+      SANDBOX_MAX_DRONES_TOTAL: "20"
+      SIM_CONTROL_URL: http://drone-sim-demo:8100
+      TRUSTED_EDGE: cloudflare
+    networks: [default, sandbox, chat, proxy]
+    depends_on:
+      drone-sim-demo: { condition: service_healthy }
+    restart: unless-stopped
+    mem_limit: 768m
+    logging: *logging
+
+  copilot:
+    image: ${SKYHAUL_IMAGES:?run make prod-up}/skyhaul-copilot:${SKYHAUL_TAG:?run make prod-up TAG=<sha>}
+    build: !reset null
+    ports: !reset []
+    environment:
+      COPILOT_ALLOW_UNKNOWN_COUNTRY: "false"
+      TRUSTED_EDGE: cloudflare
+    networks: [chat, proxy]
+    restart: unless-stopped
+    mem_limit: 384m
+    logging: *logging
+
+  ingestor:
+    image: ${SKYHAUL_IMAGES:?run make prod-up}/skyhaul-ingestor:${SKYHAUL_TAG:?run make prod-up TAG=<sha>}
+    build: !reset null
+    mem_limit: 384m
+    logging: *logging
+
+  drone-sim-demo:
+    image: ${SKYHAUL_IMAGES:?run make prod-up}/skyhaul-drone-sim:${SKYHAUL_TAG:?run make prod-up TAG=<sha>}
+    build: !reset null
+    mem_limit: 512m
+    logging: *logging
+
+  # The UI and the only door in: static files, /api, /socket.io and the copilot proxied on one
+  # origin. The trusted-edge snippet (scripts/prod-edge-conf.sh, outside the repository, readable
+  # by nginx's group only) sets the client address, country and EDGE_TOKEN from Cloudflare's
+  # headers; without it the three stay blank.
+  web:
+    image: ${SKYHAUL_IMAGES:?run make prod-up}/skyhaul-web:${SKYHAUL_TAG:?run make prod-up TAG=<sha>}
+    networks: [tunnel, proxy]
+    volumes:
+      - ${SKYHAUL_EDGE_CONF:?run make prod-up}:/etc/nginx/edge.d/edge.conf:ro
+    # nginx resolves `api` once, at start: restart it when the API container is replaced.
+    depends_on:
+      api: { condition: service_healthy, restart: true }
+      copilot: { condition: service_healthy, restart: true }
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    logging: *logging
+
+  # The named tunnel of the demo's hostname (profile `named`). The token comes from the
+  # Cloudflare dashboard and is added to .env by hand on the host.
+  cloudflared:
+    profiles: [named]
+    image: cloudflare/cloudflared:2026.12.0@sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+    networks: [tunnel]
+    depends_on:
+      web: { condition: service_healthy }
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    logging: *logging
+
+  # The rehearsal (profile `quick`, step 4 of the plan): a temporary trycloudflare.com URL, no
+  # account and no domain. The URL is in its log: `make prod-logs SERVICE=cloudflared-quick`.
+  cloudflared-quick:
+    profiles: [quick]
+    image: cloudflare/cloudflared:2026.12.0@sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254
+    command: ["tunnel", "--no-autoupdate", "--url", "http://web:8080"]
+    networks: [tunnel]
+    depends_on:
+      web: { condition: service_healthy }
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    logging: *logging
+
+networks:
+  # cloudflared and web only. Not internal: cloudflared dials out to Cloudflare.
+  tunnel: {}
+  # web, api and copilot only. Internal: no route out.
+  proxy:
+    internal: true

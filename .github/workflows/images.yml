@@ -1,0 +1,67 @@
+name: Images
+
+# The public demo's images (ADR 0027): built from every commit on main and pushed to GHCR with two
+# tags, the commit SHA and `main`. The demo host runs `make prod-up TAG=<sha>`: deploying is
+# choosing a SHA, rolling back is choosing the previous one. Nothing here can reach the host.
+#
+# GHCR creates a new package as private, even for a public repository: after the first run the
+# owner sets each package to public once (docs/operations/deploy.md), so the host pulls without
+# a login.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Every commit gets its images: a newer push waits instead of cancelling an older one.
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  image:
+    name: Image · ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # api also runs migrate and broker-init.
+          - { name: api, dockerfile: services/api/Dockerfile }
+          - { name: copilot, dockerfile: services/copilot/Dockerfile }
+          - { name: ingestor, dockerfile: services/ingestor/Dockerfile }
+          - { name: drone-sim, dockerfile: services/drone_sim/Dockerfile }
+          - { name: web, dockerfile: deploy/web/Dockerfile }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Plain docker: no third-party action holds the token.
+      - name: Build
+        env:
+          NAME: ${{ matrix.name }}
+          DOCKERFILE: ${{ matrix.dockerfile }}
+          OWNER: ${{ github.repository_owner }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          image="ghcr.io/${OWNER,,}/skyhaul-${NAME}"
+          docker build --file "$DOCKERFILE" \
+            --label "org.opencontainers.image.source=https://github.com/${REPOSITORY}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --tag "${image}:${GITHUB_SHA}" --tag "${image}:main" .
+          echo "IMAGE=${image}" >> "$GITHUB_ENV"
+      - name: Push
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          printf '%s' "$TOKEN" | docker login ghcr.io --username "$ACTOR" --password-stdin
+          docker push "${IMAGE}:${GITHUB_SHA}"
+          docker push "${IMAGE}:main"
+          docker logout ghcr.io

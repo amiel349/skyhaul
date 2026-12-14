@@ -14,7 +14,7 @@ api ─▶ postgres, redis, rabbitmq, drone-sim-demo (internal network)      ing
 
 One Compose project, `skyhaul-prod`: `deploy/compose.yaml` plus a new `deploy/compose.prod.yaml` overlay. The overlay:
 
-- adds `web` (the image the E2E stack already builds from `deploy/web/Dockerfile`) and `cloudflared`. nginx vouches for whatever `CF-*` headers reach it, so only `cloudflared` may reach `web`: `web` joins a `tunnel` network shared only with `cloudflared`, and a `proxy` network shared only with `api` and `copilot`, and no other. The ingestor, the simulator and the data stores cannot reach `web`. The merged-config check also asserts these memberships;
+- adds `web` (the image the E2E stack already builds from `deploy/web/Dockerfile`) and the tunnel: `cloudflared` with the named tunnel's token (profile `named`) or `cloudflared-quick` for the rehearsal's temporary URL (profile `quick`), both pinned by digest. nginx vouches for whatever `CF-*` headers reach it, so only `cloudflared` may reach `web`: `web` joins a `tunnel` network shared only with `cloudflared`, and a `proxy` network shared only with `api` and `copilot`, and no other. The ingestor, the simulator and the data stores cannot reach `web`. The merged-config check also asserts these memberships;
 - removes every `ports:` entry with `ports: !reset []` on each service that has one. Leaving `ports:` out of an overlay, or writing `ports: []`, keeps the base file's ports (Compose merges lists); only `!reset` removes them;
 - sets `image:` to `ghcr.io/<owner>/skyhaul-<service>:<tag>` and drops `build:`;
 - turns on the demo: `SANDBOX_ENABLED=true`, the `demo` profile, `SANDBOX_MAX_DRONES_TOTAL=20`, `AUTH_COOKIE_SECURE=true`, `TRUSTED_EDGE=cloudflare`;
@@ -28,7 +28,7 @@ Today `client_ip()` is the socket peer and the copilot treats every country as u
 
 | Where | What changes |
 |---|---|
-| `deploy/web/nginx.conf` | Every proxied location sets `X-Skyhaul-Client-IP`, `X-Skyhaul-Country` and `X-Skyhaul-Edge` from three variables that are blank by default, so a copy the client sent never passes. The image starts `nginx` directly (no entrypoint script renders templates), so the production values come from a snippet mounted at run time: `make prod-up` writes `/opt/skyhaul/nginx/edge.conf` from `.env` (`set $skyhaul_client_ip $http_cf_connecting_ip;` and so on, with the token), mode 640, readable by nginx's user only. The E2E stack mounts nothing, so the variables stay blank. The `X-Forwarded-*` headers stay blank. |
+| `deploy/web/nginx.conf` | Every proxied location sets `X-Skyhaul-Client-IP`, `X-Skyhaul-Country` and `X-Skyhaul-Edge` from three variables that are blank by default, so a copy the client sent never passes. The image starts `nginx` directly (no entrypoint script renders templates), so the production values come from a snippet mounted at run time: `make prod-up` writes `/etc/skyhaul/edge.conf`, outside the checkout, from `EDGE_TOKEN` in `.env` (`sudo tools/prod_stack.py edge-conf`: `set $skyhaul_client_ip $http_cf_connecting_ip;` and so on, with the token), owned by root, group 101 (nginx's), mode 640. The E2E stack mounts nothing, so the variables stay blank. The `X-Forwarded-*` headers stay blank. |
 | `skyhaul_api/client_ip.py` | Per-address rate limits count an IPv6 client by its /64 and an IPv4-mapped address as its IPv4 address (`client_network()`); the audit log keeps the full address. Reads `X-Skyhaul-Client-IP` only when the setting is on and `X-Skyhaul-Edge` matches `EDGE_TOKEN` (`hmac.compare_digest`). A wrong or missing token, or a malformed address, gives `None` (the limits' shared "unknown" bucket), never the socket peer. Every per-address rate limit and the audit log use this function. The setting on without a token is a startup error. |
 | copilot | A `country()` helper reads `X-Skyhaul-Country` under the same two conditions: two capital letters, otherwise unknown. Eligibility for Gemini: a country on Google's available-regions list for the Gemini API, minus the EEA, the UK and Switzerland. The list lives in the copilot as data, with its source URL and the date it was copied. `XX`, `T1` and anything not on the list get rules. `COPILOT_ALLOW_UNKNOWN_COUNTRY` stays for dev and E2E only: with `TRUSTED_EDGE` set the copilot refuses to start if it is on. The EEA's EU outermost regions (AX, GF, GP, MQ, RE, YT, MF) are excluded with the rest. |
 | CI, the Compose job | Renders the merged production config (`docker compose -f compose.yaml -f compose.prod.yaml --profile demo config --format json`) and fails if any service publishes a port. Reading the overlay file alone would miss the base file's ports. |
@@ -52,7 +52,7 @@ Nothing secret goes through CI, git or the laptop. A rotated value is edited on 
 
 ## The admin account
 
-`ensure-admin` refuses to run outside the dev profile, on purpose. Production needs one admin, to read feedback. The existing `flask skyhaul bootstrap --admin-email ...` does it: it reads the password from standard input (never an argument or an env var), refuses an email that exists, checks the password rules (12 to 1024 characters), and writes an audit entry. The owner runs it once over SSH, typing the password at a hidden prompt (`read -s`) piped into the command.
+`ensure-admin` refuses to run outside the dev profile, on purpose. Production needs one admin, to read feedback. The existing `flask skyhaul bootstrap --admin-email ...` does it: it reads the password from standard input (never an argument or an env var), refuses an email that exists, checks the password rules (12 to 1024 characters), and writes an audit entry. The owner runs it once over SSH with `make prod-admin EMAIL=...`, which reads the password with echo off and pipes it into the command.
 
 ## Operating it
 
@@ -60,14 +60,15 @@ New Make targets, run on the VM (documented in `docs/operations/deploy.md`):
 
 | Target | Does |
 |---|---|
-| `make prod-up TAG=<sha>` | Pull the images of that tag, run migrations, start or update everything, wait for health |
+| `make prod-up TAG=<sha>` | Write the edge snippet, check the rendered config (`tools/prod_stack.py check`, the same check as CI), pull the images of that tag, run migrations, start or update everything, wait for health |
 | `make prod-down` | Stop everything; data stays in the volumes |
 | `make prod-status` | Containers, health, memory, the tag running |
 | `make prod-logs SERVICE=api` | Recent logs of one service |
+| `make prod-admin EMAIL=<email>` | Create the admin who reads feedback (see above) |
 
 Backups: a daily snapshot of the VM's disk, kept 7 days (a snapshot schedule on the disk). Only feedback is worth keeping; everything else is demo data.
 
-Watching it: Cloudflare's dashboard for traffic; a free Google Cloud uptime check on the public URL that emails the owner; container health checks restart what fails.
+Watching it: Cloudflare's dashboard for traffic; a free Google Cloud uptime check on the public URL that emails the owner; Docker restarts a container that exits (`restart: unless-stopped`). It does not restart one that is only unhealthy: the uptime check is what catches a hang.
 
 Cost on the trial: about $25 a month for the VM, disk and snapshots: about $80 of the $300 for 90 days. A budget alert at $50 and $150 emails the owner.
 

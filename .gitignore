@@ -48,3 +48,6 @@ traces/
 # Claude Code agent worktrees
 .claude/worktrees/
 coverage.json
+
+# The commit the demo host runs (make prod-up).
+.prod-tag
