@@ -21,7 +21,8 @@ export const DEFAULT_START: Readonly<SandboxStart> = { drone_count: 5, patrols: 
 const POLL_OFFLINE_MS = 2000;
 
 /**
- * Per user, in this browser session: a simulation of theirs was seen starting or running here. A run
+ * Per user, in this tab (sessionStorage: it survives a reload; a new tab starts without it, as a new
+ * visit): a simulation of theirs was seen starting or running here. A run
  * that ended after that shows "Simulation stopped"; one found already over shows the welcome card.
  */
 const ranKey = (userId: string): string => `skyhaul.sandbox.ran.${userId}`;
@@ -120,7 +121,7 @@ export const useSandboxStore = defineStore("sandbox", () => {
   const starting = ref(false);
   const stopping = ref(false);
   const problem = ref<Problem | null>(null);
-  /** A run of this user was seen live in this browser session (see ranKey). */
+  /** A run of this user was seen live in this tab (see ranKey). */
   const ranHere = ref(false);
 
   const live = computed(() => sandbox.value !== null && !isOver(sandbox.value.state));

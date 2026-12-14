@@ -11,7 +11,7 @@ import { worker } from "../../tests/worker";
 import SandboxScreen from "./SandboxScreen.vue";
 
 // Renders only the screen; the sandbox store gets its state from the fake /sandbox, as on the page.
-// `ranHere`: this browser session already saw the run going, so an ended one says Stopped or Failed.
+// `ranHere`: this tab already saw the run going, so an ended one says Stopped or Failed.
 async function renderScreen(current: ReturnType<typeof sandboxFaketory.build> | null, { ranHere = false } = {}) {
   fakeDb.sandbox.enable(current);
   const view = await renderComponent(SandboxScreen, { user: { role: "visitor" } });
@@ -59,7 +59,7 @@ describe("SandboxScreen", () => {
     expect(fakeDb.sandbox.starts).toEqual([]);
   });
 
-  it.each(["STOPPED", "FAILED"] as const)("welcomes a visitor whose %s run this browser session never saw", async (state) => {
+  it.each(["STOPPED", "FAILED"] as const)("welcomes a visitor whose %s run this tab never saw", async (state) => {
     await renderScreen(sandboxFaketory.build({ state, error: "idle_expired" }));
 
     await expect.element(heading("Fly a drone fleet")).toBeInTheDocument();

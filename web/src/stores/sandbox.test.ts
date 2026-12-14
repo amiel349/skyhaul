@@ -128,7 +128,7 @@ describe("sandbox store", () => {
     expect(sandbox.screen).toBe(screen);
   });
 
-  it("welcomes a visitor whose last run is over, but says Stopped for a run that ran in this browser session", async () => {
+  it("welcomes a visitor whose last run is over, but says Stopped for a run that ran in this tab", async () => {
     fakeDb.sandbox.enable(sandboxFaketory.build({ state: "STOPPED" }));
     const first = openPage();
     await first.sandbox.init();
@@ -140,7 +140,7 @@ describe("sandbox store", () => {
     first.sandbox.applyEvent(fakeDb.sandbox.move({ state: "STOPPED" }));
     expect(first.sandbox.screen).toBe("stopped");
 
-    // A reload in the same browser session: the same user, a new page.
+    // A reload of the same tab: the same user, a new page.
     const user = first.auth.user;
     first.sandbox.reset();
     setActivePinia(createPinia());
