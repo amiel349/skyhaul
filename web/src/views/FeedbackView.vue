@@ -2,20 +2,31 @@
 // The Feedback page (admin only, issue 230): what users sent, newest first, read from the server with a
 // cursor. A message is interpolated text, never HTML: anyone signed in can write it. Delete is in the row's
 // ⋯ menu and asks first. The router and the nav gate the page by role; the server refuses everyone else.
-import { computed, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import AppButton from "../components/AppButton.vue";
 import ConfirmDialog from "../components/ConfirmDialog.vue";
 import EmptyState from "../components/EmptyState.vue";
 import RelTime from "../components/RelTime.vue";
 import RowMenu from "../components/RowMenu.vue";
+import { useAuthStore } from "../stores/auth";
+import { useFleetStore } from "../stores/fleet";
 import { useFeedbackStore, type Feedback } from "../stores/feedback";
 
 const feedback = useFeedbackStore();
+const fleet = useFleetStore();
+const auth = useAuthStore();
 const pending = ref<Feedback | null>(null);
 const deleting = ref(false);
 const deleteError = ref<string | null>(null);
 
-onMounted(() => void feedback.load());
+onMounted(() => {
+  void feedback.load();
+  void fleet.loadAll();
+  fleet.startRealtime();
+});
+onBeforeUnmount(() => {
+  if (auth.token) fleet.stopRealtime();
+});
 
 const MODES: Record<string, string> = { simple: "Simple mode", gemini: "Smart mode" };
 

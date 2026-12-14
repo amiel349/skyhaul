@@ -8,9 +8,10 @@ const props = withDefaults(
   defineProps<{
     /** The tooltip text. Empty means no tooltip: the slot is rendered on its own. */
     text?: string;
+    details?: string;
     testid?: string;
   }>(),
-  { text: "", testid: "app-tooltip" },
+  { text: "", details: "", testid: "app-tooltip" },
 );
 
 defineSlots<{
@@ -37,7 +38,10 @@ const { id, bubble, handlers } = useTooltip(host);
       class="tip"
       role="tooltip"
       :data-testid="testid"
-    >{{ props.text }}</span>
+    >{{ props.text }}<span
+      v-if="props.details"
+      class="tip-details"
+    >{{ props.details }}</span></span>
   </span>
   <slot
     v-else
@@ -49,5 +53,9 @@ const { id, bubble, handlers } = useTooltip(host);
 .tip-host {
   position: relative;
   display: inline-flex;
+}
+.tip-details {
+  display: block;
+  color: var(--muted);
 }
 </style>

@@ -35,7 +35,7 @@ const label = computed(() => props.text ?? humanize(props.state));
     v-else
     class="dot"
     aria-hidden="true"
-  />{{ label }}</span>
+  />{{ label }}<slot /></span>
 </template>
 
 <style scoped>

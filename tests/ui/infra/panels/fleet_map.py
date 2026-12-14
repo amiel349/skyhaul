@@ -26,8 +26,8 @@ class FleetMapPanelLocators:
         return self._root.get_by_test_id(f"fleet-marker-label-{drone_id}")
 
     def home(self, drone_name: str) -> Locator:
-        """The home label, vertically centered on the selected drone's home point."""
-        return self._root.get_by_text(f"Home · {drone_name}", exact=True)
+        """The home marker, vertically centered on the selected drone's home point."""
+        return self._root.get_by_role("button", name=f"Home · {drone_name}", exact=False)
 
     @property
     def active_goto(self) -> Locator:

@@ -300,7 +300,7 @@ describe("CommandForm", () => {
     expect(fakeDb.commands.requests).toHaveLength(0);
     expect(pick.target).toBeNull();
     await field("Longitude (deg)").fill("34.5");
-    await expect.poll(() => pick.target).toEqual({ lat: 32.1, lon: 34.5 });
+    await expect.poll(() => pick.target).toEqual({ lat: 32.1, lon: 34.5, altitude_m: 30 });
   });
 
   it("keeps the target after failed sends and drops it only when the drone accepts the retry", async () => {
@@ -311,7 +311,7 @@ describe("CommandForm", () => {
 
     await send().click();
     await expect.element(page.getByRole("alert")).toHaveTextContent("The broker did not confirm");
-    expect(pick.target).toEqual({ lat: 32.1, lon: 34.8 });
+    expect(pick.target).toEqual({ lat: 32.1, lon: 34.8, altitude_m: 30 });
     worker.use(commandEndpoints.respondWith(202));
     await send().click();
 
@@ -321,7 +321,7 @@ describe("CommandForm", () => {
     commands.applyUpdate(commandFaketory.build({ id, type: "GOTO", status: "NACKED", nack_reason: "MISSION_ACTIVE" }));
     await expect.element(page.getByRole("alert")).toMatchTextContent("Mission active");
     await expect.element(field("Altitude (m)")).toHaveValue("30");
-    expect(pick.target).toEqual({ lat: 32.1, lon: 34.8 });
+    expect(pick.target).toEqual({ lat: 32.1, lon: 34.8, altitude_m: 30 });
 
     await send().click();
     await expect.element(page.getByTestId("command-result")).toMatchTextContent("Waiting for the drone");

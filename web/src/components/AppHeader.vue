@@ -10,6 +10,7 @@ import AppNav from "./AppNav.vue";
 import AppTooltip from "./AppTooltip.vue";
 import ConnectionBadge from "./ConnectionBadge.vue";
 import FeedbackLauncher from "./FeedbackLauncher.vue";
+import FlightNotifications from "./FlightNotifications.vue";
 import SimulationMenu from "./SimulationMenu.vue";
 import TryThis from "./TryThis.vue";
 import UserMenu from "./UserMenu.vue";
@@ -75,6 +76,7 @@ defineExpose({
       :replay-available="replayAvailable"
       @replay="void checklist?.replay()"
     />
+    <FlightNotifications />
     <FeedbackLauncher />
     <UserMenu />
   </header>
@@ -132,6 +134,12 @@ defineExpose({
 @media (min-width: 1100px) {
   .launcher-tip :deep(.tip) {
     display: none !important;
+  }
+}
+/* Keep the bell and account menu in view alongside the full offline notice. */
+@media (max-width: 1359px) {
+  .topbar {
+    gap: var(--space-1);
   }
 }
 @media (max-width: 699px) {

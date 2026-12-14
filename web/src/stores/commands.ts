@@ -4,6 +4,7 @@ import { api } from "../api/client";
 import type { ApiError, Command, CommandStatus, DirectCommandType, FlyTo, FlyToDispatch, components } from "../api/types";
 import { latestAcceptedMovement } from "../commands/activeGoto";
 import type { Payload } from "../commands/payload";
+import { useFlightOutcomesStore } from "./flightOutcomes";
 import { namespaceOf, retiredNamespaces } from "./namespace";
 
 type SendFailure = {
@@ -92,12 +93,14 @@ export const useCommandsStore = defineStore("commands", () => {
     if (known) {
       if (RANK[incoming.status] < RANK[known.status]) return;
       if (known.status === incoming.status && known.late === incoming.late) return;
+      useFlightOutcomesStore().commandSent(incoming);
       byDrone.set(
         incoming.drone_id,
         rows.map((row) => (row.id === incoming.id ? incoming : row)),
       );
       return;
     }
+    useFlightOutcomesStore().commandSent(incoming);
     byDrone.set(incoming.drone_id, [...rows, incoming].sort(newestFirst));
   }
 

@@ -142,3 +142,6 @@ class TestDispatcherCommands:
             ("ARM", CommandStatus.ACKED),
         ]
         assert len({command.correlation_id for command in sent}) == 1
+        expect(row.locators.outcome).to_have_text(re.compile(r"^Arrived"))
+        fleet_page.locators.notification_bell.click()
+        expect(fleet_page.locators.notification_for(courier.name)).to_contain_text("Arrived")

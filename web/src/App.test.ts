@@ -121,8 +121,8 @@ describe("App", () => {
       useThemeStore(pinia).set(theme);
 
       const map = page.getByRole("region", { name: "Fleet map" });
-      const home = map.getByText("Home · Alpha", { exact: true });
-      const destination = map.getByText("Go to · Alpha", { exact: true });
+      const home = map.getByRole("button", { name: /^Home · Alpha(?:,|$)/ });
+      const destination = map.getByRole("button", { name: /^Go to · Alpha(?:,|$)/ });
       await expect.element(home).toBeVisible();
       await expect.element(destination).toBeVisible();
       const frame = map.element().getBoundingClientRect();

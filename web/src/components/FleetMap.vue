@@ -1,16 +1,19 @@
 <script setup lang="ts">
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowReactive, useId, watch } from "vue";
 import area from "../../../contracts/geo/demo-area.v1.json";
 import { automatically } from "../api/client";
-import { activeGoto, reportedGotoCandidate } from "../commands/activeGoto";
+import { activeGoto, latestAcceptedMovement, reportedGotoCandidate } from "../commands/activeGoto";
 import { useCommandsStore } from "../stores/commands";
 import { useConnectionStore } from "../stores/connection";
+import { useEtaStore } from "../stores/eta";
 import { useFleetStore } from "../stores/fleet";
 import { useMapPickStore } from "../stores/mapPick";
 import { useSelectionStore } from "../stores/selection";
 import { token, useThemeStore } from "../theme/theme";
+import AppIcon from "./AppIcon.vue";
+import AppTooltip from "./AppTooltip.vue";
 import AppSelect from "./AppSelect.vue";
 import IconButton from "./IconButton.vue";
 import MapPickBar from "./MapPickBar.vue";
@@ -49,6 +52,7 @@ const selection = useSelectionStore();
 const mapPick = useMapPickStore();
 const commands = useCommandsStore();
 const connection = useConnectionStore();
+const eta = useEtaStore();
 const selectedDrone = computed(() => selection.selectedId ? fleet.drones.get(selection.selectedId) : undefined);
 const selectedState = computed(() => selectedDrone.value?.state);
 const targetKey = computed(() => {
@@ -72,6 +76,21 @@ const flightTarget = computed(() => {
   const draft = mapPick.target;
   if (point && draft?.lat === point.lat && draft.lon === point.lon) return null;
   return point;
+});
+const pointHosts = shallowReactive<{ home?: HTMLElement; draft?: HTMLElement; flight?: HTMLElement }>({});
+const selectedPoints = computed(() => {
+  const drone = selectedDrone.value;
+  if (!drone) return [];
+  const etaText = eta.forDrone(drone.id);
+  const altitude = latestAcceptedMovement(commands.forDrone(drone.id))?.payload.altitude_m;
+  return [
+    { key: "home", host: pointHosts.home, point: drone.home, icon: "home", title: "Home", testid: "map-selected-home",
+      details: drone.state?.flight_state === "RETURNING" && etaText ? `ETA ${etaText}` : "" },
+    { key: "draft", host: pointHosts.draft, point: mapPick.target, icon: "target", title: "Go to", testid: "map-target-label",
+      details: mapPick.target?.altitude_m != null ? `${mapPick.target.altitude_m} m` : "" },
+    { key: "flight", host: pointHosts.flight, point: flightTarget.value, icon: "target", title: "Go to", testid: "map-active-goto",
+      details: [typeof altitude === "number" ? `${altitude} m` : "", etaText ? `ETA ${etaText}` : ""].filter(Boolean).join(" · ") },
+  ] as const;
 });
 const theme = useThemeStore();
 const container = ref<HTMLElement | null>(null);
@@ -288,23 +307,22 @@ function createOverlayLayers(target: L.Map): void {
   pane("homes", 395);
   pane("route", 397);
   pane("selected-lines", 398);
-  pane("selected-points", 399);
+  pane("selected-points", 410);
   routeLayer = createRouteLayer(target, L.canvas({ pane: "route" }));
   const lineRenderer = L.canvas({ pane: "trails" });
   trailLayer = createTrailLayer(target, lineRenderer);
   homeLayer = createHomeLayer(target, "homes");
-  const pointRenderer = L.canvas({ pane: "selected-points" });
   const selectedLineRenderer = L.canvas({ pane: "selected-lines" });
-  homePoint = createSelectedPoint(target, pointRenderer, selectedLineRenderer, "Home", "left");
-  draftPoint = createSelectedPoint(target, pointRenderer, selectedLineRenderer, "Go to", "top", "map-target-label");
-  flightPoint = createSelectedPoint(target, pointRenderer, selectedLineRenderer, "Go to", "bottom", "map-active-goto");
+  homePoint = createSelectedPoint(target, selectedLineRenderer);
+  draftPoint = createSelectedPoint(target, selectedLineRenderer);
+  flightPoint = createSelectedPoint(target, selectedLineRenderer);
 }
 
 function syncSelectedPoints(): void {
   const drone = selectedDrone.value;
-  homePoint?.sync(drone, drone?.home);
-  draftPoint?.sync(drone, mapPick.target);
-  flightPoint?.sync(drone, flightTarget.value);
+  pointHosts.home = homePoint?.sync(drone, drone?.home);
+  pointHosts.draft = draftPoint?.sync(drone, mapPick.target);
+  pointHosts.flight = flightPoint?.sync(drone, flightTarget.value);
 }
 
 /** The point picked for the next SkyhaulAI message, while it is pending. */
@@ -504,6 +522,36 @@ onBeforeUnmount(() => {
         :data-zoom="zoom"
         :data-tile-url="tileUrlAttr"
       />
+      <template
+        v-for="point in selectedPoints"
+        :key="point.key"
+      >
+        <Teleport
+          v-if="point.host && point.point"
+          :to="point.host"
+        >
+          <AppTooltip
+            :text="`${point.title} · ${selectedDrone?.name}`"
+            :details="point.details"
+          >
+            <button
+              type="button"
+              class="point"
+              :class="point.icon"
+              :aria-label="[`${point.title} · ${selectedDrone?.name}`, point.details].filter(Boolean).join(', ')"
+              :tabindex="mapPick.active ? -1 : undefined"
+              :data-testid="point.testid"
+              :data-lat="point.point.lat"
+              :data-lon="point.point.lon"
+            >
+              <AppIcon
+                :name="point.icon"
+                :size="20"
+              />
+            </button>
+          </AppTooltip>
+        </Teleport>
+      </template>
       <div class="tools">
         <MapPickBar @use-centre="placeAtCentre" />
       </div>
@@ -553,6 +601,27 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.point {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  padding: 0;
+  color: var(--accent);
+  background: var(--panel);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  pointer-events: auto;
+  cursor: pointer;
+}
+.point.target {
+  border: 0;
+  border-radius: 50%;
+}
+.picking :deep(.selected-map-point .point) {
+  pointer-events: none;
+}
+
 .wrap {
   position: relative;
   display: flex;

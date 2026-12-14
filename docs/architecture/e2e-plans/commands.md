@@ -50,7 +50,7 @@
 
 ## One Go to takes a landed drone to its destination
 
-**UI · real simulator.** Use a landed drone from the class reserve. Submit one point and altitude in the Go to form. Verify the live Go to acknowledgement, then wait for the drone to hover at the point and check the three accepted commands share one correlation ID. A short route and low altitude bound the flight time. The simulator journey proves the actual takeoff and travel through the deployed endpoint.
+**UI · real simulator.** Use a landed drone from the class reserve. Submit one point and altitude in the Go to form. Verify the live Go to acknowledgement, then wait for the drone to hover at the point and check the three accepted commands share one correlation ID. Check that the fleet row and the bell both show Arrived for that drone. The route is long enough for an in-flight target report and short enough to bound the wait. This proves the deployed takeoff and travel end with the browser correlating the accepted command, cleared position target and hovering heartbeat.
 
 [test_one_go_to_takes_a_landed_drone_to_its_destination](../../../tests/ui/test_commands.py)
 

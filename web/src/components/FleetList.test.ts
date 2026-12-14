@@ -1,6 +1,7 @@
-import { droneFaketory, droneStateEventFaketory, liveStateFaketory } from "../../tests/faketories";
+import { droneFaketory, droneStateEventFaketory, liveStateFaketory, missionFaketory } from "../../tests/faketories";
 import { page, userEvent } from "vitest/browser";
 import { describe, expect, it, vi } from "vitest";
+import { useFlightOutcomesStore } from "../stores/flightOutcomes";
 import { useFleetStore } from "../stores/fleet";
 import { fakeDb } from "../../tests/fake-db";
 import { droneEndpoints } from "../../tests/fake-endpoints";
@@ -31,6 +32,28 @@ describe("FleetList", () => {
     await expect.element(row("d1").getByText("Alpha", { exact: true })).toBeInTheDocument();
     await expect.element(row("d1").getByText("Flying", { exact: true })).toBeInTheDocument();
     await expect.element(row("d1").getByText("80%", { exact: true })).toBeInTheDocument();
+  });
+
+  it("aligns the battery column while names, telemetry and outcomes wrap on the left", async () => {
+    fakeDb.drones.add(
+      droneFaketory.build({ id: "d1", name: "Courier with a longer name", state: liveStateFaketory.build({ battery_pct: 7 }) }),
+      droneFaketory.build({ id: "d2", name: "Bravo", state: liveStateFaketory.build({ battery_pct: 100 }) }),
+    );
+    const { pinia, container } = await renderComponent(FleetList, { user: { role: "dispatcher" } });
+    container.style.width = "240px";
+    await useFleetStore(pinia).loadAll();
+
+    useFlightOutcomesStore(pinia).missionEnded(missionFaketory.build({
+      state: "FAILED", ended_at: "2026-01-01T00:02:00Z",
+    }), []);
+
+    const outcome = row("d1").getByText("Mission failed", { exact: true });
+    await expect.element(outcome).toHaveAttribute("data-tone", "crit");
+    const bounds = (element: HTMLElement) => element.getBoundingClientRect();
+    const critical = bounds(row("d1").getByText("CRITICAL 7%").element() as HTMLElement);
+    const full = bounds(row("d2").getByText("100%").element() as HTMLElement);
+    expect(critical.right).toBe(full.right);
+    expect(bounds(outcome.element() as HTMLElement).right).toBeLessThan(critical.left);
   });
 
   it("shows the id only as a tooltip and to screen readers, not under the name, and no chip for a healthy link", async () => {

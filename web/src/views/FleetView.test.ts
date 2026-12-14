@@ -180,7 +180,7 @@ describe("FleetView", () => {
     await userEvent.fill(form.getByRole("textbox", { name: "Latitude (deg)" }), "32.03");
     await userEvent.fill(form.getByRole("textbox", { name: "Longitude (deg)" }), "34.81");
     await userEvent.fill(form.getByRole("textbox", { name: "Altitude (m)" }), "30");
-    await expect.element(map.getByText("Go to · Drone d1", { exact: true })).toHaveAttribute("data-testid", "map-target-label");
+    await expect.element(map.getByRole("button", { name: /^Go to · Drone d1(?:,|$)/ })).toHaveAttribute("data-testid", "map-target-label");
     await userEvent.click(form.getByRole("button", { name: "Send Go to" }));
     await expect.element(form.getByText("Go to sent. Waiting for the drone.")).toBeVisible();
 
@@ -191,7 +191,7 @@ describe("FleetView", () => {
       state: liveStateFaketory.build({ ts: new Date().toISOString(), flight_state: "FLYING", target: { lat: 32.03, lon: 34.81 } }),
     }));
 
-    await expect.element(map.getByText("Go to · Drone d1", { exact: true })).toHaveAttribute("data-testid", "map-active-goto");
+    await expect.element(map.getByRole("button", { name: /^Go to · Drone d1(?:,|$)/ })).toHaveAttribute("data-testid", "map-active-goto");
     await expect.element(map.getByTestId("map-target-label")).not.toBeInTheDocument();
   });
 
@@ -215,7 +215,7 @@ describe("FleetView", () => {
       (await button("Use map centre").findElement()).focus();
       await userEvent.keyboard("{Enter}");
       await form.getByRole("textbox", { name: "Altitude (m)" }).fill("30");
-      const label = map.getByText("Go to · Drone d1", { exact: true });
+      const label = map.getByRole("button", { name: /^Go to · Drone d1(?:,|$)/ });
       await expect.element(label).toHaveAttribute("data-testid", "map-target-label");
       const target = {
         lat: Number(label.element().getAttribute("data-lat")),
@@ -253,7 +253,7 @@ describe("FleetView", () => {
       useTheme(theme);
       await renderView(`/drones/d1?mission=${mission.id}`);
       const map = page.getByRole("region", { name: "Fleet map" });
-      const label = map.getByText("Go to · Drone d1", { exact: true });
+      const label = map.getByRole("button", { name: /^Go to · Drone d1(?:,|$)/ });
 
       const abort = await button("Abort").findElement();
       abort.scrollIntoView({ block: "center" });

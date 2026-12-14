@@ -1,13 +1,14 @@
 import { createPinia, setActivePinia } from "pinia";
-import { droneFaketory, droneStateEventFaketory, liveStateFaketory } from "../../tests/faketories";
+import { commandFaketory, droneFaketory, droneStateEventFaketory, liveStateFaketory, missionFaketory } from "../../tests/faketories";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { fake } from "../../tests/fake-socket";
 import { listDrones, loginOk, server, url } from "../../tests/node-server";
-import type { DroneLiveState } from "../api/types";
+import type { Command, DroneLiveState } from "../api/types";
 import { useAuthStore } from "./auth";
 import { useConnectionStore } from "./connection";
 import { useFleetStore } from "./fleet";
+import { useFlightOutcomesStore } from "./flightOutcomes";
 
 vi.mock("../realtime/socket", async () => await import("../../tests/fake-socket"));
 
@@ -64,6 +65,56 @@ describe("fleet store", () => {
     fake.handlers!.onConnect();
     await vi.waitFor(() => expect([...fleet.drones.keys()]).toEqual(["d2"]));
     expect(connection.status).toBe("live");
+  });
+
+  it.each(["position", "heartbeat"] as const)("detects arrival when %s reports its change first", async (first) => {
+    const auth = await signedIn();
+    onTestFinished(() => auth.logout());
+    const target = { lat: 32.01, lon: 34.81 };
+    const initial = liveStateFaketory.build({ target });
+    server.use(listDrones([droneFaketory.build({ id: "d1", state: initial })]));
+    const fleet = useFleetStore();
+    await fleet.loadAll();
+    fleet.startRealtime();
+    fake.handlers!.onCommandUpdated(commandFaketory.build({
+      type: "GOTO", status: "ACKED", payload: target as unknown as Command["payload"],
+    }));
+    const outcomes = useFlightOutcomesStore();
+    const final = liveStateFaketory.build({ flight_state: "HOVERING", ts: "2026-01-01T00:00:30Z" });
+    const split = liveStateFaketory.build({
+      flight_state: first === "position" ? "FLYING" : "HOVERING",
+      target: first === "position" ? null : target,
+      ts: "2026-01-01T00:00:20Z",
+    });
+
+    fake.handlers!.onDroneState(droneStateEventFaketory.build({ state: split }));
+    expect(outcomes.recent).toHaveLength(0);
+    fake.handlers!.onDroneState(droneStateEventFaketory.build({ state: final }));
+
+    expect(outcomes.forDrone("d1")?.kind).toBe("ARRIVED");
+    expect(outcomes.recent).toHaveLength(1);
+  });
+
+  it("clears a stored outcome when reconnect discovers a command sent afterwards", async () => {
+    const auth = await signedIn();
+    onTestFinished(() => auth.logout());
+    const fleet = useFleetStore();
+    const outcomes = useFlightOutcomesStore();
+    fleet.startRealtime();
+    fake.handlers!.onConnect();
+    fake.handlers!.onMissionUpdated(missionFaketory.build({
+      state: "ABORTED", ended_at: "2026-01-01T00:02:00Z",
+    }));
+    expect(outcomes.forDrone("d1")?.kind).toBe("ABORTED");
+    server.use(http.get(url("/drones/d1/commands"), () => HttpResponse.json({
+      items: [commandFaketory.build({ sent_at: "2026-01-01T00:03:00Z" })], next_cursor: null,
+    })));
+    fake.handlers!.onDisconnect("transport close");
+
+    fake.handlers!.onConnect();
+
+    await vi.waitFor(() => expect(outcomes.forDrone("d1")).toBeUndefined());
+    expect(outcomes.recent.map(({ kind }) => kind)).toEqual(["ABORTED"]);
   });
 
   it("marks the resync after a reconnect as automatic, so it does not keep a sandbox alive", async () => {

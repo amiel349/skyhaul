@@ -94,6 +94,7 @@ describe("AppHeader", () => {
 
     // Nothing is connected in a component test, so the badge says "Offline, data may be stale": its longest text.
     await expect.element(page.getByText("Offline, data may be stale")).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Notifications", exact: true })).toBeVisible();
     const account = page.getByRole("button", { name: /^Account menu for / });
     expect(account.element().getBoundingClientRect().right).toBeLessThanOrEqual(width);
   });
