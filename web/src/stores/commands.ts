@@ -1,7 +1,7 @@
 import { defineStore } from "pinia";
 import { shallowReactive } from "vue";
 import { api } from "../api/client";
-import type { ApiError, Command, CommandStatus, DirectCommandType } from "../api/types";
+import type { ApiError, Command, CommandStatus, DirectCommandType, components } from "../api/types";
 import { latestAcceptedMovement } from "../commands/activeGoto";
 import type { Payload } from "../commands/payload";
 import { namespaceOf, retiredNamespaces } from "./namespace";
@@ -70,9 +70,10 @@ export const useCommandsStore = defineStore("commands", () => {
     }
   }
 
-  const firstPages = new Map<string, Promise<string | null>>();
+  type CommandPage = components["schemas"]["CommandPage"];
+  const firstPages = new Map<string, Promise<CommandPage | null>>();
 
-  async function readPage(droneId: string, cursor?: string): Promise<string | null> {
+  async function readPage(droneId: string, cursor?: string): Promise<CommandPage | null> {
     const started = epoch;
     try {
       const { data, response } = await api.GET("/drones/{drone_id}/commands", {
@@ -85,17 +86,17 @@ export const useCommandsStore = defineStore("commands", () => {
       }
       if (!cursor) loadError.delete(droneId);
       for (const item of data.items) applyUpdate(item);
-      return data.next_cursor;
+      return data;
     } catch {
       if (!cursor && started === epoch && !retired.holds(droneId)) loadError.set(droneId, "Could not load the commands");
       return null;
     }
   }
 
-  function firstPage(droneId: string): Promise<string | null> {
+  function firstPage(droneId: string, refresh = false): Promise<CommandPage | null> {
     const already = firstPages.get(droneId);
-    if (already) return already;
-    // The inspector and map can request the same history together.
+    if (already && !refresh) return already;
+    // A log can join a map refresh. The map must read after the target or connection changed.
     const request = readPage(droneId).finally(() => {
       if (firstPages.get(droneId) === request) firstPages.delete(droneId);
     });
@@ -108,10 +109,10 @@ export const useCommandsStore = defineStore("commands", () => {
   }
 
   async function loadMovement(droneId: string, isCurrent: () => boolean): Promise<void> {
-    let cursor = await firstPage(droneId);
-    // An older Go to can still be flying after many speed adjustments.
-    while (cursor && isCurrent() && !latestAcceptedMovement(forDrone(droneId))) {
-      cursor = await readPage(droneId, cursor);
+    let page = await firstPage(droneId, true);
+    // Stop on evidence from this read. A cached movement may be older than the next page.
+    while (page?.next_cursor && isCurrent() && !latestAcceptedMovement(page.items)) {
+      page = await readPage(droneId, page.next_cursor);
     }
   }
 
