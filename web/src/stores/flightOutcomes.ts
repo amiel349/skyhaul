@@ -175,6 +175,20 @@ export const useFlightOutcomesStore = defineStore("flightOutcomes", () => {
     });
   }
 
+  /**
+   * Clear all: this browser's history in the user's scope, and any toast still waiting. The fleet
+   * rows keep their outcome, and `seen` stays so a cleared event never comes back.
+   */
+  function clear(): void {
+    save({ ...history.value, recent: history.value.recent.filter((event) => !includes(event.droneId)) });
+    const showing = toast.value;
+    pendingToasts.value = pendingToasts.value.filter((event) => !includes(event.droneId));
+    if (showing) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+  }
+
   function purgeNamespace(namespace: string): void {
     const keep = (id: string) => namespaceOf(id) !== namespace;
     const { recent, rows, seen } = history.value;
@@ -192,5 +206,5 @@ export const useFlightOutcomesStore = defineStore("flightOutcomes", () => {
     }
   }
 
-  return { recent, unread, toast, rowDroneIds, forDrone, arrived, missionEnded, notice, commandSent, markRead, dismissToast, purgeNamespace };
+  return { recent, unread, toast, rowDroneIds, forDrone, arrived, missionEnded, notice, commandSent, markRead, clear, dismissToast, purgeNamespace };
 });

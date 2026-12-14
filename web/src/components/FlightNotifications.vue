@@ -2,6 +2,7 @@
 import { ref, useId, watch } from "vue";
 import { useFleetStore } from "../stores/fleet";
 import { OUTCOMES, useFlightOutcomesStore } from "../stores/flightOutcomes";
+import AppButton from "./AppButton.vue";
 import EmptyState from "./EmptyState.vue";
 import IconButton from "./IconButton.vue";
 import RelTime from "./RelTime.vue";
@@ -19,6 +20,12 @@ const nameOf = (id: string) => fleet.drones.get(id)?.name ?? id;
 watch([open, () => outcomes.unread], ([isOpen]) => {
   if (isOpen) outcomes.markRead();
 });
+
+function clearAll(): void {
+  outcomes.clear();
+  // The button goes away with the list: keep focus in the popover, on the bell.
+  trigger.value?.focus();
+}
 </script>
 
 <template>
@@ -47,7 +54,17 @@ watch([open, () => outcomes.unread], ([isOpen]) => {
       class="history"
       aria-label="Recent notifications"
     >
-      <h2>Notifications</h2>
+      <div class="head">
+        <h2>Notifications</h2>
+        <AppButton
+          v-if="outcomes.recent.length"
+          variant="ghost"
+          size="sm"
+          @click="clearAll"
+        >
+          Clear all
+        </AppButton>
+      </div>
       <ol v-if="outcomes.recent.length">
         <li
           v-for="event in outcomes.recent"
@@ -146,8 +163,16 @@ watch([open, () => outcomes.unread], ([isOpen]) => {
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-pop);
 }
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: 28px;
+  margin-bottom: var(--space-2);
+}
 h2 {
-  margin: 0 0 var(--space-2);
+  margin: 0;
   font-size: var(--text-lg);
 }
 ol {

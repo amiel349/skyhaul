@@ -1,9 +1,10 @@
 import { page, userEvent } from "vitest/browser";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { axeViolations } from "../../tests/axe";
 import { fakeDb } from "../../tests/fake-db";
 import { chatFaketory, commandFaketory, droneFaketory, missionFaketory } from "../../tests/faketories";
 import { renderComponent } from "../../tests/render";
+import { worker } from "../../tests/worker";
 import { useCommandNoticesStore } from "../stores/commandNotices";
 import { useCommandsStore } from "../stores/commands";
 import { useFleetStore } from "../stores/fleet";
@@ -113,5 +114,36 @@ describe("FlightNotifications", () => {
     await expect.element(history().getByRole("link", { name: "Land sent to 2 drones: 1 done, 1 refused" })).toHaveAttribute("href", "/drones/d1");
     await expect.element(history().getByText("Courier: refused, Battery too low")).toBeVisible();
     expect(await axeViolations()).toEqual([]);
+  });
+
+  it("clears all notifications from the bell without a confirm, and hides Clear all when empty", async () => {
+    const { failMission } = await renderNotifications();
+    failMission();
+    await userEvent.click(bell());
+    const clearAll = history().getByRole("button", { name: "Clear all" });
+    const requests: string[] = [];
+    const note = ({ request }: { request: Request }) => requests.push(`${request.method} ${request.url}`);
+    worker.events.on("request:start", note);
+    onTestFinished(() => worker.events.removeListener("request:start", note));
+
+    await userEvent.click(clearAll);
+
+    await expect.element(history().getByText("No notifications yet")).toBeVisible();
+    await expect.element(clearAll).not.toBeInTheDocument();
+    await expect.element(bell()).toHaveAccessibleName("Notifications");
+    await expect.element(bell()).toHaveFocus();
+    expect(requests).toEqual([]); // nothing on the server changes
+  });
+
+  it("does not bring a cleared event back", async () => {
+    const { failMission } = await renderNotifications();
+    failMission();
+    await userEvent.click(bell());
+    await userEvent.click(history().getByRole("button", { name: "Clear all" }));
+
+    failMission();
+
+    await expect.element(history().getByText("No notifications yet")).toBeVisible();
+    await expect.element(bell()).toHaveAccessibleName("Notifications");
   });
 });

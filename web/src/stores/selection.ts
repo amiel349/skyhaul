@@ -32,12 +32,19 @@ export const useSelectionStore = defineStore("selection", () => {
   // A direct click or a later URL supersedes a load, even when the same id is opened again.
   let intent = 0;
 
-  function select(id: string | null): void {
+  /**
+   * A one-time "bring this drone into view" for the map, set by a pick in the fleet list (#285).
+   * A new object each time, so picking the same drone again centres again; any other selection clears it.
+   */
+  const centreRequest = shallowRef<{ id: string } | null>(null);
+
+  function select(id: string | null, { centre = false }: { centre?: boolean } = {}): void {
     intent++;
     if (id !== selectedId.value) follow.value = false;
     selectedId.value = id;
     notice.value = null;
     notFoundId.value = null;
+    centreRequest.value = centre && id !== null ? { id } : null;
   }
 
   function setFollow(on: boolean): void {
@@ -86,5 +93,5 @@ export const useSelectionStore = defineStore("selection", () => {
     },
   );
 
-  return { selectedId, follow, viewport, inspector, commandDrafts, missionDrafts, notice, notFoundId, select, setFollow, open, reset };
+  return { selectedId, follow, centreRequest, viewport, inspector, commandDrafts, missionDrafts, notice, notFoundId, select, setFollow, open, reset };
 });
