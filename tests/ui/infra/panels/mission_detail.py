@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from playwright.sync_api import Locator
 
+from tests.infra.api.models import Waypoint
+from tests.ui.infra.panels.command_form import CommandForm
 from tests.ui.infra.widgets.chip import Chip
 from tests.ui.infra.widgets.confirm_dialog import ConfirmDialog
 
@@ -44,6 +46,18 @@ class MissionDetailLocators:
         """A choice in the menu that "Abort" opens."""
         return self._root.get_by_role("menuitem", name="Return home", exact=True)
 
+    @property
+    def goto_item(self) -> Locator:
+        return self._root.get_by_role("menuitem", name="Go to a point", exact=True)
+
+    @property
+    def redirect_form(self) -> Locator:
+        return self._root.get_by_role("form", name="Redirect mission", exact=True)
+
+    @property
+    def review_goto_button(self) -> Locator:
+        return self.redirect_form.get_by_role("button", name="Review Go to", exact=True)
+
 
 class MissionDetail:
     """One mission: its state and progress, and the actions its state allows."""
@@ -52,6 +66,7 @@ class MissionDetail:
         self.locators = MissionDetailLocators(root)
         self.state = Chip(self.locators.state)
         self._abort_dialog = abort_dialog
+        self._redirect = CommandForm(self.locators.redirect_form)
 
     def rename(self, name: str) -> None:
         self.locators.rename_button.click()
@@ -63,3 +78,10 @@ class MissionDetail:
         self.locators.abort_button.click()
         self.locators.return_home_item.click()
         self._abort_dialog.confirm("Abort mission")
+
+    def abort_and_go_to(self, target: Waypoint) -> None:
+        self.locators.abort_button.click()
+        self.locators.goto_item.click()
+        self._redirect.fill_payload(target.model_dump())
+        self.locators.review_goto_button.click()
+        self._abort_dialog.confirm("Abort and go to")

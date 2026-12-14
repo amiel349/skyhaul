@@ -3,6 +3,7 @@
 // altitude, target and the time to it), everything else under Details, then the command form and the compact log.
 import { computed, watch } from "vue";
 import { useRouter } from "vue-router";
+import { automatically } from "../api/client";
 import { DELAYED } from "../eta/display";
 import { useAuthStore } from "../stores/auth";
 import { useEtaStore } from "../stores/eta";
@@ -48,9 +49,10 @@ const oneDecimal = (value: number): number => Math.round(value * 10) / 10;
 // The mission by its title, never by its UUID. The live ones are read when the drone has one we do not hold yet.
 const missionId = computed(() => state.value?.mission_id ?? null);
 watch(
-  missionId,
-  (id) => {
-    if (id && !missions.byId.has(id)) void missions.loadLive();
+  [() => drone.value?.id, missionId],
+  ([droneId, id], [before]) => {
+    if (id && !missions.byId.has(id)) void automatically(() => missions.fetchOne(id));
+    else if (!id && droneId && droneId !== before) void automatically(() => missions.loadLive(droneId));
   },
   { immediate: true },
 );

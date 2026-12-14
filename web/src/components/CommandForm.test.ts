@@ -1,10 +1,11 @@
 import { page, userEvent } from "vitest/browser";
 import { describe, expect, it } from "vitest";
 import { THEMES, axeViolations, useTheme } from "../../tests/axe";
-import { commandFaketory } from "../../tests/faketories";
+import { commandFaketory, missionFaketory } from "../../tests/faketories";
 import { useCommandsStore } from "../stores/commands";
 import { useConnectionStore } from "../stores/connection";
 import { useMapPickStore } from "../stores/mapPick";
+import { useMissionsStore } from "../stores/missions";
 import { worker } from "../../tests/worker";
 import { renderComponent } from "../../tests/render";
 import { fakeDb } from "../../tests/fake-db";
@@ -334,11 +335,35 @@ describe("CommandForm", () => {
     await expect.element(page.getByTestId("command-link-warning")).toBeVisible();
   });
 
-  it("warns about a possible mission conflict without disabling Go to", async () => {
-    await renderFor({ mission_id: "m1", flight_state: "FLYING" });
+  it("names the active mission at Send Go to and redirects it through the mission endpoint", async () => {
+    const mission = missionFaketory.build({ name: "Harbour run", state: "ACTIVE" });
+    fakeDb.missions.add(mission);
+    const { view } = await renderFor({ mission_id: mission.id, flight_state: "FLYING" });
+    await useMissionsStore(view.pinia).fetchOne(mission.id);
+    await field("Latitude (deg)").fill("32.08");
+    await field("Longitude (deg)").fill("34.81");
+    await field("Altitude (m)").fill("30");
+    await expect.element(send()).toHaveAccessibleDescription("Sending Go to will end Harbour run.");
 
-    await expect.element(page.getByText("A mission may still be running.", { exact: false })).toBeVisible();
-    await expect.element(send()).toBeEnabled();
+    await send().click();
+
+    await expect.element(page.getByText("Go to sent. Waiting for the drone.")).toBeVisible();
+    expect(fakeDb.missions.requests).toMatchObject([{
+      id: mission.id,
+      action: "abort",
+      body: { action: "GOTO", target: { lat: 32.08, lon: 34.81, altitude_m: 30 } },
+    }]);
+    expect(fakeDb.commands.requests).toEqual([]);
+  });
+
+  it("stops Go to when the reported mission cannot be matched to this drone", async () => {
+    const mission = missionFaketory.build({ drone_id: "d2", state: "ACTIVE" });
+    fakeDb.missions.add(mission);
+    const { view } = await renderFor({ mission_id: mission.id, flight_state: "FLYING" });
+    await useMissionsStore(view.pinia).fetchOne(mission.id);
+
+    await expect.element(send()).toHaveAttribute("aria-disabled", "true");
+    await expect.element(page.getByRole("status").filter({ hasText: "Mission details are unavailable" })).toBeVisible();
   });
 
   it("keeps the original outcome when the phase and action change in flight", async () => {

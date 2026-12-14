@@ -27,9 +27,14 @@ class MissionsApi(ApiBase):
         """A PLANNED mission becomes CANCELLED at once: a finished mission without a flight."""
         return Mission.model_validate(self._post(f"/missions/{mission_id}/cancel", expect=200))
 
-    def abort(self, mission_id: str, action: str = "RETURN_HOME") -> Mission:
-        """Sends the abort command; the mission is ABORTED once the drone reports it."""
-        answer = self._post(f"/missions/{mission_id}/abort", {"action": action}, expect=202)
+    def abort(
+        self, mission_id: str, action: str = "RETURN_HOME", *, target: Waypoint | None = None
+    ) -> Mission:
+        """Sends the abort command with a destination for GOTO."""
+        body: dict[str, object] = {"action": action}
+        if target is not None:
+            body["target"] = target.model_dump()
+        answer = self._post(f"/missions/{mission_id}/abort", body, expect=202)
         return MissionDispatch.model_validate(answer).mission
 
     def events(self, mission_id: str, *, limit: int = 200) -> tuple[MissionEvent, ...]:

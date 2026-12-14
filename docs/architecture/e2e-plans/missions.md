@@ -18,6 +18,12 @@
 
 [test_mission_aborted_with_return_home_ends_aborted_and_the_drone_lands_at_home](../../../tests/ui/test_missions.py)
 
+## Abort redirects the drone to a new point
+
+**UI · real simulator.** Launch a route north through the API, open its detail and wait until the drone has moved away from home. Use Abort and Go to a point to send it south instead. Verify ABORTED in the browser and REST, watch the active Go to marker, and wait for the drone to hover at the new coordinates. A separate reserve drone, a low altitude and a nearby redirect keep the flight short. The component tests cover the map pick, confirmation and refusal reasons.
+
+[test_aborting_with_go_to_ends_the_mission_and_redirects_the_drone](../../../tests/ui/test_missions.py)
+
 ## A saved plan stays planned and can be renamed
 
 **UI · fake drone.** Plan a route on the map page and press Save plan instead of launching. The detail shows PLANNED. Rename the mission and check the new name in the heading and in REST. Integration covers the name rules and the rename event. This checks that the planner's save path and the rename control reach the API from the browser. A fake drone is enough because nothing is launched.
