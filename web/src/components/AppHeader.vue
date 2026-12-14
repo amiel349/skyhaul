@@ -136,6 +136,12 @@ defineExpose({
     display: none !important;
   }
 }
+/* Keep the bell and account menu in view alongside the full offline notice. */
+@media (max-width: 1359px) {
+  .topbar {
+    gap: var(--space-1);
+  }
+}
 @media (max-width: 699px) {
   .topbar {
     gap: var(--space-2);
