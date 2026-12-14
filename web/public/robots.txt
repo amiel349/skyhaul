@@ -1,0 +1,6 @@
+# The page is welcome in search results. The API is not for crawlers: opening the app as a
+# visitor starts a private drone simulation, and a crawler that runs the app would hold one.
+User-agent: *
+Disallow: /api/
+Disallow: /socket.io/
+Allow: /

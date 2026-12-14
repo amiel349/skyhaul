@@ -6,8 +6,6 @@
 
 **Live demo: <https://skyhaul.dev>.** No sign-up: you get a private simulation of your own.
 
-A portfolio project, not a real company (skyhaul.com belongs to someone else). It runs on a cloud free trial, so it may be offline after mid-March 2027.
-
 A drone delivery operations platform. Dispatchers watch a live fleet, send commands, plan missions and handle alerts. The drones are a separate system behind a message contract, so a multithreaded simulator plays their part and can inject faults.
 
 It is built to show three things end to end:
