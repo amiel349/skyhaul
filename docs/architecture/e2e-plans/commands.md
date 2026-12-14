@@ -50,7 +50,7 @@
 
 ## One Go to takes a landed drone to its destination
 
-**UI · real simulator.** Use a landed drone from the class reserve. Submit one point and altitude in the Go to form. Verify the live Go to acknowledgement, then wait for the drone to hover at the point and check the three accepted commands share one correlation ID. A short route and low altitude bound the flight time. The simulator journey proves the actual takeoff and travel through the deployed endpoint.
+**UI · real simulator.** Use a landed drone from the class reserve. Submit one point and altitude in the Go to form. Verify the live Go to acknowledgement, then wait for the drone to hover at the point and check the three accepted commands share one correlation ID. Check that the fleet row and the bell both show Arrived for that drone. The route is long enough for an in-flight target report and short enough to bound the wait. This proves the deployed takeoff and travel end with the browser correlating the accepted command, cleared position target and hovering heartbeat.
 
 [test_one_go_to_takes_a_landed_drone_to_its_destination](../../../tests/ui/test_commands.py)
 
@@ -65,7 +65,3 @@
 **A late real ACK supersedes TIMED_OUT: dropped (#145, 5c).** Already proven at lower layers, with the real broker, ingestor and API: `test_no_reply_times_out_and_a_late_reply_wins_while_duplicates_and_strangers_do_not` (API integration, `late=true`), the ingestor integration test, and the web store and component tests. An E2E test would add only the simulator's own `REPLY_DELAY`; it stays optional in [issue #19](https://github.com/amiel349/skyhaul/issues/19).
 
 **PR 7 decision · map-picked GoTo.** Drop the extra browser journey. The map component clicks the rendered map and observes the picked target. The form component consumes the same store, submits a six-decimal target with typed altitude and checks the request body. The existing fake flying drone above observes the deployed GOTO payload. No page-object addition or second command flight is needed. The outside-area warning stays in component coverage. [Map](../../../web/src/components/FleetMap.test.ts) · [Form](../../../web/src/components/CommandForm.test.ts)
-
-## Go to arrival reaches the fleet row and notification history
-
-**UI · real simulator.** Extend the landed Go to journey to check the arrival chip and bell after the API observes hovering at the destination. This proves the browser correlates a real command reply and telemetry transition on an open page. Reuse the journey’s flight wait and owned drone. The route is long enough for a report with the target still set before arrival.

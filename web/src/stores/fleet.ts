@@ -2,7 +2,7 @@ import { defineStore } from "pinia";
 import { computed, markRaw, shallowReactive } from "vue";
 import { api, automatically } from "../api/client";
 import type { Drone, DroneLiveState, DroneStateEvent } from "../api/types";
-import { activeGoto } from "../commands/activeGoto";
+import { activeGoto, reportedGotoCandidate } from "../commands/activeGoto";
 import { closeFleetSocket, openFleetSocket, reconnectFleetSocket } from "../realtime/socket";
 import { useAlertsStore } from "./alerts";
 import { useAuthStore } from "./auth";
@@ -40,6 +40,9 @@ export const useFleetStore = defineStore("fleet", () => {
   const list = computed(() => [...drones.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)));
   // Not reactive on purpose: every change comes with a change to `drones`, which is what the map watches.
   const trails = markRaw(new Map<string, Trail>());
+  // POSITION and HEARTBEAT update the live state independently. Keep the last in-flight
+  // destination until both the target has cleared and the flight state is HOVERING.
+  const flightEvidence = new Map<string, DroneLiveState>();
   let hasConnected = false;
   const retired = retiredNamespaces();
   let rejoinTimer: ReturnType<typeof setTimeout> | undefined;
@@ -116,6 +119,7 @@ export const useFleetStore = defineStore("fleet", () => {
       drones.set(item.id, { id: item.id, name: item.name, home: item.home, state });
     }
     for (const id of trails.keys()) if (!drones.has(id)) trails.delete(id); // removed drones
+    for (const id of flightEvidence.keys()) if (!drones.has(id)) flightEvidence.delete(id);
     loaded.done = true;
     loaded.failed = false;
   }
@@ -124,6 +128,37 @@ export const useFleetStore = defineStore("fleet", () => {
   function rejoin(): void {
     clearTimeout(rejoinTimer);
     rejoinTimer = setTimeout(reconnectFleetSocket, REJOIN_MS);
+  }
+
+  function observeArrival(
+    { drone_id, state }: DroneStateEvent,
+    before: DroneLiveState | null,
+    auth: ReturnType<typeof useAuthStore>,
+  ): void {
+    if (before && reportedGotoCandidate(before)) flightEvidence.set(drone_id, before);
+    const evidence = flightEvidence.get(drone_id);
+    if (!evidence) return;
+
+    if (state.link !== "UP" || state.mission_id || (state.flight_state !== "FLYING" && state.flight_state !== "HOVERING")) {
+      flightEvidence.delete(drone_id);
+      return;
+    }
+    if (!arrivalCandidate(evidence, state)) return;
+    flightEvidence.delete(drone_id);
+
+    const commands = useCommandsStore();
+    const outcomes = useFlightOutcomesStore();
+    const account = auth.user?.id;
+    const consider = () => outcomes.arrived(drone_id, evidence, state, commands.forDrone(drone_id));
+    if (activeGoto(evidence, commands.forDrone(drone_id))) {
+      consider();
+    } else {
+      // A tab can open mid-flight, with no live command event in its cache.
+      const current = () => account === auth.user?.id && !retired.holds(drone_id);
+      void automatically(() => commands.loadMovement(drone_id, current)).then(() => {
+        if (current()) consider();
+      });
+    }
   }
 
   function startRealtime(): void {
@@ -170,19 +205,8 @@ export const useFleetStore = defineStore("fleet", () => {
         connection.touch();
         const before = drones.get(event.drone_id)?.state ?? null;
         applyState(event);
-        if (!retired.holds(event.drone_id) && auth.can("command:send") && arrivalCandidate(before, event.state)) {
-          const commands = useCommandsStore();
-          const outcomes = useFlightOutcomesStore();
-          const account = auth.user?.id;
-          const consider = () => outcomes.arrived(event.drone_id, before, event.state, commands.forDrone(event.drone_id));
-          if (activeGoto(before, commands.forDrone(event.drone_id))) consider();
-          // A tab can open mid-flight, with no live command event in its cache.
-          else {
-            const current = () => account === auth.user?.id && !retired.holds(event.drone_id);
-            void automatically(() => commands.loadMovement(event.drone_id, current)).then(() => {
-              if (current()) consider();
-            });
-          }
+        if (!retired.holds(event.drone_id) && auth.can("command:send") && stamp(event.state) >= stamp(before)) {
+          observeArrival(event, before, auth);
         }
         // A plan may be waiting for this drone to land.
         useMissionsStore().checkWaiting(event.drone_id);
@@ -245,6 +269,7 @@ export const useFleetStore = defineStore("fleet", () => {
     if (selection.selectedId && namespaceOf(selection.selectedId) === namespace) selection.reset();
     for (const id of [...drones.keys()]) if (namespaceOf(id) === namespace) drones.delete(id);
     for (const id of trails.keys()) if (namespaceOf(id) === namespace) trails.delete(id);
+    for (const id of flightEvidence.keys()) if (namespaceOf(id) === namespace) flightEvidence.delete(id);
   }
 
   function clear(): void {
@@ -252,6 +277,7 @@ export const useFleetStore = defineStore("fleet", () => {
     retired.clear();
     drones.clear();
     trails.clear();
+    flightEvidence.clear();
     loaded.done = false;
     loaded.failed = false;
     hasConnected = false;
