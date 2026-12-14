@@ -66,6 +66,76 @@ describe("commands store", () => {
     expect(store.forDrone("d1")[0]?.status).toBe("ACKED");
   });
 
+  it("looks past the first page even if an older accepted movement is cached", async () => {
+    server.use(
+      http.get(url("/drones/d1/commands"), ({ request }) =>
+        HttpResponse.json(new URL(request.url).searchParams.get("cursor")
+          ? { items: [status("go", { type: "GOTO", status: "ACKED" })], next_cursor: null }
+          : { items: [status("speed", { type: "SET_SPEED", status: "ACKED" })], next_cursor: "older" }),
+      ),
+    );
+    const commands = useCommandsStore();
+
+    commands.applyUpdate(status("old", { type: "GOTO", status: "ACKED", created_at: "2025-01-01T00:00:00Z" }));
+
+    await commands.loadMovement("d1", () => true);
+
+    expect(commands.forDrone("d1").map((row) => row.id)).toContain("go");
+  });
+
+  it("shares a map refresh with the log that opens alongside it", async () => {
+    let requests = 0;
+    server.use(
+      http.get(url("/drones/d1/commands"), () => {
+        requests++;
+        return HttpResponse.json({ items: [], next_cursor: null });
+      }),
+    );
+    const commands = useCommandsStore();
+
+    await Promise.all([commands.loadMovement("d1", () => true), commands.load("d1")]);
+
+    expect(requests).toBe(1);
+  });
+
+  it("starts a new map read while an earlier history response is still pending", async () => {
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let calls = 0;
+    server.use(http.get(url("/drones/d1/commands"), async () => {
+      if (++calls === 1) {
+        await held;
+        return HttpResponse.json({ items: [], next_cursor: null });
+      }
+      return HttpResponse.json({ items: [status("new", { type: "GOTO", status: "ACKED" })], next_cursor: null });
+    }));
+    const commands = useCommandsStore();
+    const prior = commands.loadMovement("d1", () => false);
+    try {
+      await expect.poll(() => calls).toBe(1);
+
+      await commands.loadMovement("d1", () => true);
+
+      expect(calls).toBe(2);
+      expect(commands.forDrone("d1").map((row) => row.id)).toEqual(["new"]);
+    } finally {
+      release();
+      await prior;
+    }
+  });
+
+  it("stops paging when the request no longer belongs to the selected target", async () => {
+    let calls = 0;
+    server.use(http.get(url("/drones/d1/commands"), () => {
+      calls++;
+      return HttpResponse.json({ items: [], next_cursor: calls === 1 ? "older" : null });
+    }));
+
+    await useCommandsStore().loadMovement("d1", () => false);
+
+    expect(calls).toBe(1);
+  });
+
   it("loads the history newest first", async () => {
     server.use(
       http.get(url("/drones/d1/commands"), () =>

@@ -1,8 +1,10 @@
 import L from "leaflet";
-import { droneFaketory, droneStateEventFaketory, liveStateFaketory } from "../../tests/faketories";
+import { commandFaketory, droneFaketory, droneStateEventFaketory, liveStateFaketory } from "../../tests/faketories";
 import { page, userEvent } from "vitest/browser";
 import { describe, expect, it, vi } from "vitest";
 import area from "../../../contracts/geo/demo-area.v1.json";
+import type { Command } from "../api/types";
+import { useConnectionStore } from "../stores/connection";
 import { useFleetStore } from "../stores/fleet";
 import { useMapPickStore } from "../stores/mapPick";
 import { useSelectionStore } from "../stores/selection";
@@ -762,6 +764,71 @@ describe("FleetMap", () => {
     expect(lines.trails()).toEqual(before); // the same 200 line objects
     expect(before).toHaveLength(200);
     await settleCanvas();
+  });
+
+  it("switches the active target and home to the newly selected aircraft", async () => {
+    const a = { lat: 32.03, lon: 34.81 };
+    const b = { lat: 32.06, lon: 34.82 };
+    fakeDb.commands.add(
+      commandFaketory.build({ id: "cmd-1", drone_id: "d1", type: "GOTO", status: "ACKED", payload: a as unknown as Command["payload"] }),
+      commandFaketory.build({ id: "cmd-2", drone_id: "d2", type: "GOTO", status: "ACKED", payload: b as unknown as Command["payload"] }),
+    );
+    const { pinia } = await renderMap(
+      droneFaketory.build({ id: "d1", home: area.center, state: liveStateFaketory.build({ target: a }) }),
+      droneFaketory.build({ id: "d2", name: "Drone d2", home: { lat: 32.07, lon: 34.81 }, state: liveStateFaketory.build({ target: b }) }),
+    );
+    const selection = useSelectionStore(pinia);
+    const target = page.getByText("Go to target", { exact: true });
+    selection.select("d1");
+    await expect.element(target).toHaveAttribute("data-lat", "32.03");
+
+    selection.select("d2");
+
+    await expect.element(target).toHaveAttribute("data-lat", "32.06");
+    await expect.element(home("Drone d1")).not.toBeInTheDocument();
+    await expect.element(home("Drone d2")).toBeVisible();
+  });
+
+  it("recovers an active destination after missing the command reply during reconnect", async () => {
+    const point = { lat: 32.065, lon: 34.81 };
+    const { pinia } = await renderMap(droneFaketory.build({
+      id: "d1", state: liveStateFaketory.build({ target: point }),
+    }));
+    const connection = useConnectionStore(pinia);
+    connection.set("live");
+    useSelectionStore(pinia).select("d1");
+    await expect.poll(() => fakeDb.commands.listed).toEqual(["d1"]);
+    const target = page.getByText("Go to target", { exact: true });
+    await expect.element(target).not.toBeInTheDocument();
+
+    connection.set("reconnecting");
+    await frame();
+    fakeDb.commands.add(commandFaketory.build({
+      drone_id: "d1", type: "GOTO", status: "ACKED", payload: point as unknown as Command["payload"],
+    }));
+    connection.set("live");
+
+    await expect.element(target).toBeVisible();
+  });
+
+  it("clears the active destination when telemetry reports arrival", async () => {
+    const point = { lat: 32.03, lon: 34.81 };
+    fakeDb.commands.add(commandFaketory.build({
+      drone_id: "d1", type: "GOTO", status: "ACKED", payload: point as unknown as Command["payload"],
+    }));
+    const { pinia } = await renderMap(droneFaketory.build({
+      id: "d1", state: liveStateFaketory.build({ target: point }),
+    }));
+    useSelectionStore(pinia).select("d1");
+    const target = page.getByText("Go to target", { exact: true });
+    await expect.element(target).toBeVisible();
+
+    useFleetStore(pinia).applyState(droneStateEventFaketory.build({
+      drone_id: "d1",
+      state: liveStateFaketory.build({ ts: new Date().toISOString(), flight_state: "HOVERING", target: null }),
+    }));
+
+    await expect.element(target).not.toBeInTheDocument();
   });
 
   it("shows the selected drone's home with a dashed line to it, and removes both on deselect", async () => {

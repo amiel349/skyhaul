@@ -1,7 +1,8 @@
 import { defineStore } from "pinia";
 import { shallowReactive } from "vue";
 import { api } from "../api/client";
-import type { ApiError, Command, CommandStatus, DirectCommandType } from "../api/types";
+import type { ApiError, Command, CommandStatus, DirectCommandType, components } from "../api/types";
+import { latestAcceptedMovement } from "../commands/activeGoto";
 import type { Payload } from "../commands/payload";
 import { namespaceOf, retiredNamespaces } from "./namespace";
 
@@ -69,21 +70,49 @@ export const useCommandsStore = defineStore("commands", () => {
     }
   }
 
-  async function load(droneId: string): Promise<void> {
+  type CommandPage = components["schemas"]["CommandPage"];
+  const firstPages = new Map<string, Promise<CommandPage | null>>();
+
+  async function readPage(droneId: string, cursor?: string): Promise<CommandPage | null> {
     const started = epoch;
     try {
       const { data, response } = await api.GET("/drones/{drone_id}/commands", {
-        params: { path: { drone_id: droneId } },
+        params: { path: { drone_id: droneId }, query: { cursor } },
       });
-      if (started !== epoch) return;
+      if (started !== epoch || retired.holds(droneId)) return null;
       if (!data) {
-        loadError.set(droneId, response.status === 404 ? "Drone not found" : "Could not load the commands");
-        return;
+        if (!cursor) loadError.set(droneId, response.status === 404 ? "Drone not found" : "Could not load the commands");
+        return null;
       }
-      loadError.delete(droneId);
+      if (!cursor) loadError.delete(droneId);
       for (const item of data.items) applyUpdate(item);
+      return data;
     } catch {
-      if (started === epoch) loadError.set(droneId, "Could not load the commands");
+      if (!cursor && started === epoch && !retired.holds(droneId)) loadError.set(droneId, "Could not load the commands");
+      return null;
+    }
+  }
+
+  function firstPage(droneId: string, refresh = false): Promise<CommandPage | null> {
+    const already = firstPages.get(droneId);
+    if (already && !refresh) return already;
+    // A log can join a map refresh. The map must read after the target or connection changed.
+    const request = readPage(droneId).finally(() => {
+      if (firstPages.get(droneId) === request) firstPages.delete(droneId);
+    });
+    firstPages.set(droneId, request);
+    return request;
+  }
+
+  async function load(droneId: string): Promise<void> {
+    await firstPage(droneId);
+  }
+
+  async function loadMovement(droneId: string, isCurrent: () => boolean): Promise<void> {
+    let page = await firstPage(droneId, true);
+    // Stop on evidence from this read. A cached movement may be older than the next page.
+    while (page?.next_cursor && isCurrent() && !latestAcceptedMovement(page.items)) {
+      page = await readPage(droneId, page.next_cursor);
     }
   }
 
@@ -135,8 +164,9 @@ export const useCommandsStore = defineStore("commands", () => {
     retired.clear();
     byDrone.clear();
     loadError.clear();
+    firstPages.clear();
     attempt = null;
   }
 
-  return { byDrone, loadError, forDrone, applyUpdate, purgeNamespace, load, send, reset };
+  return { byDrone, loadError, forDrone, applyUpdate, purgeNamespace, load, loadMovement, send, reset };
 });

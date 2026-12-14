@@ -7,8 +7,8 @@ import { useAuthStore } from "./stores/auth";
 import { fake } from "../tests/fake-socket";
 import { renderComponent } from "../tests/render";
 import { fakeDb } from "../tests/fake-db";
-import { alertFaketory, commandFaketory, droneFaketory, missionFaketory, sandboxFaketory, userFaketory } from "../tests/faketories";
-import type { User } from "./api/types";
+import { alertFaketory, commandFaketory, droneFaketory, liveStateFaketory, missionFaketory, sandboxFaketory, userFaketory } from "../tests/faketories";
+import type { Command, User } from "./api/types";
 import { useSandboxStore } from "./stores/sandbox";
 
 // The live socket is the one thing the real fleet page reaches outside the page.
@@ -92,6 +92,38 @@ describe("App", () => {
     expect(fake.opened).toBe(3);
     expect(fake.closed).toBe(2);
     expect(fake.open).toBe(true);
+  });
+
+  it("restores the selected drone’s home and active Go to from the phone’s URL after a reload", async () => {
+    const target = { lat: 32.065, lon: 34.81 };
+    fakeDb.drones.add(droneFaketory.build({
+      id: "d1", name: "Alpha", home: { lat: 32.05, lon: 34.8 },
+      state: liveStateFaketory.build({ flight_state: "FLYING", target }),
+    }));
+    fakeDb.commands.add(commandFaketory.build({
+      drone_id: "d1", type: "GOTO", status: "ACKED", payload: target as unknown as Command["payload"],
+    }));
+    await page.viewport(390, 800);
+    try {
+      const first = await renderComponent(App, { route: "/", user: { role: "dispatcher" } });
+      await userEvent.click(page.getByRole("button", { name: /^Alpha/ }));
+      await expect.poll(() => first.router.currentRoute.value.fullPath).toBe("/drones/d1");
+      await first.unmount();
+
+      // A fresh app and Pinia from the same URL. Only mocked server data survives.
+      await renderApp("/drones/d1", true);
+
+      const map = page.getByRole("region", { name: "Fleet map" });
+      const home = map.getByRole("img", { name: "Home of Alpha" });
+      const destination = map.getByText("Go to target", { exact: true });
+      await expect.element(home).toBeVisible();
+      await expect.element(destination).toBeVisible();
+      const frame = map.element().getBoundingClientRect();
+      expect(home.element().getBoundingClientRect().bottom).toBeLessThan(frame.bottom);
+      expect(destination.element().getBoundingClientRect().top).toBeGreaterThan(frame.top);
+    } finally {
+      await page.viewport(1280, 800);
+    }
   });
 
   it("restores the map viewport, selected aircraft and its mission draft after visiting Alerts", async () => {
