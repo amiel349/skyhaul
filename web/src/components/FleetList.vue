@@ -146,22 +146,6 @@ const etaOf = (drone: FleetDrone): string | null => eta.forDrone(drone.id);
                 text="Delayed"
               /><template v-else>{{ etaOf(drone) }}</template></span>
             </span>
-            <StatusChip
-              v-if="outcome"
-              class="outcome"
-              :state="outcome.kind"
-              :tone="OUTCOMES[outcome.kind].tone"
-              :text="OUTCOMES[outcome.kind].text"
-              :testid="`fleet-row-outcome-${drone.id}`"
-            >
-              <template v-if="outcome.kind === 'ARRIVED'">
-                <span aria-hidden="true">·</span>
-                <RelTime
-                  :iso="outcome.at"
-                  :focusable="false"
-                />
-              </template>
-            </StatusChip>
           </span>
           <BatteryBar
             v-if="drone.state?.battery_pct != null"
@@ -171,6 +155,26 @@ const etaOf = (drone: FleetDrone): string | null => eta.forDrone(drone.id);
             :pct="drone.state.battery_pct"
             :testid="`fleet-row-battery-${drone.id}`"
           />
+          <!-- Its own line under the name and status, across the whole row, so it stays on one line. -->
+          <StatusChip
+            v-if="outcome"
+            class="outcome"
+            :state="outcome.kind"
+            :tone="OUTCOMES[outcome.kind].tone"
+            :text="OUTCOMES[outcome.kind].text"
+            :testid="`fleet-row-outcome-${drone.id}`"
+          >
+            <template v-if="outcome.kind === 'ARRIVED'">
+              <span
+                class="sep"
+                aria-hidden="true"
+              >·</span>
+              <RelTime
+                :iso="outcome.at"
+                :focusable="false"
+              />
+            </template>
+          </StatusChip>
         </button>
       </li>
     </ul>
@@ -246,7 +250,7 @@ h2 small {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 116px;
   align-items: center;
-  column-gap: var(--space-2);
+  gap: var(--space-1) var(--space-2);
   width: 100%;
   min-height: 44px;
   text-align: left;
@@ -306,13 +310,33 @@ h2 small {
   align-items: center;
   gap: var(--space-1);
 }
-.identity :deep(.chip),
-.outcome {
+.identity :deep(.chip) {
   max-width: 100%;
   height: auto;
   min-height: 20px;
   flex-wrap: wrap;
   white-space: normal;
+}
+/* The outcome spans the row under the name and status (the battery keeps its column beside them).
+   One line: at the narrowest panel it ends in an ellipsis; the whole text stays in the DOM, so the
+   row's accessible name keeps it. A block, not a flex box, so text-overflow applies. */
+.row .outcome {
+  grid-column: 1 / -1;
+  justify-self: start;
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 18px;
+}
+.outcome :deep(.dot) {
+  display: inline-block;
+  vertical-align: middle;
+  margin-right: 6px;
+}
+.outcome .sep {
+  margin: 0 var(--space-1);
 }
 .row-battery :deep(.bar) {
   flex: none;
