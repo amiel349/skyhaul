@@ -50,6 +50,21 @@ class FleetPageLocators:
             has=self._page.get_by_role("link", name=drone_name, exact=True)
         )
 
+    def notification_saying(self, text: str) -> Locator:
+        """A notice in the bell's history, whose link is its sentence."""
+        history = self.top_bar.get_by_role("region", name="Recent notifications")
+        return history.get_by_role("listitem").filter(
+            has=self._page.get_by_role("link", name=text, exact=True)
+        )
+
+    @property
+    def toast(self) -> Locator:
+        """What the bottom toast announces now."""
+        return self._page.get_by_test_id("flight-announcement")
+
+    def toast_show(self, drone_name: str) -> Locator:
+        return self._page.get_by_role("link", name=f"Show {drone_name}", exact=True)
+
     @property
     def fleet_list(self) -> Locator:
         # The heading holds the number of drones, so the name is matched by its shape.

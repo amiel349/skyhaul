@@ -4,6 +4,7 @@ import { computed, getCurrentScope, onScopeDispose, reactive, ref, watch } from 
 import { api, copilotApi } from "../api/client";
 import { serverNow } from "../api/serverClock";
 import { useAuthStore } from "./auth";
+import { useCommandNoticesStore } from "./commandNotices";
 import { useCommandsStore } from "./commands";
 import { useMapPickStore, type Point } from "./mapPick";
 
@@ -142,9 +143,13 @@ export const useChatStore = defineStore("chat", () => {
     }
     busy.value = true;
     const { signal } = scope;
+    // Fleet replies can beat this answer: the notices wait for it to group them into one summary.
+    const notices = useCommandNoticesStore();
+    const proposalId = turn.reply.proposal_id;
+    notices.chatStarted();
     try {
       const { data, error, response } = await copilotApi.POST("/proposals/{id}/confirm", {
-        params: { path: { id: turn.reply.proposal_id } },
+        params: { path: { id: proposalId } },
         signal,
       });
       if (signal.aborted) return;
@@ -165,6 +170,7 @@ export const useChatStore = defineStore("chat", () => {
     } catch {
       if (!signal.aborted) turn.error = UNKNOWN;
     } finally {
+      notices.chatFinished(proposalId, signal.aborted ? undefined : turn.result);
       if (!signal.aborted) busy.value = false;
     }
   }

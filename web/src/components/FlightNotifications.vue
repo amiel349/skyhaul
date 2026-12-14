@@ -56,7 +56,18 @@ watch([open, () => outcomes.unread], ([isOpen]) => {
           <RouterLink
             :to="{ name: 'drone', params: { id: event.droneId } }"
             @click="close()"
-          >{{ nameOf(event.droneId) }}</RouterLink>
+          >{{ event.text ?? nameOf(event.droneId) }}</RouterLink>
+          <ul
+            v-if="event.details?.length"
+            class="details"
+          >
+            <li
+              v-for="line in event.details"
+              :key="line"
+            >
+              {{ line }}
+            </li>
+          </ul>
           <div class="event">
             <StatusChip
               :state="event.kind"
@@ -77,8 +88,14 @@ watch([open, () => outcomes.unread], ([isOpen]) => {
   <Teleport to="body">
     <div
       class="toast"
-      :class="{ visible: outcomes.toast }"
+      :class="{ visible: outcomes.toast, crit: outcomes.toast?.text }"
     >
+      <StatusChip
+        v-if="outcomes.toast?.text"
+        :state="outcomes.toast.kind"
+        :tone="OUTCOMES[outcomes.toast.kind].tone"
+        :text="OUTCOMES[outcomes.toast.kind].text"
+      />
       <span
         aria-live="polite"
         aria-atomic="true"
@@ -86,7 +103,7 @@ watch([open, () => outcomes.unread], ([isOpen]) => {
       ><span
         v-if="outcomes.toast"
         :key="outcomes.toast.id"
-      >{{ OUTCOMES[outcomes.toast.kind].text }} · {{ nameOf(outcomes.toast.droneId) }}</span></span>
+      >{{ outcomes.toast.text ?? `${OUTCOMES[outcomes.toast.kind].text} · ${nameOf(outcomes.toast.droneId)}` }}</span></span>
       <RouterLink
         v-if="outcomes.toast"
         :key="outcomes.toast.id"
@@ -151,6 +168,17 @@ li {
   color: var(--muted);
   font-size: var(--text-xs);
 }
+.details {
+  list-style: none;
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.details li {
+  padding: 0;
+  border: 0;
+}
 .toast {
   position: fixed;
   z-index: 1150;
@@ -170,5 +198,8 @@ li {
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-pop);
   overflow-wrap: anywhere;
+}
+.toast.visible.crit {
+  border-color: var(--crit);
 }
 </style>

@@ -2,8 +2,10 @@ import { page, userEvent } from "vitest/browser";
 import { describe, expect, it, vi } from "vitest";
 import { axeViolations } from "../../tests/axe";
 import { fakeDb } from "../../tests/fake-db";
-import { droneFaketory, missionFaketory } from "../../tests/faketories";
+import { chatFaketory, commandFaketory, droneFaketory, missionFaketory } from "../../tests/faketories";
 import { renderComponent } from "../../tests/render";
+import { useCommandNoticesStore } from "../stores/commandNotices";
+import { useCommandsStore } from "../stores/commands";
 import { useFleetStore } from "../stores/fleet";
 import { useFlightOutcomesStore } from "../stores/flightOutcomes";
 import FlightNotifications from "./FlightNotifications.vue";
@@ -12,14 +14,21 @@ const bell = () => page.getByRole("button", { name: /^Notifications/ });
 const history = () => page.getByRole("region", { name: "Recent notifications" });
 
 async function renderNotifications() {
-  fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Courier" }));
+  fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Courier" }), droneFaketory.build({ id: "d2", name: "Scout" }));
   const view = await renderComponent(FlightNotifications, { route: "/", user: { role: "dispatcher" } });
   await useFleetStore(view.pinia).loadAll();
   const store = useFlightOutcomesStore(view.pinia);
   const failMission = () => store.missionEnded(missionFaketory.build({
     drone_id: "d1", state: "FAILED", ended_at: "2026-01-01T00:01:00Z",
   }), []);
-  return { ...view, failMission };
+  const commands = useCommandsStore(view.pinia);
+  const notices = useCommandNoticesStore(view.pinia);
+  const land = (droneId: string, n: number) => commandFaketory.build({
+    id: `00000000-0000-4000-8000-00000000000${n}`, correlation_id: `00000000-0000-4000-8000-00000000010${n}`, drone_id: droneId, type: "LAND",
+  });
+  const refuse = (command: ReturnType<typeof land>) =>
+    commands.applyUpdate({ ...command, status: "NACKED", nack_reason: "BATTERY_TOO_LOW" }, true);
+  return { ...view, failMission, commands, notices, land, refuse };
 }
 
 describe("FlightNotifications", () => {
@@ -71,5 +80,38 @@ describe("FlightNotifications", () => {
     await userEvent.click(page.getByRole("link", { name: "Show Courier" }));
 
     expect(router.currentRoute.value.params.id).toBe("d1");
+  });
+
+  it("pops up a refused command in the critical tone and opens its drone from Show", async () => {
+    const { commands, land, refuse, router } = await renderNotifications();
+    const command = land("d1", 1);
+    commands.applyUpdate(command);
+
+    refuse(command);
+
+    await expect.element(page.getByTestId("flight-announcement")).toHaveTextContent("Land refused by Courier: Battery too low");
+    await expect.element(page.getByText("Refused")).toHaveAttribute("data-tone", "crit");
+    await userEvent.click(page.getByRole("link", { name: "Show Courier" }));
+    expect(router.currentRoute.value.params.id).toBe("d1");
+  });
+
+  it("lists the failed drones of a chat request under its summary in the bell", async () => {
+    const { commands, notices, land, refuse } = await renderNotifications();
+    const [first, second] = [land("d1", 1), land("d2", 2)];
+    notices.chatStarted();
+    notices.chatFinished("p1", chatFaketory.confirmed({
+      accepted: [first, second].map((command) => chatFaketory.accepted({
+        step: chatFaketory.step({ operation: "land", drone_id: command.drone_id }),
+        command_ids: [command.id],
+      })),
+    }));
+    refuse(first);
+    commands.applyUpdate({ ...second, status: "ACKED" }, true);
+
+    await userEvent.click(bell());
+
+    await expect.element(history().getByRole("link", { name: "Land sent to 2 drones: 1 done, 1 refused" })).toHaveAttribute("href", "/drones/d1");
+    await expect.element(history().getByText("Courier: refused, Battery too low")).toBeVisible();
+    expect(await axeViolations()).toEqual([]);
   });
 });

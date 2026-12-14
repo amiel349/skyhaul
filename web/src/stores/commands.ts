@@ -4,6 +4,7 @@ import { api } from "../api/client";
 import type { ApiError, Command, CommandStatus, DirectCommandType, FlyTo, FlyToDispatch, components } from "../api/types";
 import { latestAcceptedMovement } from "../commands/activeGoto";
 import type { Payload } from "../commands/payload";
+import { useCommandNoticesStore } from "./commandNotices";
 import { useFlightOutcomesStore } from "./flightOutcomes";
 import { namespaceOf, retiredNamespaces } from "./namespace";
 
@@ -85,8 +86,11 @@ export const useCommandsStore = defineStore("commands", () => {
 
   const forDrone = (droneId: string): Command[] => byDrone.get(droneId) ?? [];
 
-  /** Insert or merge by id. An older status, or a duplicate, changes nothing. */
-  function applyUpdate(incoming: Command): void {
+  /**
+   * Insert or merge by id. An older status, or a duplicate, changes nothing. `live` marks a socket
+   * event: a failure seen live may pop up (#281), one read from history never does.
+   */
+  function applyUpdate(incoming: Command, live = false): void {
     if (retired.holds(incoming.drone_id)) return;
     const rows = forDrone(incoming.drone_id);
     const known = rows.find((row) => row.id === incoming.id);
@@ -98,10 +102,11 @@ export const useCommandsStore = defineStore("commands", () => {
         incoming.drone_id,
         rows.map((row) => (row.id === incoming.id ? incoming : row)),
       );
-      return;
+    } else {
+      useFlightOutcomesStore().commandSent(incoming);
+      byDrone.set(incoming.drone_id, [...rows, incoming].sort(newestFirst));
     }
-    useFlightOutcomesStore().commandSent(incoming);
-    byDrone.set(incoming.drone_id, [...rows, incoming].sort(newestFirst));
+    if (known?.status !== incoming.status) useCommandNoticesStore().observe(incoming, known?.status, live);
   }
 
   /** A sandbox run is over or was replaced: its commands are gone. */

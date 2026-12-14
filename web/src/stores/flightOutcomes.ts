@@ -12,15 +12,25 @@ export const OUTCOMES = {
   COMPLETED: { text: "Mission completed", tone: "ok" },
   ABORTED: { text: "Mission aborted", tone: "warn" },
   FAILED: { text: "Mission failed", tone: "crit" },
+  REFUSED: { text: "Refused", tone: "crit" },
+  NO_ANSWER: { text: "No answer", tone: "crit" },
+  CHAT: { text: "Chat request", tone: "crit" },
 } satisfies Record<string, { text: string; tone: Tone }>;
 
 type Kind = keyof typeof OUTCOMES;
+/** A command that failed where the dispatcher may not see it. Kept off the fleet row. */
+export type NoticeKind = Extract<Kind, "REFUSED" | "NO_ANSWER" | "CHAT">;
 interface FlightOutcome {
   id: string;
   kind: Kind;
   droneId: string;
   at: string;
+  /** A notice's sentence, with the drone names as they were when it happened. */
+  text?: string;
+  /** A chat summary's failed drones, one line each. */
+  details?: string[];
 }
+export type CommandNotice = FlightOutcome & { kind: NoticeKind; text: string };
 
 interface History {
   recent: (FlightOutcome & { unread: boolean })[];
@@ -113,15 +123,15 @@ export const useFlightOutcomesStore = defineStore("flightOutcomes", () => {
     startToast();
   }
 
-  function add(event: FlightOutcome, commands: readonly Command[]): void {
+  function add(event: FlightOutcome, commands: readonly Command[] | null): void {
     if (!includes(event.droneId) || !Number.isFinite(time(event.at))) return;
     const { seen, rows, recent } = history.value;
     if (seen[event.id]) return;
     const current = rows[event.droneId];
-    const newerCommand = commands.some((command) => dispatchedAt(command) > time(event.at));
+    const newerCommand = commands?.some((command) => dispatchedAt(command) > time(event.at));
     save({
       seen: { ...seen, [event.id]: event.droneId },
-      rows: !newerCommand && (!current || time(event.at) >= time(current.at))
+      rows: commands && !newerCommand && (!current || time(event.at) >= time(current.at))
         ? { ...rows, [event.droneId]: event }
         : rows,
       recent: [{ ...event, unread: true }, ...recent]
@@ -142,6 +152,11 @@ export const useFlightOutcomesStore = defineStore("flightOutcomes", () => {
     const { id, drone_id, state, ended_at } = mission;
     if (!ended_at || (state !== "COMPLETED" && state !== "ABORTED" && state !== "FAILED")) return;
     add({ id: `mission:${id}`, droneId: drone_id, kind: state, at: ended_at }, commands);
+  }
+
+  /** Bell and toast only: a failed command does not change the row's flight outcome. */
+  function notice(event: CommandNotice): void {
+    add(event, null);
   }
 
   function commandSent(command: Command): void {
@@ -177,5 +192,5 @@ export const useFlightOutcomesStore = defineStore("flightOutcomes", () => {
     }
   }
 
-  return { recent, unread, toast, rowDroneIds, forDrone, arrived, missionEnded, commandSent, markRead, dismissToast, purgeNamespace };
+  return { recent, unread, toast, rowDroneIds, forDrone, arrived, missionEnded, notice, commandSent, markRead, dismissToast, purgeNamespace };
 });

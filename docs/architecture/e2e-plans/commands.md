@@ -42,6 +42,12 @@
 
 [test_command_the_drone_refuses_is_shown_nacked_with_its_reason](../../../tests/ui/test_commands.py)
 
+## Missed command failure pops up
+
+**UI · fake drone.** Script NoReply for ARM, send it from the form, wait for it to reach the drone, then select a second drone. When the command times out, check the toast's sentence, the same event in the bell, and that Show selects the first drone again. The overlay's three-second timeout leaves ample time to move on, with no timer in the test. Store and component tests cover the refusal wording, Fly to grouping and AI chat summaries (#281).
+
+[test_command_that_gets_no_answer_after_moving_on_pops_up_and_shows_its_drone](../../../tests/ui/test_commands.py)
+
 ## ARM and takeoff change real flight state
 
 **UI · real simulator.** Launch a landed drone. Send ARM and TAKEOFF from the form, wait for each ACKED row and an airborne transition, then verify both commands under the dispatcher in REST. A scripted ACK alone cannot exercise the real state machine and telemetry path. Accept TAKING_OFF or HOVERING so a slow browser can observe either.
