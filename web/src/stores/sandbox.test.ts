@@ -1,5 +1,7 @@
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { http, HttpResponse } from "msw";
+import { apiUrl } from "../../tests/api";
 import { fakeDb } from "../../tests/fake-db";
 import { alertEndpoints, commandEndpoints, droneEndpoints, sandboxEndpoints } from "../../tests/fake-endpoints";
 import {
@@ -126,6 +128,27 @@ describe("sandbox store", () => {
     await sandbox.retry(); // "Start simulation"
 
     expect(sandbox.screen).toBe(screen);
+  });
+
+  it("says Failed, not the welcome, when the started run fails before the POST answers", async () => {
+    fakeDb.sandbox.enable();
+    let answer: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (answer = resolve));
+    server.use(
+      http.post(apiUrl("/sandbox"), async () => {
+        await gate;
+        return HttpResponse.json(sandboxFaketory.build({ namespace: NEW, state: "STARTING" }), { status: 201 });
+      }),
+    );
+    const { sandbox } = openPage();
+    await sandbox.init();
+
+    const pressed = sandbox.retry(); // "Start simulation"
+    sandbox.applyEvent(sandboxFaketory.build({ namespace: NEW, state: "FAILED" }));
+    answer();
+    await pressed;
+
+    expect(sandbox.screen).toBe("failed");
   });
 
   it("welcomes a visitor whose last run is over, but says Stopped for a run that ran in this tab", async () => {

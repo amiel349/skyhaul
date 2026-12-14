@@ -251,6 +251,8 @@ export const useSandboxStore = defineStore("sandbox", () => {
     lastStart = options;
     problem.value = null;
     starting.value = true;
+    // Started from this tab: if it ends, even before the POST answers, say how (not the welcome).
+    markRan();
     let failure: Problem;
     try {
       const { data, error, response } = await api.POST("/sandbox", { body: options });
