@@ -58,3 +58,19 @@ export function commandOutcome(command: Command, name: string): Outcome {
       return { text: `${name} was not sent to the drone.`, failed: true };
   }
 }
+
+export const FLY_TO_LABEL = "Arm, take off and go";
+
+/** The first unfinished step is authoritative, even when replies arrive out of order. */
+export function flyToOutcome(steps: readonly Command[]): Outcome {
+  const index = steps.findIndex((step) => step.status !== "ACKED");
+  const step = steps[index];
+  if (!step) return { text: `The drone accepted ${FLY_TO_LABEL}.`, failed: false };
+  const result = commandOutcome(step, commandLabel(step.type));
+  if (step.status !== "NACKED") return result;
+  const remaining = steps.slice(index + 1);
+  if (remaining.length === 0 || !remaining.every((row) => row.status === "NACKED")) return result;
+  const suffix = remaining.length === 1 ? "The remaining step was refused." : "The remaining steps were refused.";
+  const separator = /[.!?]$/.test(result.text) ? " " : ". ";
+  return { text: `${result.text}${separator}${suffix}`, failed: true };
+}

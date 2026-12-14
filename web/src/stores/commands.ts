@@ -1,20 +1,59 @@
 import { defineStore } from "pinia";
 import { shallowReactive } from "vue";
 import { api } from "../api/client";
-import type { ApiError, Command, CommandStatus, DirectCommandType, components } from "../api/types";
+import type { ApiError, Command, CommandStatus, DirectCommandType, FlyTo, FlyToDispatch, components } from "../api/types";
 import { latestAcceptedMovement } from "../commands/activeGoto";
 import type { Payload } from "../commands/payload";
 import { namespaceOf, retiredNamespaces } from "./namespace";
 
-export type SendResult =
-  | { ok: true; command: Command }
-  | {
-      ok: false;
-      kind: "validation" | "rate_limited" | "not_sent" | "rejected" | "unreachable";
-      message: string;
-      fields?: Record<string, string[]>;
-      retryAfterS?: number;
-    };
+type SendFailure = {
+  ok: false;
+  kind: "validation" | "rate_limited" | "not_sent" | "rejected" | "unreachable";
+  message: string;
+  fields?: Record<string, string[]>;
+  retryAfterS?: number;
+};
+
+export type SendResult = { ok: true; command: Command } | SendFailure;
+type FlyToResult = ({ ok: true } & FlyToDispatch) | SendFailure;
+
+function sendFailure(response: Response, error: ApiError | undefined): SendFailure {
+  const detail = error?.detail ?? "Could not send the command";
+  switch (response.status) {
+    case 403:
+      return { ok: false, kind: "rejected", message: "Not allowed" };
+    case 422:
+      return { ok: false, kind: "validation", message: detail, fields: error?.fields };
+    case 429: {
+      const retry = Number(response.headers.get("Retry-After"));
+      return {
+        ok: false,
+        kind: "rate_limited",
+        message: "Too many commands, wait",
+        retryAfterS: Number.isFinite(retry) && retry > 0 ? retry : undefined,
+      };
+    }
+    case 503:
+      return { ok: false, kind: "not_sent", message: detail };
+    default:
+      return { ok: false, kind: "rejected", message: detail };
+  }
+}
+
+function partialFlyTo(response: Response): SendFailure {
+  const ids = response.headers.get("X-Confirmed-Command-Ids");
+  const confirmed = ids?.split(",").filter((id) => id.trim() !== "").length;
+  const summary = confirmed === undefined ? "The broker did not confirm every command." : `The broker confirmed ${confirmed} of 3 commands.`;
+  const uncertain = response.headers.get("X-Dispatch-Uncertain") !== "false";
+  const delivery = uncertain
+    ? "The unconfirmed commands may still reach the drone."
+    : "Only the confirmed commands can reach the drone.";
+  return {
+    ok: false,
+    kind: "not_sent",
+    message: `${summary} ${delivery} Check the command log before sending again.`,
+  };
+}
 
 /**
  * How far a command got. A later reply (ACKED/NACKED) outranks TIMED_OUT and FAILED; a status never goes
@@ -132,30 +171,40 @@ export const useCommandsStore = defineStore("commands", () => {
         if (started === epoch) applyUpdate(data);
         return { ok: true, command: data };
       }
-      const body = error as ApiError | undefined;
-      const detail = body?.detail ?? "Could not send the command";
-      if (response.status === 403) {
-        attempt = null;
-        return { ok: false, kind: "rejected", message: "Not allowed" };
+      const failure = sendFailure(response, error);
+      if (response.status !== 429 && response.status !== 503) {
+        attempt = null; // A definite rejection ends this attempt.
       }
-      if (response.status === 422) {
-        attempt = null;
-        return { ok: false, kind: "validation", message: detail, fields: body?.fields };
-      }
-      if (response.status === 429) {
-        const retry = Number(response.headers.get("Retry-After"));
-        return {
-          ok: false,
-          kind: "rate_limited",
-          message: "Too many commands, wait",
-          retryAfterS: Number.isFinite(retry) && retry > 0 ? retry : undefined,
-        };
-      }
-      if (response.status === 503) return { ok: false, kind: "not_sent", message: detail };
-      attempt = null; // 404, 409 and the like: the next send is a new attempt
-      return { ok: false, kind: "rejected", message: detail };
+      return failure;
     } catch {
       return { ok: false, kind: "unreachable", message: "Could not reach the server" };
+    }
+  }
+
+  async function flyTo(droneId: string, target: FlyTo): Promise<FlyToResult> {
+    const started = epoch;
+    try {
+      const { data, error, response } = await api.POST("/drones/{drone_id}/fly-to", {
+        params: { path: { drone_id: droneId } },
+        body: target,
+      });
+      if (data) {
+        if (started === epoch) {
+          for (const row of data.commands) applyUpdate(row);
+        }
+        return { ok: true, commands: data.commands };
+      }
+      if (response.status === 409 && error?.error === "drone_not_landed") {
+        return { ok: false, kind: "rejected", message: "This action requires a landed drone. If it is airborne, use Send Go to." };
+      }
+      if (response.status === 503 && error?.error === "command_not_sent") {
+        // The server records all three attempts. Read after the POST so even a log opened before it can show them.
+        if (started === epoch && !retired.holds(droneId)) void firstPage(droneId, true);
+        return partialFlyTo(response);
+      }
+      return sendFailure(response, error);
+    } catch {
+      return { ok: false, kind: "unreachable", message: "Could not reach the server. Check the command log before sending again." };
     }
   }
 
@@ -168,5 +217,5 @@ export const useCommandsStore = defineStore("commands", () => {
     attempt = null;
   }
 
-  return { byDrone, loadError, forDrone, applyUpdate, purgeNamespace, load, loadMovement, send, reset };
+  return { byDrone, loadError, forDrone, applyUpdate, purgeNamespace, load, loadMovement, send, flyTo, reset };
 });

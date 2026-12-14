@@ -196,6 +196,50 @@ describe("FleetView", () => {
   });
 
   it.each(THEMES.flatMap((theme) => [390, 1100, 1440].map((width) => ({ theme, width }))))(
+    "shows the landed flight’s live command rows and destination at $width px in the $theme theme",
+    async ({ theme, width }) => {
+      fakeDb.drones.add(droneFaketory.build({
+        id: "d1",
+        state: liveStateFaketory.build({ flight_state: "LANDED", position: null, armed: false }),
+      }));
+      onTestFinished(() => page.viewport(1280, 800));
+      await page.viewport(width, 800);
+      useTheme(theme);
+      await renderView("/drones/d1");
+      const map = page.getByRole("region", { name: "Fleet map" });
+      const form = page.getByRole("form", { name: "Send a command" });
+      const log = page.getByRole("region", { name: "Command log" });
+
+      (await form.getByRole("button", { name: "Arm, take off and go…", exact: true }).findElement()).focus();
+      await userEvent.keyboard("{Enter}");
+      (await button("Use map centre").findElement()).focus();
+      await userEvent.keyboard("{Enter}");
+      await form.getByRole("textbox", { name: "Altitude (m)" }).fill("30");
+      const label = map.getByText("Go to · Drone d1", { exact: true });
+      await expect.element(label).toHaveAttribute("data-testid", "map-target-label");
+      const target = {
+        lat: Number(label.element().getAttribute("data-lat")),
+        lon: Number(label.element().getAttribute("data-lon")),
+      };
+      form.getByRole("button", { name: "Arm, take off and go", exact: true }).element().focus();
+      await userEvent.keyboard("{Enter}");
+
+      await expect.poll(() => log.getByText("Sent", { exact: true }).elements()).toHaveLength(3);
+      expect(fakeDb.commands.flyToRequests).toEqual([{ droneId: "d1", body: { ...target, altitude_m: 30 } }]);
+      for (const command of fakeDb.commands.forDrone("d1")) {
+        fake.handlers!.onCommandUpdated({ ...command, status: "ACKED" });
+      }
+      fake.handlers!.onDroneState(droneStateEventFaketory.build({
+        drone_id: "d1",
+        state: liveStateFaketory.build({ ts: new Date().toISOString(), flight_state: "FLYING", target }),
+      }));
+
+      await expect.poll(() => log.getByText("Accepted", { exact: true }).elements()).toHaveLength(3);
+      await expect.element(label).toHaveAttribute("data-testid", "map-active-goto");
+    },
+  );
+
+  it.each(THEMES.flatMap((theme) => [390, 1100, 1440].map((width) => ({ theme, width }))))(
     "draws the picked redirect until arrival at $width px in the $theme theme",
     async ({ theme, width }) => {
       const mission = missionFaketory.build({ state: "ACTIVE", name: "Harbour run" });

@@ -4,6 +4,8 @@ import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Body } from "../../tests/api";
 import { fake } from "../../tests/fake-socket";
+import { fakeDb } from "../../tests/fake-db";
+import { commandEndpoints } from "../../tests/fake-endpoints";
 import { loginOk, server, url } from "../../tests/node-server";
 import { useAuthStore } from "./auth";
 import { useCommandsStore } from "./commands";
@@ -64,6 +66,22 @@ describe("commands store", () => {
     expect(result.ok).toBe(true);
     expect(store.forDrone("d1")).toHaveLength(1);
     expect(store.forDrone("d1")[0]?.status).toBe("ACKED");
+  });
+
+  it("refreshes the recorded command rows after a partial fly-to without resending", async () => {
+    server.use(commandEndpoints.flyToRespondWith(503, { confirmed: 1 }), ...commandEndpoints.happyPath);
+    const store = useCommandsStore();
+    await store.load("d1");
+    expect(store.forDrone("d1")).toEqual([]);
+
+    await store.flyTo("d1", { lat: 32.07, lon: 34.81, altitude_m: 30 });
+
+    await expect.poll(() => store.forDrone("d1").map(({ type, status }) => [type, status])).toEqual([
+      ["GOTO", "FAILED"],
+      ["TAKEOFF", "FAILED"],
+      ["ARM", "SENT"],
+    ]);
+    expect(fakeDb.commands.flyToRequests).toHaveLength(1);
   });
 
   it("looks past the first page even if an older accepted movement is cached", async () => {

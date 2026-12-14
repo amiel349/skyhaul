@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { commandFaketory } from "../../tests/faketories";
-import { COMMAND_LABEL, commandOutcome } from "./outcome";
+import { COMMAND_LABEL, commandOutcome, flyToOutcome } from "./outcome";
 
 describe("commandOutcome", () => {
   it.each([
@@ -27,5 +27,24 @@ describe("commandOutcome", () => {
 
   it("has a label for every command type", () => {
     expect(COMMAND_LABEL.RETURN_HOME).toBe("Return home");
+  });
+});
+
+describe("flyToOutcome", () => {
+  it("reports when all three steps are accepted", () => {
+    const steps = (["ARM", "TAKEOFF", "GOTO"] as const)
+      .map((type) => commandFaketory.build({ type, status: "ACKED" }));
+
+    expect(flyToOutcome(steps)).toEqual({ text: "The drone accepted Arm, take off and go.", failed: false });
+  });
+
+  it("reports a missing takeoff reply without calling later steps refused", () => {
+    const steps = [
+      commandFaketory.build({ type: "ARM", status: "ACKED" }),
+      commandFaketory.build({ type: "TAKEOFF", status: "TIMED_OUT" }),
+      commandFaketory.build({ type: "GOTO", status: "ACKED" }),
+    ];
+
+    expect(flyToOutcome(steps)).toEqual({ text: "No reply from the drone to Take off.", failed: true });
   });
 });

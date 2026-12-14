@@ -47,6 +47,15 @@ const field = (label: string) => page.getByRole("textbox", { name: label });
 const pickButton = () => page.getByRole("button", { name: "Pick on map" });
 const alertText = (text: string) => page.getByRole("alert").filter({ hasText: text });
 
+const flyToButton = () => page.getByRole("button", { name: "Arm, take off and go", exact: true });
+
+async function fillFlyTo(): Promise<void> {
+  await userEvent.click(page.getByRole("button", { name: "Arm, take off and go…", exact: true }));
+  await field("Latitude (deg)").fill("32.07");
+  await field("Longitude (deg)").fill("34.81");
+  await field("Altitude (m)").fill("30");
+}
+
 describe("CommandForm", () => {
   it("offers the six direct commands under More commands, and never START_MISSION", async () => {
     await renderForm();
@@ -68,6 +77,82 @@ describe("CommandForm", () => {
     await expect.poll(() => fakeDb.commands.requests.length).toBe(1);
     expect(fakeDb.commands.requests[0]?.droneId).toBe("d1");
     expect(fakeDb.commands.requests[0]?.body).toEqual({ type: "GOTO", payload: { lat: 32.1, lon: 34.8, altitude_m: 30 } });
+  });
+
+  it("sends a landed drone one fly-to request with the destination, altitude and optional speed", async () => {
+    await renderFor({ flight_state: "LANDED" });
+    await fillFlyTo();
+    await field("Speed (optional) (m/s)").fill("12");
+
+    await flyToButton().click();
+
+    await expect.element(page.getByText("Arm sent. Waiting for the drone.")).toBeVisible();
+    expect(fakeDb.commands.flyToRequests).toEqual([{
+      droneId: "d1", body: { lat: 32.07, lon: 34.81, altitude_m: 30, speed_mps: 12 },
+    }]);
+    expect(fakeDb.commands.requests).toEqual([]);
+  });
+
+  it("shows the first refusal once, even when later steps report first", async () => {
+    const { view } = await renderFor({ flight_state: "LANDED" });
+    await fillFlyTo();
+    await flyToButton().click();
+    await expect.element(page.getByText("Arm sent. Waiting for the drone.")).toBeVisible();
+    const [arm, ...remaining] = fakeDb.commands.forDrone("d1");
+    expect.assert(arm);
+    const commands = useCommandsStore(view.pinia);
+
+    for (const command of remaining) {
+      commands.applyUpdate({ ...command, status: "NACKED", nack_reason: "INVALID_STATE" });
+    }
+    await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+    commands.applyUpdate({ ...arm, status: "NACKED", nack_reason: "BATTERY_TOO_LOW" });
+
+    await expect.element(page.getByRole("alert")).toHaveTextContent(
+      "The drone refused Arm. Battery too low. The remaining steps were refused.",
+    );
+  });
+
+  it.each([
+    { status: 409, options: {}, message: "This action requires a landed drone. If it is airborne, use Send Go to." },
+    { status: 429, options: { retryAfter: 12 }, message: "Too many commands, wait 12 s" },
+    {
+      status: 503, options: { confirmed: 1, dispatchUncertain: true },
+      message: "The broker confirmed 1 of 3 commands. The unconfirmed commands may still reach the drone. Check the command log before sending again.",
+    },
+    {
+      status: 503, options: { confirmed: 2, dispatchUncertain: false },
+      message: "The broker confirmed 2 of 3 commands. Only the confirmed commands can reach the drone. Check the command log before sending again.",
+    },
+  ])("explains a $status fly-to response and keeps the draft ($message)", async ({ status, options, message }) => {
+    worker.use(commandEndpoints.flyToRespondWith(status, options));
+    await renderFor({ flight_state: "LANDED" });
+    await fillFlyTo();
+
+    await flyToButton().click();
+
+    await expect.element(alertText(message)).toBeVisible();
+    await expect.element(field("Latitude (deg)")).toHaveValue("32.07");
+    await expect.element(field("Altitude (m)")).toHaveValue("30");
+    expect(fakeDb.commands.requests).toEqual([]);
+    expect(fakeDb.commands.flyToRequests).toHaveLength(1);
+  });
+
+  it("shows outside-area errors at the two fly-to coordinate fields", async () => {
+    worker.use(commandEndpoints.flyToRespondWith(422, {
+      detail: "Validation failed",
+      fields: { lat: ["Outside the demo area."], lon: ["Outside the demo area."] },
+    }));
+    await renderFor({ flight_state: "LANDED" });
+    await fillFlyTo();
+    await field("Latitude (deg)").fill("32.03");
+
+    await flyToButton().click();
+
+    await expect.element(field("Latitude (deg)")).toHaveAccessibleDescription("Outside the demo area.");
+    await expect.element(field("Longitude (deg)")).toHaveAccessibleDescription("Outside the demo area.");
+    await expect.element(field("Latitude (deg)")).toHaveValue("32.03");
+    expect(fakeDb.commands.requests).toEqual([]);
   });
 
   it("adds a SENT row to the drone's command list on 202", async () => {
@@ -278,16 +363,17 @@ describe("CommandForm", () => {
 
     const list = page.getByRole("group", { name: "Unavailable now" });
     await expect.element(list).toMatchTextContent("Take off: Arm the drone first.");
-    await expect.element(list).toMatchTextContent("Go to, Return home, Land: Arm and take off first.");
+    await expect.element(list).toMatchTextContent("Return home, Land: Arm and take off first.");
     await userEvent.keyboard("{Escape}");
     await expect.element(list).not.toBeInTheDocument();
   });
 
-  it("hides flight shortcuts on the ground and keeps unavailable commands in the dropdown", async () => {
+  it("offers the landed Go to shortcut and keeps unavailable commands in the dropdown", async () => {
     await renderFor({ flight_state: "LANDED" });
     await userEvent.click(more());
 
-    await expect.element(page.getByRole("group", { name: "Quick actions" })).not.toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "Arm, take off and go…", exact: true })).toBeEnabled();
+    await expect.element(page.getByRole("option", { name: "Arm, take off and go", exact: true })).toBeEnabled();
     await expect.element(page.getByRole("option", { name: "Take off", exact: true })).toBeDisabled();
     await expect.element(page.getByRole("option", { name: "Arm", exact: true })).toBeEnabled();
     await userEvent.selectOptions(type(), "SET_SPEED");
@@ -309,9 +395,8 @@ describe("CommandForm", () => {
     expect(fakeDb.commands.requests).toHaveLength(0);
 
     await view.rerender({ liveState: liveStateFaketory.build({ flight_state: "LANDED" }) });
-    await expect.element(send()).toHaveAccessibleName("Send Go to");
-    await expect.element(send()).toHaveAttribute("aria-disabled", "true");
-    await expect.element(page.getByTestId("command-blocked")).toMatchTextContent("Arm and take off first");
+    await expect.element(flyToButton()).toBeEnabled();
+    await expect.element(field("Latitude (deg)")).toBeVisible();
 
     await view.rerender({ droneId: "d2", liveState: liveStateFaketory.build({ flight_state: "ARMED" }) });
     await expect.element(send()).toHaveAccessibleName("Send Take off");
