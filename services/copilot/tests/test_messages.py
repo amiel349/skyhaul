@@ -266,6 +266,7 @@ def app_environment(monkeypatch: pytest.MonkeyPatch) -> None:
         "COPILOT_ALLOW_UNKNOWN_COUNTRY",
         "COPILOT_GEMINI_RPM",
         "COPILOT_GEMINI_RPD",
+        "COPILOT_GEMINI_COUNTRIES",
         "TRUSTED_EDGE",
         "EDGE_TOKEN",
     ):
@@ -334,6 +335,31 @@ def test_behind_the_edge_the_visitors_country_decides_the_model(
     )
 
     assert chat.model.parse.called is uses_model
+
+
+@pytest.mark.parametrize(("country", "uses_model"), [("IL", True), ("US", False)])
+def test_a_country_list_keeps_gemini_to_those_countries(
+    chat_factory: Any, monkeypatch: pytest.MonkeyPatch, country: str, uses_model: bool
+) -> None:
+    monkeypatch.setenv("COPILOT_GEMINI_COUNTRIES", "IL")
+    chat = chat_factory(edge_token=EDGE_TOKEN)
+
+    chat.post(
+        "How many drones?",
+        consent=True,
+        edge={"X-Skyhaul-Country": country, "X-Skyhaul-Edge": EDGE_TOKEN},
+    )
+
+    assert chat.model.parse.called is uses_model
+
+
+def test_a_country_list_may_not_name_a_country_gemini_cannot_serve(
+    chat_factory: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("COPILOT_GEMINI_COUNTRIES", "IL,DE")
+
+    with pytest.raises(ValueError, match="COPILOT_GEMINI_COUNTRIES"):
+        chat_factory(edge_token=EDGE_TOKEN)
 
 
 def test_a_country_sent_without_nginxs_secret_gets_rules(chat_factory: Any) -> None:

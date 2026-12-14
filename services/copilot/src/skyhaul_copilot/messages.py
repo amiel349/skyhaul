@@ -130,6 +130,9 @@ class Message:
 class MessageConfig:
     allow_unknown_country: bool = False
     gemini_limits: tuple[int, int] = GEMINI_LIMITS
+    # None: every country gemini_allowed() accepts. A set narrows Gemini to those countries;
+    # visitors elsewhere get the rules parser (the owner limited the demo to IL, 2026-12-14).
+    gemini_countries: frozenset[str] | None = None
 
     @classmethod
     def from_env(cls) -> "MessageConfig":
@@ -141,10 +144,14 @@ class MessageConfig:
             not 0 <= limit <= maximum for limit, maximum in zip(limits, GEMINI_LIMITS, strict=True)
         ):
             raise ValueError("Copilot Gemini limits must be within the verified budget")
+        listed = os.getenv("COPILOT_GEMINI_COUNTRIES", "").replace(",", " ").split()
+        if not all(gemini_allowed(code) for code in listed):
+            raise ValueError("COPILOT_GEMINI_COUNTRIES may list only countries Gemini may serve")
         return cls(
             allow_unknown_country=os.getenv("COPILOT_ALLOW_UNKNOWN_COUNTRY", "").strip().lower()
             == "true",
             gemini_limits=limits,
+            gemini_countries=frozenset(listed) or None,
         )
 
 
@@ -326,7 +333,12 @@ def reply_to_message(
     if retry_after := budgets.visitor(owner.user_id):
         raise ChatError(429, "chat_limit_reached", "Chat limit reached.", retry_after=retry_after)
     # A known country decides by Google's regions; an unknown one only where dev or E2E allow it.
-    region_ok = gemini_allowed(country) if country else config.allow_unknown_country
+    region_ok = (
+        gemini_allowed(country)
+        and (config.gemini_countries is None or country in config.gemini_countries)
+        if country
+        else config.allow_unknown_country
+    )
     eligible = (
         region_ok
         and message.adult_notice_accepted
