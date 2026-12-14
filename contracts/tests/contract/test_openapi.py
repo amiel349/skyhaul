@@ -83,9 +83,9 @@ def test_shared_definitions_equal_the_message_contracts(api_name: str, common_na
     assert api.get("pattern") == common.get("pattern")
 
 
-def test_backend_alert_codes_are_the_contract_codes_plus_link_lost() -> None:
+def test_backend_alert_codes_are_the_contract_codes_plus_the_derived_ones() -> None:
     codes = SPEC["components"]["schemas"]["FleetAlertCode"]["enum"]
-    assert codes == [*COMMON["AlertCode"]["enum"], "LINK_LOST"]
+    assert codes == [*COMMON["AlertCode"]["enum"], "LINK_LOST", "MISSION_FAILED"]
 
 
 def test_raw_command_endpoint_excludes_start_mission() -> None:

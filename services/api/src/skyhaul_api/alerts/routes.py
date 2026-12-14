@@ -1,5 +1,6 @@
-"""Alerts: drone ALERT messages and the derived LINK_LOST, listed newest first, their
-acknowledgement (who and when; idempotent) and their removal for everyone (soft, ADR 0020).
+"""Alerts: drone ALERT messages and the derived LINK_LOST and MISSION_FAILED, listed newest
+first, their acknowledgement (who and when; idempotent) and their removal for everyone (soft,
+ADR 0020).
 
 Every read goes through ``scoped_live_alerts()``, so a removed alert, or one of another
 namespace, is never listed, acked or counted. Only the removal routes look at removed rows,
