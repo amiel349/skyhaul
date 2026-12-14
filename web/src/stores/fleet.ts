@@ -2,12 +2,14 @@ import { defineStore } from "pinia";
 import { computed, markRaw, shallowReactive } from "vue";
 import { api, automatically } from "../api/client";
 import type { Drone, DroneLiveState, DroneStateEvent } from "../api/types";
+import { activeGoto } from "../commands/activeGoto";
 import { closeFleetSocket, openFleetSocket, reconnectFleetSocket } from "../realtime/socket";
 import { useAlertsStore } from "./alerts";
 import { useAuthStore } from "./auth";
 import { useChatStore } from "./chat";
 import { useCommandsStore } from "./commands";
 import { useConnectionStore } from "./connection";
+import { arrivalCandidate, useFlightOutcomesStore } from "./flightOutcomes";
 import { useMissionsStore } from "./missions";
 import { namespaceOf, retiredNamespaces } from "./namespace";
 import { useSandboxStore } from "./sandbox";
@@ -162,7 +164,22 @@ export const useFleetStore = defineStore("fleet", () => {
       },
       onDroneState: (event) => {
         connection.touch();
+        const before = drones.get(event.drone_id)?.state ?? null;
         applyState(event);
+        if (!retired.holds(event.drone_id) && auth.can("command:send") && arrivalCandidate(before, event.state)) {
+          const commands = useCommandsStore();
+          const outcomes = useFlightOutcomesStore();
+          const account = auth.user?.id;
+          const consider = () => outcomes.arrived(event.drone_id, before, event.state, commands.forDrone(event.drone_id));
+          if (activeGoto(before, commands.forDrone(event.drone_id))) consider();
+          // A tab can open mid-flight, with no live command event in its cache.
+          else {
+            const current = () => account === auth.user?.id && !retired.holds(event.drone_id);
+            void automatically(() => commands.loadMovement(event.drone_id, current)).then(() => {
+              if (current()) consider();
+            });
+          }
+        }
         // A plan may be waiting for this drone to land.
         useMissionsStore().checkWaiting(event.drone_id);
       },
@@ -172,7 +189,11 @@ export const useFleetStore = defineStore("fleet", () => {
       },
       onMissionUpdated: (event) => {
         connection.touch();
-        useMissionsStore().applyEvent(event);
+        const missions = useMissionsStore();
+        missions.applyEvent(event);
+        if (missions.byId.get(event.id)?.state === event.state && !retired.holds(event.drone_id)) {
+          useFlightOutcomesStore().missionEnded(event, useCommandsStore().forDrone(event.drone_id));
+        }
       },
       onMissionRemoved: (event) => {
         connection.touch();
@@ -214,6 +235,7 @@ export const useFleetStore = defineStore("fleet", () => {
   /** A sandbox run is over or was replaced: forget its drones and their trails. */
   function purgeNamespace(namespace: string): void {
     retired.retire(namespace);
+    useFlightOutcomesStore().purgeNamespace(namespace);
     const selection = useSelectionStore();
     // Silently: "drone was removed" is for a drone that disappears from a run that goes on.
     if (selection.selectedId && namespaceOf(selection.selectedId) === namespace) selection.reset();

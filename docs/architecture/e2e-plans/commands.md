@@ -65,3 +65,7 @@
 **A late real ACK supersedes TIMED_OUT: dropped (#145, 5c).** Already proven at lower layers, with the real broker, ingestor and API: `test_no_reply_times_out_and_a_late_reply_wins_while_duplicates_and_strangers_do_not` (API integration, `late=true`), the ingestor integration test, and the web store and component tests. An E2E test would add only the simulator's own `REPLY_DELAY`; it stays optional in [issue #19](https://github.com/amiel349/skyhaul/issues/19).
 
 **PR 7 decision · map-picked GoTo.** Drop the extra browser journey. The map component clicks the rendered map and observes the picked target. The form component consumes the same store, submits a six-decimal target with typed altitude and checks the request body. The existing fake flying drone above observes the deployed GOTO payload. No page-object addition or second command flight is needed. The outside-area warning stays in component coverage. [Map](../../../web/src/components/FleetMap.test.ts) · [Form](../../../web/src/components/CommandForm.test.ts)
+
+## Go to arrival reaches the fleet row and notification history
+
+**UI · real simulator.** Extend the landed Go to journey to check the arrival chip and bell after the API observes hovering at the destination. This proves the browser correlates a real command reply and telemetry transition on an open page. Reuse the journey’s flight wait and owned drone. The route is long enough for a report with the target still set before arrival.

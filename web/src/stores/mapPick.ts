@@ -3,6 +3,10 @@ import { computed, ref, shallowRef, watch } from "vue";
 import area from "../../../contracts/geo/demo-area.v1.json";
 import { useSelectionStore } from "./selection";
 
+interface TargetPoint extends Point {
+  altitude_m?: number;
+}
+
 export interface Point {
   lat: number;
   lon: number;
@@ -37,7 +41,7 @@ export const useMapPickStore = defineStore("mapPick", () => {
   /** The last clicked point. A new object per click, so the form reacts to each one. */
   const picked = ref<Point | null>(null);
   /** The marker to draw: the picked point, then whatever valid point the form holds. */
-  const target = ref<Point | null>(null);
+  const target = ref<TargetPoint | null>(null);
   /** Pick mode is placing the start points of a new simulation. */
   const placing = ref(false);
   /** The start points placed so far, in drone order. */
@@ -158,7 +162,7 @@ export const useMapPickStore = defineStore("mapPick", () => {
   }
 
   /** The marker follows what the form holds; null removes it. */
-  function setTarget(point: Point | null): void {
+  function setTarget(point: TargetPoint | null): void {
     target.value = point;
   }
 

@@ -230,14 +230,20 @@ watch(
     values.lon = point.lon.toFixed(6);
     delete fieldErrors.value.lat;
     delete fieldErrors.value.lon;
-    mapPick.setTarget(parsePoint(values));
   },
 );
 
 // The marker follows the typed numbers and is removed while they are not a valid point.
 watch(
-  () => [values.lat, values.lon],
-  () => mapPick.setTarget(type.value === "GOTO" ? parsePoint(values) : null),
+  () => [values.lat, values.lon, values.altitude_m],
+  () => {
+    const point = type.value === "GOTO" ? parsePoint(values) : null;
+    const altitude = Number(values.altitude_m);
+    mapPick.setTarget(point && {
+      ...point,
+      ...(values.altitude_m?.trim() && Number.isFinite(altitude) ? { altitude_m: altitude } : {}),
+    });
+  },
   { immediate: true },
 );
 restored = undefined;

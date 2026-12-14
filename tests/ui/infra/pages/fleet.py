@@ -41,6 +41,16 @@ class FleetPageLocators:
         return AppChromeLocators(self._page).top_bar
 
     @property
+    def notification_bell(self) -> Locator:
+        return self.top_bar.get_by_role("button", name=re.compile(r"^Notifications(?:,|$)"))
+
+    def notification_for(self, drone_name: str) -> Locator:
+        history = self.top_bar.get_by_role("region", name="Recent notifications")
+        return history.get_by_role("listitem").filter(
+            has=self._page.get_by_role("link", name=drone_name, exact=True)
+        )
+
+    @property
     def fleet_list(self) -> Locator:
         # The heading holds the number of drones, so the name is matched by its shape.
         return self._page.get_by_role("region", name=re.compile(r"^Fleet \d+$"))

@@ -63,8 +63,8 @@ const sized = <V extends { container: HTMLElement }>(view: V): V => {
 async function openLayers() {
   if (layersButton().element().getAttribute("aria-expanded") !== "true") await userEvent.click(layersButton());
 }
-const selectedHome = (name: string) => page.getByText(`Home · ${name}`, { exact: true });
-const goto = (name: string) => page.getByText(`Go to · ${name}`, { exact: true });
+const selectedHome = (name: string) => page.getByRole("button", { name: new RegExp(`^Home · ${name}`) });
+const goto = (name: string) => page.getByRole("button", { name: new RegExp(`^Go to · ${name}`) });
 const home = (name: string) => page.getByRole("img", { name: `Home · ${name}` });
 
 // Lines are canvas pixels with no DOM, so they are read from Leaflet itself. Call before rendering.
@@ -77,15 +77,7 @@ function watchLines() {
     });
     return found;
   };
-  const points = (): L.CircleMarker[] => {
-    const found: L.CircleMarker[] = [];
-    (added.mock.contexts[0] as L.Map).eachLayer((layer) => {
-      if (layer instanceof L.CircleMarker) found.push(layer);
-    });
-    return found;
-  };
   return {
-    points,
     trails: () => lines().filter((line) => !line.options.dashArray),
     dashed: () => lines().filter((line) => line.options.dashArray),
   };
@@ -908,6 +900,35 @@ describe("FleetMap", () => {
     await settleCanvas();
   });
 
+  it("reveals the selected point labels on focus and hover, with altitude in the target name", async () => {
+    const { pinia } = await renderMap(droneFaketory.build({ id: "d1", home: area.center }));
+    useSelectionStore(pinia).select("d1");
+    const house = selectedHome("Drone d1");
+    await expect.element(house).toBeVisible();
+    useMapPickStore(pinia).setTarget({ lat: 32.065, lon: 34.81, altitude_m: 30 });
+    const target = page.getByRole("button", { name: "Go to · Drone d1, 30 m", exact: true });
+    await expect.element(target).toBeVisible();
+    const homeLabel = page.getByText("Home · Drone d1", { exact: true });
+    const altitude = page.getByText("30 m", { exact: true });
+    await expect.element(homeLabel).not.toBeVisible();
+    await expect.element(altitude).not.toBeVisible();
+
+    (house.element() as HTMLElement).focus();
+    await expect.element(homeLabel).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(homeLabel).not.toBeVisible();
+
+    await userEvent.hover(target);
+    await expect.element(altitude).toBeVisible();
+    await userEvent.unhover(target);
+    await expect.element(altitude).not.toBeVisible();
+
+    // userEvent does not drive touch pointers in the browser project.
+    target.element().dispatchEvent(new PointerEvent("pointerdown", { pointerType: "touch", bubbles: true }));
+    await expect.element(altitude).toBeVisible();
+    await settleCanvas();
+  });
+
   it("names a home in a tooltip on hover, as text", async () => {
     const hostile = "<b>Courier</b>";
     await renderMap(droneFaketory.build({ id: "d1", name: hostile, home: area.center, state: null }));
@@ -968,12 +989,12 @@ describe("FleetMap", () => {
     expect(light).not.toBe(dark);
     await expect.poll(() => lines.trails()[0]!.options.color).toBe(light);
     expect(lines.dashed().map((line) => line.options.color)).toEqual([light, light]);
-    const pointStyles = (label: string) => lines.points().find((point) =>
-      point.getTooltip()?.getElement()?.textContent === label,
-    )?.options;
-    const style = { radius: 5, color: token("--panel"), fillColor: light, fillOpacity: 1 };
-    expect(pointStyles("Home · Drone d1")).toMatchObject(style);
-    expect(pointStyles("Go to · Drone d1")).toMatchObject(style);
+    const reference = document.createElement("span");
+    reference.style.color = light;
+    document.body.append(reference);
+    expect(getComputedStyle(selectedHome("Drone d1").element()).color).toBe(getComputedStyle(reference).color);
+    reference.remove();
+    expect(getComputedStyle(goto("Drone d1").element()).color).toBe(getComputedStyle(selectedHome("Drone d1").element()).color);
     await settleCanvas();
   });
 

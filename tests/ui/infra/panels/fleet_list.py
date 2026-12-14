@@ -17,6 +17,10 @@ class FleetRowLocators:
         return self._root.get_by_test_id(f"fleet-row-state-{self._id}")
 
     @property
+    def outcome(self) -> Locator:
+        return self._root.get_by_test_id(f"fleet-row-outcome-{self._id}")
+
+    @property
     def battery(self) -> Locator:
         return self._root.get_by_test_id(f"fleet-row-battery-{self._id}")
 

@@ -1,11 +1,15 @@
 import { page, userEvent } from "vitest/browser";
-import { describe, expect, it } from "vitest";
-import { feedbackFaketory } from "../../tests/faketories";
+import { describe, expect, it, vi } from "vitest";
+import { feedbackFaketory, missionFaketory } from "../../tests/faketories";
 import { fakeDb } from "../../tests/fake-db";
 import { feedbackEndpoints } from "../../tests/fake-endpoints";
 import { renderComponent } from "../../tests/render";
 import { worker } from "../../tests/worker";
+import { fake as socket } from "../../tests/fake-socket";
+import { useFlightOutcomesStore } from "../stores/flightOutcomes";
 import FeedbackView from "./FeedbackView.vue";
+
+vi.mock("../realtime/socket", async () => await import("../../tests/fake-socket"));
 
 const render = () => renderComponent(FeedbackView, { route: "/feedback", user: { role: "admin" } });
 const list = () => page.getByRole("list", { name: "Feedback, newest first" });
@@ -52,6 +56,15 @@ describe("FeedbackView", () => {
 
     await expect.element(page.getByText("Sent since")).toBeInTheDocument();
     await expect.element(page.getByText("Deleted elsewhere")).not.toBeInTheDocument();
+  });
+
+  it("keeps receiving flight outcomes on the Feedback page", async () => {
+    const { pinia } = await render();
+    socket.handlers?.onMissionUpdated(missionFaketory.build({
+      state: "COMPLETED", ended_at: "2026-01-01T00:01:00Z",
+    }));
+
+    expect(useFlightOutcomesStore(pinia).recent.map(({ kind }) => kind)).toEqual(["COMPLETED"]);
   });
 
   it("says so when there is no feedback yet", async () => {
