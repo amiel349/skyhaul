@@ -213,7 +213,7 @@ export const useFleetStore = defineStore("fleet", () => {
       },
       onCommandUpdated: (event) => {
         connection.touch();
-        if (auth.can("command:send")) useCommandsStore().applyUpdate(event);
+        if (auth.can("command:send")) useCommandsStore().applyUpdate(event, true);
       },
       onMissionUpdated: (event) => {
         connection.touch();

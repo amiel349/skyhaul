@@ -9,7 +9,7 @@ from playwright.sync_api import expect
 
 from tests.infra.api.models import CommandStatus, Drone, GeoPoint
 from tests.infra.drones.factory import DroneFactory, DroneReserve
-from tests.infra.drones.replies import Nack
+from tests.infra.drones.replies import Nack, NoReply
 from tests.infra.utils.geo import distance_m
 from tests.ui.infra.facade import UiSkyhaul
 
@@ -75,6 +75,28 @@ class TestDispatcherCommands:
         expect(latest.locators.nack_reason).to_have_text("Battery too low")
         (stored,) = dispatcher.api.drones.commands(courier.id)
         assert (stored.status, stored.nack_reason) == (CommandStatus.NACKED, "BATTERY_TOO_LOW")
+
+    def test_command_that_gets_no_answer_after_moving_on_pops_up_and_shows_its_drone(
+        self, skyhaul: UiSkyhaul
+    ) -> None:
+        courier, scout = skyhaul.drones.fake(), skyhaul.drones.fake()
+        courier.on_command("ARM", reply=NoReply())
+        fleet_page = skyhaul.dispatcher.ui.fleet.open()
+        fleet_page.fleet_list.row(courier.id).select()
+        fleet_page.command_form.send("ARM")
+        courier.wait_for_command("ARM")
+
+        # The dispatcher moves on before the drone's silence becomes TIMED_OUT.
+        fleet_page.fleet_list.row(scout.id).select()
+
+        notice = f"Arm got no answer from {courier.name}"
+        expect(fleet_page.locators.toast).to_have_text(notice)
+        fleet_page.locators.notification_bell.click()
+        expect(fleet_page.locators.notification_saying(notice)).to_contain_text("No answer")
+        fleet_page.locators.toast_show(courier.name).click()
+        expect(fleet_page.fleet_list.row(courier.id).locators.root).to_have_attribute(
+            "aria-pressed", "true"
+        )
 
     @pytest.fixture(scope="class")
     @classmethod
