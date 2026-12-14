@@ -1,17 +1,29 @@
 """The contract's ``Mission``, ``MissionEvent`` and ``Alert`` shapes, shared by the API
 (responses) and the ingestor (``mission.updated`` and ``alert.*`` events), the mission and
-link timeouts (m2-design section 8), and ``live_alerts()``, the one query base that hides
-removed alerts.
+link timeouts (m2-design section 8), ``live_alerts()``, the one query base that hides
+removed alerts, and ``raise_mission_failed``, the derived MISSION_FAILED alert (#283).
 """
 
 from __future__ import annotations
 
+import uuid
+from collections.abc import Iterable
 from datetime import datetime
 from typing import Any, Final
 
 from sqlalchemy import Select, select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
 
-from skyhaul_fleet_core.models import Alert, Mission, MissionEvent
+from skyhaul_fleet_core.models import (
+    Alert,
+    AlertCode,
+    AlertSeverity,
+    AlertSource,
+    Mission,
+    MissionEvent,
+    MissionState,
+)
 
 MISSION_DISPATCH_TIMEOUT_S: Final = 60
 """A DISPATCHING mission without ACTIVE for this long after its launch becomes FAILED."""
@@ -27,6 +39,10 @@ ALERT_REMOVED: Final = "alert.removed"
 
 FAILURE_REASON_MAX: Final = 256
 NAME_MAX: Final = 80
+ALERT_MESSAGE_MAX: Final = 256
+
+MISSION_FAILED_KEY: Final = uuid.UUID("5f0b8c47-3c1e-4e0b-9a51-6d1b0f6a2c83")
+"""The uuid5 namespace of MISSION_FAILED alert keys: one ``msg_id`` per mission."""
 
 
 def failure_reason(text: str) -> str:
@@ -38,6 +54,44 @@ def live_alerts() -> Select[Alert]:
     """Alerts that are not removed. Every alert read goes through here; only removal itself
     looks at removed rows (ADR 0020)."""
     return select(Alert).where(Alert.deleted_at.is_(None))
+
+
+def raise_mission_failed(
+    session: Session, missions: Iterable[Mission], raised_at: datetime
+) -> list[Alert]:
+    """One WARNING MISSION_FAILED alert per FAILED mission, keyed on the mission (its
+    ``msg_id`` is a uuid5 of the mission id), so a failure seen twice raises nothing more.
+    Returns the new alerts, to push as ``alert.raised``. Not committed."""
+    rows = [_mission_failed_row(m, raised_at) for m in missions if m.state is MissionState.FAILED]
+    if not rows:
+        return []
+    statement = (
+        insert(Alert)
+        .values(rows)
+        .on_conflict_do_nothing(index_elements=["msg_id"])
+        .returning(Alert)
+    )
+    return list(session.scalars(statement))
+
+
+def _mission_failed_row(mission: Mission, raised_at: datetime) -> dict[str, Any]:
+    if mission.name:
+        title = f"Mission {mission.name}"
+    else:
+        count = len(mission.waypoints)
+        title = f"Mission of {count} {'stop' if count == 1 else 'stops'}"
+    reason = mission.failure_reason or "no reason given"
+    return {
+        "msg_id": uuid.uuid5(MISSION_FAILED_KEY, str(mission.id)),
+        "drone_id": mission.drone_id,
+        "code": AlertCode.MISSION_FAILED,
+        "severity": AlertSeverity.WARNING,
+        # Plain text data: the name is the dispatcher's, the reason may be the drone's.
+        "message": f"{title} failed: {reason}"[:ALERT_MESSAGE_MAX],
+        "value": None,
+        "source": AlertSource.DERIVED,
+        "raised_at": raised_at,
+    }
 
 
 def live_missions() -> Select[Mission]:

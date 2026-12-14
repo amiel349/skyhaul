@@ -33,6 +33,7 @@ from skyhaul_fleet_core.missions import (
     MISSION_UPDATED,
     alert_json,
     mission_json,
+    raise_mission_failed,
 )
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
@@ -116,6 +117,8 @@ class CommandSweeper:
                     {"event": COMMAND_UPDATED, "data": command_json(c)} for c in moved
                 ]
                 events += [{"event": MISSION_UPDATED, "data": mission_json(m)} for m in failed]
+                alerts = raise_mission_failed(session, failed, wall)
+                events += [{"event": ALERT_RAISED, "data": alert_json(a)} for a in alerts]
         except SQLAlchemyError as exc:
             log.warning("command sweep failed (%s), retrying", type(exc).__name__)
             return 0

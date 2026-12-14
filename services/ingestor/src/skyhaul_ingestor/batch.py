@@ -26,8 +26,9 @@ from skyhaul_fleet_core.missions import (
     MISSION_UPDATED,
     alert_json,
     mission_json,
+    raise_mission_failed,
 )
-from skyhaul_fleet_core.models import Alert
+from skyhaul_fleet_core.models import Alert, Mission
 from sqlalchemy.orm import Session, sessionmaker
 
 from skyhaul_ingestor import store
@@ -205,7 +206,16 @@ class Flusher:
         mission = store.apply_start_reply(session, command)
         if mission is not None:
             events.append({"event": MISSION_UPDATED, "data": mission_json(mission)})
+            events += self._mission_failed(session, mission, applied)
         return events
+
+    def _mission_failed(
+        self, session: Session, mission: Mission, applied: Counter[str]
+    ) -> list[dict[str, Any]]:
+        """The MISSION_FAILED alert of a mission this batch moved to FAILED (#283)."""
+        alerts = raise_mission_failed(session, [mission], self._wall_clock())
+        applied["alerts"] += len(alerts)
+        return [{"event": ALERT_RAISED, "data": alert_json(a)} for a in alerts]
 
     def _apply_mission(
         self, session: Session, status: MissionUpdate, applied: Counter[str]
@@ -213,7 +223,8 @@ class Flusher:
         mission_id = status.mission_id
         mission = None if mission_id is None else store.apply_mission_status(session, status)
         if mission is not None:
-            return [{"event": MISSION_UPDATED, "data": mission_json(mission)}]
+            updated = {"event": MISSION_UPDATED, "data": mission_json(mission)}
+            return [updated, *self._mission_failed(session, mission, applied)]
         if mission_id is None or not store.mission_of_drone(session, mission_id, status.drone_id):
             applied["mission_status_ignored"] += 1
             log.warning(

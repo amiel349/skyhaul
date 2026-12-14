@@ -16,12 +16,22 @@ from flask import current_app
 from psycopg.errors import UniqueViolation
 from skyhaul_contracts.codec import Codec
 from skyhaul_fleet_core.missions import (
+    ALERT_RAISED,
     MISSION_REMOVED,
     MISSION_UPDATED,
+    alert_json,
     failure_reason,
     mission_json,
+    raise_mission_failed,
 )
-from skyhaul_fleet_core.models import Command, CommandStatus, Mission, MissionEvent, MissionState
+from skyhaul_fleet_core.models import (
+    Alert,
+    Command,
+    CommandStatus,
+    Mission,
+    MissionEvent,
+    MissionState,
+)
 from skyhaul_fleet_core.transitions import cas_update
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
@@ -288,13 +298,21 @@ def abort(
 
 
 def fail(session: Session, mission: Mission, reason: str) -> None:
+    """FAILED with ``reason``, and its MISSION_FAILED alert (#283), both pushed."""
     reason = failure_reason(reason)
-    values = {"failure_reason": reason, "ended_at": datetime.now(UTC)}
-    if cas_update(session, Mission, mission.id, MissionState.FAILED, **values):
+    now = datetime.now(UTC)
+    alerts: list[Alert] = []
+    if cas_update(
+        session, Mission, mission.id, MissionState.FAILED, failure_reason=reason, ended_at=now
+    ):
         add_event(session, mission, "state_changed", {"state": "FAILED", "reason": reason})
+        session.refresh(mission)
+        alerts = raise_mission_failed(session, [mission], now)
     session.commit()
     session.refresh(mission)
     pushed(mission)
+    for alert in alerts:
+        events.push(ALERT_RAISED, alert_json(alert))
 
 
 def add_event(session: Session, mission: Mission, kind: str, data: dict[str, Any]) -> None:

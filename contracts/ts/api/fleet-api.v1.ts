@@ -692,10 +692,10 @@ export interface components {
         /** @enum {string} */
         AlertSeverity: "INFO" | "WARNING" | "CRITICAL";
         /**
-         * @description The contracts AlertCode plus LINK_LOST, which the backend derives because a drone cannot report its own silence.
+         * @description The contracts AlertCode plus two codes the backend derives: LINK_LOST, because a drone cannot report its own silence, and MISSION_FAILED, one WARNING per failed mission (its message names the mission and the reason).
          * @enum {string}
          */
-        FleetAlertCode: "LOW_BATTERY" | "CRITICAL_BATTERY" | "GEOFENCE_BREACH" | "LINK_RESTORED" | "LINK_LOST";
+        FleetAlertCode: "LOW_BATTERY" | "CRITICAL_BATTERY" | "GEOFENCE_BREACH" | "LINK_RESTORED" | "LINK_LOST" | "MISSION_FAILED";
         /**
          * @description admin, dispatcher and viewer are staff: they sign in with a password and see every namespace except the visitor sandboxes (the reserved sb prefix). visitor is a passwordless public-demo user scoped to the namespace of their own sandbox (ADR 0019). Not nested: visitor is viewer plus the write permissions inside the own namespace, without drone:admin, user:admin or audit:read. sandbox:use belongs to visitor and admin: an admin can run a sandbox of their own like a visitor and then also sees that one sandbox; no staff role ever sees another user's sandbox (#111).
          * @enum {string}
