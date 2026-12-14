@@ -53,7 +53,7 @@ flowchart LR
 <!-- test-counts:start -->
 | Layer | What it proves | Tool | Tests |
 |---|---|---|---:|
-| Python unit and contract | Rules, message contracts, concurrency in the simulator | pytest | 1,830 |
+| Python unit and contract | Rules, message contracts, concurrency in the simulator | pytest | 1,833 |
 | Integration | Real RabbitMQ, PostgreSQL and Redis | pytest, Testcontainers | 302 |
 | Web unit | Stores and logic | Vitest | 388 |
 | Web components | One test file per component, in a real browser | Vitest browser mode | 1,055 |
