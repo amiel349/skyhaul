@@ -8,15 +8,16 @@ import { activeGoto, reportedGotoCandidate } from "../commands/activeGoto";
 import { useCommandsStore } from "../stores/commands";
 import { useConnectionStore } from "../stores/connection";
 import { useFleetStore } from "../stores/fleet";
-import { useMapPickStore, type Point } from "../stores/mapPick";
+import { useMapPickStore } from "../stores/mapPick";
 import { useSelectionStore } from "../stores/selection";
 import { token, useThemeStore } from "../theme/theme";
 import AppSelect from "./AppSelect.vue";
 import IconButton from "./IconButton.vue";
 import MapPickBar from "./MapPickBar.vue";
 import { createHomeLayer } from "./homeLayer";
-import { createRouteLayer } from "./routeLayer";
 import { markerLook } from "./markerStyle";
+import { createRouteLayer } from "./routeLayer";
+import { createSelectedPoint } from "./selectedPoint";
 import { LOW_BATTERY_PCT } from "./status";
 import { DEFAULT_ATTRIBUTION, tileUrlFor } from "./tiles";
 import { createTrailLayer, type TrailMode } from "./trailLayer";
@@ -48,7 +49,8 @@ const selection = useSelectionStore();
 const mapPick = useMapPickStore();
 const commands = useCommandsStore();
 const connection = useConnectionStore();
-const selectedState = computed(() => selection.selectedId ? fleet.drones.get(selection.selectedId)?.state : null);
+const selectedDrone = computed(() => selection.selectedId ? fleet.drones.get(selection.selectedId) : undefined);
+const selectedState = computed(() => selectedDrone.value?.state);
 const targetKey = computed(() => {
   const point = reportedGotoCandidate(selectedState.value);
   return point ? `${point.lat},${point.lon}` : null;
@@ -96,8 +98,9 @@ let map: L.Map | null = null;
 let tiles: L.TileLayer | null = null;
 let sizeObserver: ResizeObserver | null = null;
 const markers = new Map<string, L.CircleMarker>();
-let targetMarker: L.CircleMarker | null = null;
-let flightTargetMarker: L.CircleMarker | null = null;
+let homePoint: ReturnType<typeof createSelectedPoint> | null = null;
+let draftPoint: ReturnType<typeof createSelectedPoint> | null = null;
+let flightPoint: ReturnType<typeof createSelectedPoint> | null = null;
 let pinMarker: L.CircleMarker | null = null;
 let placementLayer: L.LayerGroup | null = null;
 let trailLayer: ReturnType<typeof createTrailLayer> | null = null;
@@ -273,8 +276,7 @@ function syncRoute(): void {
 }
 
 /**
- * Trails, homes and the mission route get panes under the overlay pane, where the drone markers are drawn: they are
- * always below the drones, and the drones' canvas on top takes every pointer event.
+ * The overlay panes sit below the drones so the drones’ canvas stays on top and takes pointer events.
  */
 function createOverlayLayers(target: L.Map): void {
   const pane = (name: string, zIndex: number): void => {
@@ -285,44 +287,24 @@ function createOverlayLayers(target: L.Map): void {
   pane("trails", 390);
   pane("homes", 395);
   pane("route", 397);
+  pane("selected-lines", 398);
+  pane("selected-points", 399);
   routeLayer = createRouteLayer(target, L.canvas({ pane: "route" }));
   const lineRenderer = L.canvas({ pane: "trails" });
   trailLayer = createTrailLayer(target, lineRenderer);
-  homeLayer = createHomeLayer(target, { iconPane: "homes", lineRenderer });
+  homeLayer = createHomeLayer(target, "homes");
+  const pointRenderer = L.canvas({ pane: "selected-points" });
+  const selectedLineRenderer = L.canvas({ pane: "selected-lines" });
+  homePoint = createSelectedPoint(target, pointRenderer, selectedLineRenderer, "Home", "left");
+  draftPoint = createSelectedPoint(target, pointRenderer, selectedLineRenderer, "Go to", "top", "map-target-label");
+  flightPoint = createSelectedPoint(target, pointRenderer, selectedLineRenderer, "Go to", "bottom", "map-active-goto");
 }
 
-function drawTarget(marker: L.CircleMarker | null, point: Point | null, active: boolean): L.CircleMarker | null {
-  if (!map) return marker;
-  if (!point) {
-    marker?.remove();
-    return null;
-  }
-  const at = L.latLng(point.lat, point.lon);
-  const label = document.createElement("span");
-  label.textContent = active ? "Go to target" : "Target";
-  label.dataset.testid = active ? "map-active-goto" : "map-target-label";
-  label.dataset.lat = String(point.lat);
-  label.dataset.lon = String(point.lon);
-  const style = {
-    color: token("--panel"),
-    fillColor: token(active ? "--accent" : "--crit"),
-  };
-  if (marker) {
-    marker.setLatLng(at).setStyle(style).setTooltipContent(label);
-    return marker;
-  }
-  return L.circleMarker(at, {
-    ...style,
-    radius: 7,
-    weight: 2,
-    fillOpacity: 1,
-    interactive: false, // a target is never a hit target for picking
-  }).addTo(map).bindTooltip(label, { permanent: true, direction: "top", offset: [0, -8], className: "drone-tag" });
-}
-
-function syncTargets(): void {
-  targetMarker = drawTarget(targetMarker, mapPick.target, false);
-  flightTargetMarker = drawTarget(flightTargetMarker, flightTarget.value, true);
+function syncSelectedPoints(): void {
+  const drone = selectedDrone.value;
+  homePoint?.sync(drone, drone?.home);
+  draftPoint?.sync(drone, mapPick.target);
+  flightPoint?.sync(drone, flightTarget.value);
 }
 
 /** The point picked for the next SkyhaulAI message, while it is pending. */
@@ -422,7 +404,6 @@ onMounted(() => {
   map.on("click", (event: L.LeafletMouseEvent) => {
     if (mapPick.active) mapPick.pick(event.latlng.lat, event.latlng.lng);
   });
-  syncTargets();
   syncPin();
   syncPlacement();
   syncRoute();
@@ -442,6 +423,7 @@ onMounted(() => {
   }
   fitArea();
   sync();
+  syncSelectedPoints();
   // The alert tray and splitters can both change the available map height.
   if (typeof ResizeObserver !== "undefined") {
     sizeObserver = new ResizeObserver(resizeMap);
@@ -453,7 +435,11 @@ onMounted(() => {
 watch(() => fleet.list, () => sync(), { flush: "post" });
 watch(() => selection.selectedId, () => sync(), { flush: "post" });
 watch(() => selection.follow, () => sync(), { flush: "post" }); // turning Follow on centres at once
-watch([() => mapPick.target, flightTarget], syncTargets, { flush: "post" });
+watch(
+  [selectedDrone, () => mapPick.target, flightTarget, () => theme.resolved],
+  syncSelectedPoints,
+  { flush: "post" },
+);
 watch(() => mapPick.route, () => syncRoute(), { flush: "post" });
 watch(() => mapPick.pin, () => syncPin(), { flush: "post" });
 watch(() => [mapPick.positions, mapPick.placing, mapPick.pinning] as const, () => syncPlacement(), { flush: "post" });
@@ -473,7 +459,6 @@ watch(
   () => {
     applyTiles();
     sync(true);
-    syncTargets();
     syncPin();
     syncPlacement();
     syncRoute();
@@ -482,8 +467,9 @@ watch(
 );
 
 onBeforeUnmount(() => {
-  targetMarker = null;
-  flightTargetMarker = null;
+  homePoint = null;
+  draftPoint = null;
+  flightPoint = null;
   pinMarker = null;
   placementLayer = null;
   trailLayer = null;

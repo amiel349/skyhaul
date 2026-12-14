@@ -26,8 +26,8 @@ class FleetMapPanelLocators:
         return self._root.get_by_test_id(f"fleet-marker-label-{drone_id}")
 
     def home(self, drone_name: str) -> Locator:
-        """The home icon. The map shows it for the selected drone."""
-        return self._root.get_by_role("img", name=f"Home of {drone_name}", exact=True)
+        """The home label, vertically centered on the selected drone's home point."""
+        return self._root.get_by_text(f"Home · {drone_name}", exact=True)
 
 
 class FleetMapPanel:
@@ -38,7 +38,7 @@ class FleetMapPanel:
         self.locators = FleetMapPanelLocators(root)
 
     def pixels_north_of_home(self, drone_id: str, drone_name: str) -> float | None:
-        """How far above its home icon the drone's label is drawn on screen now. The home
+        """How far above its home point the drone's label is drawn on screen now. The home
         never moves, so panning the map changes nothing, and zooming only scales the
         distance: a drone drawn on its home stays at zero. Both are measured in one step,
         so the map cannot move between the two. None when it cannot be measured right now:

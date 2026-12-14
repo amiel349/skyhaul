@@ -1,6 +1,5 @@
 import L from "leaflet";
 import type { FleetDrone } from "../stores/fleet";
-import { markerLook } from "./markerStyle";
 
 const SIZE = 18;
 const SVG = "http://www.w3.org/2000/svg";
@@ -26,18 +25,9 @@ function houseIcon(): HTMLElement {
   return box;
 }
 
-export interface HomeLayerOptions {
-  /** A pane under the drone markers, for the icons. */
-  iconPane: string;
-  /** Draws the dashed line, under the drone markers. */
-  lineRenderer: L.Renderer;
-}
-
-/** Home icons (the selected drone's, or all) and the dashed line from the selected drone to its home. */
-export function createHomeLayer(map: L.Map, { iconPane, lineRenderer }: HomeLayerOptions) {
+/** The optional fleet-wide home icons, behind the selected drone's overlays. */
+export function createHomeLayer(map: L.Map, iconPane: string) {
   const drawn = new Map<string, DrawnHome>();
-  let homeLine: L.Polyline | null = null;
-  let lineSignature = "";
 
   function create(at: L.LatLng): DrawnHome {
     const icon = L.marker(at, {
@@ -53,15 +43,14 @@ export function createHomeLayer(map: L.Map, { iconPane, lineRenderer }: HomeLaye
     return { icon, hover, signature: "" };
   }
 
-  function syncIcons(drones: FleetDrone[], selectedId: string | null, showAll: boolean): void {
+  function sync(drones: FleetDrone[], selectedId: string | null, showAll: boolean): void {
     const seen = new Set<string>();
     for (const drone of drones) {
       const home = drone.home;
-      if (!home || !(showAll || drone.id === selectedId)) continue;
+      if (!home || !showAll || drone.id === selectedId) continue;
       seen.add(drone.id);
-      const color = markerLook(drone).path.fillColor ?? "";
-      const text = `Home of ${drone.name}`;
-      const signature = `${home.lat}|${home.lon}|${color}|${text}`;
+      const text = `Home · ${drone.name}`;
+      const signature = `${home.lat}|${home.lon}|${text}`;
       let entry = drawn.get(drone.id);
       if (entry?.signature === signature) continue;
       const at = L.latLng(home.lat, home.lon);
@@ -74,7 +63,7 @@ export function createHomeLayer(map: L.Map, { iconPane, lineRenderer }: HomeLaye
       entry.hover.setLatLng(at);
       const element = entry.icon.getElement();
       if (element) {
-        element.style.color = color;
+        element.style.color = "var(--muted)";
         element.setAttribute("role", "img");
         element.setAttribute("aria-label", text);
       }
@@ -89,39 +78,6 @@ export function createHomeLayer(map: L.Map, { iconPane, lineRenderer }: HomeLaye
       entry.hover.remove();
       drawn.delete(id);
     }
-  }
-
-  function syncLine(drone: FleetDrone | undefined): void {
-    const home = drone?.home;
-    const position = drone?.state?.position;
-    if (!drone || !home || !position) {
-      homeLine?.remove();
-      homeLine = null;
-      lineSignature = "";
-      return;
-    }
-    const color = markerLook(drone).path.fillColor ?? "";
-    const signature = `${position.lat}|${position.lon}|${home.lat}|${home.lon}|${color}`;
-    if (signature === lineSignature) return;
-    lineSignature = signature;
-    const ends = [L.latLng(position.lat, position.lon), L.latLng(home.lat, home.lon)];
-    if (homeLine) {
-      homeLine.setLatLngs(ends);
-      homeLine.setStyle({ color });
-    } else {
-      homeLine = L.polyline(ends, {
-        color,
-        weight: 1.5,
-        dashArray: "5 6",
-        renderer: lineRenderer,
-        interactive: false,
-      }).addTo(map);
-    }
-  }
-
-  function sync(drones: FleetDrone[], selectedId: string | null, showAll: boolean): void {
-    syncIcons(drones, selectedId, showAll);
-    syncLine(drones.find((drone) => drone.id === selectedId));
   }
 
   return { sync };

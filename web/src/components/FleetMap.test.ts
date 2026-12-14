@@ -63,7 +63,9 @@ const sized = <V extends { container: HTMLElement }>(view: V): V => {
 async function openLayers() {
   if (layersButton().element().getAttribute("aria-expanded") !== "true") await userEvent.click(layersButton());
 }
-const home = (name: string) => page.getByRole("img", { name: `Home of ${name}` });
+const selectedHome = (name: string) => page.getByText(`Home · ${name}`, { exact: true });
+const goto = (name: string) => page.getByText(`Go to · ${name}`, { exact: true });
+const home = (name: string) => page.getByRole("img", { name: `Home · ${name}` });
 
 // Lines are canvas pixels with no DOM, so they are read from Leaflet itself. Call before rendering.
 function watchLines() {
@@ -75,9 +77,17 @@ function watchLines() {
     });
     return found;
   };
+  const points = (): L.CircleMarker[] => {
+    const found: L.CircleMarker[] = [];
+    (added.mock.contexts[0] as L.Map).eachLayer((layer) => {
+      if (layer instanceof L.CircleMarker) found.push(layer);
+    });
+    return found;
+  };
   return {
+    points,
     trails: () => lines().filter((line) => !line.options.dashArray),
-    homeLines: () => lines().filter((line) => line.options.dashArray),
+    dashed: () => lines().filter((line) => line.options.dashArray),
   };
 }
 const ends = (line: L.Polyline) => (line.getLatLngs() as L.LatLng[]).map(({ lat, lng }) => [lat, lng]);
@@ -232,8 +242,11 @@ describe("FleetMap", () => {
     await settleCanvas();
   });
 
-  it("picks the clicked point, drops a target marker and ends pick mode", async () => {
-    const { pinia } = await renderMap();
+  it("draws a named draft target and connects it to the selected drone after a pick", async () => {
+    const lines = watchLines();
+    const { pinia } = await renderMap(droneFaketory.build({ id: "d1", home: area.center }));
+    useSelectionStore(pinia).select("d1");
+    await expect.element(selectedHome("Drone d1")).toBeVisible();
     const pick = useMapPickStore(pinia);
     pick.start();
     await vi.waitFor(() => expect(Number(fleetMap().element().getAttribute("data-zoom"))).toBeGreaterThan(0));
@@ -243,12 +256,20 @@ describe("FleetMap", () => {
     await userEvent.click(fleetMap()); // the middle of the map: a real click
 
     const centre = (name: string) => Number(fleetMap().element().getAttribute(name));
-    const label = page.getByText("Target", { exact: true });
+    const label = goto("Drone d1");
     await expect.element(label).toBeInTheDocument();
     expect(Number(label.element().getAttribute("data-lat"))).toBeCloseTo(centre("data-center-lat"), 3);
     expect(Number(label.element().getAttribute("data-lon"))).toBeCloseTo(centre("data-center-lon"), 3);
     expect(pick.picked).toEqual({ lat: Number(label.element().getAttribute("data-lat")), lon: Number(label.element().getAttribute("data-lon")) });
+    await expect.element(label).toHaveAttribute("data-testid", "map-target-label");
+    expect(lines.dashed().map(ends)).toContainEqual([
+      [32, 34.8],
+      [pick.picked?.lat, pick.picked?.lon],
+    ]);
     await expect.element(pickBar()).not.toBeInTheDocument();
+    useSelectionStore(pinia).select(null);
+    await expect.element(label).not.toBeInTheDocument();
+    expect(lines.dashed()).toHaveLength(0);
     await settleCanvas();
   });
 
@@ -263,7 +284,7 @@ describe("FleetMap", () => {
 
     expect(pick.picked).toBeNull();
     expect(pick.target).toBeNull();
-    await expect.element(page.getByText("Target", { exact: true })).not.toBeInTheDocument();
+    await expect.element(page.getByText(/^Go to · /)).not.toBeInTheDocument();
     await settleCanvas();
   });
 
@@ -328,7 +349,8 @@ describe("FleetMap", () => {
   });
 
   it("accepts a click outside the demo area and warns about it", async () => {
-    const { pinia } = await renderMap();
+    const { pinia } = await renderMap(droneFaketory.build({ id: "d1" }));
+    useSelectionStore(pinia).select("d1");
     const pick = useMapPickStore(pinia);
     await vi.waitFor(() => expect(Number(fleetMap().element().getAttribute("data-zoom"))).toBeGreaterThan(0));
     const zoom = () => Number(fleetMap().element().getAttribute("data-zoom"));
@@ -348,7 +370,7 @@ describe("FleetMap", () => {
     await userEvent.click(fleetMap(), { position: { x: box.width - 20, y: box.height - 20 } });
 
     await expect.element(page.getByText("Outside the demo area, the drone may refuse it")).toBeInTheDocument();
-    await expect.element(page.getByText("Target", { exact: true })).toBeInTheDocument();
+    await expect.element(goto("Drone d1")).toBeInTheDocument();
     await settleCanvas();
   });
 
@@ -767,6 +789,7 @@ describe("FleetMap", () => {
   });
 
   it("switches the active target and home to the newly selected aircraft", async () => {
+    const lines = watchLines();
     const a = { lat: 32.03, lon: 34.81 };
     const b = { lat: 32.06, lon: 34.82 };
     fakeDb.commands.add(
@@ -778,15 +801,18 @@ describe("FleetMap", () => {
       droneFaketory.build({ id: "d2", name: "Drone d2", home: { lat: 32.07, lon: 34.81 }, state: liveStateFaketory.build({ target: b }) }),
     );
     const selection = useSelectionStore(pinia);
-    const target = page.getByText("Go to target", { exact: true });
     selection.select("d1");
-    await expect.element(target).toHaveAttribute("data-lat", "32.03");
+    await expect.element(goto("Drone d1")).toHaveAttribute("data-lat", "32.03");
 
     selection.select("d2");
 
-    await expect.element(target).toHaveAttribute("data-lat", "32.06");
-    await expect.element(home("Drone d1")).not.toBeInTheDocument();
-    await expect.element(home("Drone d2")).toBeVisible();
+    await expect.element(goto("Drone d2")).toHaveAttribute("data-lat", "32.06");
+    await expect.element(goto("Drone d2")).toHaveAttribute("data-testid", "map-active-goto");
+    await expect.element(goto("Drone d1")).not.toBeInTheDocument();
+    await expect.element(selectedHome("Drone d1")).not.toBeInTheDocument();
+    await expect.element(selectedHome("Drone d2")).toBeVisible();
+    expect(lines.dashed().map(ends)).toContainEqual([[32, 34.8], [b.lat, b.lon]]);
+    expect(lines.dashed().map(ends)).not.toContainEqual([[32, 34.8], [a.lat, a.lon]]);
   });
 
   it("recovers an active destination after missing the command reply during reconnect", async () => {
@@ -798,7 +824,7 @@ describe("FleetMap", () => {
     connection.set("live");
     useSelectionStore(pinia).select("d1");
     await expect.poll(() => fakeDb.commands.listed).toEqual(["d1"]);
-    const target = page.getByText("Go to target", { exact: true });
+    const target = goto("Drone d1");
     await expect.element(target).not.toBeInTheDocument();
 
     connection.set("reconnecting");
@@ -820,7 +846,7 @@ describe("FleetMap", () => {
       id: "d1", state: liveStateFaketory.build({ target: point }),
     }));
     useSelectionStore(pinia).select("d1");
-    const target = page.getByText("Go to target", { exact: true });
+    const target = goto("Drone d1");
     await expect.element(target).toBeVisible();
 
     useFleetStore(pinia).applyState(droneStateEventFaketory.build({
@@ -839,23 +865,23 @@ describe("FleetMap", () => {
     );
     const selection = useSelectionStore(pinia);
     await expect.element(fleetMap()).toHaveAttribute("data-marker-count", "2");
-    await expect.element(home("Drone d1")).not.toBeInTheDocument();
+    await expect.element(selectedHome("Drone d1")).not.toBeInTheDocument();
 
     selection.select("d1");
 
-    await expect.element(home("Drone d1")).toBeInTheDocument();
-    await expect.element(home("Drone d2")).not.toBeInTheDocument();
-    expect(lines.homeLines().map(ends)).toEqual([
+    await expect.element(selectedHome("Drone d1")).toBeInTheDocument();
+    await expect.element(selectedHome("Drone d2")).not.toBeInTheDocument();
+    expect(lines.dashed().map(ends)).toEqual([
       [
         [32.0, 34.8],
         [32.08, 34.79],
       ],
     ]);
     useFleetStore(pinia).applyState(move("d1", 32.01));
-    await expect.poll(() => ends(lines.homeLines()[0]!)[0]).toEqual([32.01, 34.8]);
+    await expect.poll(() => ends(lines.dashed()[0]!)[0]).toEqual([32.01, 34.8]);
     selection.select(null);
-    await expect.element(home("Drone d1")).not.toBeInTheDocument();
-    expect(lines.homeLines()).toHaveLength(0);
+    await expect.element(selectedHome("Drone d1")).not.toBeInTheDocument();
+    expect(lines.dashed()).toHaveLength(0);
     await settleCanvas();
   });
 
@@ -873,8 +899,12 @@ describe("FleetMap", () => {
     await expect.element(home("Drone d1")).toBeInTheDocument();
     await expect.element(home("Drone d2")).toBeInTheDocument();
     expect(page.getByRole("img").elements()).toHaveLength(2);
+    useSelectionStore(pinia).select("d1");
+    await expect.element(selectedHome("Drone d1")).toBeVisible();
+    await expect.element(home("Drone d1")).not.toBeInTheDocument();
     await userEvent.click(showAllHomes());
-    await expect.poll(() => page.getByRole("img").elements()).toHaveLength(0);
+    await expect.element(home("Drone d2")).not.toBeInTheDocument();
+    await expect.element(selectedHome("Drone d1")).toBeVisible();
     await settleCanvas();
   });
 
@@ -890,7 +920,7 @@ describe("FleetMap", () => {
 
     await userEvent.hover(fleetMap()); // the middle of the map, where the home is
 
-    await expect.element(page.getByText(`Home of ${hostile}`, { exact: true })).toBeInTheDocument();
+    await expect.element(page.getByText(`Home · ${hostile}`, { exact: true })).toBeInTheDocument();
     await settleCanvas();
   });
 
@@ -917,24 +947,33 @@ describe("FleetMap", () => {
     await settleCanvas();
   });
 
-  it("recolours trails and homes when the theme changes", async () => {
+  it("recolours trails and the matching home and Go to highlights when the theme changes", async () => {
     const lines = watchLines();
     const { pinia } = await renderMap(droneFaketory.build({ id: "d1" }));
     const theme = useThemeStore(pinia);
     theme.set("dark");
     useSelectionStore(pinia).select("d1");
+    await expect.element(selectedHome("Drone d1")).toBeVisible();
+    useMapPickStore(pinia).setTarget({ lat: 32.065, lon: 34.81 });
+    await expect.element(goto("Drone d1")).toBeVisible();
     useFleetStore(pinia).applyState(move("d1", 32.07));
     useFleetStore(pinia).applyState(move("d1", 32.071));
     await trailPoints(2);
     const dark = token("--accent");
+    expect(lines.dashed().map((line) => line.options.color)).toEqual([dark, dark]);
 
     theme.set("light");
 
     const light = token("--accent");
     expect(light).not.toBe(dark);
     await expect.poll(() => lines.trails()[0]!.options.color).toBe(light);
-    expect(lines.homeLines()[0]!.options.color).toBe(light);
-    await expect.element(home("Drone d1")).toHaveStyle({ color: light });
+    expect(lines.dashed().map((line) => line.options.color)).toEqual([light, light]);
+    const pointStyles = (label: string) => lines.points().find((point) =>
+      point.getTooltip()?.getElement()?.textContent === label,
+    )?.options;
+    const style = { radius: 5, color: token("--panel"), fillColor: light, fillOpacity: 1 };
+    expect(pointStyles("Home · Drone d1")).toMatchObject(style);
+    expect(pointStyles("Go to · Drone d1")).toMatchObject(style);
     await settleCanvas();
   });
 
