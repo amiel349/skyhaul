@@ -4,7 +4,7 @@ SKYHAUL_ENV ?= dev
 DEV_ENV_FILE := $(if $(filter dev,$(SKYHAUL_ENV)),$(wildcard .env.dev))
 COMPOSE := docker compose --env-file .env $(addprefix --env-file ,$(DEV_ENV_FILE)) -f deploy/compose.yaml
 
-.PHONY: help setup env up web sim seed down down-volumes logs ps lint typecheck test web-components web-tests-check test-integration test-infra test-counts e2e-setup e2e-up e2e e2e-flaky e2e-allure-cli e2e-report e2e-gate e2e-down stress copilot-eval contracts contracts-check openapi openapi-check migrate check secrets
+.PHONY: help setup env up web sim seed down down-volumes logs ps lint typecheck test web-components web-tests-check test-integration test-infra test-counts e2e-setup e2e-up e2e e2e-flaky e2e-allure-cli e2e-report e2e-gate e2e-down stress copilot-eval contracts contracts-check openapi openapi-check migrate check secrets prod-up prod-down prod-status prod-logs prod-admin
 
 help: ## Show this help
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-17s %s\n", $$1, $$2}'
@@ -170,3 +170,56 @@ secrets: ## Scan the whole git history for secrets
 	gitleaks git --redact --no-banner -v
 
 check: lint typecheck test test-infra test-counts web-components web-tests-check contracts-check openapi-check secrets copilot-eval ## Run everything CI runs (except integration)
+
+# Production: the public demo on its host (ADR 0027; how to run it: docs/operations/deploy.md).
+# Every prod-* target uses deploy/compose.prod.yaml, the demo profile and one tunnel: named (the
+# demo's hostname, TUNNEL_TOKEN in .env) or quick (the rehearsal's temporary URL). TAG is a full
+# commit SHA whose images images.yml pushed; prod-up records it in .prod-tag for the others.
+PROD_IMAGES ?= ghcr.io/amiel349
+PROD_TUNNEL ?= named
+# On the VM the snippet is root's, readable by nginx's group (101). Docker Desktop on a Mac opens a
+# bind mount's source as the Mac user, who is not in that group: there it is the user's own file.
+ifeq ($(shell uname -s),Darwin)
+PROD_EDGE_CONF ?= $(HOME)/.skyhaul/edge.conf
+PROD_EDGE_WRITE = python3 tools/prod_stack.py edge-conf .env $(PROD_EDGE_CONF) --owner-only
+else
+PROD_EDGE_CONF ?= /etc/skyhaul/edge.conf
+PROD_EDGE_WRITE = sudo python3 tools/prod_stack.py edge-conf .env $(PROD_EDGE_CONF)
+endif
+TAG ?= $(shell cat .prod-tag 2>/dev/null)
+# down, ps and logs find the containers by project, whatever their images: a stack whose first
+# start failed (no .prod-tag yet) can still be read and stopped.
+PROD_COMPOSE = SKYHAUL_IMAGES=$(PROD_IMAGES) SKYHAUL_TAG=$(or $(TAG),none) SKYHAUL_EDGE_CONF=$(PROD_EDGE_CONF) \
+	docker compose --env-file .env -f deploy/compose.yaml -f deploy/compose.prod.yaml --profile demo
+
+prod-up: ## Demo host: check, then start or update the demo at TAG=<commit sha>
+	@echo "$(TAG)" | grep -qE '^[0-9a-f]{40}$$' || { echo "TAG must be a full commit SHA that images.yml built" >&2; exit 1; }
+	@test -z "$$EDGE_TOKEN" || { echo "EDGE_TOKEN is exported in this shell: it would beat .env for Compose but not for nginx's snippet. Unset it." >&2; exit 1; }
+	$(PROD_EDGE_WRITE)
+	$(PROD_COMPOSE) --profile $(PROD_TUNNEL) config --format json | python3 tools/prod_stack.py check
+	$(PROD_COMPOSE) --profile $(PROD_TUNNEL) pull --quiet
+	$(PROD_COMPOSE) --profile $(PROD_TUNNEL) up -d --no-build --wait
+	@echo "$(TAG)" > .prod-tag
+	@echo "The demo runs $(TAG)."
+
+prod-down: ## Demo host: stop the demo (both tunnels); the data stays in the volumes
+	$(PROD_COMPOSE) --profile named --profile quick down
+
+prod-status: ## Demo host: the tag of the last good prod-up, each container's image, health and memory
+	@echo "Last good prod-up: $(or $(TAG),none yet)"
+	@$(PROD_COMPOSE) --profile named --profile quick ps --format 'table {{.Service}}\t{{.Image}}\t{{.Status}}'
+	@docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' \
+	  $$($(PROD_COMPOSE) --profile named --profile quick ps -q)
+
+prod-logs: ## Demo host: recent logs of one service: make prod-logs SERVICE=api
+	@test -n "$(SERVICE)" || { echo "usage: make prod-logs SERVICE=<service>" >&2; exit 1; }
+	$(PROD_COMPOSE) --profile named --profile quick logs --tail 200 $(SERVICE)
+
+# The password is read with echo off and reaches the API's bootstrap command on stdin only: never
+# an argument, an environment variable or the shell history.
+prod-admin: ## Demo host: create the admin who reads feedback: make prod-admin EMAIL=<email>
+	@test -n "$(EMAIL)" || { echo "usage: make prod-admin EMAIL=<email>" >&2; exit 1; }
+	@trap 'stty echo' EXIT INT TERM; stty -echo; printf 'Password (12 to 1024 characters): '; \
+	  read -r password; stty echo; echo; \
+	  printf '%s\n' "$$password" | $(PROD_COMPOSE) exec -T api \
+	    flask --app 'skyhaul_api:create_app()' skyhaul bootstrap --admin-email '$(EMAIL)'

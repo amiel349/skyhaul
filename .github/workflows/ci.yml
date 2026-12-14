@@ -228,6 +228,19 @@ jobs:
         run: ./scripts/gen-env.sh
       - name: Validate compose file
         run: docker compose --env-file .env -f deploy/compose.yaml config --quiet
+      # The merged config, not the overlay alone: the base file's ports would be missed (ADR 0027).
+      - name: Check the production config (deploy/compose.prod.yaml)
+        env:
+          SKYHAUL_IMAGES: ghcr.io/ci
+          SKYHAUL_EDGE_CONF: /dev/null
+          TUNNEL_TOKEN: ci-placeholder
+        run: |
+          set -o pipefail
+          export SKYHAUL_TAG="$GITHUB_SHA"
+          for tunnel in named quick; do
+            docker compose --env-file .env -f deploy/compose.yaml -f deploy/compose.prod.yaml \
+              --profile demo --profile "$tunnel" config --format json | python3 tools/prod_stack.py check
+          done
       - name: Smoke test the API stack (migrate, then api and ingestor)
         run: |
           docker compose --env-file .env -f deploy/compose.yaml up -d --build --wait postgres rabbitmq redis migrate broker-init api ingestor copilot
