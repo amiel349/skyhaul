@@ -25,7 +25,8 @@ from skyhaul_api.auth.permissions import Permission, require
 from skyhaul_api.commands import service
 from skyhaul_api.commands.publisher import CommandPublisher, Outcome
 from skyhaul_api.database import db
-from skyhaul_api.drones.routes import live_drone
+from skyhaul_api.drones.routes import live_drone, live_states
+from skyhaul_api.errors import ApiError
 from skyhaul_api.logs import request_id
 from skyhaul_api.openapi import (
     BODY_ERRORS,
@@ -134,14 +135,17 @@ def _demo_area() -> DemoArea:
     operationId="flyTo",
     summary="Arm, take off to altitude_m and Go to the point: ARM, TAKEOFF and GOTO in order",
     description=(
-        "For a landed drone. The three commands are sent in order with one correlation id, as a "
-        "mission launch is, and the drone takes them in order: a refusal of one makes the next "
-        "ones refused too, each with its own reason. A sandbox drone's target must be inside the "
-        "demo area, checked before anything is sent. Costs three commands of the rate limit."
+        "For a LANDED drone only (409 drone_not_landed otherwise: send Go to). The three "
+        "commands are sent in order with one correlation id, as a mission launch is, and the "
+        "drone takes them in order: from LANDED, a refusal of one makes the next ones refused "
+        "too, each with its own reason. A sandbox drone's target must be inside the demo area, "
+        "checked before anything is sent. If the broker confirms only some of them, the 503 "
+        "names those in X-Confirmed-Command-Ids, and X-Dispatch-Uncertain says whether the "
+        "others may still arrive. Costs three commands of the rate limit."
     ),
     parameters=[REQUEST_ID_PARAMETER],
     requestBody=json_body("FlyTo"),
-    responses=error_doc(*PROTECTED_ERRORS, *BODY_ERRORS, 404, 503),
+    responses=error_doc(*PROTECTED_ERRORS, *BODY_ERRORS, 404, 409, 503),
     **COMMAND_SEND,
 )
 @blp.response(
@@ -165,14 +169,24 @@ def fly_to(drone_id: str) -> Response:
         goto["speed_mps"] = body["speed_mps"]
     codec: Codec = current_app.extensions[CODEC_KEY]
     correlation = request_id()
-    built = [
-        service.build_message(codec, kind, drone.id, payload, correlation)
-        for kind, payload in (
-            ("ARM", {}),
-            ("TAKEOFF", {"altitude_m": body["altitude_m"]}),
-            ("GOTO", goto),
-        )
-    ]
+    try:
+        built = [
+            service.build_message(codec, kind, drone.id, payload, correlation)
+            for kind, payload in (
+                ("ARM", {}),
+                ("TAKEOFF", {"altitude_m": body["altitude_m"]}),
+                ("GOTO", goto),
+            )
+        ]
+    except ApiError as exc:
+        # The contract names payload.<field>; this body has the fields at the top.
+        fields = {k.removeprefix("payload."): v for k, v in (exc.fields or {}).items()}
+        raise service.invalid(fields) from None
+    state = live_states([drone.id])[0]
+    if state is None or state.get("flight_state") != "LANDED":
+        # Off the ground ARM and TAKEOFF are refused but GOTO is not: it would fly while the
+        # first command shows as refused. A flying drone takes a plain Go to.
+        raise ApiError(409, "drone_not_landed", "Fly-to is for a landed drone: send Go to.")
     session = db()
     user_id = principal().user.id
     stored = [service.store(session, m, user_id=user_id, idempotency_key=None) for m, _ in built]
@@ -180,7 +194,17 @@ def fly_to(drone_id: str) -> Response:
     outcomes = service.publish_all(publisher, built)
     sent = [service.settle(session, c, o) for c, o in zip(stored, outcomes, strict=True)]
     if any(o is not Outcome.CONFIRMED for o in outcomes):
-        raise service.not_sent()
+        confirmed = [c for c, o in zip(sent, outcomes, strict=True) if o is Outcome.CONFIRMED]
+        uncertain = any(o in (Outcome.EXPIRED, Outcome.UNREACHABLE) for o in outcomes)
+        raise ApiError(
+            503,
+            "command_not_sent",
+            "The broker did not confirm every fly-to command.",
+            headers={
+                "X-Confirmed-Command-Ids": ",".join(str(c.id) for c in confirmed),
+                "X-Dispatch-Uncertain": "true" if uncertain else "false",
+            },
+        )
     response = jsonify({"commands": [command_json(c) for c in sent]})
     response.status_code = 202
     return response

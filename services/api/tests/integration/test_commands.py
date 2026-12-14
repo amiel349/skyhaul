@@ -46,7 +46,6 @@ ACKING = f"{NAMESPACE}-d001"  # LANDED in the simulator: ARM is accepted
 NACKING = f"{NAMESPACE}-d002"  # disarmed: TAKEOFF is refused with INVALID_STATE
 SILENT = f"{NAMESPACE}-d099"  # registered here, unknown to the simulator: no reply
 OTHER = f"{NAMESPACE}-d003"
-LAUNCHER = f"{NAMESPACE}-d004"  # LANDED: flown somewhere with one fly-to (#273)
 TIMEOUT_S = 2
 
 
@@ -55,7 +54,7 @@ def fleet(stack: Stack, tmp_path_factory: pytest.TempPathFactory) -> Iterator[No
     """Registers the drones, then runs the ingestor and the simulator for the module."""
     engine = create_engine(stack.database_url)
     with Session(engine) as session, session.begin():
-        for drone_id in (ACKING, NACKING, SILENT, OTHER, LAUNCHER):
+        for drone_id in (ACKING, NACKING, SILENT, OTHER):
             session.add(Drone(id=drone_id, name="Test drone", home_lat=32.0, home_lon=34.8))
     engine.dispose()
 
@@ -73,7 +72,7 @@ def fleet(stack: Stack, tmp_path_factory: pytest.TempPathFactory) -> Iterator[No
     stop = threading.Event()
     ingestor = threading.Thread(target=run, args=(config, stop), name="ingestor", daemon=True)
     ingestor.start()
-    sim = _start_sim(stack, [ACKING, NACKING, OTHER, LAUNCHER], tmp / "sim.log")
+    sim = _start_sim(stack, [ACKING, NACKING, OTHER], tmp / "sim.log")
     yield
     sim.terminate()
     sim.wait(15)
@@ -176,22 +175,18 @@ def test_a_dispatcher_command_is_stored_audited_confirmed_and_acked_by_the_drone
 
 
 @pytest.mark.usefixtures("fleet")
-def test_fly_to_sends_arm_takeoff_and_goto_in_order_and_the_drone_accepts_all_three(
-    make_actor: Callable[[Role], Actor],
+def test_a_fly_to_out_of_range_is_422_naming_the_request_fields(
+    make_actor: Callable[[Role], Actor], session: Session
 ) -> None:
-    dispatcher = make_actor(Role.DISPATCHER)
-    target = {"lat": 32.002, "lon": 34.8, "altitude_m": 20}
+    before = count_commands(session, OTHER)
 
-    response = dispatcher.client.drone.fly_to(LAUNCHER, target)
+    response = make_actor(Role.DISPATCHER).client.drone.fly_to(
+        OTHER, {"lat": 32.0, "lon": 34.8, "altitude_m": 500}
+    )
 
-    assert response.status_code == 202, response.json
-    commands = response.json["commands"]
-    assert [c["type"] for c in commands] == ["ARM", "TAKEOFF", "GOTO"]
-    assert len({c["correlation_id"] for c in commands}) == 1
-    assert commands[1]["payload"] == {"altitude_m": 20}
-    assert commands[2]["payload"] == target
-    for command in commands:
-        wait_status(dispatcher.client, command["id"], "ACKED")
+    assert (response.status_code, response.json["error"]) == (422, "validation_failed")
+    assert set(response.json["fields"]) == {"altitude_m"}
+    assert count_commands(session, OTHER) == before
 
 
 def test_one_fly_to_spends_three_commands_of_the_minute(

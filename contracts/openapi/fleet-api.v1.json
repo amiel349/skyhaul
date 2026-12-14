@@ -949,6 +949,9 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
           "503": {
             "$ref": "#/components/responses/ServiceUnavailable"
           }
@@ -958,7 +961,7 @@
         ],
         "operationId": "flyTo",
         "summary": "Arm, take off to altitude_m and Go to the point: ARM, TAKEOFF and GOTO in order",
-        "description": "For a landed drone. The three commands are sent in order with one correlation id, as a mission launch is, and the drone takes them in order: a refusal of one makes the next ones refused too, each with its own reason. A sandbox drone's target must be inside the demo area, checked before anything is sent. Costs three commands of the rate limit.",
+        "description": "For a LANDED drone only (409 drone_not_landed otherwise: send Go to). The three commands are sent in order with one correlation id, as a mission launch is, and the drone takes them in order: from LANDED, a refusal of one makes the next ones refused too, each with its own reason. A sandbox drone's target must be inside the demo area, checked before anything is sent. If the broker confirms only some of them, the 503 names those in X-Confirmed-Command-Ids, and X-Dispatch-Uncertain says whether the others may still arrive. Costs three commands of the rate limit.",
         "parameters": [
           {
             "$ref": "#/components/parameters/RequestIdHeader"

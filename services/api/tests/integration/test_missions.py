@@ -54,13 +54,19 @@ MUTE = f"{NAMESPACE}-d006"  # flies a long mission while its link is cut
 REMOVER = f"{NAMESPACE}-d007"  # names, renames and removes missions; a delete races a start
 LIVER = f"{NAMESPACE}-d008"  # holds a live mission that cannot be removed
 REDIRECTER = f"{NAMESPACE}-d009"  # flies a long mission, then is sent elsewhere (#272)
+LAUNCHER = f"{NAMESPACE}-d010"  # flown from the ground with one fly-to (#273)
+GROUNDED = f"{NAMESPACE}-d011"  # its fly-to is refused at ARM
+AIRBORNE = f"{NAMESPACE}-d012"  # already flying: a fly-to is 409
 HOME = (32.0, 34.8)
 
 
 @pytest.fixture(scope="module")
 def sim(stack: Stack, tmp_path_factory: pytest.TempPathFactory) -> Iterator[ControlClient]:
     """Registers the drones, then runs the ingestor and the simulator for the module."""
-    drones = [FLYER, ABORTER, RACER, REFUSER, PLANNER, MUTE, REMOVER, LIVER, REDIRECTER]
+    drones = [
+        *(FLYER, ABORTER, RACER, REFUSER, PLANNER, MUTE, REMOVER, LIVER, REDIRECTER),
+        *(LAUNCHER, GROUNDED, AIRBORNE),
+    ]
     engine = create_engine(stack.database_url)
     with Session(engine) as session, session.begin():
         for drone_id in drones:
@@ -135,6 +141,16 @@ def wait_landed(client: SkyhaulClient, drone_id: str) -> None:
         return bool(state and state["flight_state"] == "LANDED")
 
     wait_for(landed, f"{drone_id} LANDED in Redis")
+
+
+def wait_command(client: SkyhaulClient, command_id: str, status: str) -> dict[str, Any]:
+    """The command once the drone's reply gave it ``status``."""
+
+    def reached() -> dict[str, Any] | None:
+        body: dict[str, Any] = client.command.get(command_id).json
+        return body if body["status"] == status else None
+
+    return wait_for(reached, f"command {command_id} {status}")
 
 
 def wait_state(
@@ -306,6 +322,60 @@ def test_abort_with_goto_sends_the_drone_elsewhere_and_the_mission_is_aborted(
     assert command["payload"] == {**elsewhere, "abort_mission": True}
     final = wait_state(dispatcher.client, mission_id, "ABORTED")
     assert final["ended_at"] is not None
+
+
+FLY_TO = {"lat": HOME[0] + 0.002, "lon": HOME[1], "altitude_m": 20}
+
+
+@pytest.mark.usefixtures("sim")
+def test_fly_to_arms_takes_off_and_flies_a_landed_drone_with_one_request(
+    dispatcher: Actor,
+) -> None:
+    wait_landed(dispatcher.client, LAUNCHER)
+
+    response = dispatcher.client.drone.fly_to(LAUNCHER, FLY_TO)
+
+    assert response.status_code == 202, response.json
+    commands = response.json["commands"]
+    assert [c["type"] for c in commands] == ["ARM", "TAKEOFF", "GOTO"]
+    assert len({c["correlation_id"] for c in commands}) == 1
+    assert (commands[1]["payload"], commands[2]["payload"]) == ({"altitude_m": 20}, FLY_TO)
+    for command in commands:
+        wait_command(dispatcher.client, command["id"], "ACKED")
+
+
+def test_a_fly_to_refused_at_arm_is_refused_after_it_and_the_drone_stays_landed(
+    dispatcher: Actor, sim: ControlClient
+) -> None:
+    wait_landed(dispatcher.client, GROUNDED)
+    assert sim.inject_fault(GROUNDED, {"kind": "NACK_NEXT", "count": 1}).status == 201
+
+    commands = dispatcher.client.drone.fly_to(GROUNDED, FLY_TO).json["commands"]
+
+    arm, takeoff, goto = (wait_command(dispatcher.client, c["id"], "NACKED") for c in commands)
+    assert arm["nack_reason"] == "INJECTED"
+    assert (takeoff["nack_reason"], goto["nack_reason"]) == ("INVALID_STATE", "INVALID_STATE")
+    assert dispatcher.client.drone.get(GROUNDED).json["state"]["flight_state"] == "LANDED"
+
+
+@pytest.mark.usefixtures("sim")
+def test_a_fly_to_for_a_drone_off_the_ground_is_409_and_sends_nothing(
+    dispatcher: Actor,
+) -> None:
+    wait_landed(dispatcher.client, AIRBORNE)
+    assert dispatcher.client.drone.fly_to(AIRBORNE, FLY_TO).status_code == 202
+    wait_for(
+        lambda: (
+            dispatcher.client.drone.get(AIRBORNE).json["state"]["flight_state"] != "LANDED" or None
+        ),
+        "the drone off the ground",
+    )
+    before = len(dispatcher.client.drone.commands(AIRBORNE).json["items"])
+
+    refused = dispatcher.client.drone.fly_to(AIRBORNE, FLY_TO)
+
+    assert (refused.status_code, refused.json["error"]) == (409, "drone_not_landed")
+    assert len(dispatcher.client.drone.commands(AIRBORNE).json["items"]) == before
 
 
 @pytest.fixture
