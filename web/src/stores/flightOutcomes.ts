@@ -70,6 +70,7 @@ export const useFlightOutcomesStore = defineStore("flightOutcomes", () => {
   }
 
   const recent = computed(() => history.value.recent.filter((event) => includes(event.droneId)));
+  const rowDroneIds = computed(() => Object.keys(history.value.rows).filter(includes));
   const unread = computed(() => recent.value.filter((event) => event.unread).length);
   const toast = computed(() => pendingToasts.value.find((event) => includes(event.droneId)));
   const forDrone = (id: string) => includes(id) ? history.value.rows[id] : undefined;
@@ -176,5 +177,5 @@ export const useFlightOutcomesStore = defineStore("flightOutcomes", () => {
     }
   }
 
-  return { recent, unread, toast, forDrone, arrived, missionEnded, commandSent, markRead, dismissToast, purgeNamespace };
+  return { recent, unread, toast, rowDroneIds, forDrone, arrived, missionEnded, commandSent, markRead, dismissToast, purgeNamespace };
 });

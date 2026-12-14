@@ -148,6 +148,10 @@ export const useFleetStore = defineStore("fleet", () => {
             // Events sent while we were away are gone: REST is the source of truth.
             reads.push(loadAll(), useAlertsStore().refetch(), useMissionsStore().refetch());
           }
+          if (auth.can("command:send")) {
+            const commands = useCommandsStore();
+            for (const id of useFlightOutcomesStore().rowDroneIds) reads.push(commands.load(id));
+          }
           if (auth.can("sandbox:use") && sandbox.sandbox?.state === "RUNNING") {
             reads.push(useChatStore().reloadPendingCommands());
           }

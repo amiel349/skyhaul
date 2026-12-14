@@ -82,9 +82,14 @@ watch([open, () => outcomes.unread], ([isOpen]) => {
       <span
         aria-live="polite"
         aria-atomic="true"
-      >{{ outcomes.toast ? `${OUTCOMES[outcomes.toast.kind].text} · ${nameOf(outcomes.toast.droneId)}` : "" }}</span>
+        data-testid="flight-announcement"
+      ><span
+        v-if="outcomes.toast"
+        :key="outcomes.toast.id"
+      >{{ OUTCOMES[outcomes.toast.kind].text }} · {{ nameOf(outcomes.toast.droneId) }}</span></span>
       <RouterLink
         v-if="outcomes.toast"
+        :key="outcomes.toast.id"
         :to="{ name: 'drone', params: { id: outcomes.toast.droneId } }"
         :aria-label="`Show ${nameOf(outcomes.toast.droneId)}`"
         @click="outcomes.dismissToast()"

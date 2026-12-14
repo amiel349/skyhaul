@@ -1,5 +1,5 @@
 import { createPinia, setActivePinia } from "pinia";
-import { droneFaketory, droneStateEventFaketory, liveStateFaketory } from "../../tests/faketories";
+import { commandFaketory, droneFaketory, droneStateEventFaketory, liveStateFaketory, missionFaketory } from "../../tests/faketories";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { fake } from "../../tests/fake-socket";
@@ -8,6 +8,7 @@ import type { DroneLiveState } from "../api/types";
 import { useAuthStore } from "./auth";
 import { useConnectionStore } from "./connection";
 import { useFleetStore } from "./fleet";
+import { useFlightOutcomesStore } from "./flightOutcomes";
 
 vi.mock("../realtime/socket", async () => await import("../../tests/fake-socket"));
 
@@ -64,6 +65,28 @@ describe("fleet store", () => {
     fake.handlers!.onConnect();
     await vi.waitFor(() => expect([...fleet.drones.keys()]).toEqual(["d2"]));
     expect(connection.status).toBe("live");
+  });
+
+  it("clears a stored outcome when reconnect discovers a command sent afterwards", async () => {
+    const auth = await signedIn();
+    onTestFinished(() => auth.logout());
+    const fleet = useFleetStore();
+    const outcomes = useFlightOutcomesStore();
+    fleet.startRealtime();
+    fake.handlers!.onConnect();
+    fake.handlers!.onMissionUpdated(missionFaketory.build({
+      state: "ABORTED", ended_at: "2026-01-01T00:02:00Z",
+    }));
+    expect(outcomes.forDrone("d1")?.kind).toBe("ABORTED");
+    server.use(http.get(url("/drones/d1/commands"), () => HttpResponse.json({
+      items: [commandFaketory.build({ sent_at: "2026-01-01T00:03:00Z" })], next_cursor: null,
+    })));
+    fake.handlers!.onDisconnect("transport close");
+
+    fake.handlers!.onConnect();
+
+    await vi.waitFor(() => expect(outcomes.forDrone("d1")).toBeUndefined());
+    expect(outcomes.recent.map(({ kind }) => kind)).toEqual(["ABORTED"]);
   });
 
   it("marks the resync after a reconnect as automatic, so it does not keep a sandbox alive", async () => {

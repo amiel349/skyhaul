@@ -53,7 +53,9 @@ describe("FlightNotifications", () => {
     failMission();
     const show = page.getByRole("link", { name: "Show Courier" });
     await expect.element(show).toHaveAttribute("href", "/drones/d1");
-    await expect.element(page.getByText("Mission failed · Courier", { exact: true })).toHaveAttribute("aria-live", "polite");
+    const announcement = page.getByTestId("flight-announcement");
+    await expect.element(announcement).toHaveAttribute("aria-live", "polite");
+    await expect.element(announcement).toHaveTextContent("Mission failed · Courier");
 
     await vi.advanceTimersByTimeAsync(6000);
     failMission();
