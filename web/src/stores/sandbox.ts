@@ -19,6 +19,20 @@ export const DEFAULT_START: Readonly<SandboxStart> = { drone_count: 5, patrols: 
 
 /** While STARTING or STOPPING: how often to ask, without and with a socket (a push can get lost). */
 const POLL_OFFLINE_MS = 2000;
+
+/**
+ * Per user, in this browser session: a simulation of theirs was seen starting or running here. A run
+ * that ended after that shows "Simulation stopped"; one found already over shows the welcome card.
+ */
+const ranKey = (userId: string): string => `skyhaul.sandbox.ran.${userId}`;
+function readRan(userId: string | undefined): boolean {
+  if (!userId) return false;
+  try {
+    return sessionStorage.getItem(ranKey(userId)) === "1";
+  } catch {
+    return false; // Storage can be disabled by the browser.
+  }
+}
 const POLL_LIVE_MS = 10_000;
 
 /** A run only moves forward; a late or repeated answer cannot take it back. */
@@ -35,7 +49,7 @@ export interface Problem {
   during: "load" | "start";
 }
 /** What a visitor sees instead of the fleet. */
-export type ScreenKind = "starting" | "stopping" | "stopped" | "failed" | ProblemKind;
+export type ScreenKind = "welcome" | "starting" | "stopping" | "stopped" | "failed" | ProblemKind;
 export type ActionResult = { ok: true } | { ok: false; message: string };
 export type FaultResult = { ok: true; message: string; receivedAt: string } | { ok: false; message: string };
 
@@ -106,6 +120,8 @@ export const useSandboxStore = defineStore("sandbox", () => {
   const starting = ref(false);
   const stopping = ref(false);
   const problem = ref<Problem | null>(null);
+  /** A run of this user was seen live in this browser session (see ranKey). */
+  const ranHere = ref(false);
 
   const live = computed(() => sandbox.value !== null && !isOver(sandbox.value.state));
   /** There is a run that a socket can join. */
@@ -121,8 +137,11 @@ export const useSandboxStore = defineStore("sandbox", () => {
     if (starting.value) return "starting";
     if (problem.value && !live.value) return problem.value.kind;
     const current = sandbox.value;
-    if (!current) return ready.value ? "stopped" : "starting";
+    // A visitor starts their own run with one click (bots that never click hold no demo slots).
+    const visitor = useAuthStore().isVisitor;
+    if (!current) return ready.value ? (visitor ? "welcome" : "stopped") : "starting";
     if (current.state === "RUNNING") return null;
+    if (visitor && isOver(current.state) && !ranHere.value) return "welcome";
     return current.state.toLowerCase() as Lowercase<Exclude<SandboxState, "RUNNING">>;
   });
 
@@ -143,6 +162,17 @@ export const useSandboxStore = defineStore("sandbox", () => {
     useMissionsStore().purgeNamespace(namespace);
   }
 
+  function markRan(): void {
+    if (ranHere.value) return;
+    ranHere.value = true;
+    const id = useAuthStore().user?.id;
+    try {
+      if (id) sessionStorage.setItem(ranKey(id), "1");
+    } catch {
+      // The in-memory flag still covers this page.
+    }
+  }
+
   /** Take in a state of a run, from an answer of the API or from a push. */
   function adopt(next: Sandbox, source: "rest" | "push"): void {
     const current = sandbox.value;
@@ -160,8 +190,10 @@ export const useSandboxStore = defineStore("sandbox", () => {
     }
     const changed = !sameRun || current?.state !== next.state;
     sandbox.value = current && sameRun ? withLatestExpiry(current, next) : next;
-    if (live.value) problem.value = null;
-    else stopping.value = false;
+    if (live.value) {
+      problem.value = null;
+      markRan();
+    } else stopping.value = false;
     if (isOver(next.state)) dropData(next.namespace);
 
     // A visitor's socket sits in the room of one run (the server moves an admin's by itself).
@@ -290,8 +322,8 @@ export const useSandboxStore = defineStore("sandbox", () => {
   }
 
   /**
-   * Called when the fleet page opens. Always reads GET /sandbox first, so a reload never starts a
-   * second run; only a visitor who never had one gets one started for them.
+   * Called when a page that shows the simulation opens. It only reads GET /sandbox: nothing is started
+   * here. A visitor with no live run gets the welcome card, and starts one with its button.
    */
   function init(): Promise<void> {
     watching = true;
@@ -299,13 +331,13 @@ export const useSandboxStore = defineStore("sandbox", () => {
     initing ??= (async () => {
       const started = epoch;
       const auth = useAuthStore();
+      ranHere.value = ranHere.value || readRan(auth.user?.id);
       if (problem.value?.during === "load") problem.value = null;
       const found = await refresh();
       if (started !== epoch) return;
       if (found === "none" && auth.isVisitor) {
-        ready.value = true;
+        // A visitor's GET answers 404 only when they never had a run: sandboxes are on.
         available.value = true;
-        await start(DEFAULT_START);
       } else if (found === "none") {
         const availability = await probeAvailability();
         if (started !== epoch) return;
@@ -323,9 +355,11 @@ export const useSandboxStore = defineStore("sandbox", () => {
     return initing;
   }
 
-  /** "Try again" and "Start again". */
+  /** "Start simulation", "Try again" and "Start again". */
   async function retry(): Promise<void> {
-    if (problem.value?.during === "load") {
+    if (screen.value === "welcome") {
+      await start(DEFAULT_START);
+    } else if (problem.value?.during === "load") {
       ready.value = false;
       await init();
     } else {
@@ -351,6 +385,7 @@ export const useSandboxStore = defineStore("sandbox", () => {
     starting.value = false;
     stopping.value = false;
     problem.value = null;
+    ranHere.value = false;
   }
 
   const unavailableReason = computed(() => {

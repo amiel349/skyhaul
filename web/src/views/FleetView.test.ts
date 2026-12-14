@@ -502,9 +502,15 @@ describe("FleetView", () => {
     expect(unlisted.map(nameOf)).toEqual([]);
   });
 
-  it("gives a visitor the starting screen until their drones fly, then the fleet", async () => {
+  it("welcomes a visitor with no run, and after Start simulation shows the starting screen until the drones fly", async () => {
     fakeDb.sandbox.enable();
     await renderViewAs("visitor");
+    await expect.element(page.getByRole("heading", { name: "Fly a drone fleet" })).toBeInTheDocument();
+    await expect.element(page.getByRole("region", { name: "Fleet map" })).not.toBeInTheDocument();
+    expect(fakeDb.sandbox.starts).toEqual([]);
+
+    await userEvent.click(page.getByRole("button", { name: "Start simulation" }));
+
     await expect.element(page.getByRole("heading", { name: "Starting your simulation" })).toBeInTheDocument();
     await expect.element(page.getByRole("region", { name: "Fleet map" })).not.toBeInTheDocument();
     await expect.poll(() => fakeDb.sandbox.current?.state).toBe("STARTING");

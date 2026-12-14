@@ -39,7 +39,7 @@ class TwoVisits(NamedTuple):
 
 def open_visit(skyhaul: UiSkyhaul) -> Visit:
     visitor = skyhaul.new_visitor()
-    page = visitor.ui.fleet.open()
+    page = visitor.ui.fleet.start_first_simulation()
     run = visitor.wait_for_simulation(SandboxState.RUNNING)
     visitor.wait_until_patrolling(run.drone_ids[0])
     return Visit(visitor, page, run)

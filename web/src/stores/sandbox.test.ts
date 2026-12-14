@@ -24,6 +24,7 @@ vi.mock("../realtime/socket", async () => await import("../../tests/fake-socket"
 
 beforeEach(() => {
   setActivePinia(createPinia());
+  sessionStorage.clear();
   fake.reset();
   server.use(
     ...sandboxEndpoints.happyPath,
@@ -64,11 +65,17 @@ describe("sandbox store", () => {
     expect(sandbox.sandbox?.idle_expires_at).toBe(late);
   });
 
-  it("starts 5 patrolling drones for a visitor who never had a run, until sandbox.updated says RUNNING", async () => {
+  it("starts nothing for a visitor who never had a run until Start: then 5 patrolling drones, until RUNNING", async () => {
     fakeDb.sandbox.enable();
     const { sandbox } = openPage();
 
     await sandbox.init();
+
+    expect(fakeDb.sandbox.starts).toEqual([]);
+    expect(sandbox.screen).toBe("welcome");
+    expect(sandbox.available).toBe(true);
+
+    await sandbox.retry(); // "Start simulation"
 
     expect(fakeDb.sandbox.starts).toEqual([{ drone_count: 5, patrols: true }]);
     expect(sandbox.screen).toBe("starting");
@@ -114,10 +121,35 @@ describe("sandbox store", () => {
     fakeDb.sandbox.enable();
     server.use(sandboxEndpoints.startRefused(status, code));
     const { sandbox } = openPage();
-
     await sandbox.init();
 
+    await sandbox.retry(); // "Start simulation"
+
     expect(sandbox.screen).toBe(screen);
+  });
+
+  it("welcomes a visitor whose last run is over, but says Stopped for a run that ran in this browser session", async () => {
+    fakeDb.sandbox.enable(sandboxFaketory.build({ state: "STOPPED" }));
+    const first = openPage();
+    await first.sandbox.init();
+    expect(first.sandbox.screen).toBe("welcome");
+
+    fakeDb.sandbox.enable(sandboxFaketory.build({ namespace: NEW, state: "RUNNING" }));
+    await first.sandbox.refresh();
+    expect(first.sandbox.screen).toBeNull();
+    first.sandbox.applyEvent(fakeDb.sandbox.move({ state: "STOPPED" }));
+    expect(first.sandbox.screen).toBe("stopped");
+
+    // A reload in the same browser session: the same user, a new page.
+    const user = first.auth.user;
+    first.sandbox.reset();
+    setActivePinia(createPinia());
+    const again = openPage();
+    again.auth.user = user;
+    await again.sandbox.init();
+
+    expect(again.sandbox.screen).toBe("stopped");
+    expect(fakeDb.sandbox.starts).toEqual([]);
   });
 
   it("follows the run another tab is starting when the server answers 409 sandbox_active", async () => {

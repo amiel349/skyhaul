@@ -221,8 +221,8 @@ describe("DronesView", () => {
     await expect.element(button("New simulation")).not.toBeInTheDocument();
   });
 
-  it("starts a simulation for a visitor and says so instead of offering another while it starts", async () => {
-    fakeDb.sandbox.enable();
+  it("says a visitor's simulation is starting instead of offering another", async () => {
+    fakeDb.sandbox.enable(sandboxFaketory.build({ state: "STARTING" }));
 
     await render("visitor");
 
@@ -230,9 +230,16 @@ describe("DronesView", () => {
       .element(page.getByText("Simulation is starting… Drones appear when it is running.", { exact: true }))
       .toBeInTheDocument();
     await expect.element(button("New simulation")).not.toBeInTheDocument();
-    // Wait until the API has received that request: if the test ended first, its POST landed in the next
-    // test, after that test had set up its own simulation, and replaced it.
-    await expect.poll(() => fakeDb.sandbox.starts).toHaveLength(1);
+    expect(fakeDb.sandbox.starts).toEqual([]);
+  });
+
+  it("starts nothing for a visitor who never had a simulation, and offers New simulation", async () => {
+    fakeDb.sandbox.enable();
+
+    await render("visitor");
+
+    await expect.element(button("New simulation")).toBeVisible();
+    expect(fakeDb.sandbox.starts).toEqual([]);
   });
 
   it("asks for the visitor's running simulation when the page opens, and starts no other", async () => {

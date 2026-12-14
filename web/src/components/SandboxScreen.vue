@@ -1,6 +1,7 @@
 <script setup lang="ts">
-// What a visitor sees instead of the fleet while there is no running simulation: starting, stopping,
-// stopped, failed, the busy page, the daily-limit page, or that it could not be started or read.
+// What a visitor sees instead of the fleet while there is no running simulation: the welcome card
+// (nothing started yet), starting, stopping, stopped, failed, the busy page, the daily-limit page, or
+// that it could not be started or read.
 import { computed } from "vue";
 import type { components } from "../api/types";
 import { useSandboxStore, type ScreenKind } from "../stores/sandbox";
@@ -35,6 +36,14 @@ const look = computed<Look | null>(() => {
   switch (kind) {
     case null:
       return null;
+    // A visitor with no live run: nothing starts until they press the button (bots hold no slots).
+    case "welcome":
+      return {
+        title: "Fly a drone fleet",
+        text: "A private simulation with five drones, just for you. Nothing to install, no sign-up.",
+        icon: "send",
+        action: "Start simulation",
+      };
     case "starting":
       return {
         title: "Starting your simulation",
