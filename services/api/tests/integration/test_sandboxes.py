@@ -157,6 +157,21 @@ def test_a_heartbeat_timeout_ends_failed_and_resets_the_namespace(
     )
 
 
+def test_a_fly_to_outside_the_demo_area_is_422_and_sends_nothing(
+    sandboxes: Sandboxes, make_actor: MakeActor
+) -> None:
+    # #273: refused before the drone would arm and take off for a GOTO it cannot fly.
+    visitor = make_actor(Role.VISITOR)
+    namespace = started(visitor.client.sandbox.start({"drone_count": 1}))["namespace"]
+    sandboxes.settle()
+    drone = f"{namespace}-d001"
+
+    refused = visitor.client.drone.fly_to(drone, {"lat": 31.9, "lon": 34.8, "altitude_m": 20})
+
+    assert (refused.status_code, refused.get_json()["error"]) == (422, "validation_failed")
+    assert visitor.client.drone.commands(drone).get_json()["items"] == []
+
+
 def test_stop_is_idempotent_and_clears_the_simulator_redis_and_the_rows(
     sandboxes: Sandboxes, make_actor: MakeActor, db_session: Session, stack: Stack
 ) -> None:

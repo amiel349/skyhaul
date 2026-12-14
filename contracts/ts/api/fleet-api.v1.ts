@@ -221,6 +221,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/drones/{drone_id}/fly-to": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                drone_id: components["parameters"]["DroneIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Arm, take off to altitude_m and Go to the point: ARM, TAKEOFF and GOTO in order
+         * @description For a landed drone. The three commands are sent in order with one correlation id, as a mission launch is, and the drone takes them in order: a refusal of one makes the next ones refused too, each with its own reason. A sandbox drone's target must be inside the demo area, checked before anything is sent. Costs three commands of the rate limit.
+         */
+        post: operations["flyTo"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/commands": {
         parameters: {
             query?: never;
@@ -1194,6 +1216,19 @@ export interface components {
             items: components["schemas"]["Feedback"][];
             next_cursor: components["schemas"]["Cursor"] | null;
         };
+        /** @description Arm, take off to altitude_m and Go to the point (#273). The ranges are TAKEOFF's and GOTO's. */
+        FlyTo: {
+            lat: components["schemas"]["Lat"];
+            lon: components["schemas"]["Lon"];
+            /** @description Take-off and cruise altitude, m AGL. */
+            altitude_m: number;
+            /** @description Optional speed of the Go to leg, m/s. */
+            speed_mps?: number;
+        };
+        FlyToDispatch: {
+            /** @description ARM, TAKEOFF and GOTO, in order, with one correlation_id. */
+            commands: components["schemas"]["Command"][];
+        };
     };
     responses: {
         /** @description Malformed request (bad JSON, bad query parameter, bad cursor). */
@@ -1913,6 +1948,45 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    flyTo: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Accepted if it is a UUID, otherwise replaced by a generated one. Echoed in the response and in every log line. */
+                "X-Request-ID"?: components["parameters"]["RequestIdHeader"];
+            };
+            path: {
+                drone_id: components["parameters"]["DroneIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FlyTo"];
+            };
+        };
+        responses: {
+            /** @description All three broker-confirmed (status SENT); the replies arrive as command.updated */
+            202: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlyToDispatch"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             413: components["responses"]["PayloadTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
             422: components["responses"]["Unprocessable"];

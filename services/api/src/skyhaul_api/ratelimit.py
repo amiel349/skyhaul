@@ -40,6 +40,8 @@ LOGIN_ENDPOINT: Final = "auth.login"
 # Session refresh and logout (ADR 0018): a tab refreshes every ~14 minutes.
 SESSION_ENDPOINTS: Final = ("auth.refresh_session", "auth.logout")
 COMMAND_ENDPOINT: Final = "commands.send_command"
+FLY_TO_ENDPOINT: Final = "commands.fly_to"
+"""Sends ARM, TAKEOFF and GOTO (#273): three commands of the shared limit."""
 # Mission writes that publish commands draw from the same per-user counter as commands.
 MISSION_COMMAND_ENDPOINTS: Final = (
     "missions.create_mission",
@@ -201,6 +203,10 @@ def init_rate_limits(app: Flask, config: Config) -> Limiter:
     for endpoint in (COMMAND_ENDPOINT, *MISSION_COMMAND_ENDPOINTS):
         view = app.view_functions[endpoint]
         app.view_functions[endpoint] = commands(view)
+    fly_to: Any = app.view_functions[FLY_TO_ENDPOINT]
+    app.view_functions[FLY_TO_ENDPOINT] = limiter.shared_limit(
+        COMMANDS_PER_USER, scope=COMMAND_SCOPE, key_func=command_key, cost=3
+    )(fly_to)
     # A sandbox's mission writes on top (ADR 0019); staff are not counted here.
     mission_writes = limiter.shared_limit(
         SANDBOX_MISSION_WRITES,

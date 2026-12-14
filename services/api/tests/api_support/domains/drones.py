@@ -25,3 +25,6 @@ class DroneApi(ApiBase):
 
     def send(self, drone_id: str, body: dict[str, Any], **options: Any) -> TestResponse:
         return self._post(f"/drones/{drone_id}/commands", json=body, **options)
+
+    def fly_to(self, drone_id: str, body: dict[str, Any], **options: Any) -> TestResponse:
+        return self._post(f"/drones/{drone_id}/fly-to", json=body, **options)
