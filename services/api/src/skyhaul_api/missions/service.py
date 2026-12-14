@@ -46,7 +46,9 @@ from skyhaul_api.tenancy import (
 LIVE_INDEX: Final = "uq_missions_live_drone"
 KEY_INDEX: Final = "uq_missions_created_by_idempotency_key"
 LAUNCH_TYPES: Final = ("ARM", "START_MISSION")
-ABORT_ACTIONS: Final = ("RETURN_HOME", "LAND")
+ABORT_ACTIONS: Final = ("RETURN_HOME", "LAND", "GOTO")
+"""GOTO ends the mission and flies to a target instead (#272), through the payload's
+abort_mission flag, which only this path sends."""
 # A mission may be removed in these states; a live one (DISPATCHING, ACTIVE) must be aborted first.
 REMOVABLE: Final = (
     MissionState.PLANNED,
@@ -267,12 +269,19 @@ def launch(
     return sent
 
 
-def abort(session: Session, mission: Mission, user_id: uuid.UUID, action: str) -> Command:
-    """Send RETURN_HOME or LAND for a live mission. It becomes ABORTED only when the drone's
-    final status arrives (the ingestor)."""
+def abort(
+    session: Session,
+    mission: Mission,
+    user_id: uuid.UUID,
+    action: str,
+    target: dict[str, float] | None = None,
+) -> Command:
+    """Send RETURN_HOME, LAND or a GOTO to `target` for a live mission. It becomes ABORTED only
+    when the drone's final status arrives (the ingestor)."""
     if mission.state not in (MissionState.DISPATCHING, MissionState.ACTIVE):
         raise illegal(mission.state)
-    sent, outcomes = _send(session, mission, user_id, [(action, {})])
+    payload: dict[str, Any] = {} if target is None else {**target, "abort_mission": True}
+    sent, outcomes = _send(session, mission, user_id, [(action, payload)])
     if outcomes[0] is not Outcome.CONFIRMED:
         raise commands.not_sent()
     return sent[0]

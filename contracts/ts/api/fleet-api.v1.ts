@@ -857,9 +857,12 @@ export interface components {
              */
             expected_flight_state?: "LANDED" | "ARMED";
         };
+        /** @description How to end a live mission. RETURN_HOME and LAND as before; GOTO ends it and flies the drone to target instead (#272). target is required for GOTO and refused otherwise. */
         MissionAbort: {
             /** @enum {string} */
-            action: "RETURN_HOME" | "LAND";
+            action: "RETURN_HOME" | "LAND" | "GOTO";
+            /** @description Where to fly instead: required for GOTO, refused otherwise. */
+            target?: components["schemas"]["Waypoint"];
         };
         Mission: {
             /** @description Sent to the drone as mission_id. */

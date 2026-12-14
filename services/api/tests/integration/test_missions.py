@@ -53,13 +53,14 @@ PLANNER = f"{NAMESPACE}-d005"  # plan, start, cancel; nothing flies
 MUTE = f"{NAMESPACE}-d006"  # flies a long mission while its link is cut
 REMOVER = f"{NAMESPACE}-d007"  # names, renames and removes missions; a delete races a start
 LIVER = f"{NAMESPACE}-d008"  # holds a live mission that cannot be removed
+REDIRECTER = f"{NAMESPACE}-d009"  # flies a long mission, then is sent elsewhere (#272)
 HOME = (32.0, 34.8)
 
 
 @pytest.fixture(scope="module")
 def sim(stack: Stack, tmp_path_factory: pytest.TempPathFactory) -> Iterator[ControlClient]:
     """Registers the drones, then runs the ingestor and the simulator for the module."""
-    drones = [FLYER, ABORTER, RACER, REFUSER, PLANNER, MUTE, REMOVER, LIVER]
+    drones = [FLYER, ABORTER, RACER, REFUSER, PLANNER, MUTE, REMOVER, LIVER, REDIRECTER]
     engine = create_engine(stack.database_url)
     with Session(engine) as session, session.begin():
         for drone_id in drones:
@@ -278,6 +279,31 @@ def test_abort_sends_land_and_the_mission_is_aborted_by_the_final_status(
     assert aborted.status_code == 202, aborted.json
     assert [c["type"] for c in aborted.json["commands"]] == ["LAND"]
     assert aborted.json["commands"][0]["mission_id"] == mission_id
+    final = wait_state(dispatcher.client, mission_id, "ABORTED")
+    assert final["ended_at"] is not None
+
+
+@pytest.mark.usefixtures("sim")
+def test_abort_with_goto_sends_the_drone_elsewhere_and_the_mission_is_aborted(
+    dispatcher: Actor,
+) -> None:
+    wait_landed(dispatcher.client, REDIRECTER)
+    body = {"drone_id": REDIRECTER, "waypoints": [waypoint(3000, 50)], "start": True}
+    mission_id = dispatcher.client.mission.create(body).json["mission"]["id"]
+    wait_state(dispatcher.client, mission_id, "ACTIVE")
+    elsewhere = waypoint(-30, 20)
+    # A GOTO needs its target, and the other actions refuse one: 422, the mission runs on.
+    for bad in ({"action": "GOTO"}, {"action": "LAND", "target": elsewhere}):
+        refused = dispatcher.client.mission.abort(mission_id, bad)
+        assert (refused.status_code, refused.json["error"]) == (422, "validation_failed")
+    assert dispatcher.client.mission.get(mission_id).json["state"] == "ACTIVE"
+
+    aborted = dispatcher.client.mission.abort(mission_id, {"action": "GOTO", "target": elsewhere})
+
+    assert aborted.status_code == 202, aborted.json
+    (command,) = aborted.json["commands"]
+    assert (command["type"], command["mission_id"]) == ("GOTO", mission_id)
+    assert command["payload"] == {**elsewhere, "abort_mission": True}
     final = wait_state(dispatcher.client, mission_id, "ABORTED")
     assert final["ended_at"] is not None
 

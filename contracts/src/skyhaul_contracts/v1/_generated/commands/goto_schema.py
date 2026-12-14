@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from typing import Annotated
-from pydantic import Field
+from pydantic import Field, StrictBool
 from skyhaul_contracts._base import ContractModel
 from .. import common_schema
 
@@ -16,3 +16,9 @@ class GotoPayload(ContractModel):
         common_schema.SpeedMps | None,
         Field(description="Optional speed for this leg; defaults to the cruise speed."),
     ] = None
+    abort_mission: Annotated[
+        StrictBool | None,
+        Field(
+            description="End the active mission and fly here instead. Sent only by a mission's abort (POST /missions/{id}/abort); without an active mission it changes nothing."
+        ),
+    ] = False

@@ -25,7 +25,9 @@ import RelTime from "./RelTime.vue";
 import RowMenu from "./RowMenu.vue";
 import StatusChip from "./StatusChip.vue";
 
-const ABORT_CHOICES: Record<MissionAbortAction, { label: string; effect: string }> = {
+// GOTO needs a target picked on the map: the web side of #272 adds it.
+type MenuAbortAction = Exclude<MissionAbortAction, "GOTO">;
+const ABORT_CHOICES: Record<MenuAbortAction, { label: string; effect: string }> = {
   RETURN_HOME: { label: "Return home", effect: "fly back home" },
   LAND: { label: "Land", effect: "land where it is" },
 };
@@ -139,7 +141,7 @@ watch(
 const blocked = computed(() => missionBlockedReason(drone.value?.state ?? null, connection.status === "live"));
 
 /** The way that was picked and waits for a yes. */
-const confirming = ref<MissionAbortAction | null>(null);
+const confirming = ref<MenuAbortAction | null>(null);
 // Another mission, or one that ended meanwhile, has nothing to confirm.
 watch([() => missions.openId, live], () => {
   confirming.value = null;
@@ -463,7 +465,7 @@ function abort(): void {
               :items="abortItems"
               :disabled="pending !== undefined"
               testid="mission-abort"
-              @select="confirming = $event as MissionAbortAction"
+              @select="confirming = $event as MenuAbortAction"
             />
           </div>
         </template>

@@ -68,13 +68,15 @@ def handle_goto(world: World, command: Message[Any], now: float) -> list[Outgoin
         return [nack_command(command, NackReason.INVALID_STATE, NOT_AIRBORNE)]
     if _battery_critical(d):
         return [nack_command(command, NackReason.BATTERY_TOO_LOW, BATTERY_CRITICAL)]
-    if d.mission_active:
+    if d.mission_active and not payload.abort_mission:
         return [nack_command(command, NackReason.MISSION_ACTIVE, MISSION_RUNNING)]
     if not behaviors.inside_geofence(d, point):
         return [nack_command(command, NackReason.OUT_OF_BOUNDS, TARGET_OUTSIDE)]
+    # Only now, with every check passed: a refused GOTO leaves the mission running (#272).
+    final_status = behaviors.abort_mission(world, d, now)
     behaviors.fly_to(d, Target(point, payload.altitude_m, payload.speed_mps))
     _moved_by(world, command, now)
-    return [ack(command)]
+    return [ack(command), *final_status]
 
 
 @registry.handles(CommandType.RETURN_HOME)

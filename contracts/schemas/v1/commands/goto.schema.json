@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GotoPayload",
-  "description": "GOTO: fly to a point and hover there. Allowed when airborne with no active mission.",
+  "description": "GOTO: fly to a point and hover there. Allowed when airborne. With an active mission it is refused (MISSION_ACTIVE) unless abort_mission is true: then the mission ends (one final ABORTED status) and the drone flies to the point.",
   "type": "object",
   "required": [
     "lat",
@@ -21,6 +21,11 @@
     "speed_mps": {
       "description": "Optional speed for this leg; defaults to the cruise speed.",
       "$ref": "../common.schema.json#/$defs/SpeedMps"
+    },
+    "abort_mission": {
+      "description": "End the active mission and fly here instead. Sent only by a mission's abort (POST /missions/{id}/abort); without an active mission it changes nothing.",
+      "type": "boolean",
+      "default": false
     }
   }
 }

@@ -82,6 +82,9 @@ def send_command(drone_id: str) -> Response:
     user_id = caller.user.id
     session = db()
     codec: Codec = current_app.extensions[CODEC_KEY]
+    if "abort_mission" in body["payload"]:
+        # Only a mission's abort ends a mission with a GOTO (#272): it is recorded there.
+        raise service.invalid({"payload.abort_mission": ["Abort the mission instead."]})
     message, wire = service.build_message(
         codec, body["type"], drone.id, body["payload"], request_id()
     )
