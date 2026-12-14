@@ -1,8 +1,9 @@
 // Fake endpoints for missions, served from the fake mission table.
 import { http, HttpResponse } from "msw";
-import type { ApiError, Mission, MissionState } from "../../src/api/types";
+import type { ApiError, Command, Mission, MissionState } from "../../src/api/types";
 import { apiUrl, type Body, type Ok } from "../api";
 import { fakeDb } from "../fake-db";
+import { commandFaketory } from "../faketories";
 import type { RespondWithOptions } from "./commands";
 
 export type MissionWrite = "create" | "start" | "cancel" | "abort" | "rename" | "remove";
@@ -67,7 +68,23 @@ function write(action: MissionWrite, status: number | null, options: RespondWith
       );
     }
     // Abort leaves the state: the mission ends when the drone reports it.
-    const mission = action === "start" ? fakeDb.missions.move(current.id, "DISPATCHING") : current;
+    if (action === "abort") {
+      const { action: type, target } = body as Body<"/missions/{mission_id}/abort", "post">;
+      const command = commandFaketory.build({
+        id: `mission-command-${fakeDb.missions.requests.length}`,
+        drone_id: current.drone_id,
+        mission_id: current.id,
+        type,
+        // The generated Command payload is unstructured.
+        payload: target ? { ...target, abort_mission: true } as unknown as Command["payload"] : {},
+      });
+      fakeDb.commands.add(command);
+      return HttpResponse.json<Ok<"/missions/{mission_id}/abort", "post", 202>>(
+        { mission: current, commands: [command] },
+        { status: 202 },
+      );
+    }
+    const mission = fakeDb.missions.move(current.id, "DISPATCHING");
     return HttpResponse.json<Ok<"/missions/{mission_id}/start", "post", 202>>(
       { mission, commands: [] },
       { status: 202 },

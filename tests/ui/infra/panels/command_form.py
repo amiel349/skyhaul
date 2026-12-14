@@ -36,12 +36,15 @@ class CommandForm:
     def __init__(self, root: Locator) -> None:
         self.locators = CommandFormLocators(root)
 
+    def fill_payload(self, payload: Mapping[str, float]) -> None:
+        for name, value in payload.items():
+            self.locators.field(name).fill(str(value))
+
     def send(self, command_type: str, payload: Mapping[str, float] | None = None) -> None:
         """Waits until the form offers the command, which follows the drone's live state."""
         # The type first: changing it empties the fields. The full list is under More commands.
         if self.locators.more_commands.get_attribute("aria-expanded") == "false":
             self.locators.more_commands.click()
         Select(self.locators.command).choose(command_type)
-        for name, value in (payload or {}).items():
-            self.locators.field(name).fill(str(value))
+        self.fill_payload(payload or {})
         self.locators.send_button.click()

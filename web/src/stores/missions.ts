@@ -3,8 +3,9 @@
 import { defineStore } from "pinia";
 import { computed, reactive, ref, shallowReactive, watch } from "vue";
 import { api } from "../api/client";
-import type { ApiError, Mission, MissionAbortAction, MissionEvent, MissionState, Waypoint } from "../api/types";
+import type { ApiError, Command, Mission, MissionAbort, MissionEvent, MissionState, Waypoint } from "../api/types";
 import { missionTitle } from "../missions/title";
+import { useCommandsStore } from "./commands";
 import { useSelectionStore } from "./selection";
 import { useFleetStore } from "./fleet";
 import { namespaceOf, retiredNamespaces } from "./namespace";
@@ -195,11 +196,11 @@ export const useMissionsStore = defineStore("missions", () => {
    * that shows them next to the drones. It only merges by id: the panel's list and filter are untouched, and
    * the panel's own loads never drop what this brought. `status` is the panel's, so it is not changed here.
    */
-  async function loadLive(): Promise<void> {
+  async function loadLive(droneId?: string): Promise<void> {
     const started = epoch;
     for (const state of ["DISPATCHING", "ACTIVE"] as const) {
       try {
-        const { data } = await api.GET("/missions", { params: { query: { state, limit: 200 } } });
+        const { data } = await api.GET("/missions", { params: { query: { state, drone_id: droneId, limit: 200 } } });
         if (started !== epoch) return;
         for (const item of data?.items ?? []) applyUpdate(item);
       } catch {
@@ -431,40 +432,50 @@ export const useMissionsStore = defineStore("missions", () => {
     }
   }
 
-  async function request(id: string, action: MissionAction, abortWith: MissionAbortAction) {
+  async function request(id: string, action: MissionAction, abortWith: MissionAbort) {
     const params = { path: { mission_id: id } };
     if (action === "cancel") {
       const { data, error, response } = await api.POST("/missions/{mission_id}/cancel", { params });
-      return { mission: data, error, response };
+      return { mission: data, commands: [], error, response };
     }
     const { data, error, response } =
       action === "start"
         ? await api.POST("/missions/{mission_id}/start", { params })
-        : await api.POST("/missions/{mission_id}/abort", { params, body: { action: abortWith } });
-    return { mission: data?.mission, error, response };
+        : await api.POST("/missions/{mission_id}/abort", { params, body: abortWith });
+    return { mission: data?.mission, commands: data?.commands ?? [], error, response };
   }
 
   /** Launch, cancel or abort. Nothing is shown as done before the server says so. */
-  async function act(id: string, action: MissionAction, abortWith: MissionAbortAction = "RETURN_HOME"): Promise<void> {
-    if (pending.has(id)) return;
+  async function act(
+    id: string,
+    action: MissionAction,
+    abortWith: MissionAbort = { action: "RETURN_HOME" },
+  ): Promise<Command[] | null> {
+    if (pending.has(id)) return null;
     const started = epoch;
     pending.set(id, action);
     actionError.delete(id);
     abortSent.delete(id);
     try {
-      const { mission, error, response } = await request(id, action, abortWith);
-      if (started !== epoch) return;
+      const { mission, commands, error, response } = await request(id, action, abortWith);
+      if (started !== epoch) return null;
       if (mission) {
         applyUpdate(mission);
-        if (action === "abort") abortSent.add(id);
+        if (action === "abort") {
+          if (abortWith.action !== "GOTO") abortSent.add(id);
+          const commandStore = useCommandsStore();
+          for (const command of commands) commandStore.applyUpdate(command);
+        }
         checkWaiting(mission.drone_id);
       } else {
         actionError.set(id, failureText(response, error as ApiError | undefined, `Could not ${action} the mission`));
         if (response.status === 409 || response.status === 503) await fetchOne(id);
       }
       if (openId.value === id) void loadEvents(id);
+      return mission ? commands : null;
     } catch {
       if (started === epoch) actionError.set(id, UNREACHABLE);
+      return null;
     } finally {
       if (started === epoch) pending.delete(id);
     }
@@ -573,7 +584,7 @@ export const useMissionsStore = defineStore("missions", () => {
     const saved = await create(droneId, waypoints, false, name);
     if (!old || !saved?.ok) return saved;
     const plan = saved.mission;
-    await act(old.id, "abort", "RETURN_HOME");
+    await act(old.id, "abort");
     if (!abortSent.has(old.id)) {
       // The old mission may have ended by itself meanwhile (409): read it again before calling this a failure.
       await fetchOne(old.id);
