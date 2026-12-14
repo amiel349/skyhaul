@@ -180,7 +180,7 @@ describe("FleetView", () => {
     await userEvent.fill(form.getByRole("textbox", { name: "Latitude (deg)" }), "32.03");
     await userEvent.fill(form.getByRole("textbox", { name: "Longitude (deg)" }), "34.81");
     await userEvent.fill(form.getByRole("textbox", { name: "Altitude (m)" }), "30");
-    await expect.element(map.getByText("Target", { exact: true })).toBeVisible();
+    await expect.element(map.getByText("Go to · Drone d1", { exact: true })).toHaveAttribute("data-testid", "map-target-label");
     await userEvent.click(form.getByRole("button", { name: "Send Go to" }));
     await expect.element(form.getByText("Go to sent. Waiting for the drone.")).toBeVisible();
 
@@ -191,8 +191,8 @@ describe("FleetView", () => {
       state: liveStateFaketory.build({ ts: new Date().toISOString(), flight_state: "FLYING", target: { lat: 32.03, lon: 34.81 } }),
     }));
 
-    await expect.element(map.getByText("Go to target", { exact: true })).toBeVisible();
-    await expect.element(map.getByText("Target", { exact: true })).not.toBeInTheDocument();
+    await expect.element(map.getByText("Go to · Drone d1", { exact: true })).toHaveAttribute("data-testid", "map-active-goto");
+    await expect.element(map.getByTestId("map-target-label")).not.toBeInTheDocument();
   });
 
   it("drops an unknown mission intent and reports the error on the map", async () => {
