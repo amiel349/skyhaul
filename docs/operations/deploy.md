@@ -41,7 +41,7 @@ A whole run of the site from the laptop, reachable from a phone, with no account
    ```
    Add `GEMINI_API_KEY=` with the key from the Google Cloud project that has **no billing account** (open `.env` in an editor; never `echo` a key, the shell keeps a history). Without it the copilot answers with rules.
 3. `make prod-up TAG=<sha> PROD_TUNNEL=quick`. On a Mac the edge snippet goes to `~/.skyhaul/edge.conf`, your own file, mode 600: Docker Desktop opens a bind mount as you and shows the file to nginx as nginx's own. (On Linux it is `/etc/skyhaul/edge.conf`, root's, group 101, mode 640, written with `sudo`.)
-   The images are `linux/amd64`. On an Apple-silicon Mac, Docker runs them under emulation: slower, fine for a rehearsal.
+   The Skyhaul images are `linux/amd64` only, and the overlay names that platform for them, so on an Apple-silicon Mac Docker runs those five under emulation while Postgres, RabbitMQ, Redis and cloudflared run natively. (Forcing everything to amd64, with `DOCKER_DEFAULT_PLATFORM`, crashes Redis under QEMU.) Emulated, the simulator uses a whole core and its drones may lag: judge movement on the VM, not here.
 4. The URL: `make prod-logs SERVICE=cloudflared-quick`, the line with `trycloudflare.com`.
 5. From a phone **on mobile data**, check what the design note's step 4 lists: the visitor demo starts by itself, the copilot answers (Gemini where the country allows, rules otherwise), feedback can be sent, and after `make prod-admin EMAIL=<email>` the admin page shows it. The server's view of the visitor: the audit log's address of a failed sign-in is the phone's, not nginx's.
 6. `make prod-down`, then remove the worktree and `~/.skyhaul/edge.conf`.

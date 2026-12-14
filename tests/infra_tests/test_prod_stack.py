@@ -264,6 +264,8 @@ def test_the_edge_snippet_vouches_for_cloudflares_headers_with_the_token() -> No
     assert "set $skyhaul_client_ip $http_cf_connecting_ip;" in snippet
     assert "set $skyhaul_country $http_cf_ipcountry;" in snippet
     assert f'set $skyhaul_edge "{TOKEN}";' in snippet
+    # The browser's origin is https behind Cloudflare: Socket.IO accepts it only with the scheme.
+    assert "set $skyhaul_proto https;" in snippet
 
 
 @pytest.mark.parametrize("token", ["", "short", 'x" ; return 200; "' + "a" * 32, "a" * 31])

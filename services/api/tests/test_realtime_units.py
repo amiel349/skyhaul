@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
+from flask import Flask
 from skyhaul_api.commands import service
 from skyhaul_api.commands.publisher import Outcome
 from skyhaul_api.openapi import SPEC_OPTIONS
@@ -20,11 +21,13 @@ from skyhaul_api.realtime.rooms import ALL_ROOM, EVENT_ROOMS, rooms_for, route
 from skyhaul_api.realtime.socket import (
     SessionRegistry,
     SocketSession,
+    init_socketio,
     moved_sids,
     stale_sids,
 )
 from skyhaul_api.tenancy import STAFF_ROLES, Principal
 from skyhaul_fleet_core.models import Command, CommandStatus, Role, User
+from sqlalchemy.orm import sessionmaker
 
 COMMAND_ROOMS = ("role:dispatcher", "role:admin")
 
@@ -204,3 +207,31 @@ def test_settle_pushes_command_updated_when_the_status_changed(
     assert [event for event, _ in pushed] == ["command.updated"] * pushes
     if pushes:
         assert pushed[0][1]["id"] == str(command.id)
+
+
+@pytest.mark.parametrize(
+    ("origin", "forwarded_proto", "accepted"),
+    [
+        ("http://demo.example", None, True),  # the E2E stack: http end to end
+        ("https://demo.example", "https", True),  # the demo: nginx says the edge was https
+        ("https://demo.example", None, False),  # the rehearsal's bug: the live map stayed empty
+        ("https://other.example", "https", False),  # another site is never accepted
+    ],
+)
+def test_the_socket_handshake_accepts_the_pages_own_origin_with_the_scheme_nginx_sends(
+    origin: str, forwarded_proto: str | None, accepted: bool
+) -> None:
+    """Behind Cloudflare the browser's origin is https while nginx is reached over http; nginx
+    sends X-Forwarded-Proto from its own variable on the demo host only (ADR 0027). Engine.io's
+    default origin check, which init_socketio relies on, must then accept the https origin."""
+    app = Flask(__name__)
+    init_socketio(app, sessionmaker(), "j" * 32, SessionRegistry())
+    headers = {"Origin": origin} | (
+        {"X-Forwarded-Proto": forwarded_proto} if forwarded_proto else {}
+    )
+
+    answer = app.test_client().get(
+        "/socket.io/?EIO=4&transport=polling", base_url="http://demo.example", headers=headers
+    )
+
+    assert (answer.status_code == 200) is accepted

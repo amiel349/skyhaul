@@ -11,7 +11,9 @@
 # - nginx vouches for the CF-* headers that reach it, so web shares the `tunnel` network with
 #   cloudflared only and the internal `proxy` network with api and copilot only. The ingestor,
 #   the simulator and the data stores cannot reach it.
-# - Images come from GHCR at one tag, the commit SHA (images.yml). Nothing is built here.
+# - Images come from GHCR at one tag, the commit SHA (images.yml). Nothing is built here. They are
+#   linux/amd64 only, named as such so that Docker on an Apple-silicon Mac runs them emulated (the
+#   rehearsal) while Postgres, RabbitMQ, Redis and cloudflared run natively.
 # - The demo is on: visitor sandboxes with at most 20 drones, Secure cookies, the trusted edge.
 # - Each long-running container restarts when it exits, has a memory cap (the VM has 4 GB; the
 #   whole stack used about 480 MB with 25 drones) and keeps at most 30 MB of logs.
@@ -44,16 +46,19 @@ services:
     logging: *logging
 
   migrate:
+    platform: linux/amd64
     image: *api-image
     build: !reset null
     logging: *logging
 
   broker-init:
+    platform: linux/amd64
     image: *api-image
     build: !reset null
     logging: *logging
 
   api:
+    platform: linux/amd64
     image: *api-image
     build: !reset null
     ports: !reset []
@@ -71,6 +76,7 @@ services:
     logging: *logging
 
   copilot:
+    platform: linux/amd64
     image: ${SKYHAUL_IMAGES:?run make prod-up}/skyhaul-copilot:${SKYHAUL_TAG:?run make prod-up TAG=<sha>}
     build: !reset null
     ports: !reset []
@@ -83,12 +89,14 @@ services:
     logging: *logging
 
   ingestor:
+    platform: linux/amd64
     image: ${SKYHAUL_IMAGES:?run make prod-up}/skyhaul-ingestor:${SKYHAUL_TAG:?run make prod-up TAG=<sha>}
     build: !reset null
     mem_limit: 384m
     logging: *logging
 
   drone-sim-demo:
+    platform: linux/amd64
     image: ${SKYHAUL_IMAGES:?run make prod-up}/skyhaul-drone-sim:${SKYHAUL_TAG:?run make prod-up TAG=<sha>}
     build: !reset null
     mem_limit: 512m
@@ -99,6 +107,7 @@ services:
   # by nginx's group only) sets the client address, country and EDGE_TOKEN from Cloudflare's
   # headers; without it the three stay blank.
   web:
+    platform: linux/amd64
     image: ${SKYHAUL_IMAGES:?run make prod-up}/skyhaul-web:${SKYHAUL_TAG:?run make prod-up TAG=<sha>}
     networks: [tunnel, proxy]
     volumes:
