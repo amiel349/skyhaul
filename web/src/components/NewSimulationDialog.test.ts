@@ -44,6 +44,14 @@ describe("NewSimulationDialog", () => {
     expect(fakeDb.sandbox.starts).toEqual([{ drone_count: 5, patrols: true }]);
   });
 
+  it("says the drones wait on the ground when patrols are off", async () => {
+    await renderDialog();
+
+    await userEvent.click(patrols());
+
+    await expect.element(patrols()).toHaveAccessibleDescription("The drones wait on the ground for your commands.");
+  });
+
   it("steps from 1 to 10 and sends the chosen count without patrols", async () => {
     await renderDialog();
     await expect.element(page.getByRole("button", { name: "Fewer drones" })).toBeEnabled();

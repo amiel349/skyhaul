@@ -178,9 +178,18 @@ async function confirm(): Promise<void> {
           type="checkbox"
           role="switch"
           :disabled="busy"
+          :aria-describedby="patrols ? undefined : `${id}-patrol-hint`"
           data-testid="new-simulation-patrols"
         >
       </label>
+      <!-- Only when off: an unexplained landed fleet looked like a fault in the rehearsal. -->
+      <p
+        v-if="!patrols"
+        :id="`${id}-patrol-hint`"
+        class="hint"
+      >
+        The drones wait on the ground for your commands.
+      </p>
       <p
         v-if="error"
         class="err"
@@ -269,6 +278,11 @@ legend {
 .choice input {
   margin: 0;
   accent-color: var(--accent);
+}
+.hint {
+  margin: calc(-1 * var(--space-2)) 0 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
 }
 .switch {
   display: flex;
