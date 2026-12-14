@@ -257,7 +257,11 @@ def raise_link_lost(session: Session, drone_id: str, raised_at: datetime) -> Ale
         )
         .on_conflict_do_nothing(
             index_elements=["drone_id", "code"],
-            index_where=and_(Alert.source == AlertSource.DERIVED, Alert.cleared_at.is_(None)),
+            index_where=and_(
+                Alert.source == AlertSource.DERIVED,
+                Alert.msg_id.is_(None),
+                Alert.cleared_at.is_(None),
+            ),
         )
         .returning(Alert)
     )

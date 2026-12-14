@@ -152,6 +152,38 @@ def test_a_mission_without_active_for_60_s_fails_with_the_reason(
     )
 
 
+def mission_failed_alerts(engine: Engine, drone_id: str) -> list[Alert]:
+    with Session(engine) as session:
+        statement = select(Alert).where(
+            Alert.drone_id == drone_id, Alert.code == AlertCode.MISSION_FAILED
+        )
+        return list(session.scalars(statement.order_by(Alert.raised_at)))
+
+
+def test_each_mission_the_dispatch_timeout_fails_raises_its_own_pushed_alert(
+    stack: Stack, engine: Engine, drone_id: str, register: Callable[[str], None]
+) -> None:
+    register(drone_id)
+    sessions = make_session_factory(make_engine(stack.ingestor_url, pool_size=1))
+    events = Events()
+    sweeper = CommandSweeper(sessions, events)  # type: ignore[arg-type]
+    first = add_mission(engine, drone_id, MissionState.DISPATCHING, age_s=61)
+    sweeper.maybe_run(0.0)
+    # The drone's next mission fails too, while the first alert is still open.
+    second = add_mission(engine, drone_id, MissionState.DISPATCHING, age_s=61)
+    sweeper.maybe_run(10.0)
+
+    alerts = mission_failed_alerts(engine, drone_id)
+    assert [(a.severity.value, a.source.value, a.cleared_at) for a in alerts] == [
+        ("WARNING", "DERIVED", None),
+        ("WARNING", "DERIVED", None),
+    ]
+    assert alerts[0].message == f"Mission of 1 stop failed: {store.DISPATCH_TIMEOUT}"
+    assert {mission(engine, m).state for m in (first, second)} == {MissionState.FAILED}
+    raised = [e["data"]["id"] for e in events.published if e["event"] == "alert.raised"]
+    assert raised == [str(a.id) for a in alerts]
+
+
 def test_silence_raises_one_link_lost_and_the_next_heartbeat_clears_it(
     stack: Stack,
     engine: Engine,

@@ -25,16 +25,27 @@ import pika
 import pytest
 import redis
 from api_support.skyhaul_client import Actor, SkyhaulClient
+from flask import Flask
 from sim_support.control_client import ControlClient
+from skyhaul_api.config import Config
 from skyhaul_api.errors import ApiError
 from skyhaul_api.missions import service
 from skyhaul_api.tenancy import principal_for
 from skyhaul_contracts.codec import Codec
-from skyhaul_contracts.topology import TELEMETRY_EXCHANGE
+from skyhaul_contracts.topology import COMMAND_EXCHANGE, TELEMETRY_EXCHANGE
 from skyhaul_contracts.types import MessageType
 from skyhaul_contracts.v1 import AlertPayload
 from skyhaul_fleet_core.keys import EVENTS_CHANNEL
-from skyhaul_fleet_core.models import AuditEntry, Command, Drone, Mission, Telemetry
+from skyhaul_fleet_core.models import (
+    Alert,
+    AuditEntry,
+    Command,
+    Drone,
+    Mission,
+    Role,
+    Telemetry,
+    User,
+)
 from skyhaul_ingestor.config import IngestorConfig
 from skyhaul_ingestor.consumer import run
 from sqlalchemy import create_engine, func, select
@@ -57,6 +68,7 @@ REDIRECTER = f"{NAMESPACE}-d009"  # flies a long mission, then is sent elsewhere
 LAUNCHER = f"{NAMESPACE}-d010"  # flown from the ground with one fly-to (#273)
 GROUNDED = f"{NAMESPACE}-d011"  # its fly-to is refused at ARM
 AIRBORNE = f"{NAMESPACE}-d012"  # already flying: a fly-to is 409
+UNSENT = f"{NAMESPACE}-d013"  # a row only, no simulator: its START_MISSION is returned
 HOME = (32.0, 34.8)
 
 
@@ -280,6 +292,14 @@ def test_a_nacked_arm_makes_start_mission_nack_invalid_state_and_the_mission_fai
     assert failed["failure_reason"].startswith("INVALID_STATE")
     arm = dispatcher.client.command.get(response.json["commands"][0]["id"])
     assert (arm.json["status"], arm.json["nack_reason"]) == ("NACKED", "INJECTED")
+    # The failure raises one warning alert that names the mission and the reason (#283).
+    listed = dispatcher.client.alert.list(query={"drone_id": REFUSER}).json["items"]
+    (alert,) = [a for a in listed if a["code"] == "MISSION_FAILED"]
+    assert (alert["severity"], alert["source"], alert["message"]) == (
+        "WARNING",
+        "DERIVED",
+        f"Mission of 1 stop failed: {failed['failure_reason']}",
+    )
 
 
 @pytest.mark.usefixtures("sim")
@@ -671,6 +691,50 @@ def pushes(stack: Stack) -> Iterator[Callable[[], list[dict[str, Any]]]]:
     yield drain
     subscription.close()
     client.close()
+
+
+def test_a_start_that_never_reached_the_broker_fails_the_mission_with_a_pushed_alert(
+    stack: Stack,
+    make_user: Callable[[Role], User],
+    password: str,
+    make_app: Callable[[Config], Flask],
+    pushes: Callable[[], list[dict[str, Any]]],
+) -> None:
+    # A vhost with the command exchange but no queue: mandatory returns START_MISSION.
+    vhost = f"empty-{secrets.token_hex(3)}"
+    for args in (
+        ["add_vhost", vhost],
+        ["set_permissions", "-p", vhost, AMQP_USER, ".*", ".*", ".*"],
+    ):
+        code, output = stack.rabbit.exec(["rabbitmqctl", *args])
+        assert code == 0, output
+    connection = pika.BlockingConnection(stack.amqp(vhost))
+    connection.channel().exchange_declare(COMMAND_EXCHANGE, "topic", durable=True)
+    connection.close()
+    drone_id = UNSENT
+    engine = create_engine(stack.database_url)
+    with Session(engine) as session:
+        session.add(Drone(id=drone_id, name="Unsent drone", home_lat=32.0, home_lon=34.8))
+        session.commit()
+    client = SkyhaulClient(make_app(stack.config(rabbitmq_vhost=vhost)))
+    client.sign_in(make_user(Role.DISPATCHER).email, password)
+    pushes()
+
+    body = {"drone_id": drone_id, "waypoints": [waypoint(30)], "start": True, "name": "Pier 9"}
+    response = client.mission.create(body)
+
+    assert (response.status_code, response.json["error"]) == (503, "command_not_sent")
+    with Session(engine) as session:
+        (mission,) = session.scalars(select(Mission).where(Mission.drone_id == drone_id)).all()
+        (alert,) = session.scalars(select(Alert).where(Alert.drone_id == drone_id)).all()
+    assert (mission.state.value, mission.failure_reason) == ("FAILED", "command_not_sent")
+    assert (alert.code.value, alert.severity.value, alert.message) == (
+        "MISSION_FAILED",
+        "WARNING",
+        "Mission Pier 9 failed: command_not_sent",
+    )
+    raised = [e["data"]["id"] for e in pushes() if e["event"] == "alert.raised"]
+    assert raised == [str(alert.id)]
 
 
 @pytest.mark.usefixtures("sim")

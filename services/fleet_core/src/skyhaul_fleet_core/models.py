@@ -82,13 +82,15 @@ class MissionState(StrEnum):
 
 
 class AlertCode(StrEnum):
-    """The contract's ``FleetAlertCode``: the drone AlertCode plus the derived LINK_LOST."""
+    """The contract's ``FleetAlertCode``: the drone AlertCode plus the derived LINK_LOST and
+    MISSION_FAILED, which no drone sends."""
 
     LOW_BATTERY = "LOW_BATTERY"
     CRITICAL_BATTERY = "CRITICAL_BATTERY"
     GEOFENCE_BREACH = "GEOFENCE_BREACH"
     LINK_RESTORED = "LINK_RESTORED"
     LINK_LOST = "LINK_LOST"
+    MISSION_FAILED = "MISSION_FAILED"
 
 
 class AlertSeverity(StrEnum):
@@ -288,13 +290,14 @@ class Command(Base):
 class Alert(Base):
     __tablename__ = "alerts"
     __table_args__ = (
-        # One open derived alert per drone and code.
+        # One open derived state alert (LINK_LOST) per drone and code. An alert derived from
+        # one event (MISSION_FAILED) has a msg_id of its own and is not limited here.
         Index(
             "uq_alerts_open_derived",
             "drone_id",
             "code",
             unique=True,
-            postgresql_where=text("source = 'DERIVED' AND cleared_at IS NULL"),
+            postgresql_where=text("source = 'DERIVED' AND msg_id IS NULL AND cleared_at IS NULL"),
         ),
         # Lists and bulk removal read live rows only (ADR 0020).
         Index(

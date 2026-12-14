@@ -3046,14 +3046,15 @@
         ]
       },
       "FleetAlertCode": {
-        "description": "The contracts AlertCode plus LINK_LOST, which the backend derives because a drone cannot report its own silence.",
+        "description": "The contracts AlertCode plus two codes the backend derives: LINK_LOST, because a drone cannot report its own silence, and MISSION_FAILED, one WARNING per failed mission (its message names the mission and the reason).",
         "type": "string",
         "enum": [
           "LOW_BATTERY",
           "CRITICAL_BATTERY",
           "GEOFENCE_BREACH",
           "LINK_RESTORED",
-          "LINK_LOST"
+          "LINK_LOST",
+          "MISSION_FAILED"
         ]
       },
       "Role": {

@@ -38,6 +38,8 @@ class Fleet:
     alerts_unavailable: bool = False
     drone_name: str = "Courier 1"
     alert_message: str = "Telemetry lost"
+    # The own drone's open alerts, newest first; None gives the one LINK_LOST.
+    own_alerts: list[dict[str, str]] | None = None
     home: dict[str, float] = field(default_factory=lambda: {"lat": 32.08})
     # More live-state fields, such as the position the time to destination needs.
     live: dict[str, object] = field(default_factory=dict)
@@ -99,7 +101,9 @@ class Fleet:
             assert path.endswith("/alerts")
             if self.alerts_unavailable:
                 return httpx.Response(503)
-            if request.url.params.get("drone_id") == OWN:
+            if request.url.params.get("drone_id") == OWN and self.own_alerts is not None:
+                data = {"items": self.own_alerts}
+            elif request.url.params.get("drone_id") == OWN:
                 data = {
                     "items": [
                         {
@@ -367,6 +371,29 @@ def test_model_gets_only_allowlisted_sandbox_fields(chat: Chat) -> None:
         {"drone_id": OWN, "code": "LINK_LOST", "severity": "WARNING"},
     )
     assert {k for place in context["places"] for k in place} == {"id", "name", "name_he", "aliases"}
+
+
+def test_repeated_mission_failures_do_not_hide_a_low_battery_from_the_model(chat: Chat) -> None:
+    failed = {"drone_id": OWN, "code": "MISSION_FAILED", "severity": "WARNING"}
+    chat.fleet.own_alerts = [
+        {**failed, "raised_at": "2026-12-14T10:03:00Z"},
+        {**failed, "raised_at": "2026-12-14T10:02:00Z"},
+        {**failed, "raised_at": "2026-12-14T10:01:00Z"},
+        {
+            "drone_id": OWN,
+            "code": "LOW_BATTERY",
+            "severity": "WARNING",
+            "raised_at": "2026-12-14T10:00:00Z",
+        },
+    ]
+
+    chat.post("Is it landed?", consent=True)
+
+    _, context = chat.model.parse.call_args.args
+    assert context["recent_alerts"] == (
+        {"drone_id": OWN, "code": "MISSION_FAILED", "severity": "WARNING"},
+        {"drone_id": OWN, "code": "LOW_BATTERY", "severity": "WARNING"},
+    )
 
 
 def fly_south_of_azrieli(fleet: Fleet, lat: float = 32.065) -> None:

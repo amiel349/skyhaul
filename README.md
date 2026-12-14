@@ -49,8 +49,8 @@ flowchart LR
 <!-- test-counts:start -->
 | Layer | What it proves | Tool | Tests |
 |---|---|---|---:|
-| Python unit and contract | Rules, message contracts, concurrency in the simulator | pytest | 1,829 |
-| Integration | Real RabbitMQ, PostgreSQL and Redis | pytest, Testcontainers | 300 |
+| Python unit and contract | Rules, message contracts, concurrency in the simulator | pytest | 1,830 |
+| Integration | Real RabbitMQ, PostgreSQL and Redis | pytest, Testcontainers | 302 |
 | Web unit | Stores and logic | Vitest | 384 |
 | Web components | One test file per component, in a real browser | Vitest browser mode | 1,040 |
 | Test infrastructure | The E2E framework's own code and CI tools | pytest | 1,014 |
