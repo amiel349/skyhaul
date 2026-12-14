@@ -34,7 +34,9 @@ describe("FleetList", () => {
     await expect.element(row("d1").getByText("80%", { exact: true })).toBeInTheDocument();
   });
 
-  it.each([200, 300])(
+  // 150 px is narrower than the panel's 200 px minimum: there "Mission completed" cannot fit, so the
+  // chip must use the whole row and still not wrap, ending in an ellipsis.
+  it.each([150, 200, 300])(
     "keeps the battery column beside name and status, and the outcome on one line across the row at %i px",
     async (width) => {
       fakeDb.drones.add(
@@ -64,6 +66,13 @@ describe("FleetList", () => {
       // One line, however narrow; at 300 px nothing is cut off.
       expect(bounds(chip).height).toBeLessThanOrEqual(22);
       if (width >= 300) expect(chip.scrollWidth).toBeLessThanOrEqual(chip.clientWidth);
+      if (width < 200) {
+        // Cut, not wrapped: wider than its box, one line, with an ellipsis.
+        expect(chip.scrollWidth).toBeGreaterThan(chip.clientWidth);
+        expect(getComputedStyle(chip).textOverflow).toBe("ellipsis");
+        // It takes the whole row: past the left column, into the battery's.
+        expect(bounds(chip).right).toBeGreaterThan(critical.left);
+      }
       // The whole outcome stays in the row's accessible name, even where an ellipsis cuts it.
       await expect.element(page.getByRole("button", { name: /Mission completed/ })).toBeInTheDocument();
     },
