@@ -13,6 +13,7 @@ from sim_support.flight import (
     reply_type,
 )
 from skyhaul_contracts import FlightState, MessageType, TelemetryType
+from skyhaul_contracts.v1 import GotoPayload
 
 CORR = "55555555-5555-4555-8555-555555555555"
 WAYPOINTS = (offset_point(100.0), offset_point(100.0, 100.0), offset_point(0.0, 100.0))
@@ -103,6 +104,41 @@ def test_land_or_return_home_during_a_mission_sends_one_final_aborted_and_no_mor
     assert final.persistent
     assert of_type(later, "MISSION_STATUS") == []
     assert flight.drone.mission is None
+
+
+def test_goto_with_abort_mission_ends_the_mission_once_and_flies_to_the_point() -> None:
+    # #272: the redirect a mission's abort sends. Same final status as LAND and RETURN_HOME.
+    flight = flying_mission("hovering")
+    flight.run(3.0)
+    point = offset_point(-50.0)
+
+    result = flight.send(
+        "GOTO", GotoPayload(lat=point.lat, lon=point.lon, altitude_m=30.0, abort_mission=True)
+    )
+    later = flight.run_until(FlightState.HOVERING)
+
+    ack, final = result.replies
+    assert ack.message.type is MessageType.ACK
+    assert final.message.payload.state == "ABORTED"
+    assert final.message.correlation_id == CORR
+    assert final.persistent
+    assert of_type(later, "MISSION_STATUS") == []
+    assert flight.drone.mission is None
+    assert flight.drone.pos == point
+
+
+def test_a_refused_goto_with_abort_mission_leaves_the_mission_running() -> None:
+    flight = flying_mission("hovering")
+    flight.run(1.0)
+    outside = offset_point(RADIUS_M + 1.0)
+
+    result = flight.send(
+        "GOTO", GotoPayload(lat=outside.lat, lon=outside.lon, altitude_m=30.0, abort_mission=True)
+    )
+
+    assert nack_reason(result) == "OUT_OF_BOUNDS"
+    assert flight.drone.mission is not None
+    assert flight.drone.mission_active
 
 
 def test_waypoint_outside_the_geofence_gets_nack_out_of_bounds_and_no_mission_starts() -> None:

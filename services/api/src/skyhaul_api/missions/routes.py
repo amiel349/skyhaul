@@ -118,6 +118,17 @@ class MissionAbortSchema(Schema):
         unknown = RAISE
 
     action = fields.String(required=True, validate=validate.OneOf(service.ABORT_ACTIONS))
+    target = fields.Nested(
+        WaypointSchema,
+        metadata={"description": "Where to fly instead: required for GOTO, refused otherwise."},
+    )
+
+    @validates_schema
+    def check_target(self, data: dict[str, Any], **kwargs: Any) -> None:
+        if data.get("action") == "GOTO" and "target" not in data:
+            raise ValidationError("A GOTO abort needs a target.", "target")
+        if data.get("action") != "GOTO" and "target" in data:
+            raise ValidationError("Only a GOTO abort takes a target.", "target")
 
 
 @blp.route("/missions", methods=["POST"])
@@ -344,7 +355,9 @@ def abort_mission(mission_id: uuid.UUID) -> Response:
     session = db()
     mission = service.find(session, principal(), mission_id)
     body = load_body(MissionAbortSchema())
-    command = service.abort(session, mission, principal().user.id, body["action"])
+    command = service.abort(
+        session, mission, principal().user.id, body["action"], body.get("target")
+    )
     session.refresh(mission)
     return _dispatch(202, mission, [command])
 

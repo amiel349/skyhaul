@@ -195,6 +195,11 @@ def test_a_refused_command_is_nacked_with_reason_and_detail(
         {"type": "TAKEOFF", "payload": {"altitude_m": 987654}},
         {"type": "GOTO", "payload": {"lat": 32.0, "lon": 34.8}},
         {"type": "START_MISSION", "payload": {}},
+        # #272: only a mission's abort ends a mission with a GOTO.
+        {
+            "type": "GOTO",
+            "payload": {"lat": 32.0, "lon": 34.8, "altitude_m": 20, "abort_mission": True},
+        },
     ],
 )
 def test_a_contract_violation_or_start_mission_is_422_and_nothing_is_stored(

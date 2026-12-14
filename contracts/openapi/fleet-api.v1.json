@@ -3753,13 +3753,38 @@
             "type": "string",
             "enum": [
               "RETURN_HOME",
-              "LAND"
+              "LAND",
+              "GOTO"
             ]
+          },
+          "target": {
+            "$ref": "#/components/schemas/Waypoint",
+            "description": "Where to fly instead: required for GOTO, refused otherwise."
           }
         },
         "required": [
           "action"
-        ]
+        ],
+        "description": "How to end a live mission. RETURN_HOME and LAND as before; GOTO ends it and flies the drone to target instead (#272). target is required for GOTO and refused otherwise.",
+        "if": {
+          "properties": {
+            "action": {
+              "const": "GOTO"
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "target"
+          ]
+        },
+        "else": {
+          "not": {
+            "required": [
+              "target"
+            ]
+          }
+        }
       },
       "Mission": {
         "type": "object",
