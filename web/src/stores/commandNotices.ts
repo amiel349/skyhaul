@@ -133,6 +133,10 @@ export const useCommandNoticesStore = defineStore("commandNotices", () => {
     else single(command);
   }
 
+  /**
+   * If the confirm itself fails (no reply), the web cannot know which commands were the chat's:
+   * the failures it held then pop up one by one, the only fallback without a server change.
+   */
   function chatStarted(): void {
     confirming += 1;
   }
@@ -143,8 +147,9 @@ export const useCommandNoticesStore = defineStore("commandNotices", () => {
     if (reply) {
       const steps = reply.failed ? [...reply.accepted, reply.failed] : reply.accepted;
       const drones = new Map<string, string[]>();
-      for (const { step, command_ids: ids } of steps) {
-        if (!ids?.length) continue;
+      for (const { step, command_ids: ids, mission_id: missionId } of steps) {
+        // A mission's own commands: its outcome (Mission failed) already reports them.
+        if (!ids?.length || missionId) continue;
         drones.set(step.drone_id, [...(drones.get(step.drone_id) ?? []), ...ids]);
       }
       const operations = new Set(steps.map(({ step }) => step.operation));

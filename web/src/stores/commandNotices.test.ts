@@ -69,9 +69,14 @@ describe("command notices", () => {
   });
 
   it("ignores history, mission commands and other people's commands", () => {
-    const { commands, bell } = signIn();
+    const { commands, notices, bell } = signIn();
     commands.applyUpdate(sent(1, refused));
     commands.applyUpdate(sent(2, { ...refused, mission_id: uuid(50) }), true);
+    notices.chatStarted();
+    notices.chatFinished("p1", chatFaketory.confirmed({ accepted: [chatFaketory.accepted({
+      step: chatFaketory.step({ operation: "start_mission", drone_id: "d1" }), command_ids: [uuid(4)], mission_id: uuid(51),
+    })] }));
+    commands.applyUpdate(sent(4, { ...refused, mission_id: uuid(51) }), true);
 
     commands.applyUpdate(sent(3, { ...refused, requested_by: uuid(77) }), true);
 
