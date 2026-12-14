@@ -82,6 +82,8 @@ services:
     ports: !reset []
     environment:
       COPILOT_ALLOW_UNKNOWN_COUNTRY: "false"
+      # Gemini only for visitors in Israel; everyone else gets the rules parser (ADR 0027).
+      COPILOT_GEMINI_COUNTRIES: IL
       TRUSTED_EDGE: cloudflare
     networks: [chat, proxy]
     restart: unless-stopped

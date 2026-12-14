@@ -17,6 +17,7 @@ The demo must be public at no cost and with no surprise bill. Traffic is unknown
 - **Images from CI.** A workflow builds the images on every merge to `main` and pushes them to GitHub's container registry, tagged with the commit. A new package is private even in a public repo: the owner makes each of the five public once, so the VM pulls without credentials. The VM pulls a chosen tag; it never builds.
 - **Secrets stay on the VM.** `scripts/gen-env.sh` generates `.env` on the VM itself. The owner adds the tunnel token and the Gemini key over SSH. No production secret is in git, in CI or on the laptop.
 - **Capacity.** At most 40 simulated drones in all (`SANDBOX_MAX_DRONES_TOTAL=40`): eight visitors at once, five drones each. Launched at 20; raised on 2026-12-14 after four visitors, two of them crawlers, filled the demo within minutes, while the VM ran 20 drones in 1.6 GB of 3.8 GB at a load under 1.
+- **Gemini for Israel only.** Since 2026-12-14 the demo sets `COPILOT_GEMINI_COUNTRIES=IL`: the copilot calls Gemini only for visitors Cloudflare places in Israel, still within Google's regions and the free-tier exclusions. Visitors elsewhere keep the chat with the rules parser, so nobody is blocked and the free quota is spent on the owner's audience. The setting is a list; empty means every allowed country.
 - **The domain last.** The owner buys it once everything works. Until then, a Cloudflare quick tunnel gives a temporary public URL for the rehearsal.
 
 ## Consequences
