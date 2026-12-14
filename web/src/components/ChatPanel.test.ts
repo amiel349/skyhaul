@@ -1,5 +1,5 @@
 import { page, userEvent } from "vitest/browser";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { axeViolations, THEMES, useTheme } from "../../tests/axe";
 import { fakeDb } from "../../tests/fake-db";
 import { chatEndpoints } from "../../tests/fake-endpoints/chat";
@@ -80,7 +80,11 @@ describe("ChatPanel", () => {
     await expect.element(page.getByRole("link", { name: "Fly here" })).not.toBeInTheDocument();
   });
 
+  // The clock is pinned: on the real one, a run in the 30 s before midnight crossed into the next
+  // day, and the time correctly gained its date (CI run 49181908689).
   it("shows when the visitor can send another message after a limit", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 0, 1, 12, 0, 0)); // local midday
     worker.use(chatEndpoints.rejectMessage(429, "Chat limit reached.", 30));
     await renderPanel();
 
@@ -88,6 +92,17 @@ describe("ChatPanel", () => {
 
     await expect.element(page.getByTestId("chat-status")).toMatchTextContent(/Limit reached, try again at \d{1,2}:\d{2}/);
     await expect.element(page.getByRole("alert")).not.toBeInTheDocument(); // said once, not also in the thread
+  });
+
+  it("names the day when the visitor can send again only after midnight", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 0, 1, 23, 59, 45)); // local, 15 s before midnight
+    worker.use(chatEndpoints.rejectMessage(429, "Chat limit reached.", 30));
+    await renderPanel();
+
+    await send();
+
+    await expect.element(page.getByTestId("chat-status")).toMatchTextContent(/Limit reached, try again at (Jan 2|2 Jan)\b/);
   });
 
   it("keeps keyboard focus on the message field after confirming", async () => {
