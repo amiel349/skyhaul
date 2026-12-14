@@ -34,27 +34,49 @@ describe("FleetList", () => {
     await expect.element(row("d1").getByText("80%", { exact: true })).toBeInTheDocument();
   });
 
-  it("aligns the battery column while names, telemetry and outcomes wrap on the left", async () => {
-    fakeDb.drones.add(
-      droneFaketory.build({ id: "d1", name: "Courier with a longer name", state: liveStateFaketory.build({ battery_pct: 7 }) }),
-      droneFaketory.build({ id: "d2", name: "Bravo", state: liveStateFaketory.build({ battery_pct: 100 }) }),
-    );
-    const { pinia, container } = await renderComponent(FleetList, { user: { role: "dispatcher" } });
-    container.style.width = "240px";
-    await useFleetStore(pinia).loadAll();
+  // 150 px is narrower than the panel's 200 px minimum: there "Mission completed" cannot fit, so the
+  // chip must use the whole row and still not wrap, ending in an ellipsis.
+  it.each([150, 200, 300])(
+    "keeps the battery column beside name and status, and the outcome on one line across the row at %i px",
+    async (width) => {
+      fakeDb.drones.add(
+        droneFaketory.build({ id: "d1", name: "Sandbox drone 3", state: liveStateFaketory.build({ battery_pct: 7 }) }),
+        droneFaketory.build({ id: "d2", name: "Bravo", state: liveStateFaketory.build({ battery_pct: 100 }) }),
+      );
+      const { pinia, container } = await renderComponent(FleetList, { user: { role: "dispatcher" } });
+      container.style.width = `${width}px`;
+      await useFleetStore(pinia).loadAll();
 
-    useFlightOutcomesStore(pinia).missionEnded(missionFaketory.build({
-      state: "FAILED", ended_at: "2026-01-01T00:02:00Z",
-    }), []);
+      useFlightOutcomesStore(pinia).missionEnded(missionFaketory.build({
+        state: "COMPLETED", ended_at: "2026-01-01T00:02:00Z",
+      }), []);
 
-    const outcome = row("d1").getByText("Mission failed", { exact: true });
-    await expect.element(outcome).toHaveAttribute("data-tone", "crit");
-    const bounds = (element: HTMLElement) => element.getBoundingClientRect();
-    const critical = bounds(row("d1").getByText("CRITICAL 7%").element() as HTMLElement);
-    const full = bounds(row("d2").getByText("100%").element() as HTMLElement);
-    expect(critical.right).toBe(full.right);
-    expect(bounds(outcome.element() as HTMLElement).right).toBeLessThan(critical.left);
-  });
+      const outcome = row("d1").getByTestId("fleet-row-outcome-d1");
+      await expect.element(outcome).toHaveTextContent("Mission completed");
+      await document.fonts.ready;
+      const bounds = (element: Element) => element.getBoundingClientRect();
+      const chip = outcome.element() as HTMLElement;
+      const critical = bounds(row("d1").getByText("CRITICAL 7%").element());
+      const full = bounds(row("d2").getByText("100%").element());
+      const name = bounds(row("d1").getByText("Sandbox drone 3", { exact: true }).element());
+      expect(critical.right).toBe(full.right);
+      // Its own line under the battery and the name, starting at the row's left edge: not in the left column.
+      expect(bounds(chip).top).toBeGreaterThanOrEqual(critical.bottom);
+      expect(bounds(chip).left).toBe(name.left);
+      // One line, however narrow; at 300 px nothing is cut off.
+      expect(bounds(chip).height).toBeLessThanOrEqual(22);
+      if (width >= 300) expect(chip.scrollWidth).toBeLessThanOrEqual(chip.clientWidth);
+      if (width < 200) {
+        // Cut, not wrapped: wider than its box, one line, with an ellipsis.
+        expect(chip.scrollWidth).toBeGreaterThan(chip.clientWidth);
+        expect(getComputedStyle(chip).textOverflow).toBe("ellipsis");
+        // It takes the whole row: past the left column, into the battery's.
+        expect(bounds(chip).right).toBeGreaterThan(critical.left);
+      }
+      // The whole outcome stays in the row's accessible name, even where an ellipsis cuts it.
+      await expect.element(page.getByRole("button", { name: /Mission completed/ })).toBeInTheDocument();
+    },
+  );
 
   it("shows the id only as a tooltip and to screen readers, not under the name, and no chip for a healthy link", async () => {
     await renderList(droneFaketory.build({ id: "gw0-d001", name: "Alpha" }));
@@ -175,7 +197,7 @@ describe("FleetList", () => {
     await expect.element(row("d2")).toHaveAttribute("aria-pressed", "false");
   });
 
-  it.each(THEMES.flatMap((theme) => [200, 260].map((width) => ({ theme, width }))))(
+  it.each(THEMES.flatMap((theme) => [200, 300].map((width) => ({ theme, width }))))(
     "keeps names and telemetry readable at $width px in the $theme theme",
     async ({ theme, width }) => {
       useTheme(theme);

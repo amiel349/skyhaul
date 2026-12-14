@@ -343,19 +343,19 @@ describe("FleetView", () => {
   it("resizes a panel with the keyboard within its limits, and Home, End and Enter jump and reset", async () => {
     await renderView();
     focus("Resize fleet list");
-    await expect.element(bar("Resize fleet list")).toHaveAttribute("aria-valuenow", "260");
+    await expect.element(bar("Resize fleet list")).toHaveAttribute("aria-valuenow", "300");
 
     await userEvent.keyboard("{ArrowRight}");
-    await expect.element(bar("Resize fleet list")).toHaveAttribute("aria-valuenow", "276");
+    await expect.element(bar("Resize fleet list")).toHaveAttribute("aria-valuenow", "316");
     await userEvent.keyboard("{Shift>}{ArrowLeft}{/Shift}");
-    await expect.element(bar("Resize fleet list")).toHaveAttribute("aria-valuenow", "212");
+    await expect.element(bar("Resize fleet list")).toHaveAttribute("aria-valuenow", "252");
     await userEvent.keyboard("{Home}{ArrowLeft}");
     await expect.element(bar("Resize fleet list")).toHaveAttribute("aria-valuenow", "200");
     await userEvent.keyboard("{End}");
     const max = bar("Resize fleet list").element().getAttribute("aria-valuemax") ?? "";
     await expect.element(bar("Resize fleet list")).toHaveAttribute("aria-valuenow", max);
     await userEvent.keyboard("{Enter}");
-    await expect.element(bar("Resize fleet list")).toHaveAttribute("aria-valuenow", "260");
+    await expect.element(bar("Resize fleet list")).toHaveAttribute("aria-valuenow", "300");
 
     // The right panel grows when its divider moves left.
     focus("Resize drone panel");
