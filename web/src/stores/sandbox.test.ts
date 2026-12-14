@@ -1,5 +1,7 @@
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { http, HttpResponse } from "msw";
+import { apiUrl } from "../../tests/api";
 import { fakeDb } from "../../tests/fake-db";
 import { alertEndpoints, commandEndpoints, droneEndpoints, sandboxEndpoints } from "../../tests/fake-endpoints";
 import {
@@ -24,6 +26,7 @@ vi.mock("../realtime/socket", async () => await import("../../tests/fake-socket"
 
 beforeEach(() => {
   setActivePinia(createPinia());
+  sessionStorage.clear();
   fake.reset();
   server.use(
     ...sandboxEndpoints.happyPath,
@@ -64,11 +67,17 @@ describe("sandbox store", () => {
     expect(sandbox.sandbox?.idle_expires_at).toBe(late);
   });
 
-  it("starts 5 patrolling drones for a visitor who never had a run, until sandbox.updated says RUNNING", async () => {
+  it("starts nothing for a visitor who never had a run until Start: then 5 patrolling drones, until RUNNING", async () => {
     fakeDb.sandbox.enable();
     const { sandbox } = openPage();
 
     await sandbox.init();
+
+    expect(fakeDb.sandbox.starts).toEqual([]);
+    expect(sandbox.screen).toBe("welcome");
+    expect(sandbox.available).toBe(true);
+
+    await sandbox.retry(); // "Start simulation"
 
     expect(fakeDb.sandbox.starts).toEqual([{ drone_count: 5, patrols: true }]);
     expect(sandbox.screen).toBe("starting");
@@ -114,10 +123,56 @@ describe("sandbox store", () => {
     fakeDb.sandbox.enable();
     server.use(sandboxEndpoints.startRefused(status, code));
     const { sandbox } = openPage();
-
     await sandbox.init();
 
+    await sandbox.retry(); // "Start simulation"
+
     expect(sandbox.screen).toBe(screen);
+  });
+
+  it("says Failed, not the welcome, when the started run fails before the POST answers", async () => {
+    fakeDb.sandbox.enable();
+    let answer: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (answer = resolve));
+    server.use(
+      http.post(apiUrl("/sandbox"), async () => {
+        await gate;
+        return HttpResponse.json(sandboxFaketory.build({ namespace: NEW, state: "STARTING" }), { status: 201 });
+      }),
+    );
+    const { sandbox } = openPage();
+    await sandbox.init();
+
+    const pressed = sandbox.retry(); // "Start simulation"
+    sandbox.applyEvent(sandboxFaketory.build({ namespace: NEW, state: "FAILED" }));
+    answer();
+    await pressed;
+
+    expect(sandbox.screen).toBe("failed");
+  });
+
+  it("welcomes a visitor whose last run is over, but says Stopped for a run that ran in this tab", async () => {
+    fakeDb.sandbox.enable(sandboxFaketory.build({ state: "STOPPED" }));
+    const first = openPage();
+    await first.sandbox.init();
+    expect(first.sandbox.screen).toBe("welcome");
+
+    fakeDb.sandbox.enable(sandboxFaketory.build({ namespace: NEW, state: "RUNNING" }));
+    await first.sandbox.refresh();
+    expect(first.sandbox.screen).toBeNull();
+    first.sandbox.applyEvent(fakeDb.sandbox.move({ state: "STOPPED" }));
+    expect(first.sandbox.screen).toBe("stopped");
+
+    // A reload of the same tab: the same user, a new page.
+    const user = first.auth.user;
+    first.sandbox.reset();
+    setActivePinia(createPinia());
+    const again = openPage();
+    again.auth.user = user;
+    await again.sandbox.init();
+
+    expect(again.sandbox.screen).toBe("stopped");
+    expect(fakeDb.sandbox.starts).toEqual([]);
   });
 
   it("follows the run another tab is starting when the server answers 409 sandbox_active", async () => {
