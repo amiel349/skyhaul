@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { THEMES, axeViolations, useTheme } from "../../tests/axe";
 import type { Mission, User } from "../api/types";
 import { humanize } from "./format";
+import { useCommandsStore } from "../stores/commands";
 import { useFleetStore } from "../stores/fleet";
 import { useMapPickStore } from "../stores/mapPick";
 import { useMissionsStore } from "../stores/missions";
@@ -91,6 +92,26 @@ describe("MissionDetail", () => {
     await expect.element(page.getByText("Abort sent. Waiting for the drone.")).toBeInTheDocument();
     await expect.element(state("Active")).toBeInTheDocument();
     expect(writes()).toEqual([{ action: "abort", id, body: { action } }]);
+  });
+
+  it.each([
+    ["OUT_OF_BOUNDS", "the target is outside the geofence"],
+    ["BATTERY_TOO_LOW", "battery is critical"],
+  ] as const)("shows why Go to was refused (%s) while the mission keeps running", async (reason, detail) => {
+    const { pinia } = await renderDetail({ name: "Harbour run", state: "ACTIVE" });
+    await userEvent.click(button("Abort"));
+    await userEvent.click(item("Go to a point"));
+    useMapPickStore(pinia).pick(32.08, 34.81);
+    await page.getByRole("textbox", { name: "Altitude (m)" }).fill("30");
+    await userEvent.click(button("Review Go to"));
+    await userEvent.click(button("Abort and go to"));
+    await expect.element(page.getByText("Go to sent. Waiting for the drone.")).toBeVisible();
+
+    const command = fakeDb.commands.forDrone("d1")[0]!;
+    useCommandsStore(pinia).applyUpdate({ ...command, status: "NACKED", nack_reason: reason, nack_detail: detail });
+
+    await expect.element(page.getByRole("alert")).toMatchTextContent(detail);
+    await expect.element(state("Active")).toBeVisible();
   });
 
   it("shows the progress, the waypoint and the route as mission.updated arrives", async () => {

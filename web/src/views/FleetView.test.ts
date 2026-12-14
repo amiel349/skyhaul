@@ -1,6 +1,6 @@
 import { alertFaketory, droneFaketory, droneStateEventFaketory, liveStateFaketory, missionFaketory, sandboxFaketory, userFaketory } from "../../tests/faketories";
 import { page, userEvent } from "vitest/browser";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { User } from "../api/types";
 import { ROLE_PERMISSIONS } from "../auth/permissions";
 import { useAuthStore } from "../stores/auth";
@@ -194,6 +194,72 @@ describe("FleetView", () => {
     await expect.element(map.getByText("Go to · Drone d1", { exact: true })).toHaveAttribute("data-testid", "map-active-goto");
     await expect.element(map.getByTestId("map-target-label")).not.toBeInTheDocument();
   });
+
+  it.each(THEMES.flatMap((theme) => [390, 1100, 1440].map((width) => ({ theme, width }))))(
+    "draws the picked redirect until arrival at $width px in the $theme theme",
+    async ({ theme, width }) => {
+      const mission = missionFaketory.build({ state: "ACTIVE", name: "Harbour run" });
+      fakeDb.missions.add(mission);
+      fakeDb.drones.add(droneFaketory.build({
+        id: "d1",
+        state: liveStateFaketory.build({ mission_id: mission.id, flight_state: "FLYING" }),
+      }));
+      onTestFinished(() => page.viewport(1280, 800));
+      await page.viewport(width, 800);
+      useTheme(theme);
+      await renderView(`/drones/d1?mission=${mission.id}`);
+      const map = page.getByRole("region", { name: "Fleet map" });
+      const label = map.getByText("Go to · Drone d1", { exact: true });
+
+      const abort = await button("Abort").findElement();
+      abort.scrollIntoView({ block: "center" });
+      // Let the inspector settle after scrolling. A scroll deliberately dismisses an open RowMenu.
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      abort.focus({ preventScroll: true });
+      await userEvent.keyboard("{ArrowDown}");
+      await expect.element(page.getByRole("menuitem", { name: "Return home" })).toHaveFocus();
+      await userEvent.keyboard("{End}");
+      await expect.element(page.getByRole("menuitem", { name: "Go to a point" })).toHaveFocus();
+      await userEvent.keyboard("{Enter}");
+      (await button("Use map centre").findElement()).focus();
+      await userEvent.keyboard("{Enter}");
+      await page.getByRole("textbox", { name: "Altitude (m)" }).fill("30");
+      await expect.element(label).toHaveAttribute("data-testid", "map-target-label");
+      const target = {
+        lat: Number(label.element().getAttribute("data-lat")),
+        lon: Number(label.element().getAttribute("data-lon")),
+      };
+      button("Review Go to").element().focus();
+      await userEvent.keyboard("{Enter}");
+      await expect.element(page.getByRole("dialog", { name: "Abort the mission?" })).toMatchTextContent("Harbour run will end");
+      expect(fakeDb.missions.requests).toEqual([]);
+      button("Abort and go to").element().focus();
+      await userEvent.keyboard("{Enter}");
+      await expect.element(page.getByText("Go to sent. Waiting for the drone.")).toBeVisible();
+
+      const command = fakeDb.commands.forDrone("d1")[0]!;
+      expect(fakeDb.missions.requests).toMatchObject([{
+        id: mission.id, action: "abort", body: { action: "GOTO", target: { ...target, altitude_m: 30 } },
+      }]);
+      const ended = fakeDb.missions.move(mission.id, "ABORTED");
+      fake.handlers!.onMissionUpdated(ended);
+      fake.handlers!.onCommandUpdated({ ...command, status: "ACKED" });
+      const observation = Date.now();
+      fake.handlers!.onDroneState(droneStateEventFaketory.build({
+        drone_id: "d1",
+        state: liveStateFaketory.build({ ts: new Date(observation).toISOString(), flight_state: "FLYING", target }),
+      }));
+
+      await expect.element(page.getByTitle("ABORTED", { exact: true })).toBeVisible();
+      await expect.element(label).toHaveAttribute("data-testid", "map-active-goto");
+
+      fake.handlers!.onDroneState(droneStateEventFaketory.build({
+        drone_id: "d1",
+        state: liveStateFaketory.build({ ts: new Date(observation + 1).toISOString(), flight_state: "HOVERING", target: null }),
+      }));
+      await expect.element(label).not.toBeInTheDocument();
+    },
+  );
 
   it("drops an unknown mission intent and reports the error on the map", async () => {
     fakeDb.drones.add(droneFaketory.build({ id: "d1" }));

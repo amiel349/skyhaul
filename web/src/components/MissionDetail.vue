@@ -3,7 +3,7 @@
 // the actions its state allows (Abort is a menu, Delete is in ⋯ and hidden while live), its history and,
 // while this is shown, its route on the map.
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
-import type { MissionAbortAction } from "../api/types";
+import type { MissionAbort } from "../api/types";
 import { missionBlockedReason } from "../commands/availability";
 import { useAuthStore } from "../stores/auth";
 import { useConnectionStore } from "../stores/connection";
@@ -13,6 +13,7 @@ import { useMapPickStore } from "../stores/mapPick";
 import { isFinal, useMissionsStore } from "../stores/missions";
 import AppButton from "./AppButton.vue";
 import AppIcon from "./AppIcon.vue";
+import CommandForm from "./CommandForm.vue";
 import ConfirmDialog from "./ConfirmDialog.vue";
 import { NO_DATA } from "./format";
 import { REMOVED_ELSEWHERE, removalParts } from "../missions/removal";
@@ -25,11 +26,11 @@ import RelTime from "./RelTime.vue";
 import RowMenu from "./RowMenu.vue";
 import StatusChip from "./StatusChip.vue";
 
-// GOTO needs a target picked on the map: the web side of #272 adds it.
-type MenuAbortAction = Exclude<MissionAbortAction, "GOTO">;
-const ABORT_CHOICES: Record<MenuAbortAction, { label: string; effect: string }> = {
+type AbortAction = MissionAbort["action"];
+const ABORT_CHOICES: Record<AbortAction, { label: string; effect: string }> = {
   RETURN_HOME: { label: "Return home", effect: "fly back home" },
   LAND: { label: "Land", effect: "land where it is" },
+  GOTO: { label: "Go to a point", effect: "fly to the selected point" },
 };
 
 const auth = useAuthStore();
@@ -141,10 +142,12 @@ watch(
 const blocked = computed(() => missionBlockedReason(drone.value?.state ?? null, connection.status === "live"));
 
 /** The way that was picked and waits for a yes. */
-const confirming = ref<MenuAbortAction | null>(null);
+const confirming = ref<AbortAction | null>(null);
+const redirecting = ref(false);
 // Another mission, or one that ended meanwhile, has nothing to confirm.
 watch([() => missions.openId, live], () => {
   confirming.value = null;
+  redirecting.value = false;
 });
 watch(
   () => missions.openId,
@@ -170,11 +173,21 @@ onBeforeUnmount(() => mapPick.setRoute(null));
 const abortItems = Object.entries(ABORT_CHOICES).map(([key, { label }]) => ({ key, label }));
 const menuItems = computed(() => [{ key: "delete", label: "Delete mission", tone: "danger" as const, disabled: pending.value !== undefined || removing.value }]);
 
+function chooseAbort(action: string): void {
+  if (action === "GOTO") {
+    if (redirecting.value) mapPick.start();
+    else redirecting.value = true;
+  } else if (action === "LAND" || action === "RETURN_HOME") {
+    redirecting.value = false;
+    confirming.value = action;
+  }
+}
+
 function abort(): void {
   const id = mission.value?.id;
   const choice = confirming.value;
   confirming.value = null;
-  if (id && choice) void missions.act(id, "abort", choice);
+  if (id && choice) void missions.act(id, "abort", { action: choice });
 }
 </script>
 
@@ -380,7 +393,7 @@ function abort(): void {
         Drone link lost. This is the last progress received.
       </p>
       <p
-        v-if="actionError"
+        v-if="actionError && !redirecting"
         class="err"
         role="alert"
         data-testid="mission-action-error"
@@ -450,7 +463,7 @@ function abort(): void {
         </template>
         <template v-else-if="live">
           <p
-            v-if="missions.abortSent.has(mission.id)"
+            v-if="missions.abortSent.has(mission.id) && !redirecting"
             class="muted"
             role="status"
             data-testid="mission-abort-sent"
@@ -465,9 +478,18 @@ function abort(): void {
               :items="abortItems"
               :disabled="pending !== undefined"
               testid="mission-abort"
-              @select="confirming = $event as MenuAbortAction"
+              @select="chooseAbort"
             />
           </div>
+          <CommandForm
+            v-if="redirecting"
+            :key="mission.id"
+            :drone-id="mission.drone_id"
+            :live-state="drone?.state ?? null"
+            :link-lost="linkLost"
+            :abort-mission="mission"
+            @cancel="redirecting = false"
+          />
         </template>
       </template>
       <h4 id="mission-timeline-heading">

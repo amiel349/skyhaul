@@ -29,6 +29,10 @@ class FleetMapPanelLocators:
         """The home label, vertically centered on the selected drone's home point."""
         return self._root.get_by_text(f"Home · {drone_name}", exact=True)
 
+    @property
+    def active_goto(self) -> Locator:
+        return self._root.get_by_test_id("map-active-goto")
+
 
 class FleetMapPanel:
     """The live map. It is drawn on a canvas, so a drone is read from its label, which

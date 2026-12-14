@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, useId, watch } from "vue";
-import type { Command, DirectCommandType, DroneLiveState } from "../api/types";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, useId, useTemplateRef, watch } from "vue";
+import type { Command, DirectCommandType, DroneLiveState, Mission } from "../api/types";
 import { blockedReason } from "../commands/availability";
 import { COMMAND_LABEL, commandOutcome } from "../commands/outcome";
 import { COMMAND_TYPES, FIELDS, parsePoint, validatePayload, type FieldErrors, type FieldName } from "../commands/payload";
@@ -8,33 +8,62 @@ import { useCommandsStore } from "../stores/commands";
 import { useConnectionStore } from "../stores/connection";
 import { useFleetStore } from "../stores/fleet";
 import { useMapPickStore } from "../stores/mapPick";
+import { isLive, useMissionsStore } from "../stores/missions";
 import { useSelectionStore } from "../stores/selection";
 import AppButton from "./AppButton.vue";
 import AppSelect from "./AppSelect.vue";
+import ConfirmDialog from "./ConfirmDialog.vue";
 import Disclosure from "./Disclosure.vue";
 import IconButton from "./IconButton.vue";
 import SegmentedControl, { type SegmentOption } from "./SegmentedControl.vue";
 import { usePopover } from "./usePopover";
 
-const props = defineProps<{ droneId: string; linkLost: boolean; liveState: DroneLiveState | null }>();
+const props = defineProps<{
+  droneId: string;
+  linkLost: boolean;
+  liveState: DroneLiveState | null;
+  /** The Abort menu opens Go to on a specific mission and asks for confirmation before sending. */
+  abortMission?: Mission;
+}>();
+const emit = defineEmits<{ cancel: [] }>();
 
 const commands = useCommandsStore();
 const connection = useConnectionStore();
 const mapPick = useMapPickStore();
+const missions = useMissionsStore();
 const selection = useSelectionStore();
 const fleet = useFleetStore();
 let draftOwner = props.droneId;
-let restored = selection.commandDrafts.get(draftOwner);
-const type = ref<DirectCommandType>(restored?.type ?? "ARM");
+let restored = props.abortMission ? undefined : selection.commandDrafts.get(draftOwner);
+const type = ref<DirectCommandType>(props.abortMission ? "GOTO" : restored?.type ?? "ARM");
 const values = reactive<Partial<Record<FieldName, string>>>({ ...restored?.values });
 const fieldErrors = ref<FieldErrors>({});
 const error = ref<string | null>(null);
 const sending = ref(false);
+const confirming = ref(false);
+const pickButton = useTemplateRef<InstanceType<typeof AppButton>[]>("pickButton");
+const missionWarningId = useId();
+
+const reportedMission = computed(() => {
+  const id = props.liveState?.mission_id;
+  const mission = id ? missions.byId.get(id) : undefined;
+  return mission?.drone_id === props.droneId ? mission : undefined;
+});
+const redirect = computed(() => {
+  if (type.value !== "GOTO") return null;
+  const reported = reportedMission.value;
+  const current = props.abortMission ?? (reported && isLive(reported.state) ? reported : missions.liveOf(props.droneId));
+  return current ? { id: current.id, title: missions.titleOf(current) } : null;
+});
+const missionUnknown = computed(() =>
+  type.value === "GOTO" && !redirect.value && Boolean(props.liveState?.mission_id) && !reportedMission.value,
+);
+const gotoTargetFields = FIELDS.GOTO.filter(({ name }) => name !== "speed_mps");
 
 const updatesLive = computed(() => connection.status === "live" && !props.linkLost && props.liveState?.link !== "LOST");
 const lastPhase = computed(() => props.liveState?.flight_state);
 const ground = computed(() => lastPhase.value === "LANDED" || lastPhase.value === "ARMED");
-const fields = computed(() => FIELDS[type.value]);
+const fields = computed(() => redirect.value ? gotoTargetFields : FIELDS[type.value]);
 
 // What the drone is certain to refuse now (commands/availability.ts).
 const reasons = computed(
@@ -65,9 +94,19 @@ const unavailable = computed(() => {
   }
   return [...byReason].map(([reason, names]) => ({ reason, names: names.join(", ") }));
 });
-const missionConflict = computed(() => type.value === "GOTO" && Boolean(props.liveState?.mission_id));
 const deliveryUncertain = computed(() => props.linkLost || props.liveState?.link === "LOST" || connection.status === "reconnecting");
-const blocked = computed(() => reasons.value.get(type.value) ?? null);
+const redirectBusy = computed(() => {
+  const id = redirect.value?.id;
+  if (!id) return false;
+  if (missions.pending.has(id)) return true;
+  const latest = commands.forDrone(props.droneId).find((row) => row.mission_id === id && row.type === "GOTO");
+  return latest?.status === "PENDING" || latest?.status === "SENT";
+});
+const blocked = computed(() =>
+  reasons.value.get(type.value)
+    ?? (missionUnknown.value ? "Mission details are unavailable" : null)
+    ?? (redirectBusy.value ? "Waiting for the drone’s reply" : null),
+);
 
 const infoRoot = ref<HTMLElement | null>(null);
 const infoButton = ref<InstanceType<typeof IconButton> | null>(null);
@@ -90,7 +129,9 @@ const outcome = computed(() => {
   return row ? commandOutcome(row, COMMAND_LABEL[row.type as DirectCommandType] ?? row.type) : null;
 });
 
-let chosen = Boolean(restored);
+const showRedirectWarning = computed(() => redirect.value && (!outcome.value || !redirectBusy.value));
+
+let chosen = Boolean(restored || props.abortMission);
 let aircraftGeneration = 0;
 const suggested = computed<DirectCommandType>(() => {
   // A lost link still has a last reported phase. Keep the controls available.
@@ -180,8 +221,15 @@ watch(
 );
 restored = undefined;
 
+onMounted(() => {
+  if (!props.abortMission) return;
+  mapPick.start();
+  const button = pickButton.value?.[0]?.$el;
+  if (button instanceof HTMLElement) button.focus({ preventScroll: true });
+});
+
 onBeforeUnmount(() => {
-  if (selection.selectedId === draftOwner || fleet.drones.has(draftOwner)) stashDraft();
+  if (!props.abortMission && (selection.selectedId === draftOwner || fleet.drones.has(draftOwner))) stashDraft();
   aircraftGeneration++;
   mapPick.resetTarget();
 });
@@ -190,17 +238,24 @@ function show(message: string): void {
   error.value = message;
 }
 
-async function submit(): Promise<void> {
+async function submit(confirmed = false): Promise<void> {
   if (sending.value || blocked.value) return;
   chosen = true;
   error.value = null;
   sent.value = null;
-  const checked = validatePayload(type.value, values);
+  const mission = redirect.value;
+  const checked = validatePayload(type.value, mission ? { ...values, speed_mps: undefined } : values);
   if (!checked.ok) {
     fieldErrors.value = checked.errors;
     return;
   }
   fieldErrors.value = {};
+  if (type.value === "GOTO" && mapPick.targeting) mapPick.cancel();
+  if (props.abortMission && !confirmed) {
+    confirming.value = true;
+    return;
+  }
+  confirming.value = false;
   const submitted = aircraftGeneration;
   const submittedType = type.value;
   submittedDraft = { type: submittedType, values: { ...values } };
@@ -208,6 +263,20 @@ async function submit(): Promise<void> {
   const target = mapPick.target;
   sending.value = true;
   try {
+    if (mission) {
+      const { lat, lon, altitude_m } = checked.payload;
+      if (lat === undefined || lon === undefined || altitude_m === undefined) return;
+      const [command] = await missions.act(mission.id, "abort", {
+        action: "GOTO",
+        target: { lat, lon, altitude_m },
+      }) ?? [];
+      if (submitted !== aircraftGeneration) return;
+      if (command) {
+        sentTarget = target?.lat === lat && target?.lon === lon ? target : null;
+        sent.value = command;
+      } else show(missions.actionError.get(mission.id) ?? "Could not send Go to");
+      return;
+    }
     const result = await commands.send(props.droneId, submittedType, checked.payload);
     if (submitted !== aircraftGeneration) return;
     if (result.ok) {
@@ -242,11 +311,14 @@ async function submit(): Promise<void> {
   <form
     class="form"
     novalidate
-    aria-label="Send a command"
+    :aria-label="abortMission ? 'Redirect mission' : 'Send a command'"
     data-testid="command-form"
-    @submit.prevent="submit"
+    @submit.prevent="submit()"
   >
-    <div class="quick">
+    <div
+      v-if="!abortMission"
+      class="quick"
+    >
       <SegmentedControl
         v-if="!ground"
         :model-value="type"
@@ -291,6 +363,7 @@ async function submit(): Promise<void> {
       </span>
     </div>
     <Disclosure
+      v-if="!abortMission"
       label="More commands"
       testid="command-more"
     >
@@ -333,6 +406,7 @@ async function submit(): Promise<void> {
         class="row"
       >
         <AppButton
+          ref="pickButton"
           size="sm"
           class="pick"
           :variant="mapPick.targeting ? 'primary' : 'secondary'"
@@ -353,11 +427,12 @@ async function submit(): Promise<void> {
       {{ error }}
     </p>
     <p
-      v-if="missionConflict"
+      v-if="showRedirectWarning"
+      :id="missionWarningId"
       class="note warn"
       role="status"
     >
-      A mission may still be running. Review it in Missions before redirecting.
+      Sending Go to will end <strong>{{ redirect?.title }}</strong>.
     </p>
     <div class="act">
       <AppButton
@@ -366,15 +441,25 @@ async function submit(): Promise<void> {
         :loading="sending"
         :disabled="blocked !== null"
         :reason="blocked ?? undefined"
+        :aria-describedby="showRedirectWarning ? missionWarningId : undefined"
         data-testid="command-send"
         @focus="chosen = true"
         @pointerenter="chosen = true"
       >
-        {{ sending ? "Sending…" : `Send ${COMMAND_LABEL[type]}` }}
+        {{ sending ? "Sending…" : abortMission ? "Review Go to" : `Send ${COMMAND_LABEL[type]}` }}
+      </AppButton>
+      <AppButton
+        v-if="abortMission"
+        variant="ghost"
+        :disabled="sending || redirectBusy"
+        :reason="sending ? 'Sending Go to' : redirectBusy ? 'Waiting for the drone’s reply' : undefined"
+        @click="emit('cancel')"
+      >
+        Cancel redirect
       </AppButton>
     </div>
     <p
-      v-if="blocked"
+      v-if="blocked && (!redirectBusy || !outcome)"
       class="note warn"
       role="status"
       data-testid="command-blocked"
@@ -406,6 +491,25 @@ async function submit(): Promise<void> {
     >
       {{ outcome.text }}
     </p>
+    <ConfirmDialog
+      v-if="abortMission"
+      :open="confirming"
+      title="Abort the mission?"
+      confirm-label="Abort and go to"
+      :confirm-disabled="blocked !== null"
+      testid="mission-goto-dialog"
+      @confirm="submit(true)"
+      @cancel="confirming = false"
+    >
+      <strong>{{ redirect?.title }}</strong> will end and the drone will fly to the selected point at {{ Number(values.altitude_m) }} m.
+      <p
+        v-if="blocked"
+        class="note warn"
+        role="status"
+      >
+        Go to is unavailable: {{ blocked }}.
+      </p>
+    </ConfirmDialog>
   </form>
 </template>
 
