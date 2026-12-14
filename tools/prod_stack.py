@@ -15,7 +15,7 @@ the overlay cannot drift from the rules below without a red build:
 - Only cloudflared reaches web. nginx vouches for the CF-* headers that reach it, so web shares
   the `tunnel` network with cloudflared alone and the internal `proxy` network with api and
   copilot alone (docs/architecture/m7-deploy.md).
-- The demo's settings: Secure cookies, sandboxes on with at most 20 drones, the trusted edge in
+- The demo's settings: Secure cookies, sandboxes on with at most 40 drones, the trusted edge in
   the API and the copilot with one token, unknown countries refused Gemini, the real model, and
   none of the E2E stack's raised limits. No test service is part of the stack.
 
@@ -40,7 +40,7 @@ OWN: Final = ("migrate", "broker-init", "api", "copilot", "ingestor", "drone-sim
 TUNNEL_MEMBERS: Final = frozenset({"web"})
 PROXY_MEMBERS: Final = frozenset({"web", "api", "copilot"})
 EDGE_CONF_TARGET: Final = "/etc/nginx/edge.d/edge.conf"
-MAX_DRONES: Final = 20
+MAX_DRONES: Final = 40
 MODEL_URL: Final = "https://generativelanguage.googleapis.com/"
 # Empty keeps the product's limits; the E2E stack raises them (compose.e2e.yaml).
 RAISED_LIMITS: Final = (

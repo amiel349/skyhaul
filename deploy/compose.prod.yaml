@@ -14,7 +14,7 @@
 # - Images come from GHCR at one tag, the commit SHA (images.yml). Nothing is built here. They are
 #   linux/amd64 only, named as such so that Docker on an Apple-silicon Mac runs them emulated (the
 #   rehearsal) while Postgres, RabbitMQ, Redis and cloudflared run natively.
-# - The demo is on: visitor sandboxes with at most 20 drones, Secure cookies, the trusted edge.
+# - The demo is on: visitor sandboxes with at most 40 drones, Secure cookies, the trusted edge.
 # - Each long-running container restarts when it exits, has a memory cap (the VM has 4 GB; the
 #   whole stack used about 480 MB with 25 drones) and keeps at most 30 MB of logs.
 name: skyhaul-prod
@@ -65,7 +65,7 @@ services:
     environment:
       AUTH_COOKIE_SECURE: "true"
       SANDBOX_ENABLED: "true"
-      SANDBOX_MAX_DRONES_TOTAL: "20"
+      SANDBOX_MAX_DRONES_TOTAL: "40"
       SIM_CONTROL_URL: http://drone-sim-demo:8100
       TRUSTED_EDGE: cloudflare
     networks: [default, sandbox, chat, proxy]
