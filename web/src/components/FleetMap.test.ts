@@ -1068,7 +1068,7 @@ describe("FleetMap", () => {
 
   it("does not move the map for a marker selection, a drone with no position, or while picking", async () => {
     const { pinia } = await renderMap(
-      droneFaketory.build({ id: "d1", name: "Alpha", state: liveStateFaketory.build({ position: at(32.0, 34.8) }) }),
+      droneFaketory.build({ id: "d1", name: "Alpha", state: liveStateFaketory.build({ position: at(area.center.lat, area.center.lon) }) }),
       droneFaketory.build({ id: "d2", name: "Unplaced", state: liveStateFaketory.build({ position: null }) }),
     );
     await expect.element(marker("Alpha")).toBeInTheDocument();
@@ -1076,7 +1076,7 @@ describe("FleetMap", () => {
     const pan = vi.spyOn(L.Map.prototype, "panTo");
     pan.mockClear();
 
-    selection.select("d1"); // what a marker click does
+    await userEvent.click(fleetMap()); // a real click on Alpha's marker, in the middle of the fitted map
     await expect.element(marker("Alpha")).toHaveAttribute("data-selected", "true");
     selection.select("d2", { centre: true });
     useMapPickStore(pinia).start();
