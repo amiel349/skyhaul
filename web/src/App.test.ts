@@ -1,10 +1,12 @@
 import { page, userEvent } from "vitest/browser";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import App from "./App.vue";
 import { useAlertsStore } from "./stores/alerts";
 import { useCommandsStore } from "./stores/commands";
 import { useAuthStore } from "./stores/auth";
 import { fake } from "../tests/fake-socket";
+import { THEMES } from "../tests/axe";
+import { useThemeStore } from "./theme/theme";
 import { renderComponent } from "../tests/render";
 import { fakeDb } from "../tests/fake-db";
 import { alertFaketory, commandFaketory, droneFaketory, liveStateFaketory, missionFaketory, sandboxFaketory, userFaketory } from "../tests/faketories";
@@ -94,37 +96,45 @@ describe("App", () => {
     expect(fake.open).toBe(true);
   });
 
-  it("restores the selected drone’s home and active Go to from the phone’s URL after a reload", async () => {
-    const target = { lat: 32.065, lon: 34.81 };
-    fakeDb.drones.add(droneFaketory.build({
-      id: "d1", name: "Alpha", home: { lat: 32.05, lon: 34.8 },
-      state: liveStateFaketory.build({ flight_state: "FLYING", target }),
-    }));
-    fakeDb.commands.add(commandFaketory.build({
-      drone_id: "d1", type: "GOTO", status: "ACKED", payload: target as unknown as Command["payload"],
-    }));
-    await page.viewport(390, 800);
-    try {
+  it.each(THEMES.flatMap((theme) => [390, 1100, 1440].map((width) => ({ theme, width }))))(
+    "restores the selected drone’s home and active Go to from its URL at $width px in the $theme theme",
+    async ({ theme, width }) => {
+      const target = { lat: 32.065, lon: 34.81 };
+      fakeDb.drones.add(droneFaketory.build({
+        id: "d1", name: "Alpha", home: { lat: 32.05, lon: 34.8 },
+        state: liveStateFaketory.build({ flight_state: "FLYING", target }),
+      }));
+      fakeDb.commands.add(commandFaketory.build({
+        drone_id: "d1", type: "GOTO", status: "ACKED", payload: target as unknown as Command["payload"],
+      }));
+      onTestFinished(() => page.viewport(1280, 800));
+      await page.viewport(width, 800);
+
       const first = await renderComponent(App, { route: "/", user: { role: "dispatcher" } });
-      await userEvent.click(page.getByRole("button", { name: /^Alpha/ }));
+      (await page.getByRole("button", { name: /^Alpha/ }).findElement()).focus();
+      await userEvent.keyboard("{Enter}");
       await expect.poll(() => first.router.currentRoute.value.fullPath).toBe("/drones/d1");
       await first.unmount();
 
       // A fresh app and Pinia from the same URL. Only mocked server data survives.
-      await renderApp("/drones/d1", true);
+      const { pinia } = await renderApp("/drones/d1", true);
+      useThemeStore(pinia).set(theme);
 
       const map = page.getByRole("region", { name: "Fleet map" });
-      const home = map.getByRole("img", { name: "Home of Alpha" });
-      const destination = map.getByText("Go to target", { exact: true });
+      const home = map.getByText("Home · Alpha", { exact: true });
+      const destination = map.getByText("Go to · Alpha", { exact: true });
       await expect.element(home).toBeVisible();
       await expect.element(destination).toBeVisible();
       const frame = map.element().getBoundingClientRect();
-      expect(home.element().getBoundingClientRect().bottom).toBeLessThan(frame.bottom);
-      expect(destination.element().getBoundingClientRect().top).toBeGreaterThan(frame.top);
-    } finally {
-      await page.viewport(1280, 800);
-    }
-  });
+      for (const overlay of [home, destination]) {
+        const box = overlay.element().getBoundingClientRect();
+        expect(box.left).toBeGreaterThan(frame.left);
+        expect(box.right).toBeLessThan(frame.right);
+        expect(box.top).toBeGreaterThan(frame.top);
+        expect(box.bottom).toBeLessThan(frame.bottom);
+      }
+    },
+  );
 
   it("restores the map viewport, selected aircraft and its mission draft after visiting Alerts", async () => {
     fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Alpha" }));
