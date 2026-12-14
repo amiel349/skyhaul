@@ -40,7 +40,7 @@ class TestDispatcherCommands:
         fleet_page = dispatcher.ui.fleet.open()
         row = fleet_page.fleet_list.row(courier.id)
         row.select()
-        expect(row.locators.flight_state).to_have_attribute("data-state", "FLYING")
+        expect(row.locators.flight_state).to_have_attribute("data-state", "HOVERING")
 
         fleet_page.command_form.send(
             "GOTO", {"lat": target.lat, "lon": target.lon, "altitude_m": 15}
