@@ -175,6 +175,33 @@ def test_a_dispatcher_command_is_stored_audited_confirmed_and_acked_by_the_drone
 
 
 @pytest.mark.usefixtures("fleet")
+def test_a_fly_to_out_of_range_is_422_naming_the_request_fields(
+    make_actor: Callable[[Role], Actor], session: Session
+) -> None:
+    before = count_commands(session, OTHER)
+
+    response = make_actor(Role.DISPATCHER).client.drone.fly_to(
+        OTHER, {"lat": 32.0, "lon": 34.8, "altitude_m": 500}
+    )
+
+    assert (response.status_code, response.json["error"]) == (422, "validation_failed")
+    assert set(response.json["fields"]) == {"altitude_m"}
+    assert count_commands(session, OTHER) == before
+
+
+def test_one_fly_to_spends_three_commands_of_the_minute(
+    make_actor: Callable[[Role], Actor],
+) -> None:
+    dispatcher = make_actor(Role.DISPATCHER)
+    missing = f"m{secrets.token_hex(3)}-d001"  # 404 still spends, as for a command
+    body = {"lat": 32.002, "lon": 34.8, "altitude_m": 20}
+
+    statuses = [dispatcher.client.drone.fly_to(missing, body).status_code for _ in range(10)]
+
+    assert statuses == [404] * 10
+    assert dispatcher.client.drone.send(missing, {"type": "ARM"}).status_code == 429
+
+
 def test_a_refused_command_is_nacked_with_reason_and_detail(
     api: SkyhaulClient, dispatcher: Actor
 ) -> None:

@@ -104,7 +104,7 @@ The contract is [`contracts/openapi/fleet-api.v1.json`](../../contracts/openapi/
 | Users | `GET /users`, `POST /users`, `PATCH /users/{id}` (role, is_active) | `user:admin` |
 | Drones | `GET /drones` (rows merged with Redis latest state), `GET /drones/{id}`, `POST /drones` `{id, name, home}`, `DELETE /drones/{id}` (soft) | `fleet:read`; `drone:admin` |
 | Telemetry | `GET /drones/{id}/telemetry?type=&since=&until=&limit=&cursor=` | `fleet:read` |
-| Commands | `POST /drones/{id}/commands` `{type, payload}` → **202** `Command`; `GET /drones/{id}/commands`; `GET /commands/{id}` | `command:send`; `fleet:read` |
+| Commands | `POST /drones/{id}/commands` `{type, payload}` → **202** `Command`; `POST /drones/{id}/fly-to` `{lat, lon, altitude_m, speed_mps?}` → **202** `{commands}`: ARM, TAKEOFF and GOTO in order for a landed drone, one correlation id, three commands of the rate limit, a sandbox target checked against the demo area first (#273); `GET /drones/{id}/commands`; `GET /commands/{id}` | `command:send`; `fleet:read` |
 | Missions | `POST /missions` `{drone_id, waypoints, start}` → 201 `{mission, commands}`; `GET /missions?state=&drone_id=`; `GET /missions/{id}`; `GET /missions/{id}/events`; `POST /missions/{id}/start` → 202; `POST /missions/{id}/abort` `{action: RETURN_HOME or LAND}` or `{action: GOTO, target: {lat, lon, altitude_m}}` (#272) → 202; `POST /missions/{id}/cancel` (PLANNED → CANCELLED, 409 otherwise) | `mission:write`; `mission:read` |
 | Alerts | `GET /alerts?open=&drone_id=&severity=`; `POST /alerts/{id}/ack`; `DELETE /alerts/{id}`, `POST /alerts/remove` (M3, [ADR 0020](../adr/0020-alert-removal.md)) | `alert:read`; `alert:ack`; `alert:remove` |
 | Audit | `GET /audit` | `audit:read` |

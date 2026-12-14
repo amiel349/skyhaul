@@ -345,6 +345,13 @@ WALK: dict[tuple[str, str], Check] = {
     ("POST", "/drones/{drone_id}/commands"): _gate(
         P.COMMAND_SEND, lambda w: w.me.client.drone.send(w.other.drone, {"type": "LAND"}), _missing
     ),
+    ("POST", "/drones/{drone_id}/fly-to"): _gate(
+        P.COMMAND_SEND,
+        lambda w: w.me.client.drone.fly_to(
+            w.other.drone, {"lat": 32.05, "lon": 34.8, "altitude_m": 20}
+        ),
+        _missing,
+    ),
     ("GET", "/commands"): _list_command_log,
     ("GET", "/mission-events"): _list_mission_event_log,
     ("GET", "/commands/{command_id}"): lambda w: _missing(

@@ -7,7 +7,8 @@ consumes AMQP; the ingestor applies the drone's ACK or NACK.
 from __future__ import annotations
 
 import uuid
-from typing import Final
+from functools import cache
+from typing import Any, Final
 
 from flask import Response, current_app, jsonify
 from flask_smorest import Blueprint
@@ -16,14 +17,16 @@ from psycopg.errors import UniqueViolation
 from skyhaul_contracts.codec import Codec
 from skyhaul_fleet_core.commands import command_json
 from skyhaul_fleet_core.models import Command
+from skyhaul_fleet_core.namespaces import SANDBOX_PREFIX
 from sqlalchemy.exc import IntegrityError
 
 from skyhaul_api.auth.guard import principal
 from skyhaul_api.auth.permissions import Permission, require
 from skyhaul_api.commands import service
-from skyhaul_api.commands.publisher import CommandPublisher
+from skyhaul_api.commands.publisher import CommandPublisher, Outcome
 from skyhaul_api.database import db
-from skyhaul_api.drones.routes import live_drone
+from skyhaul_api.drones.routes import live_drone, live_states
+from skyhaul_api.errors import ApiError
 from skyhaul_api.logs import request_id
 from skyhaul_api.openapi import (
     BODY_ERRORS,
@@ -35,6 +38,7 @@ from skyhaul_api.openapi import (
     schema_ref,
 )
 from skyhaul_api.pagination import paginate
+from skyhaul_api.sandbox.area import DemoArea, load_area
 from skyhaul_api.tenancy import get_scoped_or_404, scoped_select
 from skyhaul_api.validation import idempotency_key, load_body, page_args
 
@@ -107,6 +111,103 @@ def send_command(drone_id: str) -> Response:
     publisher: CommandPublisher = current_app.extensions[PUBLISHER_KEY]
     outcome = service.publish(publisher, message, wire)
     return _accepted(service.finish(session, command, outcome))
+
+
+class FlyToSchema(Schema):
+    """A Go to for a landed drone (#273). The contract checks the ranges (TAKEOFF and GOTO)."""
+
+    class Meta:
+        unknown = RAISE
+
+    lat = fields.Float(required=True, allow_nan=False)
+    lon = fields.Float(required=True, allow_nan=False)
+    altitude_m = fields.Float(required=True, allow_nan=False)
+    speed_mps = fields.Float(allow_nan=False)
+
+
+@cache
+def _demo_area() -> DemoArea:
+    return load_area()
+
+
+@blp.route("/drones/<string:drone_id>/fly-to", methods=["POST"])
+@blp.doc(
+    operationId="flyTo",
+    summary="Arm, take off to altitude_m and Go to the point: ARM, TAKEOFF and GOTO in order",
+    description=(
+        "For a LANDED drone only (409 drone_not_landed otherwise: send Go to). The three "
+        "commands are sent in order with one correlation id, as a mission launch is, and the "
+        "drone takes them in order: from LANDED, a refusal of one makes the next ones refused "
+        "too, each with its own reason. A sandbox drone's target must be inside the demo area, "
+        "checked before anything is sent. If the broker confirms only some of them, the 503 "
+        "names those in X-Confirmed-Command-Ids, and X-Dispatch-Uncertain says whether the "
+        "others may still arrive. Costs three commands of the rate limit."
+    ),
+    parameters=[REQUEST_ID_PARAMETER],
+    requestBody=json_body("FlyTo"),
+    responses=error_doc(*PROTECTED_ERRORS, *BODY_ERRORS, 404, 409, 503),
+    **COMMAND_SEND,
+)
+@blp.response(
+    202,
+    schema_ref("FlyToDispatch"),
+    description="All three broker-confirmed (status SENT); the replies arrive as command.updated",
+    headers=REQUEST_ID_HEADERS,
+)
+@require(Permission.COMMAND_SEND)
+def fly_to(drone_id: str) -> Response:
+    drone = live_drone(drone_id)
+    body = load_body(FlyToSchema())
+    target = {"lat": body["lat"], "lon": body["lon"]}
+    if drone.id.startswith(SANDBOX_PREFIX) and not _demo_area().contains(target):
+        # Refused here, or the drone would arm and take off for a GOTO it then refuses.
+        raise service.invalid(
+            {"lat": ["Outside the demo area."], "lon": ["Outside the demo area."]}
+        )
+    goto: dict[str, Any] = {**target, "altitude_m": body["altitude_m"]}
+    if "speed_mps" in body:
+        goto["speed_mps"] = body["speed_mps"]
+    codec: Codec = current_app.extensions[CODEC_KEY]
+    correlation = request_id()
+    try:
+        built = [
+            service.build_message(codec, kind, drone.id, payload, correlation)
+            for kind, payload in (
+                ("ARM", {}),
+                ("TAKEOFF", {"altitude_m": body["altitude_m"]}),
+                ("GOTO", goto),
+            )
+        ]
+    except ApiError as exc:
+        # The contract names payload.<field>; this body has the fields at the top.
+        fields = {k.removeprefix("payload."): v for k, v in (exc.fields or {}).items()}
+        raise service.invalid(fields) from None
+    state = live_states([drone.id])[0]
+    if state is None or state.get("flight_state") != "LANDED":
+        # Off the ground ARM and TAKEOFF are refused but GOTO is not: it would fly while the
+        # first command shows as refused. A flying drone takes a plain Go to.
+        raise ApiError(409, "drone_not_landed", "Fly-to is for a landed drone: send Go to.")
+    session = db()
+    user_id = principal().user.id
+    stored = [service.store(session, m, user_id=user_id, idempotency_key=None) for m, _ in built]
+    publisher: CommandPublisher = current_app.extensions[PUBLISHER_KEY]
+    outcomes = service.publish_all(publisher, built)
+    sent = [service.settle(session, c, o) for c, o in zip(stored, outcomes, strict=True)]
+    if any(o is not Outcome.CONFIRMED for o in outcomes):
+        confirmed = [c for c, o in zip(sent, outcomes, strict=True) if o is Outcome.CONFIRMED]
+        uncertain = any(o in (Outcome.EXPIRED, Outcome.UNREACHABLE) for o in outcomes)
+        raise ApiError(
+            503,
+            "command_not_sent",
+            "The broker did not confirm every fly-to command.",
+            headers={
+                "X-Confirmed-Command-Ids": ",".join(str(c.id) for c in confirmed),
+                "X-Dispatch-Uncertain": "true" if uncertain else "false",
+            },
+        )
+    response = jsonify({"commands": [command_json(c) for c in sent]})
+    response.status_code = 202
+    return response
 
 
 @blp.route("/drones/<string:drone_id>/commands", methods=["GET"])
