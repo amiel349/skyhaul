@@ -16,7 +16,7 @@ The demo must be public at no cost and with no surprise bill. Traffic is unknown
 - **Gemini by country.** Gemini is offered only to a country on Google's list of available regions for the Gemini API, minus the EEA, the UK and Switzerland, after the notice and the age acknowledgement. Every other country, an unknown country (`XX`) and Tor (`T1`) get the rules parser. The list is data in the copilot, with its source and the date it was copied, and a test pins a few entries. The free-tier key comes from a Google Cloud project with no billing account, so it can never be charged.
 - **Images from CI.** A workflow builds the images on every merge to `main` and pushes them to GitHub's container registry, tagged with the commit. A new package is private even in a public repo: the owner makes each of the five public once, so the VM pulls without credentials. The VM pulls a chosen tag; it never builds.
 - **Secrets stay on the VM.** `scripts/gen-env.sh` generates `.env` on the VM itself. The owner adds the tunnel token and the Gemini key over SSH. No production secret is in git, in CI or on the laptop.
-- **Capacity.** At most 20 simulated drones in all (`SANDBOX_MAX_DRONES_TOTAL=20`): four visitors at once, five drones each. Measured on a laptop, the stack uses about 480 MB with 25 drones.
+- **Capacity.** At most 40 simulated drones in all (`SANDBOX_MAX_DRONES_TOTAL=40`): eight visitors at once, five drones each. Launched at 20; raised on 2026-12-14 after four visitors, two of them crawlers, filled the demo within minutes, while the VM ran 20 drones in 1.6 GB of 3.8 GB at a load under 1.
 - **The domain last.** The owner buys it once everything works. Until then, a Cloudflare quick tunnel gives a temporary public URL for the rehearsal.
 
 ## Consequences

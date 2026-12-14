@@ -1,6 +1,6 @@
 # M7 · Deploying the public demo
 
-The plan behind [ADR 0027](../adr/0027-public-demo-hosting.md). Owner decisions of 2026-12-13: Google Cloud free trial, e2-medium in `us-central1` for 90 days, a cap of 20 drones, Cloudflare Tunnel, the country from `CF-IPCountry`, Gemini's free tier at launch, and the domain bought last.
+The plan behind [ADR 0027](../adr/0027-public-demo-hosting.md). Owner decisions of 2026-12-13: Google Cloud free trial, e2-medium in `us-central1` for 90 days, a cap of 20 drones (raised to 40 on 2026-12-14, ADR 0027), Cloudflare Tunnel, the country from `CF-IPCountry`, Gemini's free tier at launch, and the domain bought last.
 
 ## What runs where
 
@@ -17,7 +17,7 @@ One Compose project, `skyhaul-prod`: `deploy/compose.yaml` plus a new `deploy/co
 - adds `web` (the image the E2E stack already builds from `deploy/web/Dockerfile`) and the tunnel: `cloudflared` with the named tunnel's token (profile `named`) or `cloudflared-quick` for the rehearsal's temporary URL (profile `quick`), both pinned by digest. nginx vouches for whatever `CF-*` headers reach it, so only `cloudflared` may reach `web`: `web` joins a `tunnel` network shared only with `cloudflared`, and a `proxy` network shared only with `api` and `copilot`, and no other. The ingestor, the simulator and the data stores cannot reach `web`. The merged-config check also asserts these memberships;
 - removes every `ports:` entry with `ports: !reset []` on each service that has one. Leaving `ports:` out of an overlay, or writing `ports: []`, keeps the base file's ports (Compose merges lists); only `!reset` removes them;
 - sets `image:` to `ghcr.io/<owner>/skyhaul-<service>:<tag>` and drops `build:`;
-- turns on the demo: `SANDBOX_ENABLED=true`, the `demo` profile, `SANDBOX_MAX_DRONES_TOTAL=20`, `AUTH_COOKIE_SECURE=true`, `TRUSTED_EDGE=cloudflare`;
+- turns on the demo: `SANDBOX_ENABLED=true`, the `demo` profile, `SANDBOX_MAX_DRONES_TOTAL=40`, `AUTH_COOKIE_SECURE=true`, `TRUSTED_EDGE=cloudflare`;
 - sets `restart: unless-stopped`, a memory limit per container, and log rotation (`json-file`, 10 MB × 3).
 
 The VM: Debian 12, Docker Engine and the Compose plugin, a 20 GB balanced disk. Firewall: no ingress from the internet; SSH only through IAP (`gcloud compute ssh --tunnel-through-iap`).

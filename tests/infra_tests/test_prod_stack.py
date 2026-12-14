@@ -43,7 +43,7 @@ def _config(**changes: Any) -> dict[str, Any]:
             "environment": {
                 "AUTH_COOKIE_SECURE": "true",
                 "SANDBOX_ENABLED": "true",
-                "SANDBOX_MAX_DRONES_TOTAL": "20",
+                "SANDBOX_MAX_DRONES_TOTAL": "40",
                 "SANDBOX_DAILY_PER_IP": "10",
                 "TRUSTED_EDGE": "cloudflare",
                 "EDGE_TOKEN": TOKEN,
@@ -155,8 +155,8 @@ def test_the_rehearsals_quick_tunnel_passes_in_place_of_the_named_one() -> None:
         (_env("api", SANDBOX_ENABLED="false"), "api needs SANDBOX_ENABLED=true"),
         (_env("api", TRUSTED_EDGE=""), "api needs TRUSTED_EDGE=cloudflare"),
         (
-            _env("api", SANDBOX_MAX_DRONES_TOTAL="40"),
-            "api's SANDBOX_MAX_DRONES_TOTAL must be at most 20",
+            _env("api", SANDBOX_MAX_DRONES_TOTAL="41"),
+            "api's SANDBOX_MAX_DRONES_TOTAL must be at most 40",
         ),
         (
             _env("api", SANDBOX_DAILY_PER_IP="100000"),
