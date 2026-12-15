@@ -111,8 +111,13 @@ class FleetPageLocators:
 
     @property
     def welcome_card(self) -> Locator:
-        """A visitor's welcome card, shown instead of the fleet until they start a simulation."""
-        return self._page.get_by_test_id("sandbox-screen-welcome")
+        """A visitor's welcome card, over the map until they start a simulation."""
+        return self._page.get_by_role("region", name="Fly a drone fleet", exact=True)
+
+    @property
+    def connection_badge(self) -> Locator:
+        """The connection badge in any state: a visitor with no running simulation has none."""
+        return self._page.get_by_test_id("connection-badge")
 
     @property
     def ask_skyhaul(self) -> Locator:

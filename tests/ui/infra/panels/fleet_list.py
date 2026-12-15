@@ -40,6 +40,16 @@ class FleetListPanelLocators:
     def row(self, drone_id: str) -> Locator:
         return self._root.get_by_test_id(f"fleet-row-{drone_id}")
 
+    @property
+    def simulation_state(self) -> Locator:
+        """A visitor's empty list when their simulation is not running: one line and, where
+        there is one, the button that starts it again."""
+        return self._root.get_by_test_id("fleet-simulation")
+
+    @property
+    def start_again(self) -> Locator:
+        return self.simulation_state.get_by_role("button", name="Start again", exact=True)
+
 
 class FleetListPanel:
     """The list of drones. Other tests' drones are in it too: ask for your own by id."""
