@@ -12,4 +12,15 @@
 #    reason: What fails, and how often.
 #    links:
 #      - https://github.com/OWNER/REPO/issues/1
-entries: []
+entries:
+  - test: tests/ui/test_commands.py::TestDispatcherCommands::test_command_that_gets_no_answer_after_moving_on_pops_up_and_shows_its_drone
+    state: flaky
+    date: 2026-12-15
+    reason: "Passed only after a rerun in 5 runs of E2E main in the 7 days to 2026-12-15 (quarantine bot)."
+    links:
+      - https://github.com/amiel349/skyhaul/issues/298
+      - https://github.com/amiel349/skyhaul/actions/runs/49390041841
+      - https://github.com/amiel349/skyhaul/actions/runs/49387729110
+      - https://github.com/amiel349/skyhaul/actions/runs/49385289569
+      - https://github.com/amiel349/skyhaul/actions/runs/49352495753
+      - https://github.com/amiel349/skyhaul/actions/runs/49338330125
