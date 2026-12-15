@@ -618,12 +618,16 @@ def test_a_finished_mission_can_be_removed(dispatcher: Actor) -> None:
 
 @pytest.mark.usefixtures("sim")
 def test_a_live_mission_cannot_be_removed_and_stays_live(dispatcher: Actor) -> None:
+    # Without LANDED in Redis the launch sends no ARM, the drone NACKs START_MISSION and the
+    # mission is FAILED, so removable, within milliseconds (#305).
+    wait_landed(dispatcher.client, LIVER)
     mission = plan(dispatcher, LIVER)
     assert dispatcher.client.mission.start(mission["id"]).status_code == 202
 
     refused = dispatcher.client.mission.remove(mission["id"])
 
-    assert (refused.status_code, refused.json["error"]) == (409, "mission_live")
+    assert refused.status_code == 409, refused.json
+    assert refused.json["error"] == "mission_live"
     assert dispatcher.client.mission.get(mission["id"]).status_code == 200
 
 
@@ -638,6 +642,7 @@ def test_a_viewer_can_neither_rename_nor_remove(dispatcher: Actor, viewer: Actor
 
 @pytest.mark.usefixtures("sim")
 def test_a_delete_racing_a_start_has_one_winner(dispatcher: Actor) -> None:
+    wait_landed(dispatcher.client, REMOVER)  # a started mission stays live (#305)
     mission = plan(dispatcher)
     barrier = threading.Barrier(2)
     results: dict[str, int] = {}
