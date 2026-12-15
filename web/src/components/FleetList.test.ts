@@ -6,7 +6,7 @@ import { useAuthStore } from "../stores/auth";
 import { useFleetStore } from "../stores/fleet";
 import { useSandboxStore } from "../stores/sandbox";
 import { fakeDb } from "../../tests/fake-db";
-import { droneEndpoints } from "../../tests/fake-endpoints";
+import { droneEndpoints, sandboxEndpoints } from "../../tests/fake-endpoints";
 import { THEMES, axeViolations, useTheme } from "../../tests/axe";
 import { renderComponent } from "../../tests/render";
 import { worker } from "../../tests/worker";
@@ -16,6 +16,16 @@ import FleetList from "./FleetList.vue";
 async function renderList(...drones: ReturnType<typeof droneFaketory.build>[]) {
   fakeDb.drones.add(...drones);
   const { pinia } = await renderComponent(FleetList);
+  await useFleetStore(pinia).loadAll();
+  return pinia;
+}
+
+// Renders FleetList for a visitor whose tab saw their run going, so an ended one is told, not welcomed.
+async function renderVisitorList(current: ReturnType<typeof sandboxFaketory.build>) {
+  fakeDb.sandbox.enable(current);
+  const { pinia } = await renderComponent(FleetList, { user: { role: "visitor" } });
+  sessionStorage.setItem(`skyhaul.sandbox.ran.${useAuthStore(pinia).user?.id}`, "1");
+  await useSandboxStore(pinia).init();
   await useFleetStore(pinia).loadAll();
   return pinia;
 }
@@ -277,12 +287,7 @@ describe("FleetList", () => {
     ["STOPPED", "idle_expired", "Simulation stopped. It ended after a while without activity."],
     ["FAILED", "heartbeat_timeout", "Simulation failed. A drone did not report in time."],
   ] as const)("says why a visitor's %s run ended, and Start again starts one", async (state, error, line) => {
-    fakeDb.sandbox.enable(sandboxFaketory.build({ state, error }));
-    const { pinia } = await renderComponent(FleetList, { user: { role: "visitor" } });
-    // This tab saw the run going, so the end is told rather than a welcome.
-    sessionStorage.setItem(`skyhaul.sandbox.ran.${useAuthStore(pinia).user?.id}`, "1");
-    await useSandboxStore(pinia).init();
-    await useFleetStore(pinia).loadAll();
+    await renderVisitorList(sandboxFaketory.build({ state, error }));
 
     await expect.element(page.getByRole("status").getByText(line, { exact: true })).toBeVisible();
     await userEvent.click(page.getByRole("button", { name: "Start again" }));
@@ -293,6 +298,43 @@ describe("FleetList", () => {
       { normalizeWhitespace: true },
     );
     await expect.element(page.getByRole("button", { name: "Start again" })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [503, "sandbox_capacity", "The demo is busy.", "Try again"],
+    [429, "sandbox_daily_limit", "Daily simulation limit reached.", null],
+  ] as const)("says why a start was refused (%i %s), with its button where there is one", async (status, code, title, action) => {
+    worker.use(sandboxEndpoints.startRefused(status, code));
+    await renderVisitorList(sandboxFaketory.build({ state: "STOPPED" }));
+
+    await userEvent.click(page.getByRole("button", { name: "Start again" }));
+
+    await expect.element(page.getByRole("status").getByText(title, { exact: false })).toBeVisible();
+    if (action) await expect.element(page.getByRole("button", { name: action })).toBeVisible();
+    else await expect.element(page.getByRole("button", { name: /again/ })).not.toBeInTheDocument();
+  });
+
+  it("says when the visitor's simulation cannot be read, and Try again reads it again", async () => {
+    worker.use(sandboxEndpoints.respondWith("get", 500));
+    await renderVisitorList(sandboxFaketory.build({ state: "STOPPED" }));
+    await expect.element(page.getByRole("status").getByText("No simulation. Could not reach your simulation", { exact: true }))
+      .toBeVisible();
+    worker.resetHandlers(...sandboxEndpoints.happyPath);
+
+    await userEvent.click(page.getByRole("button", { name: "Try again" }));
+
+    await expect.element(page.getByRole("status").getByText("Simulation stopped. Nothing is running.", { exact: true })).toBeVisible();
+    expect(fakeDb.sandbox.starts).toEqual([]);
+  });
+
+  it("says nothing about the simulation before the first answer about it", async () => {
+    fakeDb.sandbox.enable(sandboxFaketory.build({ state: "RUNNING" }));
+    const { pinia } = await renderComponent(FleetList, { user: { role: "visitor" } });
+    await useFleetStore(pinia).loadAll();
+    expect(useSandboxStore(pinia).screen).toBe("starting"); // what the store says until it has read the run
+
+    await expect.element(page.getByRole("status").getByText("No drones yet")).toBeVisible();
+    await expect.element(page.getByText(/Starting your simulation/)).not.toBeInTheDocument();
   });
 
   it("says so when the drones cannot be loaded", async () => {
