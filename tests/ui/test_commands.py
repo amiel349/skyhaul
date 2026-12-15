@@ -76,7 +76,7 @@ class TestDispatcherCommands:
         (stored,) = dispatcher.api.drones.commands(courier.id)
         assert (stored.status, stored.nack_reason) == (CommandStatus.NACKED, "BATTERY_TOO_LOW")
 
-    def test_command_that_gets_no_answer_after_moving_on_pops_up_and_shows_its_drone(
+    def test_command_that_gets_no_answer_after_moving_on_reaches_the_bell_and_opens_its_drone(
         self, skyhaul: UiSkyhaul
     ) -> None:
         courier, scout = skyhaul.drones.fake(), skyhaul.drones.fake()
@@ -89,11 +89,13 @@ class TestDispatcherCommands:
         # The dispatcher moves on before the drone's silence becomes TIMED_OUT.
         fleet_page.fleet_list.row(scout.id).select()
 
+        # The bell, not the toast: the toast shows only the newest event of every drone the
+        # dispatcher sees, so parallel tests replace it (issue #298). Its wording and Show are
+        # FlightNotifications.test.ts's.
         notice = f"Arm got no answer from {courier.name}"
-        expect(fleet_page.locators.toast).to_have_text(notice)
         fleet_page.locators.notification_bell.click()
         expect(fleet_page.locators.notification_saying(notice)).to_contain_text("No answer")
-        fleet_page.locators.toast_show(courier.name).click()
+        fleet_page.locators.notification_link(notice).click()
         expect(fleet_page.fleet_list.row(courier.id).locators.root).to_have_attribute(
             "aria-pressed", "true"
         )

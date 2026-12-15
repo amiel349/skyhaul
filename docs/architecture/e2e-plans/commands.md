@@ -44,9 +44,9 @@
 
 ## Missed command failure pops up
 
-**UI · fake drone.** Script NoReply for ARM, send it from the form, wait for it to reach the drone, then select a second drone. When the command times out, check the toast's sentence, the same event in the bell, and that Show selects the first drone again. The overlay's three-second timeout leaves ample time to move on, with no timer in the test. Store and component tests cover the refusal wording, Fly to grouping and AI chat summaries (#281).
+**UI · fake drone.** Script NoReply for ARM, send it from the form, wait for it to reach the drone, then select a second drone. When the command times out, check the event's sentence in the bell and that its link selects the first drone again. Not the toast: it shows only the newest event of every drone the dispatcher sees, so the events of parallel tests replaced it in 5 runs of main (#298). The overlay's three-second timeout leaves ample time to move on, with no timer in the test. Component tests cover the toast's wording and Show; store and component tests cover the refusal wording, Fly to grouping and AI chat summaries (#281).
 
-[test_command_that_gets_no_answer_after_moving_on_pops_up_and_shows_its_drone](../../../tests/ui/test_commands.py)
+[test_command_that_gets_no_answer_after_moving_on_reaches_the_bell_and_opens_its_drone](../../../tests/ui/test_commands.py)
 
 ## ARM and takeoff change real flight state
 
