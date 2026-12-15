@@ -1,8 +1,10 @@
-import { droneFaketory, droneStateEventFaketory, liveStateFaketory, missionFaketory } from "../../tests/faketories";
+import { droneFaketory, droneStateEventFaketory, liveStateFaketory, missionFaketory, sandboxFaketory } from "../../tests/faketories";
 import { page, userEvent } from "vitest/browser";
 import { describe, expect, it, vi } from "vitest";
 import { useFlightOutcomesStore } from "../stores/flightOutcomes";
+import { useAuthStore } from "../stores/auth";
 import { useFleetStore } from "../stores/fleet";
+import { useSandboxStore } from "../stores/sandbox";
 import { fakeDb } from "../../tests/fake-db";
 import { droneEndpoints } from "../../tests/fake-endpoints";
 import { THEMES, axeViolations, useTheme } from "../../tests/axe";
@@ -269,6 +271,28 @@ describe("FleetList", () => {
     await renderList();
 
     await expect.element(page.getByRole("status").getByText("No drones yet")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["STOPPED", "idle_expired", "Simulation stopped. It ended after a while without activity."],
+    ["FAILED", "heartbeat_timeout", "Simulation failed. A drone did not report in time."],
+  ] as const)("says why a visitor's %s run ended, and Start again starts one", async (state, error, line) => {
+    fakeDb.sandbox.enable(sandboxFaketory.build({ state, error }));
+    const { pinia } = await renderComponent(FleetList, { user: { role: "visitor" } });
+    // This tab saw the run going, so the end is told rather than a welcome.
+    sessionStorage.setItem(`skyhaul.sandbox.ran.${useAuthStore(pinia).user?.id}`, "1");
+    await useSandboxStore(pinia).init();
+    await useFleetStore(pinia).loadAll();
+
+    await expect.element(page.getByRole("status").getByText(line, { exact: true })).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Start again" }));
+
+    await expect.poll(() => fakeDb.sandbox.starts).toHaveLength(1);
+    await expect.element(page.getByRole("status")).toHaveTextContent(
+      "Starting your simulation. Your drones are on the way. This usually takes a few seconds.",
+      { normalizeWhitespace: true },
+    );
+    await expect.element(page.getByRole("button", { name: "Start again" })).not.toBeInTheDocument();
   });
 
   it("says so when the drones cannot be loaded", async () => {
