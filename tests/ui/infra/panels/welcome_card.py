@@ -21,8 +21,8 @@ class WelcomeCardLocators:
 
 
 class WelcomeCard:
-    """What a visitor with no live simulation sees in place of the fleet: nothing runs until
-    they press Start simulation. ``root`` is the card's screen."""
+    """What a visitor who has not started a simulation sees over the map, with the rest of the
+    page around it: nothing runs until they press Start simulation. ``root`` is the card."""
 
     def __init__(self, root: Locator) -> None:
         self.locators = WelcomeCardLocators(root)

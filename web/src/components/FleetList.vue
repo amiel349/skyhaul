@@ -1,26 +1,39 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { useAuthStore } from "../stores/auth";
 import type { FleetDrone } from "../stores/fleet";
 import { useEtaStore } from "../stores/eta";
 import { OUTCOMES, useFlightOutcomesStore } from "../stores/flightOutcomes";
 import { useFleetStore } from "../stores/fleet";
 import { useFleetFilterStore, type LinkFilter } from "../stores/fleetFilter";
+import { useSandboxStore } from "../stores/sandbox";
 import { useSelectionStore } from "../stores/selection";
 import { DELAYED } from "../eta/display";
 import BatteryBar from "./BatteryBar.vue";
+import AppButton from "./AppButton.vue";
 import EmptyState from "./EmptyState.vue";
 import { formatAgo, humanize } from "./format";
 import RelTime from "./RelTime.vue";
+import { sandboxLine, sandboxLook } from "./sandboxLook";
 import SegmentedControl, { type SegmentOption } from "./SegmentedControl.vue";
 import StatusChip from "./StatusChip.vue";
 import { useNow } from "./useNow";
 
+const auth = useAuthStore();
 const fleet = useFleetStore();
+const sandbox = useSandboxStore();
 const eta = useEtaStore();
 const filter = useFleetFilterStore();
 const selection = useSelectionStore();
 const now = useNow();
 const outcomes = useFlightOutcomesStore();
+// A visitor's drones are their simulation: when it is not running, the empty list says so, with the
+// button that starts it again. Not before the first answer about it, and not for the welcome (a card
+// over the map says that).
+const sandboxState = computed(() => {
+  if (!auth.isVisitor || !sandbox.ready || sandbox.screen === "welcome") return null;
+  return sandboxLook(sandbox.screen, sandbox.sandbox?.error ?? null, sandbox.problem?.message ?? "");
+});
 const rows = computed(() => filter.visible.map((drone) => ({ drone, outcome: outcomes.forDrone(drone.id) })));
 
 // UP needs no filter: a healthy drone is the normal case. The segmented control only narrows to the lost ones.
@@ -73,6 +86,23 @@ const etaOf = (drone: FleetDrone): string | null => eta.forDrone(drone.id);
     >
       Could not load the drones
     </p>
+    <EmptyState
+      v-else-if="sandboxState && fleet.list.length === 0"
+      :icon="sandboxState.icon"
+      :text="sandboxLine(sandboxState)"
+      role="status"
+      testid="fleet-simulation"
+      :data-state="sandbox.screen"
+    >
+      <AppButton
+        v-if="sandboxState.action"
+        variant="primary"
+        data-testid="fleet-simulation-action"
+        @click="void sandbox.retry()"
+      >
+        {{ sandboxState.action }}
+      </AppButton>
+    </EmptyState>
     <EmptyState
       v-else-if="fleet.loaded.done && fleet.list.length === 0"
       icon="info"

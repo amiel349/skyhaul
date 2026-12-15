@@ -87,7 +87,10 @@ class TestVisitorSimulation:
         # The card shows once the app has read the visitor's simulation: had it started one,
         # the server would hold it by now.
         assert visitor.api.sandbox.current() is None
-        expect(fleet_page.locators.fleet_map).to_have_count(0)
+        # The page is all there around the card, with nothing yet to be live or offline about.
+        expect(fleet_page.locators.fleet_map).to_be_visible()
+        expect(fleet_page.locators.fleet_list).to_be_visible()
+        expect(fleet_page.locators.connection_badge).to_have_count(0)
 
     def test_start_simulation_starts_a_five_drone_simulation_that_patrols(
         self, skyhaul: UiSkyhaul
@@ -192,6 +195,12 @@ class TestVisitorSimulation:
 
         visitor.wait_for_simulation(SandboxState.STOPPED)
         expect(fleet_page.simulation.locators.state).to_have_text("Stopped")
+        # The page stays: the map, and the list that says the run stopped and starts another.
+        expect(fleet_page.fleet_list.locators.simulation_state).to_contain_text(
+            "Simulation stopped."
+        )
+        expect(fleet_page.fleet_list.locators.start_again).to_be_visible()
+        expect(fleet_page.locators.fleet_map).to_be_visible()
         # The rows are gone. The Redis keys are not asserted here: telemetry that was queued
         # before the reset can still be written once the stop has deleted them (issue #149),
         # so a check right after STOPPED would race the ingestor. That the stop deletes them is

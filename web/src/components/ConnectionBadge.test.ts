@@ -1,6 +1,9 @@
 import { page } from "vitest/browser";
 import { describe, expect, it, vi } from "vitest";
 import { useConnectionStore } from "../stores/connection";
+import { useSandboxStore } from "../stores/sandbox";
+import { fakeDb } from "../../tests/fake-db";
+import { sandboxFaketory } from "../../tests/faketories";
 import ConnectionBadge from "./ConnectionBadge.vue";
 import { renderComponent } from "../../tests/render";
 import { axeViolations, THEMES, useTheme } from "../../tests/axe";
@@ -8,6 +11,20 @@ import { axeViolations, THEMES, useTheme } from "../../tests/axe";
 const badge = () => page.getByTestId("connection-badge");
 
 describe("ConnectionBadge", () => {
+  it("shows nothing to a visitor with no running simulation, and Offline once one runs", async () => {
+    fakeDb.sandbox.enable(null);
+    const { pinia } = await renderComponent(ConnectionBadge, { user: { role: "visitor" } });
+    const sandbox = useSandboxStore(pinia);
+    await sandbox.init();
+    useConnectionStore(pinia).set("offline");
+
+    await expect.element(badge()).not.toBeInTheDocument();
+
+    sandbox.applyEvent(sandboxFaketory.build({ state: "RUNNING" }));
+
+    await expect.element(page.getByRole("status")).toMatchTextContent("Offline, data may be stale");
+  });
+
   it("is quiet while the feed is live: a dot and the word Live, no alert and no chip", async () => {
     const { pinia } = await renderComponent(ConnectionBadge);
 

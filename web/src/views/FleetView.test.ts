@@ -7,6 +7,7 @@ import { ROLE_PERMISSIONS } from "../auth/permissions";
 import { useAuthStore } from "../stores/auth";
 import { useFleetStore } from "../stores/fleet";
 import { useMapPickStore } from "../stores/mapPick";
+import { useSandboxStore } from "../stores/sandbox";
 import { useSelectionStore } from "../stores/selection";
 import { THEMES, axeViolations, useTheme } from "../../tests/axe";
 import { fake } from "../../tests/fake-socket";
@@ -502,44 +503,41 @@ describe("FleetView", () => {
     expect(unlisted.map(nameOf)).toEqual([]);
   });
 
-  it("welcomes a visitor with no run, and after Start simulation shows the starting screen until the drones fly", async () => {
+  it("welcomes a visitor with a card over the map, the whole page around it, until the run starts", async () => {
     fakeDb.sandbox.enable();
     await renderViewAs("visitor");
-    await expect.element(page.getByRole("heading", { name: "Fly a drone fleet" })).toBeInTheDocument();
-    await expect.element(page.getByRole("region", { name: "Fleet map" })).not.toBeInTheDocument();
+    const welcome = page.getByRole("region", { name: "Fly a drone fleet" });
+    await expect.element(welcome).toBeVisible();
+    await expect.element(page.getByRole("region", { name: "Fleet map" })).toBeVisible();
+    await expect.element(page.getByRole("searchbox", { name: "Search drones by name or id" })).toBeVisible();
+    await expect.element(page.getByRole("group", { name: "Side panel" })).toBeVisible();
+    // Centred over the map, not over the list or the side panel.
+    const card = welcome.element().getBoundingClientRect();
+    const map = page.getByRole("region", { name: "Fleet map" }).element().getBoundingClientRect();
+    expect(card.left).toBeGreaterThanOrEqual(map.left);
+    expect(card.right).toBeLessThanOrEqual(map.right);
+    expect(Math.abs((card.left + card.right) / 2 - (map.left + map.right) / 2)).toBeLessThan(2);
     expect(fakeDb.sandbox.starts).toEqual([]);
 
     await userEvent.click(page.getByRole("button", { name: "Start simulation" }));
 
-    await expect.element(page.getByRole("heading", { name: "Starting your simulation" })).toBeInTheDocument();
-    await expect.element(page.getByRole("region", { name: "Fleet map" })).not.toBeInTheDocument();
-    await expect.poll(() => fakeDb.sandbox.current?.state).toBe("STARTING");
-    fakeDb.drones.add(droneFaketory.build({ id: `${sandboxFaketory.namespace(1)}-d001`, name: "Sandbox drone 1" }));
-
-    fake.handlers?.onSandboxUpdated(fakeDb.sandbox.move({ state: "RUNNING" }));
-
-    await expect.element(page.getByRole("region", { name: "Fleet map" })).toBeInTheDocument();
-    await expect.element(button(/Sandbox drone 1/).first()).toBeInTheDocument();
-    expect(fakeDb.sandbox.starts).toEqual([{ drone_count: 5, patrols: true }]);
+    await expect.element(welcome).not.toBeInTheDocument();
+    await expect.poll(() => fakeDb.sandbox.starts).toEqual([{ drone_count: 5, patrols: true }]);
   });
 
-  it("replaces the visitor's fleet with the stopped screen when the run ends, and keeps the map to pick on", async () => {
+  it("keeps the visitor's page when the run stops, and keeps the map to pick on", async () => {
     fakeDb.sandbox.enable(sandboxFaketory.build({ drone_count: 1 }));
     const { pinia } = await renderViewAs("visitor");
-    await expect.element(page.getByRole("region", { name: "Fleet map" })).toBeInTheDocument();
+    await expect.poll(() => useSandboxStore(pinia).sandbox?.state).toBe("RUNNING");
 
-    fake.handlers?.onSandboxUpdated(fakeDb.sandbox.move({ state: "STOPPED" }));
-    await expect.element(page.getByRole("heading", { name: "Simulation stopped" })).toBeInTheDocument();
-    await expect.element(page.getByRole("region", { name: "Fleet map" })).not.toBeInTheDocument();
+    fake.handlers?.onSandboxUpdated(fakeDb.sandbox.move({ state: "STOPPED", error: "idle_expired" }));
+
+    await expect.element(page.getByTestId("fleet-simulation")).toHaveAttribute("data-state", "stopped");
+    await expect.element(page.getByRole("region", { name: "Fleet map" })).toBeVisible();
+    await expect.element(page.getByRole("group", { name: "Side panel" })).toBeVisible();
+    await expect.element(page.getByRole("region", { name: "Fly a drone fleet" })).not.toBeInTheDocument();
     useMapPickStore(pinia).startPlacing(5); // what the New simulation dialog does, in the header
     await expect.element(page.getByRole("group", { name: "Pick on map" })).toBeInTheDocument();
-    await expect.element(page.getByRole("region", { name: "Fleet map" })).toBeInTheDocument();
-    await expect.element(page.getByRole("heading", { name: "Simulation stopped" })).not.toBeInTheDocument();
-    // Leaflet redraws its canvas on the next frame: let it, before the map goes away again.
-    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    useMapPickStore(pinia).cancel();
-
-    await expect.element(page.getByRole("heading", { name: "Simulation stopped" })).toBeInTheDocument();
   });
 
   it("shows an admin their simulation beside the normal fleet, and never starts one", async () => {

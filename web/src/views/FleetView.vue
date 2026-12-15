@@ -8,7 +8,7 @@ import FleetList from "../components/FleetList.vue";
 import FleetMap from "../components/FleetMap.vue";
 import MissionPanel from "../components/MissionPanel.vue";
 import PanelSplitter from "../components/PanelSplitter.vue";
-import SandboxScreen from "../components/SandboxScreen.vue";
+import SandboxWelcome from "../components/SandboxWelcome.vue";
 import SegmentedControl, { type SegmentOption } from "../components/SegmentedControl.vue";
 import { ALERTS_MIN, DEFAULTS, useResizable } from "../layout/useResizable";
 import { useAuthStore } from "../stores/auth";
@@ -62,9 +62,10 @@ const SIDES: SegmentOption<"drone" | "missions">[] = [
   { value: "missions", label: "Missions", testid: "side-missions" },
 ];
 
-// A visitor's fleet is their simulation: without a running one, a screen takes its place. Not while
-// start points are being picked, which needs the map. Staff always see the fleet.
-const showScreen = computed(() => auth.isVisitor && sandbox.screen !== null && !mapPick.placing);
+// A visitor who has not started a simulation gets a welcome card over the map, the page around it.
+// Not while start points are being picked, which needs the map. Every other state of the run shows in
+// the header chip and the fleet list. Staff always see the fleet.
+const showWelcome = computed(() => auth.isVisitor && sandbox.screen === "welcome" && !mapPick.placing);
 
 // The URL and the selection follow each other: /drones/:id selects, selecting updates the URL.
 const routeId = () => (typeof route.params.id === "string" ? route.params.id : null);
@@ -147,9 +148,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="page">
-    <SandboxScreen v-if="showScreen" />
     <main
-      v-if="!showScreen"
       class="grid"
       :style="{ '--fleet-w': sizes.fleet + 'px', '--panel-w': sizes.panel + 'px', '--map-h': mapHeight + 'px' }"
     >
@@ -170,6 +169,12 @@ onBeforeUnmount(() => {
         class="area-map"
       >
         <FleetMap />
+        <div
+          v-if="showWelcome"
+          class="welcome"
+        >
+          <SandboxWelcome />
+        </div>
         <PanelSplitter
           :model-value="mapHeight"
           :min="limits.map.min"
@@ -271,6 +276,22 @@ onBeforeUnmount(() => {
 }
 .side {
   order: 3;
+}
+/* The welcome sits in the middle of the map, over it; the list and the side panel stay usable. */
+.area-map {
+  position: relative;
+}
+.welcome {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  height: var(--map-h);
+  pointer-events: none;
+}
+.welcome > * {
+  pointer-events: auto;
 }
 .area-map > :first-child {
   flex: none;
