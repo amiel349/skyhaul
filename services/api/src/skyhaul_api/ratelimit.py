@@ -24,6 +24,7 @@ from flask_limiter import Limiter, RateLimitExceeded, RequestLimit
 from limits.errors import StorageError
 from redis import RedisError
 from skyhaul_fleet_core.keys import sandbox_limit_key
+from skyhaul_fleet_core.models import Role
 
 from skyhaul_api.audit.service import record_now
 from skyhaul_api.auth.guard import principal
@@ -154,6 +155,12 @@ def _sandbox_off() -> bool:
     return not current_app.extensions["skyhaul.config"].sandbox_enabled
 
 
+def _sandbox_off_or_admin() -> bool:
+    """The owner's admin account starts sandboxes without the hourly and daily allowance
+    (owner decision 2026-12-15). The capacity cap and one live sandbox per user still apply."""
+    return _sandbox_off() or principal().role is Role.ADMIN
+
+
 def _visitor_daily_limit(_limit: RequestLimit) -> Response:
     return error_response(
         429, "visitor_daily_limit", "Too many visitor sessions from this address today."
@@ -221,13 +228,13 @@ def init_rate_limits(app: Flask, config: Config) -> Limiter:
     start = limiter.limit(
         SANDBOX_STARTS_PER_USER,
         key_func=user_key,
-        exempt_when=_sandbox_off,
+        exempt_when=_sandbox_off_or_admin,
         deduct_when=_accepted,
     )(start)
     start = limiter.limit(
         _sandbox_daily,
         key_func=ip_key,
-        exempt_when=_sandbox_off,
+        exempt_when=_sandbox_off_or_admin,
         deduct_when=_accepted,
         on_breach=_sandbox_daily_limit,
     )(start)

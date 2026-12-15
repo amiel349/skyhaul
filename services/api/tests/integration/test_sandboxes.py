@@ -240,6 +240,20 @@ def test_the_daily_cap_per_client_ip_is_429_and_counts_only_started_sandboxes(
         on.settle()
 
 
+def test_an_admin_starts_sandboxes_past_the_daily_and_hourly_allowance(
+    api_app: Flask, stack: Stack, monkeypatch: pytest.MonkeyPatch, make_actor: MakeActor
+) -> None:
+    with switch_on_sandboxes(api_app, stack, monkeypatch, sandbox_daily_per_ip=1) as on:
+        visitor, other, admin = (make_actor(role) for role in (Role.VISITOR,) * 2 + (Role.ADMIN,))
+        started(visitor.client.sandbox.start({"drone_count": 1}))
+        assert other.client.sandbox.start().get_json()["error"] == "sandbox_daily_limit"
+        on.settle()
+        # Same address, past the day's allowance, and more starts than the hourly one.
+        for _ in range(6):  # SANDBOX_STARTS_PER_USER is 5/hour
+            started(admin.client.sandbox.start({"drone_count": 1}))
+            on.settle()
+
+
 def test_new_simulation_stops_the_running_one_and_starts_a_new_namespace(
     sandboxes: Sandboxes, make_actor: MakeActor, db_session: Session
 ) -> None:
