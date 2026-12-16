@@ -738,7 +738,12 @@ def test_a_start_that_never_reached_the_broker_fails_the_mission_with_a_pushed_a
         "WARNING",
         "Mission Pier 9 failed: command_not_sent",
     )
-    raised = [e["data"]["id"] for e in pushes() if e["event"] == "alert.raised"]
+    # Only this drone's: the module's simulator and ingestor push other drones' alerts too.
+    raised = [
+        e["data"]["id"]
+        for e in pushes()
+        if e["event"] == "alert.raised" and e["data"]["drone_id"] == drone_id
+    ]
     assert raised == [str(alert.id)]
 
 
