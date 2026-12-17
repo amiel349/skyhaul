@@ -71,9 +71,13 @@ def verify_claims(token: str, secret: str, now: datetime | None = None) -> Token
 
     ``now`` is the app's clock (``skyhaul_api.clock``). PyJWT would check ``exp`` and ``iat``
     against the real time, so those two checks are done here against ``now`` instead, with the
-    same rules: expired once ``exp <= now``, and refused if ``iat`` is in the future.
+    same rules: expired once ``exp <= now``, and refused if ``iat`` is in the future. (``nbf`` is
+    still PyJWT's, on real time; the API issues none.) A malformed claim is an
+    ``InvalidTokenError``, never another exception.
     """
     now = now or datetime.now(UTC)
+    if now.tzinfo is None:  # a caller bug: fail loudly, not as a refused token
+        raise ValueError("now must be timezone-aware")
     try:
         claims = jwt.decode(
             token,
@@ -92,5 +96,6 @@ def verify_claims(token: str, secret: str, now: datetime | None = None) -> Token
         return TokenClaims(uuid.UUID(str(claims["sub"])), expires_at)
     except InvalidTokenError:
         raise
-    except (jwt.InvalidTokenError, ValueError, TypeError):
+    except (jwt.InvalidTokenError, ValueError, TypeError, OverflowError, OSError):
+        # PyJWT refused it, or ``exp`` or ``iat`` is not a time (a huge number, infinity).
         raise InvalidTokenError from None
