@@ -15,7 +15,7 @@ reason. Audit entries never hold the token, the CSRF token or a cookie header.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any, Final
 
 from flask import Response, current_app, jsonify, request
@@ -36,6 +36,7 @@ from skyhaul_api.auth.guard import principal
 from skyhaul_api.auth.passwords import hash_password, needs_rehash, verify_dummy, verify_password
 from skyhaul_api.auth.permissions import public, require
 from skyhaul_api.auth.tokens import expiry, issue_for
+from skyhaul_api.clock import utcnow
 from skyhaul_api.config import Config
 from skyhaul_api.database import db
 from skyhaul_api.errors import ApiError, error_response
@@ -111,7 +112,7 @@ def login() -> Response:
 
     if needs_rehash(stored_hash):
         user.password_hash = hash_password(body["password"])
-    now = datetime.now(UTC)
+    now = utcnow()
     _revoke_presented_cookie(session, now)
     issued = sessions.start(session, user, now, _config())
     record(
@@ -154,7 +155,7 @@ def start_visitor_session() -> Response:
         raise UnsupportedMediaType()
     load_body(VisitorSessionSchema())
     session = db()
-    now = datetime.now(UTC)
+    now = utcnow()
     _revoke_presented_cookie(session, now)
     user = visitors.create(session)
     issued = sessions.start(session, user, now, _config())
@@ -194,7 +195,7 @@ def start_visitor_session() -> Response:
 @public
 def refresh_session() -> Response:
     session = db()
-    now = datetime.now(UTC)
+    now = utcnow()
     token = request.cookies.get(REFRESH_COOKIE, "")
     csrf = request.headers.get(CSRF_HEADER, "")
     try:
@@ -252,7 +253,7 @@ def logout() -> Response:
     user_id = None
     if token:
         try:
-            user_id = sessions.revoke_family(session, token, csrf, datetime.now(UTC))
+            user_id = sessions.revoke_family(session, token, csrf, utcnow())
         except sessions.CsrfFailed:
             session.rollback()
             raise _csrf_failed() from None

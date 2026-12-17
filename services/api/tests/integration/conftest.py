@@ -37,6 +37,7 @@ from skyhaul_api.sandbox import REAPER_KEY, SANDBOX_KEY, init_sandboxes, stop_sa
 from skyhaul_api.sandbox.manager import SandboxManager
 from skyhaul_api.sandbox.reaper import Reaper
 from skyhaul_contracts.topology import declare_ingestor_queue, declare_topology
+from skyhaul_fleet_core.clock import Clock
 from skyhaul_fleet_core.migrate import alembic_config
 from skyhaul_fleet_core.models import LIVE_SANDBOX_STATES, Role, Sandbox, SandboxState, User
 from sqlalchemy import create_engine, update
@@ -123,12 +124,13 @@ def api_app(stack: Stack) -> Iterator[Flask]:
 
 
 @pytest.fixture
-def make_app() -> Iterator[Callable[[Config], Flask]]:
-    """Builds an API app from a config; every app is stopped after the test, also a failed one."""
+def make_app() -> Iterator[Callable[..., Flask]]:
+    """Builds an API app from a config (and a clock, when the test moves time); every app is
+    stopped after the test, also a failed one."""
     apps: list[Flask] = []
 
-    def make(config: Config) -> Flask:
-        app = create_app(config)
+    def make(config: Config, clock: Clock | None = None) -> Flask:
+        app = create_app(config, clock=clock)
         apps.append(app)
         return app
 

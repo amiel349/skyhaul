@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import os
 import sys
-from datetime import UTC, datetime
 from pathlib import Path
 
 import click
@@ -28,6 +27,7 @@ from skyhaul_api.audit.service import record
 from skyhaul_api.auth import sessions as refresh_sessions
 from skyhaul_api.auth import visitors
 from skyhaul_api.auth.passwords import hash_password, verify_password
+from skyhaul_api.clock import utcnow
 from skyhaul_api.database import SESSIONS_KEY
 from skyhaul_api.openapi import export_spec, spec_differences
 from skyhaul_api.users.schemas import NEW_PASSWORD_MIN, PASSWORD_MAX, UserCreateSchema
@@ -181,7 +181,7 @@ def prune_sessions_command() -> None:
     if sessions is None:
         raise click.ClickException("this app has no database; use skyhaul_api:create_app")
     with sessions() as session:
-        deleted = refresh_sessions.prune(session, datetime.now(UTC))
+        deleted = refresh_sessions.prune(session, utcnow())
         session.commit()
     click.echo(f"pruned {deleted} expired refresh tokens")
 
@@ -193,7 +193,7 @@ def prune_visitors_command() -> None:
     if sessions is None:
         raise click.ClickException("this app has no database; use skyhaul_api:create_app")
     with sessions() as session:
-        deleted = visitors.prune(session, datetime.now(UTC))
+        deleted = visitors.prune(session, utcnow())
         session.commit()
     click.echo(f"pruned {deleted} visitor users")
 

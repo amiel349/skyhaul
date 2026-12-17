@@ -28,6 +28,7 @@ from skyhaul_api.auth.tokens import (
     AUDIENCE,
     ISSUER,
     TOKEN_TTL,
+    ExpiredTokenError,
     InvalidTokenError,
     issue_token,
     verify_token,
@@ -74,6 +75,19 @@ def test_a_token_lasts_15_minutes_and_carries_every_claim() -> None:
     assert set(claims) == {"iss", "aud", "sub", "role", "iat", "exp", "jti"}
     assert claims["exp"] - claims["iat"] == 15 * 60
     assert verify_token(token, SECRET) == user_id
+
+
+def test_a_token_expires_on_the_clock_it_is_checked_against_not_on_real_time() -> None:
+    user_id = uuid.uuid4()
+    issued = datetime(2031, 1, 1, tzinfo=UTC)  # years from now: real time would call it valid
+    token = issue_token(user_id, "viewer", SECRET, now=issued)
+
+    assert verify_token(token, SECRET, issued) == user_id
+    assert verify_token(token, SECRET, issued + TOKEN_TTL - timedelta(seconds=1)) == user_id
+    with pytest.raises(ExpiredTokenError):
+        verify_token(token, SECRET, issued + TOKEN_TTL)
+    with pytest.raises(InvalidTokenError):  # issued in the future of that clock
+        verify_token(token, SECRET, issued - timedelta(seconds=1))
 
 
 @pytest.mark.parametrize(

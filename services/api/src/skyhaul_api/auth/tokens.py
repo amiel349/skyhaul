@@ -61,13 +61,19 @@ def expiry(issued: datetime, not_after: datetime | None = None) -> datetime:
     return expires if not_after is None else min(expires, not_after)
 
 
-def verify_token(token: str, secret: str) -> uuid.UUID:
+def verify_token(token: str, secret: str, now: datetime | None = None) -> uuid.UUID:
     """The user id of a valid token. Only HS256 is accepted, so ``alg: none`` fails."""
-    return verify_claims(token, secret).user_id
+    return verify_claims(token, secret, now).user_id
 
 
-def verify_claims(token: str, secret: str) -> TokenClaims:
-    """The user id and expiry of a valid token. ``ExpiredTokenError`` if it has expired."""
+def verify_claims(token: str, secret: str, now: datetime | None = None) -> TokenClaims:
+    """The user id and expiry of a valid token. ``ExpiredTokenError`` if it has expired.
+
+    ``now`` is the app's clock (``skyhaul_api.clock``). PyJWT would check ``exp`` and ``iat``
+    against the real time, so those two checks are done here against ``now`` instead, with the
+    same rules: expired once ``exp <= now``, and refused if ``iat`` is in the future.
+    """
+    now = now or datetime.now(UTC)
     try:
         claims = jwt.decode(
             token,
@@ -75,11 +81,16 @@ def verify_claims(token: str, secret: str) -> TokenClaims:
             algorithms=[ALGORITHM],
             audience=AUDIENCE,
             issuer=ISSUER,
-            options={"require": REQUIRED_CLAIMS},
+            options={"require": REQUIRED_CLAIMS, "verify_exp": False, "verify_iat": False},
         )
         expires_at = datetime.fromtimestamp(int(claims["exp"]), UTC)
+        issued_at = datetime.fromtimestamp(int(claims["iat"]), UTC)
+        if issued_at > now:
+            raise InvalidTokenError
+        if expires_at <= now:
+            raise ExpiredTokenError
         return TokenClaims(uuid.UUID(str(claims["sub"])), expires_at)
-    except jwt.ExpiredSignatureError:
-        raise ExpiredTokenError from None
+    except InvalidTokenError:
+        raise
     except (jwt.InvalidTokenError, ValueError, TypeError):
         raise InvalidTokenError from None

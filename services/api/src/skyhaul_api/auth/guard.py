@@ -26,6 +26,7 @@ from skyhaul_api.auth.permissions import (
     is_sandbox_only,
 )
 from skyhaul_api.auth.tokens import InvalidTokenError, verify_token
+from skyhaul_api.clock import utcnow
 from skyhaul_api.config import Config
 from skyhaul_api.database import db
 from skyhaul_api.errors import ApiError
@@ -87,7 +88,7 @@ def _authenticate() -> User:
     if not header.startswith(BEARER):
         raise _unauthorized()
     try:
-        user_id = verify_token(header.removeprefix(BEARER).strip(), _secret())
+        user_id = verify_token(header.removeprefix(BEARER).strip(), _secret(), utcnow())
     except InvalidTokenError:
         raise _unauthorized() from None
     user = db().get(User, user_id)
