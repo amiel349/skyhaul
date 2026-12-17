@@ -7,16 +7,21 @@ import re
 import threading
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 from api_support.skyhaul_client import SkyhaulClient
 from flask import Flask
+from skyhaul_api.auth.tokens import TOKEN_TTL
+from skyhaul_fleet_core.clock import FakeClock
 from skyhaul_fleet_core.models import AuditEntry, RefreshToken, Role, User
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 from werkzeug.test import TestResponse
+
+from .conftest import Stack
 
 pytestmark = pytest.mark.integration
 
@@ -119,18 +124,31 @@ def test_refresh_returns_a_new_access_token_and_rotates_the_cookie(
     assert "Set-Cookie" not in again.headers
 
 
+@dataclass
+class Clocked:
+    """An app whose clock only the test moves, and a client without a cookie jar for it."""
+
+    client: SkyhaulClient
+    clock: FakeClock
+
+    def sign_in(self, user: User, password: str) -> Login:
+        return Login(self.client.auth.login(user.email, password))
+
+
+@pytest.fixture
+def clocked(stack: Stack, make_app: Callable[..., Flask]) -> Clocked:
+    clock = FakeClock(wall_start=datetime.now(UTC))
+    return Clocked(SkyhaulClient(make_app(stack.config(), clock), use_cookies=False), clock)
+
+
 def test_reuse_after_the_grace_window_revokes_the_family(
-    client: SkyhaulClient, login: SignIn, make_user: MakeUser, db_session: Session
+    clocked: Clocked, make_user: MakeUser, password: str, db_session: Session
 ) -> None:
+    client = clocked.client
     user = make_user(Role.VIEWER)
-    first = login(user)
+    first = clocked.sign_in(user, password)
     current = Login(client.auth.refresh(first.token, first.csrf))
-    db_session.execute(
-        update(RefreshToken)
-        .where(RefreshToken.user_id == user.id, RefreshToken.used_at.is_not(None))
-        .values(used_at=datetime.now(UTC) - timedelta(seconds=11))
-    )
-    db_session.commit()
+    clocked.clock.advance(11)  # the grace window is 10 s
     mark = last_audit_id(db_session)
 
     replay = client.auth.refresh(first.token, first.csrf)
@@ -155,6 +173,19 @@ def test_missing_or_wrong_csrf_is_403_and_rotates_nothing(
     assert len(rows) == 1
     assert rows[0].used_at is None
     assert client.auth.refresh(session.token, session.csrf).status_code == 200
+
+
+def test_an_access_token_stops_working_when_the_apps_clock_passes_its_expiry(
+    clocked: Clocked, make_user: MakeUser, password: str
+) -> None:
+    session = clocked.sign_in(make_user(Role.VIEWER), password)
+    token = clocked.client.auth.refresh(session.token, session.csrf).get_json()["access_token"]
+    me = clocked.client.with_token(token)
+
+    clocked.clock.advance(TOKEN_TTL.total_seconds() - 1)
+    assert me.auth.me().status_code == 200
+    clocked.clock.advance(1)
+    assert me.auth.me().status_code == 401
 
 
 @pytest.mark.parametrize("case", ["unknown", "expired", "revoked", "inactive", "no-cookie"])

@@ -12,9 +12,10 @@ Rate-limit windows are Redis TTLs set by the limiter library; no Python clock mo
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Final, cast
 
-from flask import Flask
+from flask import Flask, current_app
 from skyhaul_fleet_core.clock import Clock
 
 CLOCK_KEY: Final = "skyhaul.clock"
@@ -22,3 +23,8 @@ CLOCK_KEY: Final = "skyhaul.clock"
 
 def app_clock(app: Flask) -> Clock:
     return cast(Clock, app.extensions[CLOCK_KEY])
+
+
+def utcnow() -> datetime:
+    """The app's wall time, for code that runs inside a request or an app context."""
+    return app_clock(current_app).utcnow()

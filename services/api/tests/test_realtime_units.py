@@ -26,6 +26,7 @@ from skyhaul_api.realtime.socket import (
     stale_sids,
 )
 from skyhaul_api.tenancy import STAFF_ROLES, Principal
+from skyhaul_fleet_core.clock import SystemClock
 from skyhaul_fleet_core.models import Command, CommandStatus, Role, User
 from sqlalchemy.orm import sessionmaker
 
@@ -225,7 +226,7 @@ def test_the_socket_handshake_accepts_the_pages_own_origin_with_the_scheme_nginx
     sends X-Forwarded-Proto from its own variable on the demo host only (ADR 0027). Engine.io's
     default origin check, which init_socketio relies on, must then accept the https origin."""
     app = Flask(__name__)
-    init_socketio(app, sessionmaker(), "j" * 32, SessionRegistry())
+    init_socketio(app, sessionmaker(), "j" * 32, SessionRegistry(), SystemClock())
     headers = {"Origin": origin} | (
         {"X-Forwarded-Proto": forwarded_proto} if forwarded_proto else {}
     )
