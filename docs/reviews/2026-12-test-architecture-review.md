@@ -21,8 +21,8 @@ Read-only audit of the Skyhaul test suite. Scope, in order: UI E2E, API E2E, int
 |---|---:|---|---|
 | UI E2E | 7/10 | Strong framework, real proofs, too big and too slow-moving at the edges | 14 of the last 60 E2E runs needed a rerun. One retry turned a real HTTP 500 into a pass. |
 | API E2E | 6/10 | Real and correct, but thin. The UI suite carries server proofs that belong here. | No mission, alert, session or visitor-isolation flow at the API layer |
-| Integration | 7/10 | Excellent infrastructure cases, but one module is a hidden E2E suite | `services/api/tests/integration/test_missions.py` shares one simulator and ingestor across 13 drones. It caused 2 of the last 3 CI failures. |
-| Component | 8/10 | Best layer: real browser, typed fakes, accessible queries | 33 of 52 component test files push state into Pinia directly, so they bypass the socket fake |
+| Integration | 7/10 | Excellent infrastructure cases, but one module is a hidden E2E suite | `services/api/tests/integration/test_missions.py` shares one simulator and ingestor across 12 drones. It caused 2 of the last 3 CI failures. |
+| Component | 8/10 | Best layer: real browser, typed fakes, accessible queries | 19 of 52 component test files push state into Pinia directly, so they bypass the socket fake |
 
 ---
 
@@ -120,10 +120,10 @@ Smaller points:
 
 Only partly. The plans (`docs/architecture/e2e-plans/README.md`) list **0 API tests** for alerts, missions, sessions and visitors. Every server-side cross-service proof for those domains lives in the browser suite. That inverts the rule in `choosing-tests`: "first ask whether layers 3 plus 6 already prove it". Examples that fit here better:
 
-- Mission ACTIVE, then ABORTED with RETURN_HOME, then the drone landed at home. Today this is `tests/ui/test_missions.py:107` with a browser attached.
+- Mission ACTIVE, then ABORTED with RETURN_HOME, then the drone landed at home. Today this is `tests/ui/test_missions.py:108` with a browser attached.
 - Visitor A gets 404 for visitor B's drone. Today this sits inside a two-browser UI test (`test_visitor_isolation.py:81-83`).
 - The server refuses a signed-out refresh token. Today this is `test_session.py:63-65`. `skyhaul.sessions` already works without a browser.
-- `choosing-tests` names "API E2E for the 403" for a viewer's command. Only the chat 403 exists (`test_http_edge.py:48`).
+- At the time of this review, `choosing-tests` named "API E2E for the 403" for a viewer's command, and only the chat 403 existed (`test_http_edge.py:48`). The refactor plan moves endpoint rules such as this 403 to the API layer, and the skill now says so.
 
 ### Are the tests real?
 
@@ -195,7 +195,7 @@ What is good:
 
 What must change:
 
-- **Pushes skip the socket.** 33 of 52 component test files call store methods directly (`applyUpdate`, `applyState`, `applyEvent`; for example `FleetMap.test.ts` 27 times, `MissionDetail.test.ts` 13, `TryThis.test.ts` 12). The skill says "the socket is faked with `fake-socket.ts`, which tests drive by calling the registered handlers", and "reaching into [the store] is not [fine]". Through the store, a renamed socket event or a broken event-to-store mapping still passes every component test. Add one `fakeSocket.push("drone.state", …)` helper and use it everywhere.
+- **Pushes skip the socket.** 19 of 52 component test files call a store's `apply*` methods directly (`applyUpdate`, `applyState`, `applyEvent`; for example `FleetMap.test.ts` 22 times, `MissionDetail.test.ts` 10, `TryThis.test.ts` 12). More files touch a store for setup (`loadAll`, `select`, `set`), which is fine. The skill says "the socket is faked with `fake-socket.ts`, which tests drive by calling the registered handlers", and "reaching into [the store] is not [fine]". Through the store, a renamed socket event or a broken event-to-store mapping still passes every component test. Add one `fakeSocket.push("drone.state", …)` helper and use it everywhere.
 
 ### Are the tests real? Weak points
 
@@ -221,7 +221,7 @@ No tautologies were found in the files I sampled: `CommandForm`, `BatteryBar`, `
 | 2 | File the `POST /api/v1/sandbox` 500 (run 49495716496, correlation id in the log). Make any 5xx during an E2E test a non-retried failure, or at least list it in the results ledger. | UI E2E policy | S |
 | 3 | Fix `SimProcess.logs()`: skip an unterminated last line and give stderr its own file. Today's `main` is red because of it. | Integration | S |
 | 4 | Remove the shared running simulator from `services/api/tests/integration/test_missions.py`: one namespace-scoped simulator per test, or move the flying cases to API E2E. | Integration | M |
-| 5 | Move server-side proofs down to API E2E: mission abort to home, visitor 404 isolation, signed-out refresh refused, viewer 403 on a command. Then cut the UI versions to the page-only part. | API and UI E2E | M |
+| 5 | Move server-side proofs down to API E2E: mission abort to home, visitor 404 isolation, signed-out refresh refused. Then cut the UI versions to the page-only part. (A viewer's 403 on a command is an endpoint rule: it belongs to the API layer, see `docs/architecture/test-layers-refactor.md`.) | API and UI E2E | M |
 | 6 | Bring the UI suite back toward the 15-journey budget. Delete or move the six component-level checks in the UI table above. Reduce `real_sim` to the set the skill names. | UI E2E | M |
 | 7 | Replace the sleep-based "nothing changed" checks (`test_commands.py:336`, `test_missions.py:496`, `web/src/stores/missions.test.ts:481`) with fences, as `test_realtime.py` does. | Integration, unit | S |
 | 8 | Add a `fakeSocket.push` helper and route component-test pushes through it instead of `store.apply*`. | Component | M |

@@ -37,7 +37,7 @@ The single source for how E2E tests are written here. Whether a check belongs at
 | "Acknowledged by you at ..." is worded and formatted this way | component (`AlertList.test.ts`) |
 | The server answers a viewer's action with 403 | API layer (`services/api/tests/api/`, see `choosing-tests`) |
 
-So no E2E assertion on enabled or disabled controls, controls hidden per role, labels, validation messages or formatting. Asserting that a value arrived (`ACKED`, `ACTIVE`, an email) is the outcome of a flow, not a formatting check. The API suite stays smoke-level: that the deployed services are wired together, not every rule of an endpoint. Every rule of an endpoint belongs to the API layer in `services/api/tests/api/`. No E2E test or framework module imports a service package (`skyhaul_api`, `skyhaul_ingestor`, `skyhaul_drone_sim`): the framework may use `skyhaul_contracts` and the key and namespace helpers of `skyhaul_fleet_core`, nothing else.
+So no E2E assertion on enabled or disabled controls, controls hidden per role, labels, validation messages or formatting. Asserting that a value arrived (`ACKED`, `ACTIVE`, an email) is the outcome of a flow, not a formatting check. The API suite stays smoke-level: that the deployed services are wired together, not every rule of an endpoint. Every rule of an endpoint belongs to the API layer in `services/api/tests/api/`. No E2E test or framework module imports a service package (`skyhaul_api`, `skyhaul_ingestor`, `skyhaul_drone_sim`): the framework may use `skyhaul_contracts` and the `keys`, `namespaces` and `live_state` read helpers of `skyhaul_fleet_core`, nothing else.
 
 ## A suite, annotated
 

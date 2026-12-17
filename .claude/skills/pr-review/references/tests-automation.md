@@ -45,7 +45,7 @@ Applies to `tests/**`, `**/tests/**`, `web/**/*.spec.ts` and `web/**/*.test.ts`.
 - A fault comes from a named seam in `api_support/faults.py`, a `yield` fixture that names the hook it uses. An inline patch of production code is blocking.
 - Expected values are written in the test or come from a table a unit test pins (`api_support/expected.py`), never from production code such as `has_permission`.
 - Setup goes through the API or a named `api_support/seed.py` helper; reads of what was stored go through named `api_support/stored.py` queries.
-- See `choosing-tests` (layer boundaries) and `docs/architecture/test-layers-refactor.md`. Until that plan's phase 4, existing mixed files may stay, but a PR must not add tests to them.
+- **Transition:** `services/api/tests/api/` and the `faults`, `seed`, `expected` and `stored` modules do not exist until phases 2 and 3 of `docs/architecture/test-layers-refactor.md`. Until then a new endpoint test goes in a new HTTP-only file under `services/api/tests/integration/` and may use `db_session` and the existing fixtures for setup; the seam, seed and `stored` rules above apply once those modules exist. Calling service code as the thing under test, or taking expected values from production code, is blocking now. Existing mixed files may stay, but a PR must not add tests to them. See `choosing-tests` (layer boundaries).
 
 ## Evidence and flakiness
 - On failure: trace, screenshot and logs filtered by `correlation_id` are attached to the report.

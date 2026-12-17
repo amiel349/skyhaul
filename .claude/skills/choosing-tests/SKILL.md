@@ -24,7 +24,11 @@ The rule from CLAUDE.md: **prove each behaviour at the lowest layer that can pro
 
 Roughly the pyramid: many unit and component tests, fewer integration, API-layer and contract tests, a handful of API E2E flows, about 15 UI E2E journeys at most.
 
-> **Transition (`docs/architecture/test-layers-refactor.md`).** Until phase 4 of that plan lands, many API-layer tests still sit in `services/api/tests/integration/`, and some unit tests sit loose in `services/{api,copilot,fleet_core}/tests/`. Write **new** tests in the target folders and by the boundaries below. Do not add a test to a mixed file (one that both sends requests and calls service code); put the new test in the right layer, or split the file first.
+> **Transition (`docs/architecture/test-layers-refactor.md`).** The folders `services/*/tests/unit/` (for `api`, `copilot`, `fleet_core`) and `services/api/tests/api/`, and the `api_support` modules `faults`, `seed`, `expected` and `stored`, are **targets: they do not exist yet**. Phase 2 of the plan creates the folders, phase 3 the modules. Until then:
+> - a new unit test of those three services goes beside the existing loose ones;
+> - a new endpoint test goes in a **new HTTP-only file** under `services/api/tests/integration/`. It may use `db_session` and the existing fixtures for setup, but it does not call service code as the thing under test and does not take its expected values from production code;
+> - a new integration test calls production functions and sends no request;
+> - no test is added to a mixed file (one that both sends requests and calls service code).
 
 ## Decide in this order
 
@@ -52,7 +56,7 @@ Each layer touches only what it needs. Phase 1 of the refactor plan adds a check
 | **Unit** | call production code with plain inputs; build what it can instead of mocking | start a container, open a socket, carry the `integration` marker |
 | **Integration** | call the production function or class under test directly, with real Postgres, Redis or RabbitMQ; build inputs with production models and builders; assert on rows, keys, queues, confirms, `EXPLAIN` plans | build the Flask app; import `api_support`, `create_app`, `flask.testing`, a Socket.IO client, `httpx` or `requests`; send any request |
 | **API** | build the app with `create_app` and `Config`; send HTTP requests and Socket.IO events through `api_support`; set up through the API or a named `api_support.seed` helper; inject a fault only through a named `api_support.faults` fixture; read what was stored through named `api_support.stored` queries | import any other production code (`skyhaul_api`, `skyhaul_fleet_core`, `skyhaul_ingestor`) or `sqlalchemy`, `redis`, `pika`; use `monkeypatch` or `db_session`; take the expected answer from production code (for example `has_permission`: use the `api_support.expected` table); run the ingestor or the simulator |
-| **API E2E / UI E2E** | what the `e2e-tests` skill allows: the deployed stack, fake drones, the simulator's control API, named read-only queries | import a service package (`skyhaul_api`, `skyhaul_ingestor`, `skyhaul_drone_sim`); check one endpoint's rules (API layer) or a label or control state (component) |
+| **API E2E / UI E2E** | what the `e2e-tests` skill allows: the deployed stack, fake drones, the simulator's control API, named read-only queries; `skyhaul_contracts`, and from `skyhaul_fleet_core` only its `keys`, `namespaces` and `live_state` read helpers | import a service package (`skyhaul_api`, `skyhaul_ingestor`, `skyhaul_drone_sim`); check one endpoint's rules (API layer) or a label or control state (component) |
 
 - **Starting a service is not testing it.** The app factory and config types are the only production imports of the API layer.
 - **A seam is not a patch.** A fault seam lives in `api_support/faults.py`, names the production hook it uses in its docstring, and is a `yield` fixture that undoes itself. A test that needs a new fault adds a seam; it does not patch code inline.
@@ -96,7 +100,7 @@ Each layer touches only what it needs. Phase 1 of the refactor plan adds a check
 - An integration test that asserts business rules instead of real infrastructure behaviour.
 - An integration test that builds the app or sends a request: it is an API-layer test.
 - An API-layer test that imports a service function, patches production code, writes to the database itself, or asks production code what the answer should be.
-- An API-layer or integration module that runs the ingestor or the simulator: it is system E2E in disguise.
+- An API-layer or integration module that runs another service (the ingestor, the simulator) beside the code under test, with state shared across tests: it is system E2E in disguise. A service's own integration tests may run that service.
 - A test that passes when the feature is deleted (assertion too weak).
 - A sleep instead of a wait on state.
 - The same case written at three layers.

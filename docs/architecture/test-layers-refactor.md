@@ -4,7 +4,7 @@ Status: proposed · 2026-12-17 · from the review in [`docs/reviews/2026-12-test
 
 ## Why
 
-Each test layer should prove one kind of thing and touch only what that kind needs. Today two layers are mixed. `services/api/tests/integration/` holds both tests that call production functions against real infrastructure and tests that send HTTP requests to the API. Of its 20 files, 3 are function-level only, 3 are HTTP only, and 14 do both. Some of those also run the ingestor or the simulator, which makes them small end-to-end suites. No check stops this, so the layers blur a little more with every PR.
+Each test layer should prove one kind of thing and touch only what that kind needs. Today two layers are mixed. `services/api/tests/integration/` holds both tests that call production functions against real infrastructure and tests that send HTTP requests to the API. Of its 20 files, 3 call production functions and send no request (one of them still borrows a helper from `api_support`), 4 send requests and call no service code (but write to the database directly for setup), and 13 do both. Some of those also run the ingestor or the simulator, which makes them small end-to-end suites. No check stops this, so the layers blur a little more with every PR.
 
 The goal is a layer that can be read from the path, a rule for what each layer may touch, and a check in `make test-infra` that enforces the rule.
 
@@ -74,7 +74,7 @@ Each phase is one or more small PRs that keep `make check`, `make test-integrati
    - a file under `*/tests/unit/` uses Testcontainers or the `integration` marker;
    - a file under `*/tests/integration/` imports `api_support`, `create_app`, `flask.testing`, `socketio`, `httpx` or `requests`;
    - a file under `*/tests/api/` imports anything from `skyhaul_api`, `skyhaul_fleet_core` or `skyhaul_ingestor` except `create_app` and config types, imports `sqlalchemy`, `redis` or `pika`, or asks for the `monkeypatch` or `db_session` fixture;
-   - a file under `tests/api/` or `tests/ui/` imports a service package (`skyhaul_api`, `skyhaul_ingestor`, `skyhaul_drone_sim`). The framework in `tests/infra` may still import `skyhaul_contracts` and the key and namespace helpers of `skyhaul_fleet_core`.
+   - a file under `tests/api/`, `tests/ui/` or `tests/infra/` imports a service package (`skyhaul_api`, `skyhaul_ingestor`, `skyhaul_drone_sim`), or anything from `skyhaul_fleet_core` other than its `keys`, `namespaces` and `live_state` read helpers. `skyhaul_contracts` is allowed: the fake drone speaks the contract.
 3. Seed `tests/infra_tests/layer_boundaries_allowlist.txt` with today's violations, one `path: rule` per line. The check also fails on an allowlist entry that no longer violates, so the list can only shrink.
 
 Effort: S.
@@ -82,11 +82,12 @@ Effort: S.
 ### Phase 2 · Layout, with no test changes
 
 1. Move the loose unit tests into `unit/`:
-   - `services/api/tests/test_*_units.py` (15 files) → `services/api/tests/unit/`, dropping the `_units` suffix
+   - `services/api/tests/test_*_units.py` (9 files) → `services/api/tests/unit/`, dropping the `_units` suffix
+   - the other loose API tests: `test_auth_limits_config.py`, `test_client_ip.py`, `test_config.py`, `test_errors.py`, `test_health.py` → `services/api/tests/unit/`; `test_openapi_spec.py` → `services/api/tests/contract/` (it is a contract test by `choosing-tests`' table)
    - `services/copilot/tests/test_*.py` (13) → `services/copilot/tests/unit/`
    - `services/fleet_core/tests/test_*.py` (2) → `services/fleet_core/tests/unit/`
 2. Create `services/api/tests/api/` with domain folders and its own `conftest.py`. The shared stack fixtures move to `services/api/tests/conftest.py`, so both layers use them.
-3. `git mv` the three files that are already HTTP only: `test_feedback.py`, `test_session_refresh.py`, `test_telemetry.py`. Their direct database and Redis writes are still on the allowlist; phase 3 removes them.
+3. `git mv` the four files that call no service code: `test_feedback.py`, `test_session_refresh.py`, `test_telemetry.py`, `test_readyz.py`. Their direct database and Redis writes stay on the allowlist until phase 3 replaces them.
 4. Check that `scripts/coverage_floors.toml`, `scripts/count_tests.py` and the `pythonpath` in `pyproject.toml` still find everything.
 
 Effort: S.
@@ -101,34 +102,36 @@ Effort: M, spread over phase 4.
 
 One PR per row, or a few rows per PR. "Kind" refers to the review's list: (b) production code computes the expected value, (c) production code or direct writes do the setup, (d) a production function is the thing tested inside an HTTP file, (e) production code is patched to inject a fault.
 
-| File (today) | Goes to | Work |
+| File (today) | Goes to | Work (kinds; `db` = direct `db_session` uses, `mp` = `monkeypatch` uses) |
 |---|---|---|
-| `test_alert_removal_storage.py` | `integration/alerts/` | none: already function-level |
-| `test_broker_init.py` | `integration/broker/` | none |
+| `test_alert_removal_storage.py` | `integration/alerts/` | none: function-level, `db_session` is allowed here |
+| `test_broker_init.py` | `integration/broker/` | move `api_support/broker_management.py` (it reads RabbitMQ's management API, not ours) into its own `broker_support` module, used by both layers |
 | `test_infra.py` | Redis check → `integration/infra/`; compose and env checks → see O3 | split |
-| `test_feedback.py` | `api/feedback/` (moved in phase 2) | (c) direct row writes → `seed` |
-| `test_session_refresh.py` | `api/auth/` (moved in phase 2) | (c) direct `UPDATE`s → `seed`, or the admin API where one exists |
-| `test_telemetry.py` | `api/fleet/` (moved in phase 2) | (c) Redis `hset` and row writes → `seed.live_state(...)` |
-| `test_alert_removal.py` | `api/alerts/` | (e) the `events.push` patch → a `pushes` recorder seam, or a real Socket.IO client as in `test_realtime.py` |
-| `test_auth_and_registry.py` | `api/auth/`, `api/fleet/`, and `api/permissions/test_permission_matrix.py` | (b) `has_permission` → `expected` table; (e) `verify_password` and `Session.flush` patches → `faults` |
-| `test_namespace_isolation.py` | `api/permissions/` | (b) `has_permission` → `expected`; (c) `access_claims`, `issue_token`, `geo.new_namespace` → sign-in and `seed` helpers |
-| `test_visitor_sessions.py` | `api/auth/` | (e) the `auth_routes` patch → `faults` |
-| `test_readyz.py` | `api/health/` | none: `Config` is allowed |
-| `test_trusted_edge.py` | `api/edge/` | header names written in the test, not imported |
-| `test_logbook.py` | `api/logbook/` | (c) `geo.new_namespace` → `seed` |
-| `test_realtime.py` | `api/realtime/` | (c) `issue_token` → sign-in helper; (e) the `SessionRegistry.add` patch → `faults` |
-| `test_sandboxes.py` | `api/sandboxes/` | (e) `_heartbeat_timeout_s` → a config value or `faults`; (b) `FAULT_BODIES` → written in the test |
-| `test_sandbox_faults.py` | `api/sandboxes/` | (b) Redis key pattern → `stored` query |
-| `test_sandbox_races.py` | the `Reaper` part → `integration/sandboxes/`; the HTTP part → `api/sandboxes/` | split (d) |
-| `test_conditional_launch.py` | `api/missions/` | (e) `live_states` and `publisher.submit` patches → `seed.live_state` and `faults.broker_outcomes` |
-| `test_commands.py` | HTTP and publisher cases → `api/commands/`; cases that run the ingestor (late ACK beats TIMED_OUT, a NACK never moves a command backwards) → `services/ingestor/tests/integration/` or `tests/api` | split; (c) raw broker publishes leave the API layer; (e) the `publisher.submit` counter → `faults`; replace the `sleep(1.0)` at `:336` with a fence |
+| `test_readyz.py` | `api/health/` (moved in phase 2) | none: `Config` is allowed |
+| `test_feedback.py` | `api/feedback/` (moved in phase 2) | (c) db 19 → `seed`; `sqlalchemy` reads → `stored` |
+| `test_session_refresh.py` | `api/auth/` (moved in phase 2) | (c) db 19, including direct `UPDATE`s → `seed`, or the admin API where one exists |
+| `test_telemetry.py` | `api/fleet/` (moved in phase 2) | (c) db 8 and a Redis `hset` → `seed.live_state(...)` |
+| `test_alert_removal.py` | `api/alerts/` | (e) mp 2, the `events.push` patch → a `pushes` recorder seam, or a real Socket.IO client as in `test_realtime.py`; (c) db 28 → `seed`, `stored` |
+| `test_auth_and_registry.py` | `api/auth/`, `api/fleet/`, and `api/permissions/test_permission_matrix.py` | (b) `has_permission` → `expected` table; (e) mp 6, the `verify_password` and `Session.flush` patches → `faults`; (c) db 22 → `seed`, `stored` |
+| `test_namespace_isolation.py` | `api/permissions/` | (b) `has_permission` → `expected`; (c) `access_claims`, `issue_token`, `geo.new_namespace` and db 10 → sign-in and `seed` helpers |
+| `test_visitor_sessions.py` | `api/auth/` | (e) mp 4, the `auth_routes` patch and the config override → `faults` and a config fixture; (c) db 18 and Redis → `seed`, `stored` |
+| `test_trusted_edge.py` | `api/edge/` | (e) mp 2, the config override → a fixture that builds the app with that `Config`; (c) db 4 → `seed`; header names written in the test, not imported |
+| `test_logbook.py` | `api/logbook/` | (c) `geo.new_namespace` and db 63 → `seed` |
+| `test_realtime.py` | `api/realtime/` | (c) `issue_token` → sign-in helper, db 9 → `seed`; (e) mp 6, the `SessionRegistry.add` patch and sandbox switch-on → `faults` and a config fixture |
+| `test_sandboxes.py` | `api/sandboxes/` | (e) mp 6, `_heartbeat_timeout_s` and the sandbox switch-on → a config value or `faults`; (b) `FAULT_BODIES` → written in the test; (c) db 70 and Redis → `seed`, `stored` |
+| `test_sandbox_faults.py` | `api/sandboxes/` | (b) Redis key pattern → `stored` query; (c) db 10 → `seed` |
+| `test_sandbox_races.py` | the `Reaper` part → `integration/sandboxes/`; the HTTP part → `api/sandboxes/` | split (d); (c) db 12 in the HTTP part → `seed` |
+| `test_conditional_launch.py` | `api/missions/` | (e) mp 4, the `live_states` and `publisher.submit` patches → `seed.live_state` and `faults.broker_outcomes`; (c) db 7 → `seed`, `stored` |
+| `test_commands.py` | HTTP and publisher cases → `api/commands/`; cases that run the ingestor (late ACK beats TIMED_OUT, a NACK never moves a command backwards) → `services/ingestor/tests/integration/` or `tests/api` | split; (c) raw broker publishes and row writes leave the API layer; (e) mp 2, the `publisher.submit` counter → `faults`; replace the `sleep(1.0)` at `:336` with a fence |
 | `test_missions.py` | HTTP cases → `api/missions/`; the direct `service.<move>` call at `:799` → `integration/missions/`; the cases that fly drones on the module-wide simulator and ingestor → `tests/api` (system E2E) | split (d); this also removes the shared running simulator behind #305 and #311; replace the `sleep(1.0)` at `:496` with a fence |
+
+The counts are from `main` at 520f169. The phase-1 allowlist is the exhaustive list; this table names the main work per file.
 
 Effort: M to L in total, about 15 PRs. Every PR removes its rows from the allowlist.
 
 ### Phase 5 · System E2E and Playwright
 
-1. Move server-side proofs from Playwright to `tests/api`: mission abort with return home, visitor-to-visitor 404, refused refresh of a signed-out session, a viewer's command refused with 403 (one smoke test, not a matrix).
+1. Move server-side proofs from Playwright to `tests/api`: mission abort with return home, visitor-to-visitor 404, refused refresh of a signed-out session. A viewer's 403 on a command is an endpoint rule and stays in the API layer (the permission matrix).
 2. Cut the Playwright suite toward about 15 journeys. Drop or move down the component-level checks named in the review (`test_console_pages.py:92`, `:153`; `test_visitor_simulation.py:90-93`, `:198-203`; `test_commands.py:169-171`; label checks in `test_alerts.py:25`, `:77`), and bring the `real_sim` set back to the size the skill names.
 3. Make the "newest first" Logs tests independent of the API's own order (`test_console_pages.py:107`, `:119`).
 4. Update `docs/architecture/e2e-plans/` with the real counts, and add a "where it is tested" row per domain that covers unit, integration and the API layer as well as E2E.
@@ -139,7 +142,7 @@ Effort: M.
 
 - O1: rename to `tests/e2e/api` and `tests/e2e/ui`.
 - O4: the same API-layer rules for the simulator control API and the MCP server.
-- Web: route component-test pushes through a `fakeSocket.push` helper instead of `store.apply*` (33 files), and remove the CSS-class queries. This is the review's component-layer finding; it is not part of the Python layer split.
+- Web: route component-test pushes through a `fakeSocket.push` helper instead of `store.apply*` (19 files), and remove the CSS-class queries. This is the review's component-layer finding; it is not part of the Python layer split.
 
 ## Done when
 
