@@ -618,7 +618,7 @@ make e2e-down                     # stop it; FRESH=1 also deletes its data
 make test-infra                   # the framework's own tests: no stack, no browser
 ```
 
-Never use `make up`, `make down`, `make down-volumes`, `make sim` or `make seed` for E2E work: they act on the developer's own stack. CI (`.github/workflows/e2e.yml`) runs the suite with retries; `tests/canary` runs there only when a person switches the workflow's `canary` input on. A failed test's artifacts are in the Allure data and in `e2e-results/artifacts/main/<test>/attempt-N/`.
+Never use `make up`, `make down`, `make down-volumes`, `make sim` or `make seed` for E2E work: they act on the developer's own stack. CI (`.github/workflows/e2e.yml`) runs the suite with retries, except after an unexpected 5xx: the API client raises `ServerError`, which is never retried (a server bug is a failure, not a flake); `tests/canary` runs there only when a person switches the workflow's `canary` input on. A failed test's artifacts are in the Allure data and in `e2e-results/artifacts/main/<test>/attempt-N/`.
 
 To show that a suite's tests are independent, run each alone (`ARGS="-k <test name>"`) and check the suite passes.
 
