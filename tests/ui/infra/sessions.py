@@ -192,7 +192,7 @@ class SessionFactory:
         browser, where no scrubber has been shown to remove them from a trace or a video.
         What the browser and the services logged is still kept on failure, redacted."""
         session = self._open(recorded=False)
-        access = VisitorAccess(self._redactor)
+        access = VisitorAccess(self._redactor, wait_ms=self._timeouts.event * 1000)
         access.watch(session.context)
         return session, access
 

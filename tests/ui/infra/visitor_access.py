@@ -9,10 +9,12 @@ token to the API client, so both act as one and the same session.
 
 from __future__ import annotations
 
+from contextlib import suppress
 from typing import Final
 
 from playwright.sync_api import BrowserContext, Response
 from playwright.sync_api import Error as PlaywrightError
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from tests.infra.api.models import LoginResult, User
 from tests.infra.artifacts.redaction import Redactor, Secret
@@ -29,8 +31,11 @@ class VisitorNotEnteredError(Exception):
 class VisitorAccess:
     """Implements ``TokenSource``: the API client asks it for the bearer on every request."""
 
-    def __init__(self, redactor: Redactor) -> None:
+    def __init__(self, redactor: Redactor, *, wait_ms: float) -> None:
+        """``wait_ms``: how long ``bearer()`` and ``user`` wait for the session's answer
+        (``Timeouts.event``)."""
         self._redactor = redactor
+        self._wait_ms = wait_ms
         self._token: Secret | None = None
         self._user: User | None = None
         self._context: BrowserContext | None = None
@@ -49,23 +54,31 @@ class VisitorAccess:
 
     @property
     def user(self) -> User:
-        if self._user is None:
-            raise VisitorNotEnteredError(
-                "open the visitor's page first: the app starts the session"
-            )
+        self._wait_entered()
+        assert self._user is not None
         return self._user
 
     def bearer(self) -> Secret:
-        if self._token is None:
+        self._wait_entered()
+        assert self._token is not None
+        return self._token
+
+    def _wait_entered(self) -> None:
+        """The page can show the app before this handler has heard ``/auth/visitor``:
+        Playwright runs a handler only during a Playwright call. Waiting for the answer is such
+        a call, so an answer already queued is handled here."""
+        if self._token is None and self._context is not None and not self.capture_failed:
+            with suppress(PlaywrightTimeoutError):
+                self._context.wait_for_event(
+                    "response", predicate=_issues_credentials, timeout=self._wait_ms
+                )
+        if self._token is None or self._user is None:
             raise VisitorNotEnteredError(
                 "open the visitor's page first: the app starts the session"
             )
-        return self._token
 
     def _received(self, response: Response) -> None:
-        if response.status not in (200, 201):
-            return
-        if not any(response.url.endswith(path) for path in ISSUING_PATHS):
+        if not _issues_credentials(response):
             return
         # The cookies of the context first, whatever happens to the answer: they do not depend
         # on the tab or on the frame the answer came from.
@@ -87,3 +100,9 @@ class VisitorAccess:
             self._redactor.register(*(c.get("value", "") for c in self._context.cookies()))
         except PlaywrightError:
             self.capture_failed = True
+
+
+def _issues_credentials(response: Response) -> bool:
+    return response.status in (200, 201) and any(
+        response.url.endswith(path) for path in ISSUING_PATHS
+    )

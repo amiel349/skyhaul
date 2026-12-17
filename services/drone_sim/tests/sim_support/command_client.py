@@ -136,6 +136,16 @@ class CommandClient:
             self._connection.process_data_events(time_limit=min(remaining, 0.1))
         return list(self.replies)
 
+    def wait_received(self, count: int, timeout_s: float = 30.0) -> None:
+        """Pump until ``count`` messages of the watched drones arrived: replies, heartbeats
+        and telemetry alike (what the simulator counts as ``published``)."""
+        deadline = time.monotonic() + timeout_s
+        while len(self.received) < count:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(f"{len(self.received)} of {count} messages in {timeout_s} s")
+            self._connection.process_data_events(time_limit=min(remaining, 0.2))
+
     def wait_for(
         self, condition: Callable[[Message[Any]], bool], timeout_s: float = 30.0
     ) -> Message[Any]:
