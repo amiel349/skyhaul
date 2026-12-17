@@ -4,12 +4,13 @@ import { renderComponent } from "../../tests/render";
 import type { User } from "../api/types";
 import { useAlertsStore } from "../stores/alerts";
 import { fakeDb } from "../../tests/fake-db";
+import { fakeSocket } from "../../tests/fake-socket";
 import { alertFaketory } from "../../tests/faketories";
 import { axeViolations, THEMES, useTheme } from "../../tests/axe";
 import AppNav from "./AppNav.vue";
 
 // Renders only the navigation, on the app's router (no page component is rendered beside it).
-const render = (route: string, role: User["role"] = "dispatcher") => renderComponent(AppNav, { route, user: { role } });
+const render = (route: string, role: User["role"] = "dispatcher") => renderComponent(AppNav, { route, user: { role }, realtime: true });
 const link = (name: string) => page.getByRole("link", { name });
 const menuButton = () => page.getByRole("button", { name: "Menu" });
 
@@ -105,20 +106,19 @@ describe("AppNav", () => {
 
   it("shows the number of open alerts on the Alerts link, without changing the link's name", async () => {
     const { pinia } = await render("/");
-    const alerts = useAlertsStore(pinia);
     fakeDb.alerts.add(alertFaketory.build({ id: "a1" }), alertFaketory.build({ id: "a2" }));
 
-    await alerts.refetch();
-    alerts.applyUpdate(alertFaketory.build({ id: "a3", cleared_at: "2026-01-01T00:00:00Z" }));
+    await useAlertsStore(pinia).refetch();
+    fakeSocket.push("alert.updated", alertFaketory.build({ id: "a3", cleared_at: "2026-01-01T00:00:00Z" }));
 
     await expect.element(page.getByTestId("nav-alerts-count")).toHaveTextContent("2");
     await expect.element(link("Alerts")).toHaveAccessibleDescription("2 open alerts");
   });
 
   it("shows no count, not a zero, until the open alerts have been read", async () => {
-    const { pinia } = await render("/missions");
+    await render("/missions");
 
-    useAlertsStore(pinia).applyUpdate(alertFaketory.build({ id: "a1" })); // a socket event on a page that never loaded them
+    fakeSocket.push("alert.updated", alertFaketory.build({ id: "a1" })); // a socket event on a page that never loaded them
 
     await expect.element(page.getByTestId("nav-alerts-count")).not.toBeInTheDocument();
   });

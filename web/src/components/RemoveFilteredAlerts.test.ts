@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Alert } from "../api/types";
 import { alertFaketory, droneFaketory } from "../../tests/faketories";
 import { fakeDb } from "../../tests/fake-db";
+import { fakeSocket } from "../../tests/fake-socket";
 import { alertEndpoints } from "../../tests/fake-endpoints";
 import { renderComponent } from "../../tests/render";
 import { worker } from "../../tests/worker";
@@ -30,9 +31,9 @@ const confirm = () => dialog().getByRole("button", { name: "Remove", exact: true
 /** The server holds `onServer`; the table has loaded `loaded` (all of them unless said otherwise). */
 async function renderWith(onServer: Alert[], loaded: Alert[] = onServer) {
   fakeDb.alerts.add(...onServer.map((alert) => ({ ...alert })));
-  const view = await renderComponent(RemoveFilteredAlerts, { user: { role: "dispatcher" } });
+  const view = await renderComponent(RemoveFilteredAlerts, { user: { role: "dispatcher" }, realtime: true });
   const alerts = useAlertsStore(view.pinia);
-  for (const alert of loaded) alerts.applyUpdate(alert);
+  for (const alert of loaded) fakeSocket.push("alert.updated", alert);
   return { ...view, alerts };
 }
 

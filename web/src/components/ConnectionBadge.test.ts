@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { useConnectionStore } from "../stores/connection";
 import { useSandboxStore } from "../stores/sandbox";
 import { fakeDb } from "../../tests/fake-db";
+import { fakeSocket } from "../../tests/fake-socket";
 import { sandboxFaketory } from "../../tests/faketories";
 import ConnectionBadge from "./ConnectionBadge.vue";
 import { renderComponent } from "../../tests/render";
@@ -13,14 +14,14 @@ const badge = () => page.getByTestId("connection-badge");
 describe("ConnectionBadge", () => {
   it("shows nothing to a visitor with no running simulation, and Offline once one runs", async () => {
     fakeDb.sandbox.enable(null);
-    const { pinia } = await renderComponent(ConnectionBadge, { user: { role: "visitor" } });
+    const { pinia } = await renderComponent(ConnectionBadge, { user: { role: "visitor" }, realtime: true });
     const sandbox = useSandboxStore(pinia);
     await sandbox.init();
     useConnectionStore(pinia).set("offline");
 
     await expect.element(badge()).not.toBeInTheDocument();
 
-    sandbox.applyEvent(sandboxFaketory.build({ state: "RUNNING" }));
+    fakeSocket.push("sandbox.updated", sandboxFaketory.build({ state: "RUNNING" }));
 
     await expect.element(page.getByRole("status")).toMatchTextContent("Offline, data may be stale");
   });

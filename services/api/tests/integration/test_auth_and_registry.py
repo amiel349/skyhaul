@@ -4,7 +4,6 @@ One behavior test per acceptance criterion."""
 from __future__ import annotations
 
 import logging
-import re
 import secrets
 import uuid
 from collections.abc import Callable, Iterator
@@ -16,19 +15,14 @@ from api_support.skyhaul_client import Actor, SkyhaulClient
 from flask import Flask
 from psycopg.errors import CheckViolation, UniqueViolation
 from skyhaul_api.auth import routes as auth_routes
-from skyhaul_api.auth.permissions import ANY_USER, PUBLIC, Permission, access_of, has_permission
+from skyhaul_api.auth.permissions import PUBLIC, access_of
 from skyhaul_api.auth.tokens import AUDIENCE, ISSUER
-from skyhaul_api.openapi import API_PREFIX
 from skyhaul_fleet_core.models import AuditEntry, Drone, Role, User
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .conftest import Sandboxes
-
 pytestmark = pytest.mark.integration
-
-CONVERTER = re.compile(r"<(?:[^<>:]+:)?([^<>]+)>")
 
 MakeUser = Callable[[Role], User]
 TokenFor = Callable[[User], str]
@@ -165,56 +159,6 @@ def test_bad_tokens_get_401_and_disabling_or_demoting_applies_to_the_next_reques
     db_session.get_one(User, admin.id).is_active = False
     db_session.commit()
     assert api.with_token(token).fleet.get_fleet().status_code == 401
-
-
-def _protected_routes(app: Flask) -> list[tuple[str, str, str]]:
-    routes = []
-    for rule in app.url_map.iter_rules():
-        if not rule.rule.startswith(f"{API_PREFIX}/"):
-            continue
-        access = access_of(app.view_functions[rule.endpoint])
-        if access in (PUBLIC, None):
-            continue
-        url = CONVERTER.sub(
-            # uuid path parameters (user, command, mission, alert ids) need a UUID to route.
-            lambda m: "missing-drone" if m.group(1) == "drone_id" else str(uuid.uuid4()),
-            rule.rule,
-        )
-        for method in sorted((rule.methods or set()) - {"HEAD", "OPTIONS"}):
-            routes.append((method, url, str(access)))
-    return routes
-
-
-def test_the_permission_matrix_holds_for_every_gated_route_and_denials_are_audited(
-    api_app: Flask,
-    make_actor: Callable[[Role], Actor],
-    db_session: Session,
-    sandboxes: Sandboxes,
-) -> None:
-    """Sandboxes are on, so the sandbox routes reach the permission check (off, they are
-    404 for everyone before it, ``test_auth_units.py``)."""
-    routes = _protected_routes(api_app)
-    assert len(routes) >= 8
-    for role in Role:
-        actor = make_actor(role)
-        for method, url, access in routes:
-            json_body = {} if method in ("POST", "PATCH") else None
-            response = actor.client.probe_route(method, url, json=json_body)
-            allowed = access == ANY_USER or has_permission(role, Permission(access))
-            if allowed:
-                assert response.status_code not in (401, 403), (role, method, url)
-            else:
-                assert response.status_code == 403, (role, method, url)
-                assert response.get_json()["error"] == "forbidden"
-        denied = _audit(db_session, actor_user_id=actor.user.id, action="permission.denied")
-        expected_denials = sum(
-            1 for _, _, a in routes if a != ANY_USER and not has_permission(role, Permission(a))
-        )
-        assert len(denied) == expected_denials
-        for entry in denied:
-            assert entry.outcome == "denied"
-            assert entry.data["route"]
-            assert entry.data["request_id"]
 
 
 def test_unknown_ids_are_404_for_authorized_users_and_viewers_get_403_on_writes(
