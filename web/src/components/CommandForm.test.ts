@@ -514,10 +514,10 @@ describe("CommandForm", () => {
 
   it("shows the result of the command just sent under Send, and follows it to the drone's answer", async () => {
     await renderComponent(CommandForm, {
-    props: { droneId: "d1", linkLost: false, liveState: null },
-    user: { role: "dispatcher" },
-    realtime: true,
-  });
+      props: { droneId: "d1", linkLost: false, liveState: null },
+      user: { role: "dispatcher" },
+      realtime: true,
+    });
     await userEvent.click(quick("Return home"));
 
     await userEvent.click(send());
