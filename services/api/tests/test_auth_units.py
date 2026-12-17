@@ -28,6 +28,7 @@ from skyhaul_api.auth.tokens import (
     AUDIENCE,
     ISSUER,
     TOKEN_TTL,
+    ExpiredTokenError,
     InvalidTokenError,
     issue_token,
     verify_token,
@@ -76,12 +77,34 @@ def test_a_token_lasts_15_minutes_and_carries_every_claim() -> None:
     assert verify_token(token, SECRET) == user_id
 
 
+def test_a_token_is_judged_on_the_clock_it_is_checked_against_not_on_real_time() -> None:
+    user_id = uuid.uuid4()
+    issued = datetime(2031, 1, 1, tzinfo=UTC)  # years from now: real time would call it valid
+    token = issue_token(user_id, "viewer", SECRET, now=issued)
+
+    assert verify_token(token, SECRET, issued) == user_id
+    assert verify_token(token, SECRET, issued + TOKEN_TTL - timedelta(seconds=1)) == user_id
+    with pytest.raises(ExpiredTokenError):
+        verify_token(token, SECRET, issued + TOKEN_TTL)
+    with pytest.raises(InvalidTokenError):  # issued in the future of that clock
+        verify_token(token, SECRET, issued - timedelta(seconds=1))
+
+    with pytest.raises(ValueError, match="timezone-aware"):
+        verify_token(token, SECRET, datetime(2031, 1, 1))
+
+    long_ago = datetime(2020, 1, 1, tzinfo=UTC)  # real time would call this one expired
+    old = issue_token(user_id, "viewer", SECRET, now=long_ago)
+    assert verify_token(old, SECRET, long_ago + timedelta(minutes=1)) == user_id
+
+
 @pytest.mark.parametrize(
     "token",
     [
         pytest.param(
             jwt.encode(_claims(exp=datetime.now(UTC) - timedelta(seconds=1)), SECRET), id="expired"
         ),
+        pytest.param(jwt.encode(_claims(iat=10**20), SECRET), id="iat-out-of-range"),
+        pytest.param(jwt.encode(_claims(exp=float("inf")), SECRET), id="exp-infinite"),
         pytest.param(jwt.encode(_claims(iss="someone-else"), SECRET), id="wrong-iss"),
         pytest.param(jwt.encode(_claims(aud="other"), SECRET), id="wrong-aud"),
         pytest.param(jwt.encode(_claims(jti=None), SECRET), id="no-jti"),

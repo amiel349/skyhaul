@@ -129,7 +129,11 @@ def stale_sids(
 
 
 def init_socketio(
-    app: Flask, sessions: sessionmaker[Session], jwt_secret: str, registry: SessionRegistry
+    app: Flask,
+    sessions: sessionmaker[Session],
+    jwt_secret: str,
+    registry: SessionRegistry,
+    clock: Clock,
 ) -> SocketIO:
     socketio = SocketIO(app, async_mode=ASYNC_MODE, logger=False, engineio_logger=False)
 
@@ -142,7 +146,7 @@ def init_socketio(
         if not isinstance(token, str) or not token:
             raise Refused(UNAUTHORIZED)
         try:
-            claims = verify_claims(token, jwt_secret)
+            claims = verify_claims(token, jwt_secret, clock.utcnow())
         except ExpiredTokenError:
             raise Refused(TOKEN_EXPIRED) from None
         except InvalidTokenError:

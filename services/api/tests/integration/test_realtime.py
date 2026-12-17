@@ -167,7 +167,7 @@ def refusal(url: str, auth: Any, query: str = "") -> str:
 
 
 def token(served: Served, user: User, *, ttl: timedelta = TOKEN_TTL) -> str:
-    issued = datetime.now(UTC) - TOKEN_TTL + ttl
+    issued = served.clock.utcnow() - TOKEN_TTL + ttl  # the app judges it on this clock
     return issue_token(user.id, user.role.value, served.secret, now=issued)
 
 
@@ -337,7 +337,6 @@ def test_the_sweep_disconnects_expired_tokens_and_disabled_users(
     short = listen(
         served.url, {"token": token(served, make_user(Role.VIEWER), ttl=timedelta(seconds=2))}
     )
-    short_expires = datetime.now(UTC) + timedelta(seconds=2)
     disabled_user = make_user(Role.DISPATCHER)
     disabled = listen(served.url, {"token": token(served, disabled_user)})
     steady = listen(served.url, {"token": token(served, make_user(Role.VIEWER))})
@@ -346,7 +345,7 @@ def test_the_sweep_disconnects_expired_tokens_and_disabled_users(
     db_session.commit()
 
     # One sweep, after the short token's expiry: the clock moves, nobody waits for it.
-    served.clock.advance(max((short_expires - served.clock.utcnow()).total_seconds(), 0) + 1)
+    served.clock.advance(3)  # the short token lasts 2 s
     served.app.extensions[SWEEP_KEY].sweep()
     assert short.disconnected.wait(DELIVERY_S)
     assert disabled.disconnected.wait(DELIVERY_S)
