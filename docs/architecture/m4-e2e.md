@@ -447,23 +447,29 @@ Both jobs run only on the default branch and keep no git credential, restore no 
 tests/
   conftest.py               # fixtures: the composition root (no browser)
   quarantine.yaml           # flaky and skipped tests; changed only by a merged pull request
-  infra/                    # the core: never imports Playwright or tests/ui
+  client/                   # the one HTTP client (ADR 0028): imports no other test package
+    transport.py            # HttpTransport; ApiError
+    client.py               # SkyhaulApi, ApiSessions
+    domains/                # one class per API domain
+    models.py               # typed responses
+    actor.py                # Actor: an account and its api, in one test
+    redaction.py            # Secret, Redactor
+    framework_log.py        # FrameworkLog: the redacted log
+  infra/                    # the E2E core: never imports Playwright or tests/ui
     settings.py             # Settings dataclass from env
     timeouts.py             # every timeout, and the multiplier
     waiting.py              # Waiter
     skyhaul.py              # the facade, with no browser
-    actor.py                # Actor: an account and its api, in one test
     actors.py               # ActorFactory, SharedActors, the accounts of one test
     visitor.py              # Visitors: API visitors; every visitor's simulation stopped at teardown
     workspace.py            # StaffWorkspace: the test's namespace and drones, opened on first use
     namespace.py            # namespaces per test and per class, cleanup
     plugins.py              # wires the pytest plugins
-    api/                    # HttpTransport, ApiSessions, domain clients
     db/                     # PostgresDb, RedisDb (named queries, injected)
     sim/                    # SimulatorControl
     drones/                 # DroneFactory, DroneReserve; FakeDrone, its scripted replies, DroneRadio,
                             # BrokerChannel, FakeFleet (the radio of one namespace)
-    artifacts/              # redaction, logs, Allure writer; trace scrubber, leak check, publishing
+    artifacts/              # Allure writer; trace scrubber, leak check, publishing
     policy/                 # quarantine, selection, retries and the canary, flaky results
     utils/                  # one module per topic, only what is used (json_files)
     events/                 # Mailbox (blocking buffer), Socket.IO EventListener, Events

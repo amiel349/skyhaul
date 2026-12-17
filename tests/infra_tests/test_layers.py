@@ -23,7 +23,14 @@ import pytest
 from tests.infra_tests.conftest import REPOSITORY
 
 BROWSER = ("tests.ui", "playwright", "pytest_playwright")
-SERVICES = ("skyhaul_api", "skyhaul_ingestor", "skyhaul_drone_sim", "skyhaul_copilot")
+SERVICES = (
+    "skyhaul_api",
+    "skyhaul_ingestor",
+    "skyhaul_drone_sim",
+    "skyhaul_copilot",
+    "skyhaul_mcp_sim",
+    "skyhaul_fleet_core",
+)
 E2E = ("tests.infra", "tests.api", "tests.canary", "tests.conftest", "tests.ui")
 RULES: dict[str, tuple[str, ...]] = {
     "tests/infra": BROWSER,
@@ -105,6 +112,30 @@ def test_loading_the_api_suites_loads_no_browser_code() -> None:
     assert loaded.stdout.strip() == "[]"
 
 
+def test_loading_the_client_loads_nothing_from_the_e2e_framework_or_a_service() -> None:
+    """The runtime twin of the source check on tests/client: an import through a module in
+    between would still load the E2E framework, the browser or a service."""
+    modules = sorted(
+        ".".join(path.relative_to(REPOSITORY).with_suffix("").parts).removesuffix(".__init__")
+        for path in (REPOSITORY / "tests/client").rglob("*.py")
+    )
+    refused = RULES["tests/client"]
+    probe = (
+        "import importlib, sys\n"
+        f"for name in {modules!r}:\n"
+        "    importlib.import_module(name)\n"
+        f"refused = {refused!r}\n"
+        "print(sorted(m for m in sys.modules\n"
+        "             if any(m == r or m.startswith(r + '.') for r in refused)))\n"
+    )
+
+    loaded = subprocess.run(  # noqa: S603 - this interpreter, a fixed script
+        [sys.executable, "-c", probe], cwd=REPOSITORY, capture_output=True, text=True, check=True
+    )
+
+    assert loaded.stdout.strip() == "[]"
+
+
 def test_the_check_reads_every_kind_of_import() -> None:
     source = "import playwright.sync_api\nfrom tests.ui.infra.scope import BrowserScope\n"
 
@@ -132,13 +163,18 @@ def test_the_client_imports_no_other_test_package_and_the_api_layer_no_e2e_frame
     client = (
         "from tests.infra.skyhaul import Skyhaul\n"
         "import skyhaul_api\n"
+        "from skyhaul_fleet_core.models import Role\n"
         "from tests.client.models import Mission\n"
     )
     api_layer = (
         "from tests.infra.waiting import Waiter\nfrom tests.client.client import SkyhaulApi\n"
     )
 
-    assert refused_imports(client, RULES["tests/client"]) == {"tests.infra.skyhaul", "skyhaul_api"}
+    assert refused_imports(client, RULES["tests/client"]) == {
+        "tests.infra.skyhaul",
+        "skyhaul_api",
+        "skyhaul_fleet_core.models",
+    }
     assert refused_imports(api_layer, RULES["services/api/tests/api"]) == {"tests.infra.waiting"}
 
 
