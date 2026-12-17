@@ -19,6 +19,7 @@ import pytest
 pytestmark = pytest.mark.timeout(150)
 
 GENERATE = Path(__file__).resolve().parents[2] / "scripts" / "generate.py"
+ROUTES = Path("tests") / "client" / "routes.py"
 
 
 def _check(root: Path) -> subprocess.CompletedProcess[str]:
@@ -37,6 +38,9 @@ def _copy_contracts(paths: Any, tmp_path: Path) -> Path:
         tmp_path / "contracts",
         ignore=shutil.ignore_patterns("__pycache__", "tests", "examples", "ts"),
     )
+    routes = tmp_path / ROUTES
+    routes.parent.mkdir(parents=True)
+    shutil.copy(paths.contracts.parent / ROUTES, routes)
     return tmp_path
 
 
@@ -70,3 +74,58 @@ def test_hand_edited_generated_file_fails_the_check(paths: Any, tmp_path: Path) 
 
     assert result.returncode == 1
     assert "extra.py (not generated)" in result.stderr
+
+
+def test_hand_edited_routes_fail_the_check(paths: Any, tmp_path: Path) -> None:
+    root = _copy_contracts(paths, tmp_path)
+    routes = root / ROUTES
+    routes.write_text(routes.read_text().replace('"/auth/login"', '"/auth/sign-in"'))
+
+    result = _check(root)
+
+    assert result.returncode == 1
+    assert "run make contracts" in result.stderr
+    assert "tests/client/routes.py (changed)" in result.stderr
+
+
+def test_a_new_operation_without_regeneration_fails_the_check(paths: Any, tmp_path: Path) -> None:
+    root = _copy_contracts(paths, tmp_path)
+    spec = root / "contracts" / "openapi" / "fleet-api.v1.json"
+    document = json.loads(spec.read_text())
+    document["paths"]["/ping"] = {"get": {"operationId": "ping", "responses": {"200": {}}}}
+    spec.write_text(json.dumps(document, indent=2))
+
+    result = _check(root)
+
+    assert result.returncode == 1
+    assert "tests/client/routes.py (changed)" in result.stderr
+
+
+def test_an_operation_without_an_operation_id_stops_the_generator(
+    paths: Any, tmp_path: Path
+) -> None:
+    root = _copy_contracts(paths, tmp_path)
+    spec = root / "contracts" / "openapi" / "fleet-api.v1.json"
+    document = json.loads(spec.read_text())
+    document["paths"]["/ping"] = {"get": {"responses": {"200": {}}}}
+    spec.write_text(json.dumps(document, indent=2))
+
+    result = _check(root)
+
+    assert result.returncode != 0
+    assert "GET /ping has no operationId" in result.stderr
+
+
+def test_two_operations_with_one_constant_name_stop_the_generator(
+    paths: Any, tmp_path: Path
+) -> None:
+    root = _copy_contracts(paths, tmp_path)
+    spec = root / "contracts" / "openapi" / "fleet-api.v1.json"
+    document = json.loads(spec.read_text())
+    document["paths"]["/ping"] = {"get": {"operationId": "getMe", "responses": {"200": {}}}}
+    spec.write_text(json.dumps(document, indent=2))
+
+    result = _check(root)
+
+    assert result.returncode != 0
+    assert "are both GET_ME" in result.stderr

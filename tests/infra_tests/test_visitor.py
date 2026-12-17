@@ -588,7 +588,7 @@ def test_a_visitor_has_a_session_and_waits_and_no_simulator_handle() -> None:
 def test_the_visitors_api_manages_its_own_simulation_without_a_reset_handle() -> None:
     public = {name for name in dir(SandboxApi) if not name.startswith("_")}
 
-    assert public == {"current", "start", "stop", "prefix"}
+    assert public == {"current", "start", "stop"}
 
 
 VISITOR_FILES = (

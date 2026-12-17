@@ -4,6 +4,7 @@ from typing import Literal
 
 from tests.client.base import ApiBase
 from tests.client.models import ApiModel
+from tests.client.routes import CONFIRM_COPILOT_PROPOSAL, SEND_COPILOT_MESSAGE
 
 
 class CopilotProposal(ApiModel):
@@ -25,13 +26,11 @@ class ConfirmReply(ApiModel):
 
 
 class CopilotApi(ApiBase):
-    prefix = "/api/v1/copilot"
-
     def propose(self, message: str, *, adult_notice_accepted: bool) -> CopilotProposal:
         body = {"text": message, "adult_notice_accepted": adult_notice_accepted}
-        return CopilotProposal.model_validate(self._post("/messages", body, expect=200))
+        return CopilotProposal.model_validate(self._post(SEND_COPILOT_MESSAGE, body, expect=200))
 
     def confirm(self, proposal_id: str) -> ConfirmReply:
         return ConfirmReply.model_validate(
-            self._post(f"/proposals/{proposal_id}/confirm", expect=200)
+            self._post(CONFIRM_COPILOT_PROPOSAL, expect=200, id=proposal_id)
         )

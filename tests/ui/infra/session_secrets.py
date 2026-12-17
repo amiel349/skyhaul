@@ -9,9 +9,14 @@ from playwright.sync_api import BrowserContext, Page, Response
 from playwright.sync_api import Error as PlaywrightError
 
 from tests.client.redaction import Redactor, Secret
+from tests.client.routes import LOGIN, REFRESH_SESSION, START_VISITOR_SESSION
 from tests.client.session_probe import KeptSession
 
-CREDENTIAL_PATHS: Final = ("/api/v1/auth/login", "/api/v1/auth/refresh", "/api/v1/auth/visitor")
+CREDENTIAL_PATHS: Final = (
+    LOGIN.target(),
+    REFRESH_SESSION.target(),
+    START_VISITOR_SESSION.target(),
+)
 TOKEN_FIELDS: Final = ("access_token", "csrf_token")
 REFRESH_COOKIE: Final = "skyhaul_refresh"
 CSRF_COOKIE: Final = "skyhaul_csrf"

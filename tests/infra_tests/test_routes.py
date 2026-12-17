@@ -1,0 +1,134 @@
+"""The generated route table and event names say what the OpenAPI contracts say (ADR 0028).
+
+``make contracts-check`` proves the file is what the generator writes. These tests read the
+contracts on their own, so a generator that dropped an operation would still be caught."""
+
+from __future__ import annotations
+
+import ast
+import json
+import re
+from typing import Any, cast
+
+import pytest
+
+from tests.client import routes
+from tests.client.route import Route
+from tests.infra_tests.conftest import REPOSITORY
+
+METHODS = ("get", "put", "post", "delete", "patch")
+SPECS = sorted((REPOSITORY / "contracts" / "openapi").glob("*-api.v*.json"))
+
+
+def operations() -> list[tuple[str, str, str, str]]:
+    found: list[tuple[str, str, str, str]] = []
+    for spec in SPECS:
+        document: dict[str, Any] = json.loads(spec.read_text())
+        base = document["servers"][0]["url"]
+        for path, item in document["paths"].items():
+            for method in METHODS:
+                if method in item:
+                    found.append((method.upper(), base, path, item[method]["operationId"]))
+    return found
+
+
+def test_there_is_a_route_for_every_operation_of_every_contract() -> None:
+    assert sorted(tuple(route) for route in routes.ROUTES) == sorted(operations())
+
+
+def test_every_route_constant_is_in_the_table_and_is_named_after_its_operation() -> None:
+    constants = {name: value for name, value in vars(routes).items() if isinstance(value, Route)}
+
+    assert sorted(constants.values()) == sorted(routes.ROUTES)
+    assert all(
+        name.replace("_", "").lower() == route.operation_id.lower()
+        for name, route in constants.items()
+    )
+
+
+def test_the_socket_events_are_the_ones_of_the_fleet_contract() -> None:
+    fleet = json.loads((REPOSITORY / "contracts/openapi/fleet-api.v1.json").read_text())
+    socketio = fleet["x-socketio"]
+
+    assert socketio["namespace"] == routes.SOCKET_NAMESPACE
+    assert tuple(socketio["server_events"]) == routes.SERVER_EVENTS
+    assert tuple(socketio["client_events"]) == routes.CLIENT_EVENTS
+    assert routes.EVENT_DRONE_STATE == "drone.state"
+
+
+def test_a_route_fills_its_path_parameters_and_quotes_them() -> None:
+    target = routes.GET_MISSION.target(mission_id="a/b c")
+
+    assert target == "/api/v1/missions/a%2Fb%20c"
+
+
+@pytest.mark.parametrize("params", [{}, {"mission_id": "m", "extra": "x"}, {"id": "m"}])
+def test_a_route_refuses_missing_or_unknown_parameters(params: dict[str, str]) -> None:
+    with pytest.raises(ValueError, match="getMission takes"):
+        routes.GET_MISSION.target(**params)
+
+
+def test_a_route_without_parameters_is_its_base_and_path() -> None:
+    assert routes.LOGIN.target() == "/api/v1/auth/login"
+
+
+CLIENT = REPOSITORY / "tests" / "client"
+VERBS = {"_get", "_post", "_patch", "_delete"}
+
+
+def client_calls() -> list[tuple[str, ast.Call]]:
+    found: list[tuple[str, ast.Call]] = []
+    for path in sorted((CLIENT / "domains").glob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text())):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr in VERBS
+            ):
+                found.append((path.name, node))
+    return found
+
+
+def test_the_domain_clients_call_the_api_only_through_routes() -> None:
+    calls = client_calls()
+
+    assert calls
+    for name, call in calls:
+        first = call.args[0]
+        assert isinstance(first, ast.Name), f"{name}:{call.lineno} names a path, not a route"
+        assert hasattr(routes, first.id), f"{name}:{call.lineno}: {first.id} is no route"
+
+
+def test_a_domain_call_passes_exactly_the_parameters_of_its_route() -> None:
+    reserved = {"expect", "query"}
+    for name, call in client_calls():
+        route = getattr(routes, cast(ast.Name, call.args[0]).id)
+        given = {k.arg for k in call.keywords if k.arg and k.arg not in reserved}
+        wanted = set(re.findall(r"\{(\w+)\}", route.path))
+        assert given == wanted, f"{name}:{call.lineno} {route.operation_id}: {given} != {wanted}"
+        assert call.func.attr == "_" + route.method.lower(), f"{name}:{call.lineno} verb"  # type: ignore[attr-defined]
+
+
+def test_no_test_or_framework_code_spells_an_api_path() -> None:
+    spelled = []
+    for folder in ("tests", "tools"):
+        for path in (REPOSITORY / folder).rglob("*.py"):
+            relative = path.relative_to(REPOSITORY).as_posix()
+            if relative in ALLOWED_PATH_LITERALS or "infra_tests" in relative:
+                continue
+            for node in ast.walk(ast.parse(path.read_text())):
+                if (
+                    isinstance(node, ast.Constant)
+                    and isinstance(node.value, str)
+                    and node.value.startswith("/api/v1")
+                ):
+                    spelled.append(f"{relative}:{node.lineno}")
+
+    assert spelled == []
+
+
+ALLOWED_PATH_LITERALS = {
+    "tests/client/routes.py",
+    # a path that is deliberately no route of the API
+    "tests/client/edge.py",
+}
