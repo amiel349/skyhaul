@@ -187,4 +187,5 @@ def test_the_rules_cover_every_layer() -> None:
         "tests/api/test_drones.py",
         "tests/ui/infra/facade.py",
         "tests/client/transport.py",
+        "services/api/tests/api/conftest.py",
     } <= covered

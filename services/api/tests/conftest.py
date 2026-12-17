@@ -18,9 +18,18 @@ from skyhaul_api.auth.permissions import public
 from skyhaul_api.commands.publisher import CommandPublisher
 from skyhaul_api.config import Config
 from skyhaul_api.realtime import stop_realtime
+from stack_support import Stack, running_stack
 
 CONTRACT_PATH = Path(__file__).resolve().parents[3] / "contracts" / "openapi" / "fleet-api.v1.json"
 FAULT_MARKER = "fault-detail-that-must-not-leak"
+
+
+@pytest.fixture(scope="session")
+def stack() -> Iterator[Stack]:
+    """Real Postgres, Redis and RabbitMQ for the session: the integration tests and the API
+    layer both use it (needs Docker; only tests marked ``integration`` ask for it)."""
+    with running_stack() as running:
+        yield running
 
 
 @pytest.fixture(scope="session")

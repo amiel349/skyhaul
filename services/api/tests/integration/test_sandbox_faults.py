@@ -17,8 +17,9 @@ from skyhaul_fleet_core.keys import sandbox_limit_pattern
 from skyhaul_fleet_core.models import AuditEntry, Role, Sandbox, SandboxState
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
+from stack_support import Stack
 
-from .conftest import Sandboxes, Stack
+from .conftest import Sandboxes
 
 pytestmark = pytest.mark.integration
 

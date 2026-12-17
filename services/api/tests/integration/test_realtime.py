@@ -41,9 +41,10 @@ from skyhaul_fleet_core.keys import EVENTS_CHANNEL
 from skyhaul_fleet_core.models import Role, Sandbox, SandboxState, User
 from sqlalchemy import create_engine, insert, update
 from sqlalchemy.orm import Session
+from stack_support import Stack
 from werkzeug.serving import BaseWSGIServer, make_server
 
-from .conftest import Stack, switch_on_sandboxes
+from .conftest import switch_on_sandboxes
 
 pytestmark = pytest.mark.integration
 
