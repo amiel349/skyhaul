@@ -234,6 +234,8 @@ jobs:
           SKYHAUL_IMAGES: ghcr.io/ci
           SKYHAUL_EDGE_CONF: /dev/null
           TUNNEL_TOKEN: ci-placeholder
+          TURNSTILE_SITE_KEY: ci-placeholder
+          TURNSTILE_SECRET_KEY: ci-placeholder
         run: |
           set -o pipefail
           export SKYHAUL_TAG="$GITHUB_SHA"

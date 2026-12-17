@@ -2270,7 +2270,7 @@
           "sandbox"
         ],
         "summary": "Start a new simulation (and end the current one)",
-        "description": "Inserts the sandbox as STARTING with a new namespace and answers at once; the drones are spawned in the background and sandbox.updated reports RUNNING or FAILED. A RUNNING sandbox of the caller is stopped first (New simulation); its namespace is never reused and a visitor's sockets are disconnected so they rejoin the new room (an admin's are moved into it). An admin's sandbox has the same caps, but no hourly or daily start allowance. 409 sandbox_active while one is STARTING or STOPPING. 422 when positions does not have drone_count points or a point is outside contracts/geo/demo-area.v1.json. 429 sandbox_daily_limit (10 per client ip per day) or rate_limited (5 per hour per user). 503 sandbox_capacity when the drones of all sandboxes would exceed SANDBOX_MAX_DRONES_TOTAL (40). 404 not_found when sandboxes are off (SANDBOX_ENABLED=false). ADR 0019.",
+        "description": "Inserts the sandbox as STARTING with a new namespace and answers at once; the drones are spawned in the background and sandbox.updated reports RUNNING or FAILED. A RUNNING sandbox of the caller is stopped first (New simulation); its namespace is never reused and a visitor's sockets are disconnected so they rejoin the new room (an admin's are moved into it). An admin's sandbox has the same caps, but no hourly or daily start allowance. 409 sandbox_active while one is STARTING or STOPPING. 422 when positions does not have drone_count points or a point is outside contracts/geo/demo-area.v1.json. 429 sandbox_daily_limit (10 per client ip per day) or rate_limited (5 per hour per user). 503 sandbox_capacity when the drones of all sandboxes would exceed SANDBOX_MAX_DRONES_TOTAL (40). 404 not_found when sandboxes are off (SANDBOX_ENABLED=false). With the human check on (GET /sandbox/challenge is 200), a visitor's start needs challenge_token: 403 challenge_failed when it is missing or Cloudflare rejects it, 503 challenge_unavailable when Cloudflare cannot be asked; nothing starts either way; after 10 refused checks a minute from one address, 429 rate_limited. Staff are not checked. ADR 0019, issue #314.",
         "responses": {
           "202": {
             "description": "Accepted: the new sandbox, STARTING",
@@ -2383,6 +2383,54 @@
             "$ref": "#/components/parameters/RequestIdHeader"
           }
         ]
+      }
+    },
+    "/sandbox/challenge": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "OK",
+            "headers": {
+              "X-Request-ID": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SandboxChallenge"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "tags": [
+          "sandbox"
+        ],
+        "operationId": "getSandboxChallenge",
+        "summary": "The human check a visitor's start needs",
+        "description": "The public Cloudflare Turnstile site key the web runs before it starts a visitor's sandbox; the token it gets goes in POST /sandbox as challenge_token. 404 not_found when the check is off (no TURNSTILE_SITE_KEY: local, CI and E2E) or sandboxes are off. Staff get it too but are never checked. Issue #314.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestIdHeader"
+          }
+        ],
+        "x-permission": "sandbox:use"
       }
     },
     "/sandbox/faults": {
@@ -4973,6 +5021,12 @@
             "type": "boolean",
             "default": false,
             "description": "Create and start one patrol mission per drone inside the demo area."
+          },
+          "challenge_token": {
+            "description": "The Cloudflare Turnstile token of the human check (issue #314). Needed for a visitor when GET /sandbox/challenge is 200; ignored for staff and when the check is off.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
           }
         }
       },
@@ -5284,6 +5338,20 @@
         "required": [
           "commands"
         ]
+      },
+      "SandboxChallenge": {
+        "description": "The human check a visitor's start needs (issue #314).",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "site_key"
+        ],
+        "properties": {
+          "site_key": {
+            "description": "The public Cloudflare Turnstile site key.",
+            "type": "string"
+          }
+        }
       }
     }
   },

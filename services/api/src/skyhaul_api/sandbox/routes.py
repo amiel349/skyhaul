@@ -19,10 +19,12 @@ from flask import Response, current_app, jsonify
 from flask_smorest import Blueprint
 from marshmallow import RAISE, Schema, ValidationError, fields, validate, validates_schema
 from skyhaul_contracts.topology import DRONE_ID_RE
+from skyhaul_fleet_core.models import Role
 
 from skyhaul_api.audit.service import record
 from skyhaul_api.auth.guard import principal
 from skyhaul_api.auth.permissions import Permission, require, sandbox_only
+from skyhaul_api.client_ip import client_ip
 from skyhaul_api.database import db
 from skyhaul_api.drones.routes import GeoPointSchema, live_drone
 from skyhaul_api.errors import ApiError
@@ -37,6 +39,7 @@ from skyhaul_api.openapi import (
 )
 from skyhaul_api.sandbox import SANDBOX_KEY
 from skyhaul_api.sandbox.area import DemoArea
+from skyhaul_api.sandbox.challenge import TOKEN_MAX, Challenge
 from skyhaul_api.sandbox.control import FaultAction
 from skyhaul_api.sandbox.manager import SandboxManager, StartOptions, sandbox_json
 from skyhaul_api.validation import load_body
@@ -74,6 +77,7 @@ class SandboxStartSchema(Schema):
         fields.Nested(GeoPointSchema), validate=validate.Length(min=1, max=MAX_DRONES)
     )
     patrols = JsonBoolean(load_default=False)
+    challenge_token = fields.String(validate=validate.Length(1, TOKEN_MAX))
 
     def __init__(self, area: DemoArea) -> None:
         super().__init__()
@@ -117,6 +121,30 @@ def get_sandbox() -> Response:
     return jsonify(sandbox_json(sandbox, manager.idle_s))
 
 
+@blp.route("/sandbox/challenge", methods=["GET"])
+@blp.doc(
+    operationId="getSandboxChallenge",
+    summary="The human check a visitor's start needs",
+    description=(
+        "The public Cloudflare Turnstile site key the web runs before it starts a visitor's "
+        "sandbox; the token it gets goes in POST /sandbox as challenge_token. 404 not_found "
+        "when the check is off (no TURNSTILE_SITE_KEY: local, CI and E2E) or sandboxes are "
+        "off. Staff get it too but are never checked. Issue #314."
+    ),
+    parameters=[REQUEST_ID_PARAMETER],
+    responses=error_doc(*PROTECTED_ERRORS, 404),
+    **SANDBOX_USE,
+)
+@blp.response(200, schema_ref("SandboxChallenge"), description="OK", headers=REQUEST_ID_HEADERS)
+@require(Permission.SANDBOX_USE)
+@sandbox_only
+def get_sandbox_challenge() -> Response:
+    challenge = _challenge()
+    if challenge is None:
+        raise ApiError(404, "not_found", "The resource does not exist.")
+    return jsonify({"site_key": challenge.site_key})
+
+
 @blp.route("/sandbox", methods=["POST"])
 @blp.doc(
     operationId="startSandbox",
@@ -133,7 +161,11 @@ def get_sandbox() -> Response:
         "sandbox_daily_limit (10 per client ip per day) or rate_limited (5 per hour per "
         "user). 503 sandbox_capacity when the drones of all sandboxes would exceed "
         "SANDBOX_MAX_DRONES_TOTAL (40). 404 not_found when sandboxes are off "
-        "(SANDBOX_ENABLED=false). ADR 0019."
+        "(SANDBOX_ENABLED=false). With the human check on (GET /sandbox/challenge is 200), a "
+        "visitor's start needs challenge_token: 403 challenge_failed when it is missing or "
+        "Cloudflare rejects it, 503 challenge_unavailable when Cloudflare cannot be asked; "
+        "nothing starts either way; after 10 refused checks a minute from one address, 429 "
+        "rate_limited. Staff are not checked. ADR 0019, issue #314."
     ),
     parameters=[REQUEST_ID_PARAMETER],
     requestBody=json_body("SandboxStart"),
@@ -151,6 +183,9 @@ def get_sandbox() -> Response:
 def start_sandbox() -> Response:
     manager = _manager()
     body = load_body(SandboxStartSchema(manager.area))
+    challenge = _challenge()
+    if challenge is not None and principal().role is Role.VISITOR:
+        challenge.verify(body.get("challenge_token"), client_ip())
     options = StartOptions(body["drone_count"], body.get("positions"), body["patrols"])
     sandbox = manager.start(principal().user.id, options)
     response = jsonify(sandbox_json(sandbox, manager.idle_s))
@@ -257,3 +292,12 @@ def _manager() -> SandboxManager:
 
 def _not_found() -> ApiError:
     return ApiError(404, "not_found", "The resource does not exist.")
+
+
+def _challenge() -> Challenge | None:
+    config = current_app.extensions["skyhaul.config"]
+    if not config.turnstile_secret_key:
+        return None
+    return Challenge(
+        config.turnstile_site_key, config.turnstile_secret_key, config.turnstile_verify_url
+    )

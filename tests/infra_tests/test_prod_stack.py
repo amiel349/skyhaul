@@ -48,6 +48,8 @@ def _config(**changes: Any) -> dict[str, Any]:
                 "TRUSTED_EDGE": "cloudflare",
                 "EDGE_TOKEN": TOKEN,
                 "LOGIN_LIMIT_PER_IP": "",
+                "TURNSTILE_SITE_KEY": "placeholder",
+                "TURNSTILE_SECRET_KEY": "placeholder",
             },
         },
         "copilot": {
@@ -184,6 +186,10 @@ def test_the_rehearsals_quick_tunnel_passes_in_place_of_the_named_one() -> None:
             "api's EDGE_TOKEN must be at least 32 letters, digits, - or _",
         ),
         (_env("cloudflared", TUNNEL_TOKEN=""), "cloudflared needs TUNNEL_TOKEN in .env"),
+        (
+            _env("api", TURNSTILE_SECRET_KEY=""),
+            "api needs TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY in .env",
+        ),
     ],
 )
 def test_a_config_that_breaks_a_rule_is_refused(config: dict[str, Any], expected: str) -> None:

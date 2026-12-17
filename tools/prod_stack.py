@@ -15,7 +15,8 @@ the overlay cannot drift from the rules below without a red build:
 - Only cloudflared reaches web. nginx vouches for the CF-* headers that reach it, so web shares
   the `tunnel` network with cloudflared alone and the internal `proxy` network with api and
   copilot alone (docs/architecture/m7-deploy.md).
-- The demo's settings: Secure cookies, sandboxes on with at most 40 drones, the trusted edge in
+- The demo's settings: Secure cookies, sandboxes on with at most 40 drones, the human check's
+  two keys behind the named tunnel, the trusted edge in
   the API and the copilot with one token, unknown countries refused Gemini, the real model, and
   none of the E2E stack's raised limits. No test service is part of the stack.
 
@@ -38,6 +39,7 @@ TUNNELS: Final = ("cloudflared", "cloudflared-quick")
 STORES: Final = ("postgres", "rabbitmq", "redis")
 OWN: Final = ("migrate", "broker-init", "api", "copilot", "ingestor", "drone-sim-demo", "web")
 TUNNEL_MEMBERS: Final = frozenset({"web"})
+TURNSTILE_KEYS: Final = ("TURNSTILE_SITE_KEY", "TURNSTILE_SECRET_KEY")
 PROXY_MEMBERS: Final = frozenset({"web", "api", "copilot"})
 EDGE_CONF_TARGET: Final = "/etc/nginx/edge.d/edge.conf"
 MAX_DRONES: Final = 40
@@ -176,6 +178,10 @@ def _setting_problems(services: Mapping[str, Any]) -> list[str]:
         found.append("api and copilot must share one EDGE_TOKEN")
     if "cloudflared" in services and not _environment(services["cloudflared"]).get("TUNNEL_TOKEN"):
         found.append("cloudflared needs TUNNEL_TOKEN in .env")
+    # The named tunnel serves skyhaul.dev, the Turnstile widget's host: visitors are checked
+    # there (issue #314). A quick-tunnel rehearsal runs on another host, where a token can't pass.
+    if "cloudflared" in services and not all(api.get(name) for name in TURNSTILE_KEYS):
+        found.append("api needs TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY in .env")
     if not _mounts_edge_conf(services.get("web", {})):
         found.append(f"web must mount the edge snippet read-only at {EDGE_CONF_TARGET}")
     return found

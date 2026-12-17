@@ -616,7 +616,7 @@ export interface paths {
         put?: never;
         /**
          * Start a new simulation (and end the current one)
-         * @description Inserts the sandbox as STARTING with a new namespace and answers at once; the drones are spawned in the background and sandbox.updated reports RUNNING or FAILED. A RUNNING sandbox of the caller is stopped first (New simulation); its namespace is never reused and a visitor's sockets are disconnected so they rejoin the new room (an admin's are moved into it). An admin's sandbox has the same caps, but no hourly or daily start allowance. 409 sandbox_active while one is STARTING or STOPPING. 422 when positions does not have drone_count points or a point is outside contracts/geo/demo-area.v1.json. 429 sandbox_daily_limit (10 per client ip per day) or rate_limited (5 per hour per user). 503 sandbox_capacity when the drones of all sandboxes would exceed SANDBOX_MAX_DRONES_TOTAL (40). 404 not_found when sandboxes are off (SANDBOX_ENABLED=false). ADR 0019.
+         * @description Inserts the sandbox as STARTING with a new namespace and answers at once; the drones are spawned in the background and sandbox.updated reports RUNNING or FAILED. A RUNNING sandbox of the caller is stopped first (New simulation); its namespace is never reused and a visitor's sockets are disconnected so they rejoin the new room (an admin's are moved into it). An admin's sandbox has the same caps, but no hourly or daily start allowance. 409 sandbox_active while one is STARTING or STOPPING. 422 when positions does not have drone_count points or a point is outside contracts/geo/demo-area.v1.json. 429 sandbox_daily_limit (10 per client ip per day) or rate_limited (5 per hour per user). 503 sandbox_capacity when the drones of all sandboxes would exceed SANDBOX_MAX_DRONES_TOTAL (40). 404 not_found when sandboxes are off (SANDBOX_ENABLED=false). With the human check on (GET /sandbox/challenge is 200), a visitor's start needs challenge_token: 403 challenge_failed when it is missing or Cloudflare rejects it, 503 challenge_unavailable when Cloudflare cannot be asked; nothing starts either way; after 10 refused checks a minute from one address, 429 rate_limited. Staff are not checked. ADR 0019, issue #314.
          */
         post: operations["startSandbox"];
         /**
@@ -624,6 +624,26 @@ export interface paths {
          * @description Moves the caller's own STARTING, RUNNING or STOPPING sandbox to STOPPING and answers at once; sandbox.updated reports STOPPED. A stop during a start wins. Never another user's sandbox, for an admin either. 204 when the caller has no sandbox in those states. 404 not_found when sandboxes are off (SANDBOX_ENABLED=false). ADR 0019.
          */
         delete: operations["stopSandbox"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sandbox/challenge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The human check a visitor's start needs
+         * @description The public Cloudflare Turnstile site key the web runs before it starts a visitor's sandbox; the token it gets goes in POST /sandbox as challenge_token. 404 not_found when the check is off (no TURNSTILE_SITE_KEY: local, CI and E2E) or sandboxes are off. Staff get it too but are never checked. Issue #314.
+         */
+        get: operations["getSandboxChallenge"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1159,6 +1179,8 @@ export interface components {
              * @default false
              */
             patrols: boolean;
+            /** @description The Cloudflare Turnstile token of the human check (issue #314). Needed for a visitor when GET /sandbox/challenge is 200; ignored for staff and when the check is off. */
+            challenge_token?: string;
         };
         /** @description Socket.IO event sandbox.updated: the sandbox changed state (or its idle_expires_at moved). Room: ns:<namespace> only, which only the owner joins (a visitor, or an admin with a sandbox of their own); never all or a role room. Best-effort like every push: after a (re)connect the client reads GET /sandbox (ADR 0014, ADR 0019, #111). */
         SandboxUpdatedEvent: components["schemas"]["Sandbox"];
@@ -1228,6 +1250,11 @@ export interface components {
         FlyToDispatch: {
             /** @description ARM, TAKEOFF and GOTO, in order, with one correlation_id. */
             commands: components["schemas"]["Command"][];
+        };
+        /** @description The human check a visitor's start needs (issue #314). */
+        SandboxChallenge: {
+            /** @description The public Cloudflare Turnstile site key. */
+            site_key: string;
         };
     };
     responses: {
@@ -2847,6 +2874,35 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    getSandboxChallenge: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Accepted if it is a UUID, otherwise replaced by a generated one. Echoed in the response and in every log line. */
+                "X-Request-ID"?: components["parameters"]["RequestIdHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SandboxChallenge"];
+                };
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];

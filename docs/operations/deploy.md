@@ -74,6 +74,7 @@ Opening the Google Cloud trial starts its 90 days: do it only when the rehearsal
    ```
    Then add two lines to `.env` with an editor: `TUNNEL_TOKEN=` (step 6) and `GEMINI_API_KEY=`.
 6. The named tunnel, in the Cloudflare dashboard (Zero Trust, Networks, Tunnels): create a tunnel of type Cloudflared, copy its token into `TUNNEL_TOKEN`, and give it a public hostname whose service is `http://web:8080`. Until the domain is bought (step 6 of the plan), a quick tunnel works here too: `PROD_TUNNEL=quick`.
+6a. The human check (issue #314), in the Cloudflare dashboard's account home: Turnstile, Add widget, hostname `skyhaul.dev`, mode Managed, no pre-clearance. Add both keys to `.env` with an editor: `TURNSTILE_SITE_KEY=` (public) and `TURNSTILE_SECRET_KEY=` (secret). `make prod-up` refuses the named tunnel without them. A quick-tunnel rehearsal runs on another host, where a token cannot pass: sign in as the admin there, who is never checked.
 7. `git checkout <sha> && make prod-up TAG=<sha>`, then `make prod-admin EMAIL=<email>`.
 8. Repeat the rehearsal's checks against the public hostname.
 9. Around it, in the Google Cloud console:

@@ -176,6 +176,10 @@ services:
       # The public demo's trusted edge (ADR 0027): empty everywhere but the demo host.
       TRUSTED_EDGE: ${TRUSTED_EDGE:-}
       EDGE_TOKEN: ${EDGE_TOKEN:-}
+      # The human check before a visitor's sandbox starts (issue #314): empty everywhere but the
+      # demo host, which needs both (tools/prod_stack.py).
+      TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
+      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:

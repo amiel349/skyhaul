@@ -160,6 +160,28 @@ def test_sandboxes_off_read_no_simulator_setting_and_on_require_both(
     assert token not in repr(on)
 
 
+def test_the_turnstile_keys_come_together_and_the_secret_stays_out_of_repr(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name, value in BASE_ENV.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("SANDBOX_ENABLED", "true")
+    monkeypatch.setenv("SIM_CONTROL_URL", "http://drone-sim-demo:8100")
+    monkeypatch.setenv("SIM_CONTROL_TOKEN", secrets.token_urlsafe(32))
+    for name in ("TURNSTILE_SITE_KEY", "TURNSTILE_SECRET_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    assert load_config().turnstile_secret_key == ""  # no keys: no check
+
+    monkeypatch.setenv("TURNSTILE_SITE_KEY", "0x4AAAAAAAsite")
+    with pytest.raises(SettingsError, match="go together"):
+        load_config()
+    secret = secrets.token_urlsafe(24)
+    monkeypatch.setenv("TURNSTILE_SECRET_KEY", secret)
+    on = load_config()
+    assert (on.turnstile_site_key, on.turnstile_secret_key) == ("0x4AAAAAAAsite", secret)
+    assert secret not in repr(on)
+
+
 def test_with_sandboxes_off_no_manager_or_reaper_exists(app: Flask) -> None:
     assert app.extensions["skyhaul.config"].sandbox_enabled is False
     assert SANDBOX_KEY not in app.extensions
