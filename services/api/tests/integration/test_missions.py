@@ -1,20 +1,18 @@
-"""Missions and alerts against real Postgres, Redis and RabbitMQ, with the ingestor (a thread)
-and the simulator (a subprocess) still running beside the API for now (#28); the missions
-that fly are in ``test_mission_flights.py``. One behavior test per acceptance criterion; the
-transition table and the link-loss detector are unit tests.
+"""Missions and alerts against real Postgres, Redis and RabbitMQ. The drones are rows only: no
+simulator and no ingestor runs here, so nothing answers a command and no test shares live
+traffic with another. The missions that fly, with both services running, are in
+``test_mission_flights.py``. One behavior test per acceptance criterion; the transition table
+and the link-loss detector are unit tests.
 
-Deferred to #19 (light test mode): alert dedup under redelivery storms, a late MISSION_STATUS
-after FAILED, the 60 s dispatch timeout end to end (covered on Postgres in the ingestor tests).
+Deferred to #19 (light test mode): alert dedup under redelivery storms (the ingestor's test), a
+late MISSION_STATUS after FAILED, the 60 s dispatch timeout end to end (covered on Postgres in
+the ingestor tests).
 """
 
 from __future__ import annotations
 
 import json
-import os
 import secrets
-import socket
-import subprocess
-import sys
 import threading
 import uuid
 from collections.abc import Callable, Iterator
@@ -26,7 +24,6 @@ import pytest
 import redis
 from api_support.skyhaul_client import Actor, SkyhaulClient
 from flask import Flask
-from sim_support.control_client import ControlClient
 from skyhaul_api.config import Config
 from skyhaul_api.errors import ApiError
 from skyhaul_api.missions import service
@@ -45,13 +42,11 @@ from skyhaul_fleet_core.models import (
     Role,
     User,
 )
-from skyhaul_ingestor.config import IngestorConfig
-from skyhaul_ingestor.consumer import run
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 
 from .conftest import AMQP_USER, Stack
-from .mission_support import HOME, wait_landed, waypoint
+from .mission_support import HOME, waypoint
 
 pytestmark = [pytest.mark.integration, pytest.mark.timeout(180)]
 
@@ -65,51 +60,13 @@ UNSENT = f"{NAMESPACE}-d013"  # a row only, no simulator: its START_MISSION is r
 
 
 @pytest.fixture(scope="module")
-def sim(stack: Stack, tmp_path_factory: pytest.TempPathFactory) -> Iterator[ControlClient]:
-    """Registers the drones, then runs the ingestor and the simulator for the module."""
-    drones = [RACER, PLANNER, REMOVER, LIVER]
+def drones(stack: Stack) -> None:
+    """Registers the drones of this module as rows."""
     engine = create_engine(stack.database_url)
     with Session(engine) as session, session.begin():
-        for drone_id in drones:
+        for drone_id in (RACER, PLANNER, REMOVER, LIVER):
             session.add(Drone(id=drone_id, name="Test drone", home_lat=HOME[0], home_lon=HOME[1]))
     engine.dispose()
-
-    tmp = tmp_path_factory.mktemp("missions")
-    config = IngestorConfig(
-        database_url=stack.ingestor_database_url,
-        redis_url=stack.redis_url,
-        rabbitmq_host=stack.amqp_host,
-        rabbitmq_port=stack.amqp_port,
-        rabbitmq_user=AMQP_USER,
-        rabbitmq_password=stack.amqp_password,
-        alive_file=str(tmp / "alive"),
-    )
-    stop = threading.Event()
-    ingestor = threading.Thread(target=run, args=(config, stop), name="ingestor", daemon=True)
-    ingestor.start()
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
-    control = ControlClient(f"http://127.0.0.1:{port}", secrets.token_hex(32))
-    env = {
-        "PATH": os.environ.get("PATH", ""),
-        "RABBITMQ_HOST": stack.amqp_host,
-        "RABBITMQ_PORT": str(stack.amqp_port),
-        "RABBITMQ_USER": AMQP_USER,
-        "RABBITMQ_PASSWORD": stack.amqp_password,
-        "SIM_DRONES": ",".join(drones),
-        "SIM_CONTROL_TOKEN": control.token,
-        "SIM_CONTROL_PORT": str(port),
-    }
-    log = (tmp / "sim.log").open("wb")
-    process = subprocess.Popen(
-        [sys.executable, "-m", "skyhaul_drone_sim"], env=env, stdout=log, stderr=log
-    )
-    yield control
-    process.terminate()
-    process.wait(15)
-    stop.set()
-    ingestor.join(10)
 
 
 @pytest.fixture
@@ -136,7 +93,7 @@ def count_commands(session: Session, drone_id: str) -> int:
     return session.scalar(statement) or 0
 
 
-@pytest.mark.usefixtures("sim")
+@pytest.mark.usefixtures("drones")
 def test_plan_then_start_and_cancel_and_illegal_moves_are_409_with_no_command(
     dispatcher: Actor, session: Session
 ) -> None:
@@ -163,7 +120,7 @@ def test_plan_then_start_and_cancel_and_illegal_moves_are_409_with_no_command(
     assert count_commands(session, PLANNER) == before + len(started.json["commands"])
 
 
-@pytest.mark.usefixtures("sim")
+@pytest.mark.usefixtures("drones")
 def test_concurrent_launches_for_one_drone_give_one_201_and_the_rest_409(
     dispatcher: Actor,
 ) -> None:
@@ -184,6 +141,7 @@ def test_concurrent_launches_for_one_drone_give_one_201_and_the_rest_409(
     assert sorted(statuses) == [201, 409, 409, 409, 409]
 
 
+@pytest.mark.usefixtures("drones")
 def test_bad_or_too_many_waypoints_are_422_and_an_unknown_drone_or_mission_is_404(
     dispatcher: Actor,
 ) -> None:
@@ -201,6 +159,7 @@ def test_bad_or_too_many_waypoints_are_422_and_an_unknown_drone_or_mission_is_40
     assert dispatcher.client.alert.acknowledge(missing).status_code == 404
 
 
+@pytest.mark.usefixtures("drones")
 def test_an_idempotency_key_replays_the_mission_and_sends_nothing(
     dispatcher: Actor, session: Session
 ) -> None:
@@ -273,7 +232,7 @@ def plan(actor: Actor, drone_id: str = REMOVER, **extra: Any) -> dict[str, Any]:
     return mission
 
 
-@pytest.mark.usefixtures("sim")
+@pytest.mark.usefixtures("drones")
 def test_a_mission_is_named_trimmed_renamed_and_cleared_with_one_event_per_change(
     dispatcher: Actor,
 ) -> None:
@@ -293,7 +252,7 @@ def test_a_mission_is_named_trimmed_renamed_and_cleared_with_one_event_per_chang
     ]
 
 
-@pytest.mark.usefixtures("sim")
+@pytest.mark.usefixtures("drones")
 @pytest.mark.parametrize(
     "name",
     [
@@ -322,7 +281,7 @@ def test_a_blank_long_or_control_character_name_is_422_and_nothing_changes(
     assert dispatcher.client.mission.get(mission["id"]).json["name"] == "Keep"
 
 
-@pytest.mark.usefixtures("sim")
+@pytest.mark.usefixtures("drones")
 def test_a_removed_mission_is_gone_from_every_read_and_write_and_a_second_delete_is_404(
     dispatcher: Actor, session: Session
 ) -> None:
@@ -348,7 +307,7 @@ def test_a_removed_mission_is_gone_from_every_read_and_write_and_a_second_delete
     assert len(audited) == 1
 
 
-@pytest.mark.usefixtures("sim")
+@pytest.mark.usefixtures("drones")
 def test_a_finished_mission_can_be_removed(dispatcher: Actor) -> None:
     mission = plan(dispatcher)
     assert dispatcher.client.mission.cancel(mission["id"]).status_code == 200
@@ -356,11 +315,10 @@ def test_a_finished_mission_can_be_removed(dispatcher: Actor) -> None:
     assert dispatcher.client.mission.remove(mission["id"]).status_code == 204
 
 
-@pytest.mark.usefixtures("sim")
+@pytest.mark.usefixtures("drones")
 def test_a_live_mission_cannot_be_removed_and_stays_live(dispatcher: Actor) -> None:
-    # Without LANDED in Redis the launch sends no ARM, the drone NACKs START_MISSION and the
-    # mission is FAILED, so removable, within milliseconds (#305).
-    wait_landed(dispatcher.client, LIVER)
+    # Nothing answers START_MISSION, so the mission stays DISPATCHING (live) until it is
+    # removed or cancelled. With a simulator it could be FAILED, and so removable, at once (#305).
     mission = plan(dispatcher, LIVER)
     assert dispatcher.client.mission.start(mission["id"]).status_code == 202
 
@@ -371,7 +329,7 @@ def test_a_live_mission_cannot_be_removed_and_stays_live(dispatcher: Actor) -> N
     assert dispatcher.client.mission.get(mission["id"]).status_code == 200
 
 
-@pytest.mark.usefixtures("sim")
+@pytest.mark.usefixtures("drones")
 def test_a_viewer_can_neither_rename_nor_remove(dispatcher: Actor, viewer: Actor) -> None:
     mission = plan(dispatcher)
 
@@ -380,9 +338,8 @@ def test_a_viewer_can_neither_rename_nor_remove(dispatcher: Actor, viewer: Actor
     assert dispatcher.client.mission.get(mission["id"]).status_code == 200
 
 
-@pytest.mark.usefixtures("sim")
+@pytest.mark.usefixtures("drones")
 def test_a_delete_racing_a_start_has_one_winner(dispatcher: Actor) -> None:
-    wait_landed(dispatcher.client, REMOVER)  # a started mission stays live (#305)
     mission = plan(dispatcher)
     barrier = threading.Barrier(2)
     results: dict[str, int] = {}
@@ -487,7 +444,7 @@ def test_a_start_that_never_reached_the_broker_fails_the_mission_with_a_pushed_a
     assert raised == [str(alert.id)]
 
 
-@pytest.mark.usefixtures("sim")
+@pytest.mark.usefixtures("drones")
 def test_a_rename_pushes_mission_updated_once_and_the_same_name_pushes_nothing(
     dispatcher: Actor, pushes: Callable[[], list[dict[str, Any]]]
 ) -> None:
@@ -505,7 +462,7 @@ def test_a_rename_pushes_mission_updated_once_and_the_same_name_pushes_nothing(
     assert [(e["event"], e["data"]["name"]) for e in mine] == [("mission.updated", "Pier 4")]
 
 
-@pytest.mark.usefixtures("sim")
+@pytest.mark.usefixtures("drones")
 def test_a_removal_pushes_mission_removed_exactly_once(
     dispatcher: Actor, pushes: Callable[[], list[dict[str, Any]]]
 ) -> None:
@@ -525,7 +482,7 @@ def test_a_removal_pushes_mission_removed_exactly_once(
     ]
 
 
-@pytest.mark.usefixtures("sim")
+@pytest.mark.usefixtures("drones")
 @pytest.mark.parametrize("move", ["start", "cancel"])
 def test_a_start_or_cancel_that_lost_to_a_removal_is_404_not_a_stale_409(
     dispatcher: Actor, session: Session, move: str
@@ -541,7 +498,7 @@ def test_a_start_or_cancel_that_lost_to_a_removal_is_404_not_a_stale_409(
     assert lost.value.status == 404
 
 
-@pytest.mark.usefixtures("sim")
+@pytest.mark.usefixtures("drones")
 def test_an_idempotency_key_of_a_removed_mission_is_409_key_reused(dispatcher: Actor) -> None:
     key = {"Idempotency-Key": secrets.token_hex(8)}
     body = {"drone_id": REMOVER, "waypoints": [waypoint(30)]}
