@@ -64,6 +64,14 @@ export const sandboxEndpoints = {
         { status: 202 },
       );
     }),
+    http.get(apiUrl("/sandbox/challenge"), ({ request }) => {
+      const refused = guard(request);
+      if (refused) return refused;
+      const { siteKey } = fakeDb.sandbox;
+      return siteKey
+        ? HttpResponse.json<Ok<"/sandbox/challenge", "get">>({ site_key: siteKey })
+        : refuse(404, "not_found");
+    }),
     http.post(apiUrl("/sandbox/faults"), async ({ request }) => {
       const refused = guard(request);
       if (refused) return refused;

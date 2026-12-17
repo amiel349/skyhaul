@@ -1,7 +1,8 @@
 <script setup lang="ts">
-// The welcome for a visitor who has not started a simulation: a small card over the map, with the
-// fleet page around it. Nothing starts until its button; it goes once the run starts. Every other
-// state of the run shows in the header chip and the fleet list.
+// The welcome for a visitor whose last simulation was already over when the page opened (a first visit
+// starts one by itself, after the human check): a small card over the map, with the fleet page around
+// it. Nothing starts until its button; it goes once the run starts. Every other state of the run shows
+// in the header chip and the fleet list.
 import { useSandboxStore } from "../stores/sandbox";
 import AppButton from "./AppButton.vue";
 import AppIcon from "./AppIcon.vue";

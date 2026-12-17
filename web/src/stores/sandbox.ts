@@ -6,6 +6,7 @@ import { computed, ref, shallowReactive, watch } from "vue";
 import { anonymousApi, api } from "../api/client";
 import { serverNow } from "../api/serverClock";
 import type { Sandbox, SandboxFaultAction, SandboxStart, SandboxState } from "../api/types";
+import { humanToken } from "../auth/humanCheck";
 import { reconnectFleetSocket } from "../realtime/socket";
 import { useAlertsStore } from "./alerts";
 import { useAuthStore } from "./auth";
@@ -95,6 +96,8 @@ export async function sandboxesEnabled(): Promise<boolean> {
   return (await probeAvailability()) === "enabled";
 }
 
+const HUMAN_CHECK_FAILED = "Could not confirm that you're a person. Try again.";
+
 function startProblem(status: number, code: string | undefined, retryAfterS: number): Problem {
   const problem = (kind: ProblemKind, message: string): Problem => ({ kind, message, during: "start" });
   if (code === "sandbox_capacity") {
@@ -108,6 +111,10 @@ function startProblem(status: number, code: string | undefined, retryAfterS: num
     return problem("error", `Too many new simulations. Try again${wait}.`);
   }
   if (status === 409) return problem("error", "A simulation is already starting or stopping. Wait for it to finish.");
+  if (code === "challenge_failed") return problem("error", HUMAN_CHECK_FAILED);
+  if (code === "challenge_unavailable") {
+    return problem("error", "The check that you're a person is unavailable. Try again in a minute.");
+  }
   if (status === 403) return problem("error", "Not allowed");
   return problem("error", "Could not start the simulation");
 }
@@ -123,6 +130,8 @@ export const useSandboxStore = defineStore("sandbox", () => {
   const problem = ref<Problem | null>(null);
   /** A run of this user was seen live in this tab (see ranKey). */
   const ranHere = ref(false);
+  /** The server wants a human check before a visitor's start: its public Turnstile site key (issue #314). */
+  const challengeSiteKey = ref<string | null>(null);
 
   const live = computed(() => sandbox.value !== null && !isOver(sandbox.value.state));
   /** There is a run that a socket can join. */
@@ -138,7 +147,7 @@ export const useSandboxStore = defineStore("sandbox", () => {
     if (starting.value) return "starting";
     if (problem.value && !live.value) return problem.value.kind;
     const current = sandbox.value;
-    // A visitor starts their own run with one click (bots that never click hold no demo slots).
+    // A visitor's first run starts by itself (init); one found already over waits for a click.
     const visitor = useAuthStore().isVisitor;
     if (!current) return ready.value ? (visitor ? "welcome" : "stopped") : "starting";
     if (current.state === "RUNNING") return null;
@@ -254,8 +263,21 @@ export const useSandboxStore = defineStore("sandbox", () => {
     // Started from this tab: if it ends, even before the POST answers, say how (not the welcome).
     markRan();
     let failure: Problem;
+    let body: SandboxStart = options;
+    if (useAuthStore().isVisitor && challengeSiteKey.value) {
+      // A fresh token for every start: Cloudflare accepts each one once.
+      try {
+        body = { ...options, challenge_token: await humanToken() };
+      } catch {
+        if (started !== epoch) return { ok: true };
+        problem.value = { kind: "error", message: HUMAN_CHECK_FAILED, during: "start" };
+        starting.value = false;
+        return { ok: false, message: HUMAN_CHECK_FAILED };
+      }
+      if (started !== epoch) return { ok: true };
+    }
     try {
-      const { data, error, response } = await api.POST("/sandbox", { body: options });
+      const { data, error, response } = await api.POST("/sandbox", { body });
       if (started !== epoch) return { ok: true };
       if (data) {
         available.value = true;
@@ -324,9 +346,20 @@ export const useSandboxStore = defineStore("sandbox", () => {
     }
   }
 
+  /** A visitor asks whether the server wants a human check; staff are never checked. */
+  async function loadChallenge(): Promise<void> {
+    try {
+      const { data } = await api.GET("/sandbox/challenge");
+      challengeSiteKey.value = data?.site_key ?? null;
+    } catch {
+      challengeSiteKey.value = null; // The start then goes without a token, and the server decides.
+    }
+  }
+
   /**
-   * Called when a page that shows the simulation opens. It only reads GET /sandbox: nothing is started
-   * here. A visitor with no live run gets the welcome card, and starts one with its button.
+   * Called when a page that shows the simulation opens. Always reads GET /sandbox first, so a reload
+   * never starts a second run. Only a visitor who never had one gets one started for them, after the
+   * human check when the server wants it (issue #314: bots don't pass it, so they hold no demo slots).
    */
   function init(): Promise<void> {
     watching = true;
@@ -336,11 +369,13 @@ export const useSandboxStore = defineStore("sandbox", () => {
       const auth = useAuthStore();
       ranHere.value = ranHere.value || readRan(auth.user?.id);
       if (problem.value?.during === "load") problem.value = null;
-      const found = await refresh();
+      const [found] = await Promise.all([refresh(), auth.isVisitor ? loadChallenge() : undefined]);
       if (started !== epoch) return;
       if (found === "none" && auth.isVisitor) {
         // A visitor's GET answers 404 only when they never had a run: sandboxes are on.
         available.value = true;
+        ready.value = true;
+        await start(DEFAULT_START);
       } else if (found === "none") {
         const availability = await probeAvailability();
         if (started !== epoch) return;
@@ -405,6 +440,7 @@ export const useSandboxStore = defineStore("sandbox", () => {
     starting,
     stopping,
     problem,
+    challengeSiteKey,
     live,
     joinable,
     changing,

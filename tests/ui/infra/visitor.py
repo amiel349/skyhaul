@@ -43,8 +43,7 @@ class Visitor:
 
     @property
     def ui(self) -> ActorUi:
-        """The visitor's tab. Opening the fleet page starts the session and shows the welcome
-        card; ``ui.fleet.start_first_simulation()`` also presses Start simulation."""
+        """The visitor's tab. ``ui.fleet.open()`` starts the session and the simulation."""
         return self._ui
 
     @property

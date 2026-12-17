@@ -503,8 +503,17 @@ describe("FleetView", () => {
     expect(unlisted.map(nameOf)).toEqual([]);
   });
 
-  it("welcomes a visitor with a card over the map, the whole page around it, until the run starts", async () => {
+  it("starts a first-time visitor's simulation by itself, with no welcome card", async () => {
     fakeDb.sandbox.enable();
+
+    await renderViewAs("visitor");
+
+    await expect.poll(() => fakeDb.sandbox.starts).toEqual([{ drone_count: 5, patrols: true }]);
+    await expect.element(page.getByRole("region", { name: "Fly a drone fleet" })).not.toBeInTheDocument();
+  });
+
+  it("welcomes back a visitor whose run is over, with a card over the map, the whole page around it, until the run starts", async () => {
+    fakeDb.sandbox.enable(sandboxFaketory.build({ state: "STOPPED" }));
     await renderViewAs("visitor");
     const welcome = page.getByRole("region", { name: "Fly a drone fleet" });
     await expect.element(welcome).toBeVisible();
