@@ -34,6 +34,7 @@ cd /opt/skyhaul && make prod-status
 EOF
 ```
 
+- `bash -s` reads its script from stdin, so a command inside the form that reads stdin would eat the rest of the script: give it its own heredoc (as psql has below). `make prod-admin` asks for a password: it is the owner's to run, in an interactive SSH session, never through this form.
 - Leave out `--quiet` on a machine's first connection: gcloud then creates an SSH key and adds it to the project, and the owner should see that happen.
 - The checkout is `/opt/skyhaul`. Container names start with `skyhaul-prod-` (`skyhaul-prod-api-1`, `skyhaul-prod-postgres-1`, `skyhaul-prod-web-1`, ...).
 - The API container's filesystem is read-only: `docker cp` into it fails. Prefer the heredoc form to copying scripts. If a script must be copied, use `gcloud compute scp <file> "$VM":/tmp/ --zone="$ZONE" --tunnel-through-iap` and run it as `python3 /tmp/<file>; rm -f /tmp/<file>` (`;`, so it is removed even when it fails).
