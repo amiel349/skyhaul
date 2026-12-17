@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import time
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
+from http.cookies import CookieError, SimpleCookie
 from typing import Any, Final, Protocol
 
 import httpx
@@ -121,6 +122,36 @@ class HttpTransport:
         """The decoded JSON answer (None when empty). Raises ``ApiError`` for any status other
         than ``expect``. Secrets in ``body`` and ``secret_headers`` stay wrapped until the
         moment of sending."""
+        return self._exchange(
+            method, path, expect=expect, body=body, secret_headers=secret_headers
+        ).answer
+
+    def request_keeping_cookies(
+        self,
+        method: str,
+        path: str,
+        *,
+        expect: int | tuple[int, ...],
+        cookie_names: Collection[str],
+        body: Mapping[str, object] | None = None,
+    ) -> tuple[Any, dict[str, Secret]]:
+        """``request``, and also the values of the named cookies the answer sets, as secrets
+        (the caller registers them with the redactor). The transport still keeps no cookie: a
+        session of cookies is the caller's, to present itself. A name the answer does not set
+        is missing from the dict."""
+        done = self._exchange(method, path, expect=expect, body=body, cookie_names=cookie_names)
+        return done.answer, done.cookies
+
+    def _exchange(
+        self,
+        method: str,
+        path: str,
+        *,
+        expect: int | tuple[int, ...],
+        body: Mapping[str, object] | None = None,
+        secret_headers: Mapping[str, Secret] | None = None,
+        cookie_names: Collection[str] = (),
+    ) -> _Exchange:
         correlation_id = self._new_correlation_id()
         headers = {CORRELATION_HEADER: correlation_id}
         headers.update({name: value.reveal() for name, value in (secret_headers or {}).items()})
@@ -163,7 +194,7 @@ class HttpTransport:
                 correlation_id,
                 self._safe_headers(response),
             )
-        return answer
+        return _Exchange(answer, _cookies_set(response, cookie_names))
 
     def probe(self, method: str, path: str, *, content: bytes | None = None) -> ProbeAnswer:
         """One request whose answer is the point, whatever its status. Never raises for a
@@ -222,6 +253,30 @@ class HttpTransport:
             duration_ms=round((time.monotonic() - started) * 1000, 1),
             **result,
         )
+
+
+@dataclass(frozen=True)
+class _Exchange:
+    answer: Any
+    cookies: dict[str, Secret]
+
+
+def _cookies_set(response: httpx.Response, names: Collection[str]) -> dict[str, Secret]:
+    """The named cookies of the answer's ``Set-Cookie`` headers, read from the headers because
+    the client's jar drops a ``Secure`` cookie that comes over plain http."""
+    found: dict[str, Secret] = {}
+    if not names:
+        return found
+    for header in response.headers.get_list("set-cookie"):
+        jar: SimpleCookie = SimpleCookie()
+        try:
+            jar.load(header)
+        except CookieError:
+            continue
+        for name in names:
+            if name in jar and jar[name].value:
+                found[name] = Secret(jar[name].value)
+    return found
 
 
 _CREDENTIAL_HEADERS: Final = frozenset(

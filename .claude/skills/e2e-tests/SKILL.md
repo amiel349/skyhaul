@@ -29,7 +29,8 @@ The single source for how E2E tests are written here, and for the API client tha
 | A mission planned on the page becomes ACTIVE | UI E2E |
 | A mission is flown to COMPLETED; an aborted one brings the drone home | UI E2E |
 | A visitor's simulation starts by itself, takes an injected NACK, is restarted and stopped | UI E2E |
-| A signed-out session is refused by the server | UI E2E |
+| A signed-out session is refused by the server, and only that session | API E2E (`tests/api/test_sessions.py`) |
+| A signed-out browser is not restored by a new page load | UI E2E |
 | A sent command is stored and audited under its request id | API E2E |
 | A viewer is offered no Acknowledge button | component (`AlertList.test.ts`) |
 | Send is disabled while the drone is certain to refuse | component (`CommandForm.test.ts`) |
@@ -569,6 +570,8 @@ class PostgresDb:
 ```
 
 ## Proving a session ended
+
+Without a browser, a session is the two cookies it holds: `skyhaul.sessions.start(email, password)` signs in and keeps them, `.end(kept)` signs it out and `.refresh(kept)` asks the server about it (`tests/api/test_sessions.py`). The rest of this section is the same question put to a browser's own session.
 
 The login form after "Log out" proves only that the browser forgot its cookies. Keep the session's refresh credentials while it works, and ask the server about them afterwards:
 

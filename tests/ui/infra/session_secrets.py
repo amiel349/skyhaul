@@ -8,9 +8,9 @@ from typing import Final
 from playwright.sync_api import BrowserContext, Page, Response
 from playwright.sync_api import Error as PlaywrightError
 
+from tests.client.domains.auth import KeptSession
 from tests.client.redaction import Redactor, Secret
 from tests.client.routes import LOGIN, REFRESH_SESSION, START_VISITOR_SESSION
-from tests.client.session_probe import KeptSession
 
 CREDENTIAL_PATHS: Final = (
     LOGIN.target(),
