@@ -28,7 +28,7 @@ Evidence: [`docs/reviews/2026-12-test-architecture-review.md`](../reviews/2026-1
 | **Concurrency** | `services/drone_sim/tests/concurrency/` | threads on shared state | none | the jobs board, publisher-only-sends, shutdown |
 | **Contract** | `contracts/tests/` | schemas, specs, generated code | none | the JSON Schemas and golden examples (`contracts/examples/`), the OpenAPI spec equals the app, generated types and routes up to date |
 | **Integration** | `services/<svc>/tests/integration/` | **production functions and classes, directly** | Postgres, Redis or RabbitMQ (Testcontainers) | only what a request cannot show: migrations, constraints, DB roles, `EXPLAIN`, publisher confirms, acks, redelivery, dead-letter, Redis expiry and ACLs, races on locks and stale objects. For the ingestor and the simulator, which have no HTTP: messages in, rows, keys and messages out |
-| **API** | `services/<svc>/tests/api/` for the services with HTTP: `api`, `copilot`, `drone_sim` (control API) | **HTTP and Socket.IO only**, through the `tests/infra` client, against the app served on `127.0.0.1:0` | Postgres, Redis, RabbitMQ | every rule of every endpoint: status, body, validation, permissions per role, tenant and visitor isolation, idempotency, rate limits, audit, push rooms; the command the API publishes |
+| **API** | `services/<svc>/tests/api/` for the services with HTTP: `api`, `copilot`, `drone_sim` (control API) | **HTTP and Socket.IO only**, through the `tests/client` client, against the app served on `127.0.0.1:0` | Postgres, Redis, RabbitMQ | every rule of every endpoint: status, body, validation, permissions per role, tenant and visitor isolation, idempotency, rate limits, audit, push rooms; the command the API publishes |
 | **E2E API** | `tests/api/` (target `tests/e2e/api/`) | the deployed stack over HTTP and Socket.IO | the compose stack, fake drones, the simulator | flows that cross services (command ACK, NACK, timeout, link loss; mission lifecycle; isolation smoke) and the edge (nginx, CSP, body limit, proxy) |
 | **E2E UI** | `tests/ui/` (target `tests/e2e/ui/`) | a browser on the deployed stack | the stack plus the web app behind nginx | 10 to 15 critical journeys |
 | **Web unit** | next to the source, `*.test.ts` (jsdom) | a store, composable or function | none | merge rules, filters, formatting |
@@ -38,7 +38,7 @@ Smoke (after a deploy), stress (200 drones) and real-model evals are CI jobs, no
 
 The **command loop** is split across three layers:
 
-- **API:** `POST /commands` publishes the right message. A small broker listener in `tests/infra` reads it; there is no drone and no ingestor.
+- **API:** `POST /commands` publishes the right message. A small broker listener in the API layer's own support code reads it; there is no drone and no ingestor.
 - **Ingestor integration:** a reply becomes the right row, key and push. A late ACK wins once; a NACK never moves a command back; the sweep times out on the clock.
 - **E2E API:** the round trip, one test per outcome.
 
@@ -56,7 +56,7 @@ The **command loop** is split across three layers:
 - **Probes that need a path no route has** (an unknown route, a trailing slash, an oversized body) are methods of `tests/client/edge.py`. That file is the only place outside `routes.py` that holds a path literal.
 - **Auth goes through the API**: `/auth/login` for staff, `/auth/visitor` for a visitor. No test mints a token.
 - **Isolation in the API layer** follows ADR 0004: a namespace and unique users per test, containers once per session, safe under xdist.
-- **The E2E data mocker, Postgres and Redis.** Real clients that insert mock data into the E2E stack's real Postgres and insert or remove keys in its real Redis (not a mock of either); checking data stays with the named read queries. E2E tests may use it (`tests/infra/db/mocker.py`, named methods, Redis keys of the test's own namespace only), built when the first case needs it, for state no endpoint or fake drone can create, or that costs real minutes to reach. A test never writes SQL, and nothing is mocked against a deployed environment. Each method says why it exists.
+- **E2E database writes** (ADR 0028). `tests/infra/db` already has the real Postgres and Redis clients with named read queries; there is no separate mocker. When a test needs state no endpoint or fake drone can create, or that costs real minutes to reach, the PR adds a named write method there, on its own write-capable connection (settings only `tools/e2e_stack.py` sets, loopback hosts only). A test never writes SQL or a raw Redis command, each method states why it exists, and a Redis method touches only a key no running service writes for that test (the ingestor writes `drone:<id>` for any drone of the namespace, issue #149).
 
 ## Seams in the product
 
@@ -111,10 +111,10 @@ Every phase is a few small PRs that keep `make check`, `make test-integration` a
 
 ### Phase 2 · One client (M)
 
-1. Move the client out of `tests/infra`: `tests/infra/api` and the redaction helpers it uses become `tests/client`, every import is updated, and `test_layers.py` enforces the directions (see "The shared test code"). Split the dependency group so the integration CI job installs the client's dependencies without Playwright. Mechanical, its own PR.
+1. Move the client out of `tests/infra`: `tests/infra/api`, with `artifacts/redaction.py` (`Secret`, `Redactor`), `artifacts/framework_log.py` (`FrameworkLog`) and `actor.py` (`Actor`) that it imports, become `tests/client`. Every import is updated (93 lines in 52 files), and `test_layers.py` enforces the directions (see "The shared test code"). A pure move, its own PR.
 2. Generate `routes.py` and the event names from the spec. Domain methods use the route constants. Add the self-tests: every route has one method, no path literal in a test or domain, the generated files are up to date.
 3. Add `refused`, `body=`, the typed `ApiError` with headers, and the needed domain methods to `tests/client`.
-4. Add the API layer's own fixture in `services/api/tests/api/conftest.py`: the served app (`create_app` on `127.0.0.1:0`, as `test_realtime.py:75` does), actors, its database access and the broker command listener. Put the repository root on the API tests' import path.
+4. Add the API layer's own fixture in `services/api/tests/api/conftest.py`: the served app (`create_app` on `127.0.0.1:0`, as `test_realtime.py:75` does), actors, its database access and the broker command listener. Put the repository root on the API tests' import path, and split the dependency group so the integration CI job installs the client's dependencies without Playwright.
 
 ADR 0028 is written with this plan.
 
