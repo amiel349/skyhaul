@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from pathlib import Path
 from typing import Final
@@ -23,7 +24,7 @@ from playwright.sync_api import Error as PlaywrightError
 from tests.client.client import Credentials
 from tests.client.models import StaffRole
 from tests.client.redaction import Redactor
-from tests.client.routes import LOGIN
+from tests.client.routes import LOGIN, REFRESH_SESSION, START_VISITOR_SESSION
 from tests.client.session_probe import KeptSession
 from tests.infra.timeouts import Timeouts
 from tests.ui.infra.network import stay_on_origin
@@ -31,7 +32,11 @@ from tests.ui.infra.session_secrets import BrowserSecrets, PasswordSentinel
 from tests.ui.infra.visitor_access import VisitorAccess
 
 LOGIN_PATH: Final = LOGIN.target()
-AUTH_PATH: Final = LOGIN.target().removesuffix("login")
+AUTH_PATH: Final = (
+    os.path.commonpath([LOGIN.target(), REFRESH_SESSION.target(), START_VISITOR_SESSION.target()])
+    + "/"
+)
+assert AUTH_PATH.endswith("/auth/"), AUTH_PATH
 VIEWPORT: Final[ViewportSize] = {"width": 1440, "height": 900}
 """Wide enough for the three-column desktop layout."""
 VIDEO_SIZE: Final[ViewportSize] = {"width": 960, "height": 600}

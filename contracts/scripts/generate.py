@@ -227,7 +227,7 @@ def main() -> int:
     routes = routes_source(root)
     routes_path = root / ROUTES_FILE
     if args.check:
-        if not routes_path.exists() or routes_path.read_text() != routes:
+        if not routes_path.exists() or routes_path.read_bytes() != routes.encode():
             stale.append(f"{ROUTES_FILE.as_posix()} (changed)")
     else:
         routes_path.parent.mkdir(parents=True, exist_ok=True)

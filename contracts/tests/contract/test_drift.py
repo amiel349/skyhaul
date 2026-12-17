@@ -114,3 +114,18 @@ def test_an_operation_without_an_operation_id_stops_the_generator(
 
     assert result.returncode != 0
     assert "GET /ping has no operationId" in result.stderr
+
+
+def test_two_operations_with_one_constant_name_stop_the_generator(
+    paths: Any, tmp_path: Path
+) -> None:
+    root = _copy_contracts(paths, tmp_path)
+    spec = root / "contracts" / "openapi" / "fleet-api.v1.json"
+    document = json.loads(spec.read_text())
+    document["paths"]["/ping"] = {"get": {"operationId": "getMe", "responses": {"200": {}}}}
+    spec.write_text(json.dumps(document, indent=2))
+
+    result = _check(root)
+
+    assert result.returncode != 0
+    assert "are both GET_ME" in result.stderr
