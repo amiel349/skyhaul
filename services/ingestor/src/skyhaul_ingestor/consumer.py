@@ -8,10 +8,7 @@ from __future__ import annotations
 
 import logging
 import threading
-import time
 from collections import Counter
-from collections.abc import Callable
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
@@ -23,6 +20,7 @@ from skyhaul_contracts.errors import DecodeError
 from skyhaul_contracts.topology import (
     INGESTOR_QUEUE,
 )
+from skyhaul_fleet_core.clock import Clock, SystemClock
 from skyhaul_fleet_core.db import make_engine, make_session_factory
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -58,8 +56,7 @@ class Ingestor:
         sweeper: CommandSweeper | None = None,
         codec: Codec | None = None,
         link: LinkWatchdog | None = None,
-        clock: Callable[[], float] = time.monotonic,
-        wall_clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        clock: Clock | None = None,
     ) -> None:
         self.batch = Batch()
         self.counters = counters
@@ -68,10 +65,9 @@ class Ingestor:
         self._sweeper = sweeper
         self._link = link
         self._codec = codec or Codec()
-        self._clock = clock
-        self._wall_clock = wall_clock
+        self._clock = clock or SystemClock()
         self._retry_at = 0.0
-        self._stats_at = clock() + STATS_EVERY_S
+        self._stats_at = self._clock.monotonic() + STATS_EVERY_S
 
     def on_message(self, channel: Any, method: Any, _properties: Any, body: bytes) -> None:
         try:
@@ -81,11 +77,11 @@ class Ingestor:
             self.counters["undecodable"] += 1
             log.warning("rejected undecodable message to the DLX", extra={"reason": exc.reason})
             return
-        handled = handle(msg, self._wall_clock())
-        self.batch.add(Pending(method.delivery_tag, msg.drone_id, handled), self._clock())
+        handled = handle(msg, self._clock.utcnow())
+        self.batch.add(Pending(method.delivery_tag, msg.drone_id, handled), self._clock.monotonic())
 
     def tick(self, channel: Any) -> None:
-        now = self._clock()
+        now = self._clock.monotonic()
         if self.batch.due(now) and now >= self._retry_at:
             self.flush(channel)
         self._retention.maybe_run(now)
@@ -105,41 +101,51 @@ class Ingestor:
             self._flusher.flush(self.batch, lambda tag: channel.basic_ack(tag, multiple=True))
         except (SQLAlchemyError, redis.RedisError, OSError) as exc:
             self.counters["flush_errors"] += 1
-            self._retry_at = self._clock() + FLUSH_RETRY_S
+            self._retry_at = self._clock.monotonic() + FLUSH_RETRY_S
             log.warning("flush failed, batch kept unacked (%s)", type(exc).__name__)
             return False
         return True
 
 
-def build(config: IngestorConfig) -> Ingestor:
+def build(config: IngestorConfig, clock: Clock | None = None) -> Ingestor:
+    clock = clock or SystemClock()
     sessions = make_session_factory(make_engine(config.database_url, pool_size=2))
     client = redis.Redis.from_url(
         config.redis_url, socket_timeout=REDIS_TIMEOUT_S, socket_connect_timeout=REDIS_TIMEOUT_S
     )
     counters: Counter[str] = Counter()
     state = StateWriter(client)
-    link = LinkWatchdog(sessions, state, LinkDetector(config.link_loss_after_s))
+    link = LinkWatchdog(sessions, state, LinkDetector(config.link_loss_after_s), clock)
     flusher = Flusher(
         sessions,
-        RegistryCache(),
+        RegistryCache(clock),
         state,
         counters,
-        on_heartbeats=lambda drone_ids: link.heard(drone_ids, time.monotonic()),
+        clock,
+        on_heartbeats=lambda drone_ids: link.heard(drone_ids, clock.monotonic()),
     )
     sweeper = CommandSweeper(
         sessions,
         state,
         config.command_timeout_s,
+        clock=clock,
         dispatch_timeout_s=config.mission_dispatch_timeout_s,
     )
-    retention = Retention(sessions, config.retention_days)
-    return Ingestor(flusher, retention, counters, sweeper, link=link)
+    retention = Retention(sessions, config.retention_days, clock)
+    return Ingestor(flusher, retention, counters, sweeper, link=link, clock=clock)
 
 
-def run(config: IngestorConfig, stop: threading.Event, ingestor: Ingestor | None = None) -> int:
+def run(
+    config: IngestorConfig,
+    stop: threading.Event,
+    ingestor: Ingestor | None = None,
+    clock: Clock | None = None,
+) -> int:
     """Consume until ``stop`` is set. Exits 2 if the queue is missing, 1 if the broker is
-    lost (unacked messages go back to the queue; the restart policy brings us back)."""
-    ingestor = ingestor or build(config)
+    lost (unacked messages go back to the queue; the restart policy brings us back).
+    ``clock`` times the loop and, when ``ingestor`` is not given, every periodic job."""
+    clock = clock or SystemClock()
+    ingestor = ingestor or build(config, clock)
     params = pika.ConnectionParameters(
         host=config.rabbitmq_host,
         port=config.rabbitmq_port,
@@ -158,7 +164,7 @@ def run(config: IngestorConfig, stop: threading.Event, ingestor: Ingestor | None
         channel.basic_qos(prefetch_count=PREFETCH)
         channel.basic_consume(INGESTOR_QUEUE, ingestor.on_message, auto_ack=False)
         log.info("consuming telemetry", extra={"queue": INGESTOR_QUEUE})
-        _loop(connection, channel, ingestor, stop, Path(config.alive_file))
+        _loop(connection, channel, ingestor, stop, Path(config.alive_file), clock)
         ingestor.flush(channel)
         return EXIT_OK
     except pika.exceptions.AMQPError as exc:
@@ -184,13 +190,18 @@ def _queue_exists(channel: Any) -> bool:
 
 
 def _loop(
-    connection: Any, channel: Any, ingestor: Ingestor, stop: threading.Event, alive: Path
+    connection: Any,
+    channel: Any,
+    ingestor: Ingestor,
+    stop: threading.Event,
+    alive: Path,
+    clock: Clock,
 ) -> None:
     alive_at = 0.0
     while not stop.is_set():
         connection.process_data_events(time_limit=POLL_S)
         ingestor.tick(channel)
-        now = time.monotonic()
+        now = clock.monotonic()
         if now >= alive_at:
             alive_at = now + ALIVE_EVERY_S
             alive.touch()

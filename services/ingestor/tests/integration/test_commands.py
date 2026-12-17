@@ -16,6 +16,7 @@ import redis
 from skyhaul_contracts.codec import Codec
 from skyhaul_contracts.types import MessageType
 from skyhaul_contracts.v1 import AckPayload
+from skyhaul_fleet_core.clock import FakeClock
 from skyhaul_fleet_core.db import make_engine, make_session_factory
 from skyhaul_fleet_core.live_state import read_live_state
 from skyhaul_fleet_core.models import Command, CommandStatus, Role, User
@@ -88,7 +89,8 @@ def test_sweep_times_out_sent_fails_pending_and_a_late_reply_wins_once(
     old_pending = add_command(engine, drone_id, CommandStatus.PENDING, age_s=31)
     sessions = make_session_factory(make_engine(stack.ingestor_url, pool_size=1))
     events = Events()
-    sweeper = CommandSweeper(sessions, events, wall_clock=lambda: NOW)  # type: ignore[arg-type]
+    clock = FakeClock(wall_start=NOW)
+    sweeper = CommandSweeper(sessions, events, clock=clock)  # type: ignore[arg-type]
 
     assert sweeper.maybe_run(0.0) == 2
     assert status_of(engine, old_sent) == (CommandStatus.TIMED_OUT, False)
@@ -109,8 +111,8 @@ def test_sweep_times_out_sent_fails_pending_and_a_late_reply_wins_once(
     # An ACK before the sweep is not late, and the sweep then leaves it alone.
     assert not reply(fresh_sent, CommandStatus.ACKED, drone="other-d001")
     assert reply(fresh_sent, CommandStatus.ACKED)
-    later = NOW + timedelta(seconds=60)
-    sweeper = CommandSweeper(sessions, events, wall_clock=lambda: later)  # type: ignore[arg-type]
+    clock.advance(60)
+    sweeper = CommandSweeper(sessions, events, clock=clock)  # type: ignore[arg-type]
     sweeper.maybe_run(0.0)
     assert status_of(engine, fresh_sent) == (CommandStatus.ACKED, False)
     # FAILED is not final for replies: the broker may have routed it after the deadline.
