@@ -13,6 +13,9 @@ class SandboxApi(ApiBase):
         """``POST /sandbox`` with ``body`` (``{}``, the defaults, when omitted)."""
         return self._post("/sandbox", json={} if body is None else body, **options)
 
+    def challenge(self, **options: Any) -> TestResponse:
+        return self._get("/sandbox/challenge", **options)
+
     def stop(self, **options: Any) -> TestResponse:
         return self._delete("/sandbox", **options)
 

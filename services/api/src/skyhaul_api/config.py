@@ -12,6 +12,10 @@ from skyhaul_fleet_core.settings import SettingsError, optional_int, require, re
 MAX_BODY_BYTES = 64 * 1024
 
 
+# Cloudflare Turnstile's token check (issue #314).
+SITEVERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
+
+
 @dataclass(frozen=True)
 class Config:
     # The URLs carry passwords, so they stay out of repr() and tracebacks.
@@ -53,7 +57,11 @@ class Config:
     # address comes from nginx's X-Skyhaul-Client-IP, but only with nginx's EDGE_TOKEN beside it.
     trusted_edge: bool = False
     edge_token: str = field(default="", repr=False)
-    # Not environment settings: tests shorten them.
+    # The human check before a visitor's sandbox starts (issue #314): both keys or neither.
+    turnstile_site_key: str = ""
+    turnstile_secret_key: str = field(default="", repr=False)
+    # Not environment settings: tests point it at a fake siteverify, or shorten them.
+    turnstile_verify_url: str = SITEVERIFY_URL
     sandbox_reaper_s: float = 30.0
     sandbox_heartbeat_timeout_s: float = 15.0
 
@@ -104,12 +112,27 @@ def _edge_settings() -> dict[str, Any]:
     return {"trusted_edge": True, "edge_token": require_secret("EDGE_TOKEN", min_length=32)}
 
 
+def _turnstile_settings() -> dict[str, Any]:
+    """Both Turnstile keys or neither (issue #314). The secret is checked like other secrets."""
+    site_key = os.environ.get("TURNSTILE_SITE_KEY", "").strip()
+    has_secret = bool(os.environ.get("TURNSTILE_SECRET_KEY", "").strip())
+    if not site_key and not has_secret:
+        return {}
+    if not site_key or not has_secret:
+        raise SettingsError("TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY go together")
+    return {
+        "turnstile_site_key": site_key,
+        "turnstile_secret_key": require_secret("TURNSTILE_SECRET_KEY", min_length=20),
+    }
+
+
 def _sandbox_settings() -> dict[str, Any]:
     """With sandboxes off nothing else is read, so no simulator setting is needed."""
     if not optional_bool("SANDBOX_ENABLED", default=False):
         return {"sandbox_enabled": False}
     return {
         "sandbox_enabled": True,
+        **_turnstile_settings(),
         "sandbox_max_drones_total": optional_int("SANDBOX_MAX_DRONES_TOTAL", 40),
         "sandbox_idle_s": optional_int("SANDBOX_IDLE_S", 600),
         "sandbox_daily_per_ip": optional_int("SANDBOX_DAILY_PER_IP", 10),

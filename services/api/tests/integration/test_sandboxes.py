@@ -9,10 +9,14 @@ fake simulator signals the calls it got.
 from __future__ import annotations
 
 import json
+import secrets
+import threading
+import urllib.parse
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any, ClassVar
 
 import pytest
 import redis
@@ -527,3 +531,112 @@ def test_the_reaper_never_prunes_an_admin_whose_session_and_sandbox_have_ended(
     db_session.expire_all()
     assert exists(db_session, User, admin.id)
     assert not exists(db_session, User, visitor)
+
+
+GOOD_TOKEN = secrets.token_urlsafe(24)  # what the fake Cloudflare accepts
+SITE_KEY = "0x4AAAAAAAtest-site-key"
+TURNSTILE_SECRET = secrets.token_urlsafe(24)
+
+
+class FakeSiteverify(BaseHTTPRequestHandler):
+    """Cloudflare's siteverify: accepts GOOD_TOKEN with the right secret, refuses the rest."""
+
+    seen: ClassVar[list[dict[str, list[str]]]] = []
+
+    def do_POST(self) -> None:
+        form = urllib.parse.parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
+        FakeSiteverify.seen.append(form)
+        good = form.get("secret") == [TURNSTILE_SECRET] and form.get("response") == [GOOD_TOKEN]
+        body = {"success": good, "error-codes": [] if good else ["invalid-input-response"]}
+        payload = json.dumps(body).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def log_message(self, *_args: object) -> None:
+        return None
+
+
+@pytest.fixture
+def siteverify() -> Iterator[str]:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), FakeSiteverify)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    FakeSiteverify.seen = []
+    yield f"http://127.0.0.1:{server.server_address[1]}/siteverify"
+    server.shutdown()
+    server.server_close()
+
+
+def checked(siteverify: str) -> dict[str, object]:
+    return {
+        "turnstile_site_key": SITE_KEY,
+        "turnstile_secret_key": TURNSTILE_SECRET,
+        "turnstile_verify_url": siteverify,
+    }
+
+
+def visitor_sandboxes(session: Session, visitor: Actor) -> int:
+    return session.scalar(select(func.count()).where(Sandbox.user_id == visitor.user.id)) or 0
+
+
+def test_with_the_human_check_on_a_visitor_starts_only_with_a_token_cloudflare_accepts(
+    api_app: Flask,
+    stack: Stack,
+    monkeypatch: pytest.MonkeyPatch,
+    make_actor: MakeActor,
+    db_session: Session,
+    siteverify: str,
+) -> None:
+    with switch_on_sandboxes(api_app, stack, monkeypatch, **checked(siteverify)) as on:
+        visitor = make_actor(Role.VISITOR)
+        assert visitor.client.sandbox.challenge().get_json() == {"site_key": SITE_KEY}
+
+        missing = visitor.client.sandbox.start({"drone_count": 1})
+        refused = visitor.client.sandbox.start({"drone_count": 1, "challenge_token": "forged"})
+        assert [r.status_code for r in (missing, refused)] == [403, 403]
+        assert refused.get_json()["error"] == "challenge_failed"
+        assert visitor_sandboxes(db_session, visitor) == 0
+
+        started(visitor.client.sandbox.start({"drone_count": 1, "challenge_token": GOOD_TOKEN}))
+        # Cloudflare was asked with the token and the server's secret: the fake refuses others.
+        assert [form["response"] for form in FakeSiteverify.seen] == [["forged"], [GOOD_TOKEN]]
+        on.settle()
+
+
+def test_the_admin_is_not_checked_and_no_keys_means_no_check(
+    api_app: Flask,
+    stack: Stack,
+    monkeypatch: pytest.MonkeyPatch,
+    make_actor: MakeActor,
+    siteverify: str,
+) -> None:
+    with switch_on_sandboxes(api_app, stack, monkeypatch, **checked(siteverify)) as on:
+        started(make_actor(Role.ADMIN).client.sandbox.start({"drone_count": 1}))
+        on.settle()
+    off = {"turnstile_site_key": "", "turnstile_secret_key": ""}
+    with switch_on_sandboxes(api_app, stack, monkeypatch, **off) as on:
+        visitor = make_actor(Role.VISITOR)
+        assert visitor.client.sandbox.challenge().status_code == 404
+        started(visitor.client.sandbox.start({"drone_count": 1}))
+        on.settle()
+    assert FakeSiteverify.seen == []
+
+
+def test_an_unreachable_siteverify_is_503_and_starts_nothing(
+    api_app: Flask,
+    stack: Stack,
+    monkeypatch: pytest.MonkeyPatch,
+    make_actor: MakeActor,
+    db_session: Session,
+) -> None:
+    nobody = "http://127.0.0.1:9/siteverify"  # the discard port: nothing listens there
+    with switch_on_sandboxes(api_app, stack, monkeypatch, **checked(nobody)):
+        visitor = make_actor(Role.VISITOR)
+
+        down = visitor.client.sandbox.start({"drone_count": 1, "challenge_token": GOOD_TOKEN})
+
+        assert (down.status_code, down.get_json()["error"]) == (503, "challenge_unavailable")
+        assert visitor_sandboxes(db_session, visitor) == 0
