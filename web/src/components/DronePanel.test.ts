@@ -14,6 +14,7 @@ import { useFleetStore } from "../stores/fleet";
 import { useSandboxStore } from "../stores/sandbox";
 import { useSelectionStore } from "../stores/selection";
 import { fakeDb } from "../../tests/fake-db";
+import { fakeSocket } from "../../tests/fake-socket";
 import { THEMES, axeViolations, useTheme } from "../../tests/axe";
 import { renderComponent } from "../../tests/render";
 import DronePanel from "./DronePanel.vue";
@@ -29,7 +30,7 @@ async function renderPanelAs(
   ...drones: ReturnType<typeof droneFaketory.build>[]
 ) {
   fakeDb.drones.add(...drones);
-  const view = await renderComponent(DronePanel, { route: "/", user: { role } });
+  const view = await renderComponent(DronePanel, { route: "/", user: { role }, realtime: true });
   await useFleetStore(view.pinia).loadAll();
   useSelectionStore(view.pinia).select(selected);
   return { view, pinia: view.pinia, router: view.router, fleet: useFleetStore(view.pinia), selection: useSelectionStore(view.pinia) };
@@ -114,10 +115,10 @@ describe("DronePanel", () => {
   });
 
   it("updates the values when a drone.state event arrives for the open drone", async () => {
-    const { fleet } = await renderPanel("d1", droneFaketory.build({ id: "d1" }));
+    await renderPanel("d1", droneFaketory.build({ id: "d1" }));
     await expect.element(await fact("Battery")).toMatchTextContent("80%");
 
-    fleet.applyState(
+    fakeSocket.push("drone.state",
       droneStateEventFaketory.build({
         drone_id: "d1",
         state: liveStateFaketory.build({ battery_pct: 55, ts: "2026-01-01T00:00:20.000Z" }),
@@ -135,12 +136,12 @@ describe("DronePanel", () => {
   });
 
   it("shows LOW under 20% and CRITICAL under 10% in words", async () => {
-    const { fleet } = await renderPanel("d1", droneFaketory.build({ id: "d1", state: liveStateFaketory.build({ battery_pct: 15 }) }));
+    await renderPanel("d1", droneFaketory.build({ id: "d1", state: liveStateFaketory.build({ battery_pct: 15 }) }));
     await expect.element(await fact("Battery")).toMatchTextContent("LOW 15%");
     // data-critical exists only as a data attribute, so the battery is found by its test id.
     await expect.element(page.getByTestId("drone-panel-battery")).toHaveAttribute("data-critical", "false");
 
-    fleet.applyState(
+    fakeSocket.push("drone.state",
       droneStateEventFaketory.build({
         drone_id: "d1",
         state: liveStateFaketory.build({ battery_pct: 7, ts: "2026-01-01T00:00:20.000Z" }),
@@ -304,13 +305,13 @@ describe("DronePanel", () => {
   it("shows a Delayed chip once the trip takes 50% longer than first estimated", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
-    const { fleet } = await renderPanel("d1", droneFaketory.build({ id: "d1", state: liveStateFaketory.build({ target: TARGET }) }));
+    await renderPanel("d1", droneFaketory.build({ id: "d1", state: liveStateFaketory.build({ target: TARGET }) }));
     await expect.element(await fact("Time to target")).toMatchTextContent("about 2 min");
 
     // The trip is watched all along (a track nobody reads for 45 s starts afresh): 240 s on a first estimate of about 100 s.
     for (const seconds of [40, 80, 120, 160, 200, 240]) {
       vi.setSystemTime(new Date(Date.parse("2026-01-01T00:00:00Z") + seconds * 1000));
-      fleet.applyState(
+      fakeSocket.push("drone.state",
         droneStateEventFaketory.build({
           drone_id: "d1",
           state: liveStateFaketory.build({ target: TARGET, battery_pct: 80 - seconds / 20, ts: new Date(Date.now()).toISOString() }),

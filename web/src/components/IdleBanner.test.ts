@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { noteServerDate } from "../api/serverClock";
 import { useSandboxStore } from "../stores/sandbox";
 import { fakeDb } from "../../tests/fake-db";
+import { fakeSocket } from "../../tests/fake-socket";
 import { sandboxEndpoints } from "../../tests/fake-endpoints";
 import { sandboxFaketory } from "../../tests/faketories";
 import { renderComponent } from "../../tests/render";
@@ -17,10 +18,8 @@ const inSeconds = (seconds: number) => new Date(NOW + seconds * 1000).toISOStrin
 async function renderBanner(seconds: number) {
   vi.useFakeTimers({ now: NOW, toFake: ["Date", "setInterval", "clearInterval"] });
   fakeDb.sandbox.enable(sandboxFaketory.build({ idle_expires_at: inSeconds(seconds) }));
-  const view = await renderComponent(IdleBanner, { user: { role: "visitor" } });
-  const sandbox = useSandboxStore(view.pinia);
-  await sandbox.refresh();
-  return { sandbox };
+  await renderComponent(IdleBanner, { user: { role: "visitor" }, realtime: true });
+  await useSandboxStore().refresh();
 }
 
 const banner = () => page.getByRole("region", { name: "Idle warning" });
@@ -54,10 +53,10 @@ describe("IdleBanner", () => {
   });
 
   it("follows an expiry that sandbox.updated moved after some other call", async () => {
-    const { sandbox } = await renderBanner(90);
+    await renderBanner(90);
     await expect.element(banner()).toBeInTheDocument();
 
-    sandbox.applyEvent(fakeDb.sandbox.move({ idle_expires_at: inSeconds(600) }));
+    fakeSocket.push("sandbox.updated", fakeDb.sandbox.move({ idle_expires_at: inSeconds(600) }));
 
     await expect.element(banner()).not.toBeInTheDocument();
   });
