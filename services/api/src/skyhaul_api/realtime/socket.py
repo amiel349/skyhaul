@@ -33,11 +33,12 @@ import threading
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any, Final
 
 from flask import Flask, request
 from flask_socketio import SocketIO, join_room, leave_room
+from skyhaul_fleet_core.clock import Clock
 from skyhaul_fleet_core.models import User
 
 # python-socketio turns this one (not the builtin) into connect_error {"message": ...}.
@@ -233,8 +234,10 @@ class ExpirySweep:
         sessions: sessionmaker[Session],
         disconnect: Callable[[str], None],
         every_s: float,
+        clock: Clock,
         move: Callable[[str, str], bool] | None = None,
     ) -> None:
+        self._clock = clock
         self._registry = registry
         self._sessions = sessions
         self._disconnect = disconnect
@@ -269,7 +272,7 @@ class ExpirySweep:
                 )
             )
             namespaces = tenancy.live_namespaces(session, user_ids)
-        stale = stale_sids(current, active, datetime.now(UTC), namespaces)
+        stale = stale_sids(current, active, self._clock.utcnow(), namespaces)
         for sid in stale:
             self._registry.remove(sid)
             self._disconnect(sid)

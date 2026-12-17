@@ -33,10 +33,11 @@ from flask import Flask
 from skyhaul_api import create_app
 from skyhaul_api.auth.tokens import TOKEN_TTL, issue_token
 from skyhaul_api.commands.routes import PUBLISHER_KEY
-from skyhaul_api.realtime import FANOUT_KEY, stop_realtime
+from skyhaul_api.realtime import FANOUT_KEY, SWEEP_KEY, stop_realtime
 from skyhaul_api.realtime.socket import NAMESPACE, SessionRegistry, SocketSession
 from skyhaul_api.sandbox import area as geo
 from skyhaul_api.tenancy import STAFF_ROLES
+from skyhaul_fleet_core.clock import FakeClock
 from skyhaul_fleet_core.keys import EVENTS_CHANNEL
 from skyhaul_fleet_core.models import Role, Sandbox, SandboxState, User
 from sqlalchemy import create_engine, insert, update
@@ -48,7 +49,7 @@ from .conftest import switch_on_sandboxes
 
 pytestmark = pytest.mark.integration
 
-SWEEP_S = 1
+SWEEP_S = 3600  # the test calls the sweep itself; the thread never gets a turn
 DELIVERY_S = 5.0
 STAFF_NS = "rt"
 ALL_EVENTS = (
@@ -67,17 +68,19 @@ class Served:
     app: Flask
     url: str
     secret: str = field(repr=False)
+    clock: FakeClock  # moves only when a test advances it, and never back: not real time
 
 
 @pytest.fixture(scope="module")
 def served(stack: Stack) -> Iterator[Served]:
     config = stack.config(socket_sweep_s=SWEEP_S)
-    app = create_app(config)
+    clock = FakeClock(wall_start=datetime.now(UTC))
+    app = create_app(config, clock=clock)
     server: BaseWSGIServer = make_server("127.0.0.1", 0, app, threaded=True)
     thread = threading.Thread(target=server.serve_forever, name="test-server", daemon=True)
     thread.start()
     assert app.extensions[FANOUT_KEY].wait_subscribed(10), "the fan-out never subscribed"
-    yield Served(app, f"http://127.0.0.1:{server.server_port}", config.jwt_secret)
+    yield Served(app, f"http://127.0.0.1:{server.server_port}", config.jwt_secret, clock)
     server.shutdown()
     stop_realtime(app)
     app.extensions[PUBLISHER_KEY].stop()
@@ -334,6 +337,7 @@ def test_the_sweep_disconnects_expired_tokens_and_disabled_users(
     short = listen(
         served.url, {"token": token(served, make_user(Role.VIEWER), ttl=timedelta(seconds=2))}
     )
+    short_expires = datetime.now(UTC) + timedelta(seconds=2)
     disabled_user = make_user(Role.DISPATCHER)
     disabled = listen(served.url, {"token": token(served, disabled_user)})
     steady = listen(served.url, {"token": token(served, make_user(Role.VIEWER))})
@@ -341,8 +345,11 @@ def test_the_sweep_disconnects_expired_tokens_and_disabled_users(
     db_session.execute(update(User).where(User.id == disabled_user.id).values(is_active=False))
     db_session.commit()
 
-    assert short.disconnected.wait(2 + SWEEP_S * 3)
-    assert disabled.disconnected.wait(SWEEP_S * 3)
+    # One sweep, after the short token's expiry: the clock moves, nobody waits for it.
+    served.clock.advance(max((short_expires - served.clock.utcnow()).total_seconds(), 0) + 1)
+    served.app.extensions[SWEEP_KEY].sweep()
+    assert short.disconnected.wait(DELIVERY_S)
+    assert disabled.disconnected.wait(DELIVERY_S)
     assert steady.client.connected
     # A reconnect authenticates again.
     assert refusal(served.url, {"token": token(served, disabled_user)}) == "unauthorized"

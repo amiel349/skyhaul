@@ -9,8 +9,10 @@ from typing import Any, Final
 
 from flask import Flask
 from flask_socketio import SocketIO
+from skyhaul_fleet_core.clock import Clock
 from sqlalchemy.orm import Session, sessionmaker
 
+from skyhaul_api.clock import app_clock
 from skyhaul_api.config import Config
 from skyhaul_api.realtime.fanout import EventFanout
 from skyhaul_api.realtime.socket import (
@@ -27,7 +29,9 @@ SWEEP_KEY: Final = "skyhaul.socket_sweep"
 NAMESPACE_CHANGED_KEY: Final = "skyhaul.socket_namespace_changed"
 
 
-def init_realtime(app: Flask, config: Config, sessions: sessionmaker[Session]) -> SocketIO:
+def init_realtime(
+    app: Flask, config: Config, sessions: sessionmaker[Session], clock: Clock | None = None
+) -> SocketIO:
     registry = SessionRegistry()
     socketio = init_socketio(app, sessions, config.jwt_secret, registry)
 
@@ -56,7 +60,9 @@ def init_realtime(app: Flask, config: Config, sessions: sessionmaker[Session]) -
         return changed
 
     fanout = EventFanout(config.redis_url, emit)
-    sweep = ExpirySweep(registry, sessions, disconnect, config.socket_sweep_s, move)
+    sweep = ExpirySweep(
+        registry, sessions, disconnect, config.socket_sweep_s, clock or app_clock(app), move
+    )
     fanout.start()
     sweep.start()
     app.extensions[SOCKETIO_KEY] = socketio
