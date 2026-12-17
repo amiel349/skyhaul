@@ -271,7 +271,7 @@ visitor.wait_until_patrolling(first.drone_ids[0])
 - Wait on state, never on idleness: no sleeps, never through the 10-minute idle expiry, and polling the visitor's API is no proof of inactivity (it counts as activity, issue #123). Starting, patrolling and stopping take real time: the visitor's waits allow `slow_operation`.
 - After a stop, prove the **rows** are gone with `skyhaul.db.postgres.namespace_rows(ns)` and `.sandbox(ns)`, only after they showed that data existed and the simulation reached STOPPED. Do not assert Redis keys right after a stop or a restart: telemetry queued before the reset can still be written (issue #149), so it races the ingestor. Prove key deletion where nothing else writes, in the API integration test. `skyhaul.db.redis.sandbox_keys(ns)` is for what exists *before* the stop.
 - **A stranger at `/` is a visitor in this stack.** To see the login form, open `/login` (`ui.login.visit()`).
-- Set failures up through the simulator (`lose_link`) or as a fake drone's own behaviour (`on_command`), never by publishing into the message broker yourself. Never write to the database to set a test up.
+- Set failures up through the simulator (`lose_link`) or as a fake drone's own behaviour (`on_command`), never by publishing into the message broker yourself. Insert mock data into Postgres, or insert and remove Redis keys, only through the mocker (`skyhaul.db.mocker`, ADR 0028): real clients with named methods, not a mock of either. Use it only for state no endpoint or fake drone can create, on keys of the test's own namespace; a test never writes SQL or a raw Redis command. Checking data stays with `skyhaul.db.postgres` and `skyhaul.db.redis`. The mocker is built when the first case needs it.
 
 ## Waiting
 
@@ -313,9 +313,9 @@ Never CSS classes, tags, structure or XPath. A hook that is missing is the front
 
 ## The API client and the API layer
 
-`tests/infra/api` is the one client for every test that sends a request: the API layer (`services/*/tests/api/`) and both E2E suites. The API layer serves the app from `create_app` on `127.0.0.1:0` and points the client there; E2E points it at the stack. The tests read the same way in both.
+`tests/client` is the one client for every test that sends a request (it is `tests/infra/api` until the move of phase 2, step 1; the code samples below keep today's imports until then): the API layer (`services/*/tests/api/`) and both E2E suites (ADR 0028). It imports nothing from `tests/infra`, `tests/ui`, Playwright or a service. The API layer builds its own `skyhaul` fixture in `services/<svc>/tests/api/conftest.py` (served app on `127.0.0.1:0`, actors, its database access, the broker listener) and never imports `tests/infra`; E2E points the same client at the stack through its own `skyhaul`. The tests read the same way in both.
 
-1. **No endpoint is written in a test.** A test calls domain methods (`dispatcher.api.missions.create(...)`) and never holds a path, a URL or an HTTP verb. The only path literals outside the route table are the probes in `tests/infra/api/edge.py` (an unknown route, a trailing slash, an oversized body).
+1. **No endpoint is written in a test.** A test calls domain methods (`dispatcher.api.missions.create(...)`) and never holds a path, a URL or an HTTP verb. The only path literals outside the route table are the probes in `tests/client/edge.py` (an unknown route, a trailing slash, an oversized body).
 2. **One domain method per route.** Routes and Socket.IO event names are generated from the OpenAPI spec (`operationId`, `x-socketio`) by `make contracts`; a domain method uses the route constant, never a string. A new endpoint gets its method in the same PR. Until the generated table lands (plan phase 2), a domain method may hold its path, and only a domain method.
 3. **Success returns a model; a refusal raises `ApiError`** with its status, error code and correlation id (phase 2 adds the headers). A negative test asserts the refusal with `pytest.raises(ApiError)` (a `refused(status, code)` helper replaces it in phase 2), sends an invalid body through `body=`, and passes headers as named parameters (`idempotency_key=`). A method whose caller needs a response header returns a typed result that carries it.
 4. **Auth goes through the API.** Staff sign in with `/auth/login`, a visitor starts with `/auth/visitor`. No test mints a token or imports `skyhaul_api.auth`.
@@ -327,7 +327,7 @@ Never CSS classes, tags, structure or XPath. A hook that is missing is the front
 
 Each is real code from `tests/infra` (the core) or `tests/ui/infra` (the browser layer). Copy the shape, and add only what a test uses.
 
-**Where framework code goes.** Anything that touches Playwright (a page, panel, widget, browser fixture, browser artifact) goes in `tests/ui/infra`. Everything else goes in `tests/infra`, which never imports Playwright or `tests.ui`, so no browser code reaches an API test. `tests/ui/infra` builds on `tests/infra` and never on a suite. `make test-infra` checks the imports (`tests/infra_tests/test_layers.py`).
+**Where framework code goes.** Anything that touches Playwright (a page, panel, widget, browser fixture, browser artifact) goes in `tests/ui/infra`. The HTTP client, its models and its redaction helpers go in `tests/client`, which imports no other test package. Everything else goes in `tests/infra`, which never imports Playwright or `tests.ui`, so no browser code reaches an API test, and which the API layer never imports. `tests/ui/infra` builds on `tests/infra` and never on a suite. `make test-infra` checks the imports (`tests/infra_tests/test_layers.py`).
 
 ### Locators class and panel
 
@@ -527,7 +527,7 @@ self.missions = MissionsPanel(
 
 ### API domain client method
 
-One class per domain in `tests/infra/api/domains/`, added to `SkyhaulApi` in `api/client.py`. Response models are in `api/models.py`, with only the fields tests read. A list is always filtered to the test's own data. The path below is what a domain method holds until the generated route table lands (see "The API client and the API layer"); then it names the route constant instead.
+One class per domain in `tests/client/domains/`, added to `SkyhaulApi` in `tests/client/client.py`. Response models are in `tests/client/models.py`, with only the fields tests read. A list is always filtered to the test's own data. The path below is what a domain method holds until the generated route table lands (see "The API client and the API layer"); then it names the route constant instead.
 
 ```python
 from tests.infra.api.base import ApiBase
