@@ -7,13 +7,13 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import Callable
-from dataclasses import replace
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 import redis
+from api_support.fake_control import FakeControl
 from api_support.skyhaul_client import Actor, SkyhaulClient
 from flask import Flask
 from skyhaul_api.auth import routes as auth_routes
@@ -38,11 +38,12 @@ VISITOR_EMAIL = re.compile(r"^visitor-[0-9a-f-]{36}@visitor\.invalid$")
 
 
 @pytest.fixture
-def client(api_app: Flask, monkeypatch: pytest.MonkeyPatch) -> SkyhaulClient:
-    """A cookie-less client of the app with SANDBOX_ENABLED=true."""
-    config = replace(api_app.extensions["skyhaul.config"], sandbox_enabled=True)
-    monkeypatch.setitem(api_app.extensions, "skyhaul.config", config)
-    return SkyhaulClient(api_app, use_cookies=False)
+def client(stack: Stack, make_app: Callable[..., Flask]) -> Iterator[SkyhaulClient]:
+    """A cookie-less client of an app with SANDBOX_ENABLED=true and a fake simulator."""
+    control = FakeControl(stack.redis_url)
+    app = make_app(stack.config(sandbox_enabled=True), sandbox_control=control)
+    yield SkyhaulClient(app, use_cookies=False)
+    control.close()
 
 
 def cookie(response: TestResponse, name: str) -> str:

@@ -4,7 +4,7 @@ see the visitor's address that nginx forwards, and only with nginx's secret."""
 from __future__ import annotations
 
 import secrets
-from dataclasses import replace
+from collections.abc import Callable
 
 import pytest
 from flask import Flask
@@ -13,6 +13,7 @@ from skyhaul_api.openapi import API_PREFIX
 from skyhaul_fleet_core.models import AuditEntry, Role, User
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from stack_support import Stack
 
 from .test_auth_and_registry import MakeUser
 
@@ -23,10 +24,8 @@ VISITOR_IP = "203.0.113.7"
 
 
 @pytest.fixture
-def edge_app(api_app: Flask, monkeypatch: pytest.MonkeyPatch) -> Flask:
-    config = replace(api_app.extensions["skyhaul.config"], trusted_edge=True, edge_token=TOKEN)
-    monkeypatch.setitem(api_app.extensions, "skyhaul.config", config)
-    return api_app
+def edge_app(stack: Stack, make_app: Callable[..., Flask]) -> Flask:
+    return make_app(stack.config(trusted_edge=True, edge_token=TOKEN))
 
 
 def _failed_login_ip(app: Flask, user: User, headers: dict[str, str], db: Session) -> str | None:
