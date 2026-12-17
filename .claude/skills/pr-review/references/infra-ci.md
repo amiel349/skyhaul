@@ -27,6 +27,11 @@ Applies to `deploy/**`, `**/Dockerfile`, `.github/**`, `Makefile`, `pyproject.to
 - Jobs have `timeout-minutes` where they can hang, and `concurrency` to cancel superseded runs.
 - Required checks in branch protection match the job names; renaming a job needs the protection rule updated.
 
+## Test jobs
+- Integration and API-layer tests run in one CI job per service (target: path-filtered, in parallel), with only the containers that service uses. A job that starts a container its tests do not need is should-fix.
+- Retries are allowed only in the E2E workflow, and are recorded as flaky.
+- The coverage floors gate the unit tests; a merged unit + integration + API report is published, not gated.
+
 ## Dependencies
 - New dependencies are needed, maintained, and widely used. Prefer the standard library or an existing dependency.
 - Lockfiles (`uv.lock`, `pnpm-lock.yaml`) are updated in the same PR, and CI installs with `--locked` / `--frozen-lockfile`.
