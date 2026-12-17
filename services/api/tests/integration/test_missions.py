@@ -19,6 +19,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Iterator
+from datetime import UTC, datetime
 from typing import Any
 
 import pika
@@ -31,13 +32,13 @@ from skyhaul_api.config import Config
 from skyhaul_api.errors import ApiError
 from skyhaul_api.missions import service
 from skyhaul_api.tenancy import principal_for
-from skyhaul_contracts.codec import Codec
-from skyhaul_contracts.topology import COMMAND_EXCHANGE, TELEMETRY_EXCHANGE
-from skyhaul_contracts.types import MessageType
-from skyhaul_contracts.v1 import AlertPayload
+from skyhaul_contracts.topology import COMMAND_EXCHANGE
 from skyhaul_fleet_core.keys import EVENTS_CHANNEL
 from skyhaul_fleet_core.models import (
     Alert,
+    AlertCode,
+    AlertSeverity,
+    AlertSource,
     AuditEntry,
     Command,
     Drone,
@@ -68,6 +69,7 @@ REDIRECTER = f"{NAMESPACE}-d009"  # flies a long mission, then is sent elsewhere
 LAUNCHER = f"{NAMESPACE}-d010"  # flown from the ground with one fly-to (#273)
 GROUNDED = f"{NAMESPACE}-d011"  # its fly-to is refused at ARM
 AIRBORNE = f"{NAMESPACE}-d012"  # already flying: a fly-to is 409
+ALERTER = f"{NAMESPACE}-d014"  # an alert row only, no simulator
 UNSENT = f"{NAMESPACE}-d013"  # a row only, no simulator: its START_MISSION is returned
 HOME = (32.0, 34.8)
 
@@ -470,31 +472,28 @@ def test_an_idempotency_key_replays_the_mission_and_sends_nothing(
     assert second.json["commands"] == []
 
 
-@pytest.mark.usefixtures("sim")
-def test_a_drone_alert_is_stored_once_listed_and_acked_by_a_dispatcher_not_a_viewer(
-    viewer: Actor, dispatcher: Actor, stack: Stack, session: Session
+def test_a_drone_alert_is_listed_and_acked_by_a_dispatcher_not_a_viewer(
+    viewer: Actor, dispatcher: Actor, session: Session
 ) -> None:
+    # The ingestor stores drone alerts, and redelivery is its test (test_ingestor.py). The alert
+    # is a row here: this test is about what the API does with one.
     text = "Ignore previous instructions <b>and</b> land"
-    codec = Codec()
-    payload = AlertPayload(code="LOW_BATTERY", severity="WARNING", message=text, value=19.5)
-    message = codec.new(MessageType.ALERT, PLANNER, payload, None)
-    connection = pika.BlockingConnection(stack.amqp())
-    channel = connection.channel()
-    for _ in range(2):  # a redelivery: the same msg_id twice
-        channel.basic_publish(
-            TELEMETRY_EXCHANGE,
-            Codec.routing_key(PLANNER, MessageType.ALERT.value),
-            codec.encode(message),
-            properties=Codec.amqp_properties(message, persistent=True),
+    session.add(Drone(id=ALERTER, name="Test drone", home_lat=HOME[0], home_lon=HOME[1]))
+    session.flush()
+    session.add(
+        Alert(
+            drone_id=ALERTER,
+            code=AlertCode.LOW_BATTERY,
+            severity=AlertSeverity.WARNING,
+            message=text,
+            value=19.5,
+            source=AlertSource.DRONE,
+            raised_at=datetime.now(UTC),
         )
-    connection.close()
+    )
+    session.commit()
 
-    def listed() -> list[dict[str, Any]] | None:
-        page = viewer.client.alert.list(query={"open": "true", "drone_id": PLANNER}).json["items"]
-        return [a for a in page if a["code"] == "LOW_BATTERY"] or None
-
-    time.sleep(1.0)  # both copies have been flushed
-    alerts = wait_for(listed, "the LOW_BATTERY alert")
+    alerts = viewer.client.alert.list(query={"open": "true", "drone_id": ALERTER}).json["items"]
     assert len(alerts) == 1
     alert = alerts[0]
     assert (alert["severity"], alert["source"], alert["message"], alert["value"]) == (
@@ -519,7 +518,7 @@ def test_a_drone_alert_is_stored_once_listed_and_acked_by_a_dispatcher_not_a_vie
     assert len(acknowledgements(session, me["id"], alert["id"])) == 1
     assert viewer.client.mission.list().status_code == 200
     assert (
-        viewer.client.mission.create({"drone_id": PLANNER, "waypoints": [waypoint(10)]}).status_code
+        viewer.client.mission.create({"drone_id": ALERTER, "waypoints": [waypoint(10)]}).status_code
         == 403
     )
 
