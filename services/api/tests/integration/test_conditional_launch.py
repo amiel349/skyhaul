@@ -78,12 +78,13 @@ def landed(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.usefixtures("landed")
 def test_precondition_mismatch_creates_no_mission(
-    launch: Callable[[str], TestResponse], db_session: Session, drone_id: str
+    launch: Callable[[str], TestResponse], broker: Broker, db_session: Session, drone_id: str
 ) -> None:
     response = launch("ARMED")
 
     assert (response.status_code, response.json["error"]) == (409, "flight_state_changed")
     assert db_session.scalar(select(Mission.id).where(Mission.drone_id == drone_id)) is None
+    assert broker.publisher.sent == []
 
 
 @pytest.mark.usefixtures("landed")

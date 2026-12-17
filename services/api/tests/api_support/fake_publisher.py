@@ -24,8 +24,11 @@ class ScriptedPublisher:
 
     def submit(self, message: Any, body: bytes) -> Future[Outcome]:
         self.sent.append((message.type.value, message.msg_id))
+        outcome = next(self._outcomes, None)
+        if outcome is None:
+            raise AssertionError(f"unscripted publish: {message.type.value}")
         future: Future[Outcome] = Future()
-        future.set_result(next(self._outcomes))
+        future.set_result(outcome)
         return future
 
     def stop(self) -> None:
