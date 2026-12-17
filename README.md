@@ -14,6 +14,10 @@ It is built to show three things end to end:
 - **A full-stack product**: Flask services, PostgreSQL, RabbitMQ, Redis, and a Vue 3 + TypeScript UI with a live map.
 - **An AI copilot in the product, and AI-assisted development around it.** SkyhaulAI calls Gemini, and a rules parser answers when Gemini is not eligible. Agents and skills in the repo do the development work; a human approves every merge. Failure triage is planned and not built.
 
+A visitor talking to their fleet in plain words, recorded on a local stack with Gemini:
+
+![SkyhaulAI chat: a visitor accepts the Google notice and asks "Where is Sandbox drone 2?" (its latitude, longitude, altitude and speed), then "Who is flying and who has landed?" (drones 1, 2, 3 and 5 flying, drone 4 landed), then types "Send drone 3 home". SkyhaulAI proposes returning Sandbox drone 3 home to land; the visitor confirms, the card shows Request accepted by Fleet, and after a 20× fast-forward the drone has landed at its home. Red rings mark each click](docs/images/ai-chat.gif)
+
 ## A 90-second tour
 
 **The problem.** A dispatcher needs a live picture of aircraft they do not operate. Skyhaul is the console in front of a message contract: commands go out, telemetry comes back, and the UI never talks to a drone directly. A simulator stands in for the fleet, so the product and its tests run without aircraft.

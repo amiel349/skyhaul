@@ -4,6 +4,8 @@ Applies to `services/**`.
 
 ## Structure
 - Flask app factory (`create_app`) and blueprints. No app object created at import time, no module-level DB or broker connections.
+- Every external dependency a test may need to fail or replace (the publisher, the simulator control, settings) is injectable through `create_app` or the worker's entry point. A test that has to patch internals points at a missing seam: should-fix in the product.
+- Code that waits, times out or expires reads an injected clock, not `time.time()` or `datetime.now()` directly, once the `Clock` seam exists (`docs/architecture/test-architecture.md`, phase 3).
 - Config comes from environment variables, read once at startup into a typed config object. Missing required config fails startup with a clear message. Secrets have no defaults.
 - Route handlers stay thin: parse and validate input, call a service function, map the result to a response. Business logic does not live in routes or in SQLAlchemy models.
 - Functions do one thing. No speculative abstractions, base classes with one subclass, or config flags nobody sets.
