@@ -48,7 +48,7 @@ class ApiError(Exception):
         self.correlation_id = correlation_id
         self.headers: Mapping[str, str] = headers or {}
         """The response headers by lower-case name, without the ones that carry a credential
-        (``set-cookie``, ``authorization``)."""
+        (``set-cookie``, ``authorization``, ...); values are redacted."""
 
 
 class ServerError(ApiError):
@@ -161,7 +161,7 @@ class HttpTransport:
                 code,
                 detail,
                 correlation_id,
-                _safe_headers(response),
+                self._safe_headers(response),
             )
         return answer
 
@@ -202,6 +202,15 @@ class HttpTransport:
             security_policy=response.headers.get("content-security-policy", ""),
         )
 
+    def _safe_headers(self, response: httpx.Response) -> dict[str, str]:
+        """Without the headers that carry a credential; every other value is redacted like the
+        detail is, so a registered secret is masked whatever header it comes in."""
+        return {
+            name.lower(): self._log.redact(value)
+            for name, value in response.headers.items()
+            if name.lower() not in _CREDENTIAL_HEADERS
+        }
+
     def _record(
         self, method: str, path: str, correlation_id: str, started: float, **result: object
     ) -> None:
@@ -215,15 +224,9 @@ class HttpTransport:
         )
 
 
-_CREDENTIAL_HEADERS: Final = frozenset({"set-cookie", "authorization", "proxy-authenticate"})
-
-
-def _safe_headers(response: httpx.Response) -> dict[str, str]:
-    return {
-        name.lower(): value
-        for name, value in response.headers.items()
-        if name.lower() not in _CREDENTIAL_HEADERS
-    }
+_CREDENTIAL_HEADERS: Final = frozenset(
+    {"set-cookie", "authorization", "proxy-authenticate", "authentication-info"}
+)
 
 
 def _revealed(body: Mapping[str, object]) -> dict[str, object]:

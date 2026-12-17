@@ -7,7 +7,7 @@ from contextlib import contextmanager
 
 import pytest
 
-from tests.client.transport import ApiError
+from tests.client.transport import ApiError, ServerError
 
 
 @contextmanager
@@ -19,7 +19,7 @@ def refused(status: int, code: str | None = None) -> Iterator[pytest.ExceptionIn
     with pytest.raises(ApiError) as caught:
         yield caught
     error = caught.value
-    assert type(error) is ApiError, f"the server failed instead of refusing: {error}"
+    assert not isinstance(error, ServerError), f"the server failed instead of refusing: {error}"
     assert error.status == status, f"expected {status}, got {error}"
     if code is not None:
         assert error.code == code, f"expected {code!r}, got {error}"
