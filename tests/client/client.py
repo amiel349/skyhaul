@@ -9,21 +9,21 @@ from typing import Final
 
 import httpx
 
-from tests.infra.api.domains.alerts import AlertsApi
-from tests.infra.api.domains.auth import AuthApi
-from tests.infra.api.domains.commands import CommandsApi
-from tests.infra.api.domains.copilot import CopilotApi
-from tests.infra.api.domains.drones import DronesApi
-from tests.infra.api.domains.feedback import FeedbackApi
-from tests.infra.api.domains.health import HealthApi
-from tests.infra.api.domains.missions import MissionsApi
-from tests.infra.api.domains.sandbox import SandboxApi
-from tests.infra.api.domains.users import UsersApi
-from tests.infra.api.models import User
-from tests.infra.api.session_probe import SessionProbe
-from tests.infra.api.transport import HttpTransport, StaticToken, TokenSource
-from tests.infra.artifacts.framework_log import FrameworkLog
-from tests.infra.artifacts.redaction import Redactor, Secret
+from tests.client.domains.alerts import AlertsApi
+from tests.client.domains.auth import AuthApi
+from tests.client.domains.commands import CommandsApi
+from tests.client.domains.copilot import CopilotApi
+from tests.client.domains.drones import DronesApi
+from tests.client.domains.feedback import FeedbackApi
+from tests.client.domains.health import HealthApi
+from tests.client.domains.missions import MissionsApi
+from tests.client.domains.sandbox import SandboxApi
+from tests.client.domains.users import UsersApi
+from tests.client.framework_log import FrameworkLog
+from tests.client.models import User
+from tests.client.redaction import Redactor, Secret
+from tests.client.session_probe import SessionProbe
+from tests.client.transport import HttpTransport, StaticToken, TokenSource
 
 RENEW_BEFORE_EXPIRY_S: Final = 60
 """Access tokens live 15 minutes, so a long run signs in again shortly before the end."""

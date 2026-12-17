@@ -4,7 +4,7 @@ from collections.abc import Callable
 
 from playwright.sync_api import Page
 
-from tests.infra.api.session_probe import KeptSession
+from tests.client.session_probe import KeptSession
 from tests.ui.infra.pages.alerts import AlertsPage
 from tests.ui.infra.pages.app_chrome import AppChromeLocators
 from tests.ui.infra.pages.drones import DronesPage

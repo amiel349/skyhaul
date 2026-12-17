@@ -20,10 +20,10 @@ from typing import Final
 from playwright.sync_api import Browser, BrowserContext, Page, Request, ViewportSize
 from playwright.sync_api import Error as PlaywrightError
 
-from tests.infra.api.client import Credentials
-from tests.infra.api.models import StaffRole
-from tests.infra.api.session_probe import KeptSession
-from tests.infra.artifacts.redaction import Redactor
+from tests.client.client import Credentials
+from tests.client.models import StaffRole
+from tests.client.redaction import Redactor
+from tests.client.session_probe import KeptSession
 from tests.infra.timeouts import Timeouts
 from tests.ui.infra.network import stay_on_origin
 from tests.ui.infra.session_secrets import BrowserSecrets, PasswordSentinel

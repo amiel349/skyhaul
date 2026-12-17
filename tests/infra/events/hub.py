@@ -5,8 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Protocol
 
-from tests.infra.api.transport import TokenSource
-from tests.infra.artifacts.framework_log import FrameworkLog
+from tests.client.framework_log import FrameworkLog
+from tests.client.transport import TokenSource
 from tests.infra.events.listener import EventListener, SocketClient, new_socket_client
 from tests.infra.timeouts import Timeouts
 

@@ -31,7 +31,7 @@ from tests.conftest import (
     codec, drone_factory_for, framework_log, namespace_factory, namespaces, redactor, settings,
     suite_drones, suite_namespace, waiter, worker_tag,
 )
-from tests.infra.api.models import Drone
+from tests.client.models import Drone
 from tests.infra.skyhaul import Databases
 
 from stack_journal import journal, read

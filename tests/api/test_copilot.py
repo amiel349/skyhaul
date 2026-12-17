@@ -4,8 +4,8 @@ from typing import NamedTuple
 
 import pytest
 
-from tests.infra.api.client import VisitorSession
-from tests.infra.api.models import FINAL_COMMAND_STATUSES, CommandStatus, GeoPoint, SandboxState
+from tests.client.client import VisitorSession
+from tests.client.models import FINAL_COMMAND_STATUSES, CommandStatus, GeoPoint, SandboxState
 from tests.infra.skyhaul import Skyhaul
 
 

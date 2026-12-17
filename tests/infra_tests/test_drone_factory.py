@@ -4,7 +4,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from tests.infra.api.models import Alert, Drone, DroneState, GeoPoint
+from tests.client.models import Alert, Drone, DroneState, GeoPoint
 from tests.infra.drones.factory import DroneFactory
 from tests.infra.namespace import Namespace, demo_center
 from tests.infra.waiting import Waiter, WaitTimeout

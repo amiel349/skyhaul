@@ -13,7 +13,7 @@ from typing import NamedTuple
 import pytest
 from playwright.sync_api import expect
 
-from tests.infra.api.models import GeoPoint, Mission, MissionState, Waypoint
+from tests.client.models import GeoPoint, Mission, MissionState, Waypoint
 from tests.infra.drones.fake import FakeDrone
 from tests.ui.infra.facade import UiSkyhaul
 

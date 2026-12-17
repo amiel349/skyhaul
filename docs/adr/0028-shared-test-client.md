@@ -2,7 +2,7 @@
 
 Status: accepted · 2026-12-17
 
-Design: [`docs/architecture/test-architecture.md`](../architecture/test-architecture.md), phase 2. Amends [ADR 0021](0021-e2e-test-framework.md), which made `tests/infra` the E2E framework core, and builds on [ADR 0004](0004-test-isolation.md).
+Design: [`docs/architecture/test-architecture.md`](../architecture/test-architecture.md), phase 2. Amends [ADR 0021](0021-e2e-framework.md), which made `tests/infra` the E2E framework core, and builds on [ADR 0004](0004-test-isolation.md).
 
 ## Context
 

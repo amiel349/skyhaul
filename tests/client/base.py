@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from tests.infra.api.transport import HttpTransport
+from tests.client.transport import HttpTransport
 
 
 class ApiBase:

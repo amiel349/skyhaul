@@ -15,8 +15,8 @@ import sys
 from collections.abc import Sequence
 from typing import Final
 
+from tests.client.redaction import Redactor
 from tests.infra.artifacts.leak_check import LeakCheck
-from tests.infra.artifacts.redaction import Redactor
 from tools.e2e_stack import Stack
 
 TAIL_LINES: Final = 200

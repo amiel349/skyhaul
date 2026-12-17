@@ -8,10 +8,10 @@ from collections.abc import Callable
 import httpx
 import pytest
 
-from tests.infra.api.client import ApiSessions, Credentials
-from tests.infra.api.transport import ApiError, HttpTransport, StaticToken, TransportError
-from tests.infra.artifacts.framework_log import FrameworkLog
-from tests.infra.artifacts.redaction import Redactor, Secret
+from tests.client.client import ApiSessions, Credentials
+from tests.client.framework_log import FrameworkLog
+from tests.client.redaction import Redactor, Secret
+from tests.client.transport import ApiError, HttpTransport, StaticToken, TransportError
 
 Handler = Callable[[httpx.Request], httpx.Response]
 

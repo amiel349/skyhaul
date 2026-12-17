@@ -21,10 +21,10 @@ import itertools
 import secrets
 from collections.abc import Callable, Iterable
 
-from tests.infra.api.client import Account, ApiSessions, Credentials
-from tests.infra.api.domains.users import UsersApi
-from tests.infra.api.models import StaffRole
-from tests.infra.artifacts.redaction import Redactor
+from tests.client.client import Account, ApiSessions, Credentials
+from tests.client.domains.users import UsersApi
+from tests.client.models import StaffRole
+from tests.client.redaction import Redactor
 
 
 def _new_password() -> str:

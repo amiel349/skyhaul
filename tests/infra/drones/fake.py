@@ -41,8 +41,8 @@ from skyhaul_contracts.v1 import (
     PositionPayload,
 )
 
-from tests.infra.api.models import Drone
-from tests.infra.api.models import GeoPoint as Point
+from tests.client.models import Drone
+from tests.client.models import GeoPoint as Point
 from tests.infra.drones.radio import DroneRadio
 from tests.infra.drones.replies import Ack, Nack, NoReply, ReceivedCommand, Reply
 from tests.infra.events.mailbox import Mailbox

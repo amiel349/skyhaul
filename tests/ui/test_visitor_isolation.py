@@ -14,8 +14,8 @@ from typing import NamedTuple
 import pytest
 from playwright.sync_api import expect
 
-from tests.infra.api.models import Sandbox, SandboxState
-from tests.infra.api.transport import ApiError
+from tests.client.models import Sandbox, SandboxState
+from tests.client.transport import ApiError
 from tests.ui.infra.facade import UiSkyhaul
 from tests.ui.infra.pages.fleet import FleetPage
 from tests.ui.infra.visitor import Visitor

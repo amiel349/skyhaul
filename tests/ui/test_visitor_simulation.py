@@ -18,7 +18,7 @@ from typing import NamedTuple
 import pytest
 from playwright.sync_api import expect
 
-from tests.infra.api.models import CommandStatus, GeoPoint, MissionState, Sandbox, SandboxState
+from tests.client.models import CommandStatus, GeoPoint, MissionState, Sandbox, SandboxState
 from tests.infra.skyhaul import Databases
 from tests.ui.infra.facade import UiSkyhaul
 from tests.ui.infra.pages.fleet import FleetPage

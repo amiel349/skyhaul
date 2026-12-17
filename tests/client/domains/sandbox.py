@@ -1,8 +1,8 @@
 from collections.abc import Sequence
 
-from tests.infra.api.base import ApiBase
-from tests.infra.api.models import GeoPoint, Sandbox
-from tests.infra.api.transport import ApiError
+from tests.client.base import ApiBase
+from tests.client.models import GeoPoint, Sandbox
+from tests.client.transport import ApiError
 
 NOT_FOUND = 404
 

@@ -1,5 +1,5 @@
-from tests.infra.api.base import ApiBase
-from tests.infra.api.models import Command
+from tests.client.base import ApiBase
+from tests.client.models import Command
 
 
 class CommandsApi(ApiBase):

@@ -9,7 +9,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from tests.infra.api.models import GeoPoint
+from tests.client.models import GeoPoint
 from tests.infra.drones.factory import DroneFactory
 from tests.infra.namespace import Namespace, Namespaces
 from tests.infra.sim.control import SimulatorControl

@@ -1,7 +1,7 @@
 from collections.abc import Mapping
 
-from tests.infra.api.base import ApiBase
-from tests.infra.api.models import Command, Drone, GeoPoint
+from tests.client.base import ApiBase
+from tests.client.models import Command, Drone, GeoPoint
 
 
 class DronesApi(ApiBase):

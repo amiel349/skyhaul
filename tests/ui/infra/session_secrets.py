@@ -8,8 +8,8 @@ from typing import Final
 from playwright.sync_api import BrowserContext, Page, Response
 from playwright.sync_api import Error as PlaywrightError
 
-from tests.infra.api.session_probe import KeptSession
-from tests.infra.artifacts.redaction import Redactor, Secret
+from tests.client.redaction import Redactor, Secret
+from tests.client.session_probe import KeptSession
 
 CREDENTIAL_PATHS: Final = ("/api/v1/auth/login", "/api/v1/auth/refresh", "/api/v1/auth/visitor")
 TOKEN_FIELDS: Final = ("access_token", "csrf_token")

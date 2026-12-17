@@ -4,11 +4,11 @@ type error and never a slow surprise."""
 
 from __future__ import annotations
 
+from tests.client.client import Account
+from tests.client.edge import EdgeProbes
+from tests.client.models import StaffRole
+from tests.client.session_probe import SessionProbe
 from tests.infra.actors import Actors
-from tests.infra.api.client import Account
-from tests.infra.api.edge import EdgeProbes
-from tests.infra.api.models import StaffRole
-from tests.infra.api.session_probe import SessionProbe
 from tests.infra.copilot import ScriptedChat
 from tests.infra.events.hub import Events
 from tests.infra.missions import MissionWaits

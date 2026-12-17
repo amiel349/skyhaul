@@ -39,8 +39,8 @@ from skyhaul_contracts.topology import (
 )
 from skyhaul_contracts.types import MessageType, is_command
 
-from tests.infra.artifacts.framework_log import FrameworkLog
-from tests.infra.artifacts.redaction import Secret
+from tests.client.framework_log import FrameworkLog
+from tests.client.redaction import Secret
 
 QUEUE_PREFIX: Final = "e2e.drone."
 QUEUE_ARGUMENTS: Final = {"x-max-length": 1000, "x-overflow": "drop-head"}

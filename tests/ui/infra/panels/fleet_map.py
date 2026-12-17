@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from playwright.sync_api import Locator
 
-from tests.infra.api.models import GeoPoint
+from tests.client.models import GeoPoint
 
 _PIXELS_ABOVE = """
 (label, home) => {

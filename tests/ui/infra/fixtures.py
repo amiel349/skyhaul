@@ -11,13 +11,13 @@ from typing import Any
 import pytest
 from playwright.sync_api import expect
 
+from tests.client.client import ApiSessions, SkyhaulApi
+from tests.client.edge import EdgeProbes
+from tests.client.framework_log import FrameworkLog
+from tests.client.redaction import Redactor
 from tests.infra import plugins
 from tests.infra.actors import Actors
-from tests.infra.api.client import ApiSessions, SkyhaulApi
-from tests.infra.api.edge import EdgeProbes
-from tests.infra.artifacts.framework_log import FrameworkLog
 from tests.infra.artifacts.outcome import has_failed
-from tests.infra.artifacts.redaction import Redactor
 from tests.infra.copilot import ScriptedChat
 from tests.infra.events.hub import Events
 from tests.infra.missions import MissionWaits

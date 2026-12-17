@@ -3,8 +3,8 @@ slow operation."""
 
 from __future__ import annotations
 
-from tests.infra.api.domains.missions import MissionsApi
-from tests.infra.api.models import Mission, MissionState
+from tests.client.domains.missions import MissionsApi
+from tests.client.models import Mission, MissionState
 from tests.infra.waiting import Waiter
 
 

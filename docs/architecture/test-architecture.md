@@ -9,7 +9,7 @@ Evidence: [`docs/reviews/2026-12-test-architecture-review.md`](../reviews/2026-1
 - **Two layers share one folder.** `services/api/tests/integration/` holds tests that call production functions on real infrastructure and tests that send HTTP requests. Many files do both.
 - **Two modules run other services.** `test_missions.py` and `test_commands.py` run the simulator (a subprocess) and the ingestor (a thread) beside the API. They share that live system across tests. CI shows the result: #305/#306 and #311. Those were 2 of the last 3 failed CI runs.
 - **The API tests reach into production code.** They patch internals (14 `monkeypatch` uses), mint tokens with `issue_for`, and take expected answers from `has_permission`.
-- **Two client sets.** `services/api/tests/api_support` (Flask test client, raw responses) and `tests/infra/api` (httpx, typed) describe the same API twice.
+- **Two client sets.** `services/api/tests/api_support` (Flask test client, raw responses) and `tests/client` (httpx, typed) describe the same API twice.
 
 ## Principles
 
@@ -111,7 +111,7 @@ Every phase is a few small PRs that keep `make check`, `make test-integration` a
 
 ### Phase 2 · One client (M)
 
-1. Move the client out of `tests/infra`: `tests/infra/api`, with `artifacts/redaction.py` (`Secret`, `Redactor`), `artifacts/framework_log.py` (`FrameworkLog`) and `actor.py` (`Actor`) that it imports, become `tests/client`. Every import is updated (93 lines in 52 files), and `test_layers.py` enforces the directions (see "The shared test code"). A pure move, its own PR.
+1. **Done:** the client moved out of `tests/infra`. `tests/infra/api`, with `artifacts/redaction.py` (`Secret`, `Redactor`), `artifacts/framework_log.py` (`FrameworkLog`) and `actor.py` (`Actor`), became `tests/client`; 93 import lines in 52 files were updated, and `test_layers.py` enforces the directions (see "The shared test code"). A pure move.
 2. Generate `routes.py` and the event names from the spec. Domain methods use the route constants. Add the self-tests: every route has one method, no path literal in a test or domain, the generated files are up to date.
 3. Add `refused`, `body=`, the typed `ApiError` with headers, and the needed domain methods to `tests/client`.
 4. Add the API layer's own fixture in `services/api/tests/api/conftest.py`: the served app (`create_app` on `127.0.0.1:0`, as `test_realtime.py:75` does), actors, its database access and the broker command listener. Put the repository root on the API tests' import path, and split the dependency group so the integration CI job installs the client's dependencies without Playwright.

@@ -1,5 +1,5 @@
-from tests.infra.api.base import ApiBase
-from tests.infra.api.models import Alert
+from tests.client.base import ApiBase
+from tests.client.models import Alert
 
 
 class AlertsApi(ApiBase):

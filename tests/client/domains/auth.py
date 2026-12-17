@@ -1,6 +1,6 @@
-from tests.infra.api.base import ApiBase
-from tests.infra.api.models import LoginResult, RefreshResult
-from tests.infra.artifacts.redaction import Secret
+from tests.client.base import ApiBase
+from tests.client.models import LoginResult, RefreshResult
+from tests.client.redaction import Secret
 
 
 class AuthApi(ApiBase):

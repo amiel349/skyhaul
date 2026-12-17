@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from tests.infra.api.client import Account, Credentials, SkyhaulApi
-from tests.infra.api.models import User
-from tests.infra.api.transport import TokenSource
+from tests.client.client import Account, Credentials, SkyhaulApi
+from tests.client.models import User
+from tests.client.transport import TokenSource
 
 
 class Actor:

@@ -4,7 +4,7 @@ from collections.abc import Sequence
 
 from playwright.sync_api import Locator
 
-from tests.infra.api.models import GeoPoint
+from tests.client.models import GeoPoint
 
 
 class WaypointRowLocators:

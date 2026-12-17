@@ -8,8 +8,8 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Final
 
-from tests.infra.api.client import Account
-from tests.infra.api.models import StaffRole
+from tests.client.client import Account
+from tests.client.models import StaffRole
 from tests.ui.infra.actor_ui import ActorUi
 from tests.ui.infra.browser_artifacts import BrowserArtifacts, TabRecording
 from tests.ui.infra.sessions import BrowserSession, RoleSessions, SessionFactory, Tab

@@ -99,7 +99,7 @@ def test_a_flaky_fixture_makes_the_test_flaky(project: Project, workers: list[st
 SERVER_ERRORS = (
     FIRST_TIME
     + """
-from tests.infra.api.transport import ApiError, ServerError
+from tests.client.transport import ApiError, ServerError
 
 def test_server_error_once():
     if first_time("server"):

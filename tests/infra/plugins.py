@@ -14,12 +14,12 @@ from typing import Final
 
 import pytest
 
+from tests.client.framework_log import FrameworkLog
+from tests.client.redaction import Redactor
 from tests.infra.artifacts.allure_redaction import install_allure_redaction
-from tests.infra.artifacts.framework_log import FrameworkLog
 from tests.infra.artifacts.plugin import ArtifactsPlugin
 from tests.infra.artifacts.publishing import ApprovedBinaries, TestArtifacts, attempt_folder
 from tests.infra.artifacts.recordings import WORKER_INPUT, RecordingsPlugin, RunRecordings
-from tests.infra.artifacts.redaction import Redactor
 from tests.infra.artifacts.service_logs import ServiceLogCollector
 from tests.infra.artifacts.stack_logs import E2EStackLogs
 from tests.infra.policy.quarantine import QuarantineError, load_quarantine

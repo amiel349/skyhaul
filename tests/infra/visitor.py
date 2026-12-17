@@ -16,8 +16,8 @@ from collections.abc import Callable
 from functools import partial
 from typing import Final
 
-from tests.infra.api.client import ApiSessions, SkyhaulApi, VisitorSession
-from tests.infra.api.models import SandboxState
+from tests.client.client import ApiSessions, SkyhaulApi, VisitorSession
+from tests.client.models import SandboxState
 from tests.infra.waiting import Waiter
 
 LIVE: Final = frozenset({SandboxState.STARTING, SandboxState.RUNNING, SandboxState.STOPPING})

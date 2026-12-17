@@ -13,7 +13,7 @@ from typing import NamedTuple
 import pytest
 from playwright.sync_api import expect
 
-from tests.infra.api.models import (
+from tests.client.models import (
     FINAL_COMMAND_STATUSES,
     Command,
     Mission,
