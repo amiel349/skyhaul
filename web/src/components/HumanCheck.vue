@@ -47,16 +47,28 @@ async function ensureWidget(): Promise<{ api: Turnstile; id: string }> {
 
 async function token(): Promise<string> {
   settle({ error: "replaced" }); // One start at a time: an older wait is over.
-  const { api, id } = await ensureWidget();
-  return new Promise<string>((resolve, reject) => {
-    const timer = setTimeout(() => settle({ error: "no answer" }), TOKEN_TIMEOUT_MS);
-    pending = {
-      resolve: (value) => (clearTimeout(timer), resolve(value)),
-      reject: (error) => (clearTimeout(timer), reject(error)),
-    };
-    api.reset(id); // A token is good for one start: each start runs the check again.
-    api.execute(id);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // The limit covers loading Cloudflare's script too: a stalled request fails the start.
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      settle({ error: "no answer" });
+      reject(new HumanCheckFailed("no answer"));
+    }, TOKEN_TIMEOUT_MS);
   });
+  const answer = (async () => {
+    const { api, id } = await ensureWidget();
+    return new Promise<string>((resolve, reject) => {
+      pending = { resolve, reject };
+      api.reset(id); // A token is good for one start: each start runs the check again.
+      api.execute(id);
+    });
+  })();
+  try {
+    return await Promise.race([answer, timeout]);
+  } finally {
+    clearTimeout(timer);
+    answer.catch(() => {}); // Lost the race: its later failure is not news.
+  }
 }
 
 let release: () => void = () => {};

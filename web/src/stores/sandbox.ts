@@ -264,6 +264,16 @@ export const useSandboxStore = defineStore("sandbox", () => {
     markRan();
     let failure: Problem;
     let body: SandboxStart = options;
+    if (useAuthStore().isVisitor && !challengeKnown) {
+      await loadChallenge();
+      if (started !== epoch) return { ok: true };
+      if (!challengeKnown) {
+        const message = "Could not reach the server";
+        problem.value = { kind: "error", message, during: "start" };
+        starting.value = false;
+        return { ok: false, message };
+      }
+    }
     if (useAuthStore().isVisitor && challengeSiteKey.value) {
       // A fresh token for every start: Cloudflare accepts each one once.
       try {
@@ -347,12 +357,17 @@ export const useSandboxStore = defineStore("sandbox", () => {
   }
 
   /** A visitor asks whether the server wants a human check; staff are never checked. */
+  /** Whether the server's answer about the check is known: 200 (a key) or 404 (no check). */
+  let challengeKnown = false;
+
   async function loadChallenge(): Promise<void> {
     try {
-      const { data } = await api.GET("/sandbox/challenge");
-      challengeSiteKey.value = data?.site_key ?? null;
+      const { data, response } = await api.GET("/sandbox/challenge");
+      if (data) challengeSiteKey.value = data.site_key;
+      else if (response.status === 404) challengeSiteKey.value = null;
+      challengeKnown = data !== undefined || response.status === 404;
     } catch {
-      challengeSiteKey.value = null; // The start then goes without a token, and the server decides.
+      challengeKnown = false; // Asked again before the next start: never a start without a token by mistake.
     }
   }
 
@@ -411,6 +426,7 @@ export const useSandboxStore = defineStore("sandbox", () => {
   }
 
   function reset(): void {
+    challengeKnown = false;
     pendingFaults.clear();
     epoch += 1;
     leave();

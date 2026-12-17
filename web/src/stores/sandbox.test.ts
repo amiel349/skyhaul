@@ -145,6 +145,18 @@ describe("sandbox store", () => {
     ]);
   });
 
+  it("asks again for the check before a start when the first read failed, and never starts without a token", async () => {
+    fakeDb.sandbox.enable();
+    fakeDb.sandbox.siteKey = "site-key";
+    provideHumanCheck(async () => "token-1");
+    server.use(http.get(apiUrl("/sandbox/challenge"), () => HttpResponse.json({}, { status: 500 }), { once: true }));
+    const { sandbox } = openPage();
+
+    await sandbox.init();
+
+    expect(fakeDb.sandbox.starts).toEqual([{ drone_count: 5, patrols: true, challenge_token: "token-1" }]);
+  });
+
   it("starts nothing and offers Try again when the human check fails", async () => {
     fakeDb.sandbox.enable();
     fakeDb.sandbox.siteKey = "site-key";
