@@ -8,6 +8,7 @@ import { createMemoryHistory, type Router } from "vue-router";
 import type { User } from "../src/api/types";
 import { createAppRouter } from "../src/router";
 import { useAuthStore } from "../src/stores/auth";
+import { useFleetStore } from "../src/stores/fleet";
 import { userFaketory } from "./faketories";
 
 export interface RenderOptions {
@@ -20,6 +21,8 @@ export interface RenderOptions {
   route?: string;
   /** Sign in as this user. `role` is required; any other field overrides the faketory default. */
   user?: Partial<User> & { role: User["role"] };
+  /** Open the app's socket as App does (the fake one), so the test can `fakeSocket.push` server events. */
+  realtime?: boolean;
   /** Extra global plugins, installed after Pinia and the router. */
   plugins?: Plugin[];
 }
@@ -51,6 +54,8 @@ export async function renderComponent(
     auth.token = TEST_TOKEN;
     auth.user = userFaketory.build(options.user);
   }
+
+  if (options.realtime) useFleetStore(pinia).startRealtime();
 
   let router: Router | undefined;
   if (options.route !== undefined) {

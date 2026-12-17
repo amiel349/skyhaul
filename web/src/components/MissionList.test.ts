@@ -6,6 +6,7 @@ import { useConnectionStore } from "../stores/connection";
 import { useFleetStore } from "../stores/fleet";
 import { useMissionsStore } from "../stores/missions";
 import { fakeDb } from "../../tests/fake-db";
+import { fakeSocket } from "../../tests/fake-socket";
 import { missionEndpoints } from "../../tests/fake-endpoints";
 import { renderComponent } from "../../tests/render";
 import { worker } from "../../tests/worker";
@@ -232,10 +233,10 @@ describe("MissionList", () => {
 
   it("disables the confirm button when the mission went live while the dialog was open", async () => {
     fakeDb.missions.add(missionFaketory.build({ id: "m1", name: "Harbour run" }));
-    const { pinia } = await renderComponent(MissionList, { user: { role: "dispatcher" } });
+    await renderComponent(MissionList, { user: { role: "dispatcher" }, realtime: true });
     await choose("Harbour run", /^Delete/);
 
-    useMissionsStore(pinia).applyUpdate(missionFaketory.build({ id: "m1", name: "Harbour run", state: "ACTIVE" }));
+    fakeSocket.push("mission.updated", missionFaketory.build({ id: "m1", name: "Harbour run", state: "ACTIVE" }));
 
     await expect.element(page.getByRole("dialog")).toMatchTextContent("is live. Abort it first.");
     await expect.element(confirmDelete()).toBeDisabled();
@@ -256,10 +257,10 @@ describe("MissionList", () => {
 
   it("closes the dialog and says so when someone else removed the mission meanwhile", async () => {
     fakeDb.missions.add(missionFaketory.build({ id: "m1", name: "Harbour run" }));
-    const { pinia } = await renderComponent(MissionList, { user: { role: "dispatcher" } });
+    await renderComponent(MissionList, { user: { role: "dispatcher" }, realtime: true });
     await choose("Harbour run", /^Delete/);
 
-    useMissionsStore(pinia).applyRemoved("m1");
+    fakeSocket.push("mission.removed", { id: "m1", drone_id: missionFaketory.build().drone_id });
 
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
     await expect.element(page.getByText("This mission was already removed")).toBeInTheDocument();
@@ -267,10 +268,10 @@ describe("MissionList", () => {
 
   it("moves the focus to the heading when someone else removed the mission meanwhile", async () => {
     fakeDb.missions.add(missionFaketory.build({ id: "m1", name: "Harbour run" }));
-    const { pinia } = await renderComponent(MissionList, { user: { role: "dispatcher" } });
+    await renderComponent(MissionList, { user: { role: "dispatcher" }, realtime: true });
     await choose("Harbour run", /^Delete/);
 
-    useMissionsStore(pinia).applyRemoved("m1");
+    fakeSocket.push("mission.removed", { id: "m1", drone_id: missionFaketory.build().drone_id });
 
     await expect.element(page.getByRole("heading", { name: "All missions" })).toHaveFocus();
   });

@@ -6,6 +6,7 @@ import { useAuthStore } from "../stores/auth";
 import { useFleetStore } from "../stores/fleet";
 import { useSandboxStore } from "../stores/sandbox";
 import { fakeDb } from "../../tests/fake-db";
+import { fakeSocket } from "../../tests/fake-socket";
 import { droneEndpoints, sandboxEndpoints } from "../../tests/fake-endpoints";
 import { THEMES, axeViolations, useTheme } from "../../tests/axe";
 import { renderComponent } from "../../tests/render";
@@ -15,7 +16,7 @@ import FleetList from "./FleetList.vue";
 // Renders only FleetList; the fleet store is filled through the fake GET /drones.
 async function renderList(...drones: ReturnType<typeof droneFaketory.build>[]) {
   fakeDb.drones.add(...drones);
-  const { pinia } = await renderComponent(FleetList);
+  const { pinia } = await renderComponent(FleetList, { realtime: true });
   await useFleetStore(pinia).loadAll();
   return pinia;
 }
@@ -132,10 +133,10 @@ describe("FleetList", () => {
   });
 
   it("updates a row live and keeps the order", async () => {
-    const pinia = await renderList(droneFaketory.build({ id: "d1" }), droneFaketory.build({ id: "d2" }));
+    await renderList(droneFaketory.build({ id: "d1" }), droneFaketory.build({ id: "d2" }));
     await expect.element(row("d1").getByText("Flying", { exact: true })).toBeInTheDocument();
 
-    useFleetStore(pinia).applyState(
+    fakeSocket.push("drone.state",
       droneStateEventFaketory.build({
         drone_id: "d1",
         state: liveStateFaketory.build({ flight_state: "LANDING", ts: "2026-01-01T00:00:20.000Z" }),
@@ -224,17 +225,16 @@ describe("FleetList", () => {
         droneFaketory.build({ id: "d4", name: "Sandbox drone 4", state: liveStateFaketory.build({ target: near }) }),
       ];
       fakeDb.drones.add(...drones);
-      const { pinia, container } = await renderComponent(FleetList);
+      const { pinia, container } = await renderComponent(FleetList, { realtime: true });
       container.style.width = `${width}px`;
-      const fleet = useFleetStore(pinia);
-      await fleet.loadAll();
+      await useFleetStore(pinia).loadAll();
       await expect.element(row("d1").getByText("ETA about 2 min")).toBeInTheDocument();
       await expect.element(row("d2").getByText("Link lost")).toBeInTheDocument();
       await expect.element(row("d2").getByText("CRITICAL 9%")).toBeInTheDocument();
       // No movement after 30 seconds on an 11-second trip makes the ETA a Delayed chip.
       vi.setSystemTime(new Date("2026-01-01T00:00:40Z"));
       const state = liveStateFaketory.build({ target: near, ts: new Date().toISOString() });
-      fleet.applyState(droneStateEventFaketory.build({ drone_id: "d4", state }));
+      fakeSocket.push("drone.state", droneStateEventFaketory.build({ drone_id: "d4", state }));
       await expect.element(row("d4").getByText("Delayed")).toBeInTheDocument();
       await document.fonts.ready;
 

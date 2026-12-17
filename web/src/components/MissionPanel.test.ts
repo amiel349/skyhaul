@@ -6,6 +6,7 @@ import { useFleetStore } from "../stores/fleet";
 import { useMissionsStore } from "../stores/missions";
 import { useSelectionStore } from "../stores/selection";
 import { fakeDb } from "../../tests/fake-db";
+import { fakeSocket } from "../../tests/fake-socket";
 import { missionEndpoints } from "../../tests/fake-endpoints";
 import { worker } from "../../tests/worker";
 import { renderComponent } from "../../tests/render";
@@ -17,7 +18,7 @@ const shown = (text: string) => page.getByText(text, { exact: true });
 describe("MissionPanel", () => {
   it("opens a launched mission and follows it from DISPATCHING to ACTIVE", async () => {
     fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Alpha" }));
-    const { pinia } = await renderComponent(MissionPanel, { user: { role: "visitor" } });
+    const { pinia } = await renderComponent(MissionPanel, { user: { role: "visitor" }, realtime: true });
     await useFleetStore(pinia).loadAll();
     useSelectionStore(pinia).select("d1");
     await userEvent.click(button("Add waypoint"));
@@ -31,8 +32,7 @@ describe("MissionPanel", () => {
     await expect.element(panel.getByRole("heading", { name: "Missions", exact: true })).not.toBeInTheDocument();
     await expect.element(shown("Dispatching")).toBeInTheDocument();
     const [mission] = [...fakeDb.missions.missions.values()];
-    // What the fleet socket does with `mission.updated` (FleetView's own test covers the wiring).
-    useMissionsStore(pinia).applyEvent(fakeDb.missions.move(mission?.id ?? "", "ACTIVE"));
+    fakeSocket.push("mission.updated", fakeDb.missions.move(mission?.id ?? "", "ACTIVE"));
     await expect.element(shown("Active")).toBeInTheDocument();
 
     await userEvent.click(button("Dismiss details"));

@@ -7,6 +7,9 @@ import { fakeEndpoints } from "./fake-endpoints";
 import { runResets } from "./reset";
 import { worker } from "./worker";
 
+// The app's socket is always the fake one in a component test; `fakeSocket.push` drives it.
+vi.mock("../src/realtime/socket", async () => await import("./fake-socket"));
+
 const unhandled: string[] = [];
 let errors: unknown[][] = [];
 

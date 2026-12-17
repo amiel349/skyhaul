@@ -1,23 +1,18 @@
 import { alertTitle } from "../components/alertView";
 import { page, userEvent } from "vitest/browser";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { THEMES, axeViolations, useTheme } from "../../tests/axe";
 import { alertFaketory, commandFaketory, droneFaketory, liveStateFaketory } from "../../tests/faketories";
-import { fake } from "../../tests/fake-socket";
+import { fakeSocket } from "../../tests/fake-socket";
 import { fakeDb } from "../../tests/fake-db";
 import { alertEndpoints, commandEndpoints } from "../../tests/fake-endpoints";
 import { renderComponent } from "../../tests/render";
 import { worker } from "../../tests/worker";
 import type { User } from "../api/types";
-import { useCommandsStore } from "../stores/commands";
 import { useConnectionStore } from "../stores/connection";
 import { useFleetStore } from "../stores/fleet";
 import AlertsView from "./AlertsView.vue";
 
-// The live socket is the one thing the page reaches outside itself.
-vi.mock("../realtime/socket", async () => await import("../../tests/fake-socket"));
-
-beforeEach(() => fake.reset());
 afterEach(() => page.viewport(1280, 800));
 
 const A1 = "00000000-0000-4000-8000-0000000000a1";
@@ -416,11 +411,11 @@ describe("AlertsView", () => {
     await render();
     await expect.element(page.getByRole("cell", { name: /^Low battery/ })).toBeInTheDocument();
 
-    fake.handlers?.onAlertRaised(alertFaketory.build({ id: A2, code: "LINK_LOST" }));
+    fakeSocket.push("alert.raised", alertFaketory.build({ id: A2, code: "LINK_LOST" }));
     await expect.element(page.getByRole("cell", { name: /^Link lost/ })).toBeInTheDocument();
-    fake.handlers?.onAlertUpdated(alertFaketory.build({ id: A1, ...acked }));
+    fakeSocket.push("alert.updated", alertFaketory.build({ id: A1, ...acked }));
     await expect.element(page.getByRole("cell", { name: /^Acknowledged by another user/ })).toBeInTheDocument();
-    fake.handlers?.onAlertRemoved({ ids: [A1] });
+    fakeSocket.push("alert.removed", { ids: [A1] });
 
     await expect.element(page.getByRole("cell", { name: /^Low battery/ })).not.toBeInTheDocument();
   });
@@ -429,9 +424,9 @@ describe("AlertsView", () => {
     fakeDb.alerts.add(alertFaketory.build({ id: A1 }));
     await render();
     await expect.element(page.getByRole("cell", { name: /^Low battery/ })).toBeInTheDocument();
-    fake.handlers?.onAlertRemoved({ ids: [A1] });
+    fakeSocket.push("alert.removed", { ids: [A1] });
 
-    fake.handlers?.onAlertUpdated(alertFaketory.build({ id: A1 }));
+    fakeSocket.push("alert.updated", alertFaketory.build({ id: A1 }));
 
     await expect.element(page.getByRole("cell", { name: /^Low battery/ })).not.toBeInTheDocument();
   });
@@ -573,13 +568,13 @@ describe("AlertsView", () => {
 
     it("sends RETURN_HOME, follows the reply on the row and leaves the alert as it was", async () => {
       fakeDb.alerts.add(alertFaketory.build({ id: A1 }));
-      const { pinia } = await render();
+      await render();
 
       await userEvent.click(goHome());
 
       await expect.element(page.getByText("Go home sent. Waiting for the drone.")).toBeInTheDocument();
       expect(fakeDb.commands.requests.map((r) => [r.droneId, r.body])).toEqual([["d1", { type: "RETURN_HOME", payload: {} }]]);
-      useCommandsStore(pinia).applyUpdate(
+      fakeSocket.push("command.updated",
         commandFaketory.build({ id: "cmd-1", drone_id: "d1", type: "RETURN_HOME", status: "ACKED" }),
       );
       await expect.element(page.getByText("The drone accepted Go home.")).toBeInTheDocument();
@@ -591,13 +586,13 @@ describe("AlertsView", () => {
 
     it("holds both battery actions pending, then permits retry after a refusal", async () => {
       fakeDb.alerts.add(alertFaketory.build({ id: A1 }), alertFaketory.build({ id: A2, code: "CRITICAL_BATTERY", severity: "CRITICAL" }));
-      const { pinia } = await render();
+      await render();
 
       await userEvent.click(goHome());
       await expect.element(page.getByText("Go home sent. Waiting for the drone.")).toBeInTheDocument();
       await expect.element(goHome()).toHaveAttribute("aria-busy", "true");
       await expect.element(goHome("CRITICAL_BATTERY")).toHaveAttribute("aria-busy", "true");
-      useCommandsStore(pinia).applyUpdate(
+      fakeSocket.push("command.updated",
         commandFaketory.build({ id: "cmd-1", type: "RETURN_HOME", status: "NACKED", nack_reason: "INVALID_STATE" }),
       );
 
