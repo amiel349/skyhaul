@@ -1,11 +1,11 @@
 ---
 name: e2e-tests
-description: How to write Skyhaul's end-to-end tests and the framework under them. Use whenever you write, change or review anything in tests/ - an API or UI E2E test or suite, a page, panel, widget, row or Locators class, a fixture, an API domain client, a named database query, or other tests/infra code - and when you run or debug the E2E suite.
+description: How to write Skyhaul's end-to-end tests, the API-layer tests that share their client, and the framework under them. Use whenever you write, change or review anything in tests/ - an API or UI E2E test or suite, an API-layer test under services/*/tests/api (or a new HTTP-only test in services/api/tests/integration), a page, panel, widget, row or Locators class, a fixture, an API domain client, a named database query, or other tests/infra code - and when you run or debug the E2E suite.
 ---
 
 # End-to-end tests
 
-The single source for how E2E tests are written here. Whether a check belongs at this layer at all is the `choosing-tests` skill. Why the framework is built this way: `docs/architecture/m4-e2e.md` and ADR 0021.
+The single source for how E2E tests are written here, and for the API client that the API layer (`services/*/tests/api/`) shares with them. Whether a check belongs at a layer at all is the `choosing-tests` skill; the target design is `docs/architecture/test-architecture.md`. Why the framework is built this way: `docs/architecture/m4-e2e.md` and ADR 0021.
 
 ## The five rules
 
@@ -35,9 +35,9 @@ The single source for how E2E tests are written here. Whether a check belongs at
 | Send is disabled while the drone is certain to refuse | component (`CommandForm.test.ts`) |
 | A waypoint out of range shows why Save is disabled | component (`MissionPlanner.test.ts`) |
 | "Acknowledged by you at ..." is worded and formatted this way | component (`AlertList.test.ts`) |
-| The server answers a viewer's action with 403 | service tests in `services/api/tests` |
+| The server answers a viewer's action with 403 | API layer (the permission matrix, see `choosing-tests`) |
 
-So no E2E assertion on enabled or disabled controls, controls hidden per role, labels, validation messages or formatting. Asserting that a value arrived (`ACKED`, `ACTIVE`, an email) is the outcome of a flow, not a formatting check. The API suite stays smoke-level: that the deployed services are wired together, not every rule of an endpoint.
+So no E2E assertion on enabled or disabled controls, controls hidden per role, labels, validation messages or formatting. Asserting that a value arrived (`ACKED`, `ACTIVE`, an email) is the outcome of a flow, not a formatting check. The API suite stays smoke-level: that the deployed services are wired together, not every rule of an endpoint. Every rule of an endpoint belongs to the API layer. No E2E test or `tests/infra` module imports a service package (`skyhaul_api`, `skyhaul_ingestor`, `skyhaul_drone_sim`, `skyhaul_copilot`): the framework may use `skyhaul_contracts` and the key, namespace and live-state helpers of `skyhaul_fleet_core`, nothing else.
 
 ## A suite, annotated
 
@@ -311,6 +311,18 @@ answered = skyhaul.waiter.wait_until(
 
 Never CSS classes, tags, structure or XPath. A hook that is missing is the frontend agent's to add; do not change `web/` from a test task.
 
+## The API client and the API layer
+
+`tests/infra/api` is the one client for every test that sends a request: the API layer (`services/*/tests/api/`) and both E2E suites. The API layer serves the app from `create_app` on `127.0.0.1:0` and points the client there; E2E points it at the stack. The tests read the same way in both.
+
+1. **No endpoint is written in a test.** A test calls domain methods (`dispatcher.api.missions.create(...)`) and never holds a path, a URL or an HTTP verb. The only path literals outside the route table are the probes in `tests/infra/api/edge.py` (an unknown route, a trailing slash, an oversized body).
+2. **One domain method per route.** Routes and Socket.IO event names are generated from the OpenAPI spec (`operationId`, `x-socketio`) by `make contracts`; a domain method uses the route constant, never a string. A new endpoint gets its method in the same PR. Until the generated table lands (plan phase 2), a domain method may hold its path, and only a domain method.
+3. **Success returns a model; a refusal raises `ApiError`** with its status, error code and correlation id (phase 2 adds the headers). A negative test asserts the refusal with `pytest.raises(ApiError)` (a `refused(status, code)` helper replaces it in phase 2), sends an invalid body through `body=`, and passes headers as named parameters (`idempotency_key=`). A method whose caller needs a response header returns a typed result that carries it.
+4. **Auth goes through the API.** Staff sign in with `/auth/login`, a visitor starts with `/auth/visitor`. No test mints a token or imports `skyhaul_api.auth`.
+5. **The API layer's limits.** From a service package it imports only `create_app` and `Config`. A fault is a product seam: a `create_app` argument (`publisher`, `sandbox_control`) or a `Config` value; if the seam is missing, the PR adds it to the product. No `monkeypatch` of production code, no Flask test client, no `app.extensions`. (Until phase 4 moves a domain, a new HTTP-only file in `services/api/tests/integration/` uses today's `api_support` actors and client, and may import `Role` as data; it still adds no patch, minted token or service call.) It runs no other Skyhaul service: the command it publishes is read with the broker listener (plan phase 2; until then through the API), and drone replies are the ingestor's integration tests and E2E's business.
+6. **Expected answers come from the test or from a contract.** The permission matrix reads each route's `x-permission` and the roles' `x-role-permissions` from the checked-in OpenAPI spec, never `has_permission`.
+7. **Isolation is the E2E isolation** (ADR 0004): a namespace and new users per test, containers once per session, safe under xdist.
+
 ## Templates
 
 Each is real code from `tests/infra` (the core) or `tests/ui/infra` (the browser layer). Copy the shape, and add only what a test uses.
@@ -515,7 +527,7 @@ self.missions = MissionsPanel(
 
 ### API domain client method
 
-One class per domain in `tests/infra/api/domains/`, added to `SkyhaulApi` in `api/client.py`. Response models are in `api/models.py`, with only the fields tests read. A list is always filtered to the test's own data.
+One class per domain in `tests/infra/api/domains/`, added to `SkyhaulApi` in `api/client.py`. Response models are in `api/models.py`, with only the fields tests read. A list is always filtered to the test's own data. The path below is what a domain method holds until the generated route table lands (see "The API client and the API layer"); then it names the route constant instead.
 
 ```python
 from tests.infra.api.base import ApiBase
@@ -624,5 +636,7 @@ To show that a suite's tests are independent, run each alone (`ARGS="-k <test na
 - [ ] No global counts; shared actors untouched; passwords only in `signed_out_ui()`; a visitor has no simulator handle and no test names an `sb` namespace.
 - [ ] A fake drone unless the drone's own behaviour is under test; every test with a simulated drone is `real_sim`.
 - [ ] Only members that a test uses were added.
+- [ ] No path, URL or HTTP verb in a test: it calls domain methods; a new endpoint has its domain method.
+- [ ] Auth through the API; no minted token; no service package imported.
 - [ ] The test can fail: it would not pass if the feature were removed.
 - [ ] `make test-infra`, `make typecheck`, `make lint` and `make e2e` pass.

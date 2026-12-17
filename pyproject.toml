@@ -140,7 +140,7 @@ pythonpath = [
     "services/mcp_sim/tests",
     "services/fleet_core/tests",
 ]
-markers = ["integration: needs Docker (Testcontainers); run with `make test-integration`"]
+markers = ["integration: needs Docker (Testcontainers): integration and API-layer tests; run with `make test-integration`"]
 timeout = 30
 
 # Source only: tests, conftest and the generated contract models are not measured. Per-package
