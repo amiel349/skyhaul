@@ -22,9 +22,8 @@ from skyhaul_contracts.topology import (
     SIM_COMMAND_QUEUE,
     TELEMETRY_EXCHANGE,
 )
+from stack_support import RABBITMQ_IMAGE
 from testcontainers.community.rabbitmq import RabbitMqContainer
-
-from .conftest import RABBITMQ_IMAGE
 
 pytestmark = pytest.mark.integration
 

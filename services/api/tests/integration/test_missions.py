@@ -44,8 +44,8 @@ from skyhaul_fleet_core.models import (
 )
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
+from stack_support import AMQP_USER, Stack
 
-from .conftest import AMQP_USER, Stack
 from .mission_support import HOME, waypoint
 
 pytestmark = [pytest.mark.integration, pytest.mark.timeout(180)]

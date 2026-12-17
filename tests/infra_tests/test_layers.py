@@ -90,6 +90,48 @@ def test_each_layer_imports_only_what_it_builds_on(path: Path, place: str) -> No
     assert found == set()
 
 
+API_LAYER_TESTS_MAY_IMPORT = frozenset(
+    {"skyhaul_api", "skyhaul_api.config", "skyhaul_fleet_core.models"}
+)
+"""From a service, an API-layer test file takes the app and its config, and the models as data:
+exactly these modules, not what is below them. The ``skyhaul`` fixture in ``conftest.py`` may
+take more: what starts and stops the app."""
+
+
+def service_imports_beyond_the_app(source: str) -> set[str]:
+    return {
+        module
+        for module in imports_of(source)
+        if _within(module, SERVICES) and module not in API_LAYER_TESTS_MAY_IMPORT
+    }
+
+
+def _api_layer_tests() -> list[Path]:
+    return sorted(REPOSITORY.glob("services/*/tests/api/**/test_*.py"))
+
+
+@pytest.mark.parametrize("path", _api_layer_tests(), ids=lambda p: str(p.relative_to(REPOSITORY)))
+def test_an_api_layer_test_file_imports_no_service_code_but_the_app_and_the_models(
+    path: Path,
+) -> None:
+    assert service_imports_beyond_the_app(path.read_text()) == set()
+
+
+def test_the_api_layer_service_rule_refuses_what_it_should() -> None:
+    source = (
+        "from skyhaul_api import create_app\n"
+        "from skyhaul_api.config import Config\n"
+        "from skyhaul_fleet_core.models import Role\n"
+        "from skyhaul_api.auth.passwords import hash_password\n"
+        "from skyhaul_fleet_core.migrate import alembic_config\n"
+    )
+
+    assert service_imports_beyond_the_app(source) == {
+        "skyhaul_api.auth.passwords",
+        "skyhaul_fleet_core.migrate",
+    }
+
+
 def test_loading_the_api_suites_loads_no_browser_code() -> None:
     """Catches what the source check cannot: an import through a module in between. It loads
     the modules by hand, so it proves what this code imports, not what pytest's own plugins
@@ -187,4 +229,5 @@ def test_the_rules_cover_every_layer() -> None:
         "tests/api/test_drones.py",
         "tests/ui/infra/facade.py",
         "tests/client/transport.py",
+        "services/api/tests/api/conftest.py",
     } <= covered

@@ -43,8 +43,9 @@ from skyhaul_fleet_core.models import (
 )
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
+from stack_support import Stack
 
-from .conftest import Sandboxes, Stack, switch_on_sandboxes
+from .conftest import Sandboxes, switch_on_sandboxes
 
 pytestmark = pytest.mark.integration
 

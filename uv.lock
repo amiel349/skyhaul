@@ -2450,8 +2450,12 @@ dependencies = [
 ]
 
 [package.dev-dependencies]
+client = [
+    { name = "httpx" },
+]
 dev = [
     { name = "datamodel-code-generator" },
+    { name = "httpx" },
     { name = "jsonschema" },
     { name = "mypy" },
     { name = "pip-audit" },
@@ -2495,8 +2499,10 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
+client = [{ name = "httpx", specifier = ">=0.28" }]
 dev = [
     { name = "datamodel-code-generator", specifier = "==0.109.0" },
+    { name = "httpx", specifier = ">=0.28" },
     { name = "jsonschema", specifier = ">=4.26" },
     { name = "mypy", specifier = ">=1.18" },
     { name = "pip-audit", specifier = ">=2.10.1" },

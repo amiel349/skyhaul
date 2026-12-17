@@ -28,9 +28,8 @@ from skyhaul_fleet_core.models import (
 )
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
+from stack_support import Stack
 from werkzeug.test import TestResponse
-
-from .conftest import Stack
 
 pytestmark = pytest.mark.integration
 

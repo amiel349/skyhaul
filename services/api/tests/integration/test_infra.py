@@ -15,8 +15,7 @@ from typing import Any
 
 import pytest
 import redis
-
-from .conftest import Stack
+from stack_support import Stack
 
 pytestmark = pytest.mark.integration
 
