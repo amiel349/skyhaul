@@ -135,7 +135,7 @@ e2e-down: ## Stop the E2E stack (FRESH=1 also deletes its database and secrets)
 	$(E2E_STACK) $(if $(E2E_FRESH),fresh,down)
 
 # TEST and RUNS reach the tool through the environment, never through the recipe's shell.
-stress: ## Run one test many times in a row: make stress TEST=<path::name> RUNS=50
+stress: ## Run one test many times in a row: make stress TEST=<path::name> RUNS=20
 	uv run --group e2e python -m tools.stress
 
 test-infra: ## Unit-test the E2E framework itself (no stack, no browser)

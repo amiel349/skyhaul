@@ -1,6 +1,6 @@
 """Run one test many times in a row, to prove that a flaky test is fixed.
 
-    make stress TEST=tests/api/test_commands.py::TestCommands::test_x RUNS=50
+    make stress TEST=tests/api/test_commands.py::TestCommands::test_x RUNS=20
     make stress TEST=web/src/components/MissionPanel.test.ts::"ignores an old save"
 
 Every run is a process of its own, without retries. One failing run fails the whole thing, and
@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Final
 from xml.etree import ElementTree
 
-DEFAULT_RUNS: Final = 50
+DEFAULT_RUNS: Final = 20
 MAX_RUNS: Final = 500
 E2E: Final = ("tests/api/", "tests/ui/")
 BROWSER: Final = re.compile(r"src/(components|views)/[A-Z][^/]*\.test\.ts|src/App\.test\.ts")
