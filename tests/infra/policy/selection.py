@@ -22,6 +22,7 @@ from typing import Final
 
 import pytest
 
+from tests.infra.api.transport import ServerError
 from tests.infra.policy.quarantine import ISSUE_LINK_RE, QuarantineEntry, QuarantineState
 
 FLAKY_MARKER: Final = "skyhaul_flaky"
@@ -32,6 +33,9 @@ TEST_ID_PROPERTY: Final = "skyhaul_test_id"
 """The node id as written: ``--dist loadgroup`` later appends ``@group`` to it."""
 SUITE_FIXTURES: Final = frozenset({"suite_namespace", "suite_actors"})
 RERUNS: Final = 2
+SERVER_ERROR: Final = rf"^{ServerError.__name__}: "
+"""What pytest-rerunfailures matches against ``"<type>: <message>"``. A pattern, not the
+class: only 16.7 takes a class, and every version takes a pattern."""
 UNIT_TESTS: Final = "tests/infra_tests/"
 CANARY_TESTS: Final = "tests/canary/"
 """They fail on purpose. Without --skyhaul-canary they are deselected, wherever pytest was
@@ -115,8 +119,10 @@ class SelectionPlugin:
         if item.get_closest_marker("timeout") is None:
             item.add_marker(pytest.mark.timeout(self._test_timeout))
         if self._retries:
-            # pytest-rerunfailures' marker. A pass after a rerun is reported as flaky.
-            item.add_marker(pytest.mark.flaky(reruns=RERUNS))
+            # pytest-rerunfailures' marker. A pass after a rerun is reported as flaky. An
+            # unexpected 5xx is a server bug, not a flake: it fails at once (run 49495716496
+            # hid one behind a passing rerun, issue #319).
+            item.add_marker(pytest.mark.flaky(reruns=RERUNS, rerun_except=SERVER_ERROR))
 
 
 def _leave_out_canaries(config: pytest.Config, items: list[pytest.Item]) -> None:

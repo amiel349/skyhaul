@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 from sim_support.command_client import CommandClient
 from skyhaul_contracts import Message, MessageType
+from skyhaul_contracts.message import parse_ts
 from skyhaul_contracts.v1 import ArmPayload, GotoPayload, TakeoffPayload
 
 StartSim = Any
@@ -77,13 +78,16 @@ def test_200_drones_send_heartbeats_1s_plus_or_minus_250ms_apart_over_10s_real_t
     start = len(client.received)
     client.pump(10.0)
 
-    arrivals: dict[str, list[float]] = defaultdict(list)
+    # The cadence is judged from the envelope's ts, the simulator's own clock: arrival times
+    # also carry the broker's and the CI runner's jitter (issue #155). Arrivals still count
+    # the heartbeats that reached the client in the 10 s.
+    stamped: dict[str, list[float]] = defaultdict(list)
     for item in client.received[start:]:
         if item.message.type is MessageType.HEARTBEAT:
             assert item.message.correlation_id is None
-            arrivals[item.message.drone_id].append(item.arrived_at)
-    assert set(arrivals) == set(drones)
-    gaps = [b - a for times in arrivals.values() for a, b in pairwise(times)]
-    assert all(len(times) >= 9 for times in arrivals.values())
+            stamped[item.message.drone_id].append(parse_ts(item.message.ts).timestamp())
+    assert set(stamped) == set(drones)
+    gaps = [b - a for times in stamped.values() for a, b in pairwise(times)]
+    assert all(len(times) >= 9 for times in stamped.values())
     assert min(gaps) >= 0.75, min(gaps)
     assert max(gaps) <= 1.25, max(gaps)

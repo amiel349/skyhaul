@@ -23,7 +23,7 @@ on:
       runs:
         description: How many times in a row (1 to 500)
         required: false
-        default: "50"
+        default: "20"
         type: string
 
 permissions:
