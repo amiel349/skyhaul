@@ -14,11 +14,12 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterable
-from datetime import UTC, datetime, timedelta
+from collections.abc import Iterable
+from datetime import timedelta
 from typing import Any, Final
 
 import redis
+from skyhaul_fleet_core.clock import Clock, SystemClock
 from skyhaul_fleet_core.commands import (
     COMMAND_TIMEOUT_S,
     COMMAND_UPDATED,
@@ -54,12 +55,12 @@ class Retention:
         self,
         sessions: sessionmaker[Session],
         days: int,
-        wall_clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        clock: Clock | None = None,
         batch_size: int = store.RETENTION_BATCH,
     ) -> None:
         self._sessions = sessions
         self._keep = timedelta(days=days)
-        self._wall_clock = wall_clock
+        self._clock = clock or SystemClock()
         self._batch_size = batch_size
         self._next_run = 0.0
 
@@ -67,7 +68,7 @@ class Retention:
         """Delete one batch if a run is due. Returns the rows deleted."""
         if now < self._next_run:
             return 0
-        cutoff = self._wall_clock() - self._keep
+        cutoff = self._clock.utcnow() - self._keep
         try:
             with self._sessions.begin() as session:
                 deleted = store.delete_expired(session, cutoff, self._batch_size)
@@ -88,7 +89,7 @@ class CommandSweeper:
         sessions: sessionmaker[Session],
         state: StateWriter,
         timeout_s: int = COMMAND_TIMEOUT_S,
-        wall_clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        clock: Clock | None = None,
         dispatch_timeout_s: int = MISSION_DISPATCH_TIMEOUT_S,
     ) -> None:
         self._sessions = sessions
@@ -96,7 +97,7 @@ class CommandSweeper:
         self._timeout = timedelta(seconds=timeout_s)
         self._pending_timeout = timedelta(seconds=PENDING_TIMEOUT_S)
         self._dispatch = timedelta(seconds=dispatch_timeout_s)
-        self._wall_clock = wall_clock
+        self._clock = clock or SystemClock()
         self._next_run = 0.0
 
     def maybe_run(self, now: float) -> int:
@@ -104,7 +105,7 @@ class CommandSweeper:
         if now < self._next_run:
             return 0
         self._next_run = now + SWEEP_INTERVAL_S
-        wall = self._wall_clock()
+        wall = self._clock.utcnow()
         try:
             with self._sessions.begin() as session:
                 moved = store.sweep_commands(
@@ -193,12 +194,12 @@ class LinkWatchdog:
         sessions: sessionmaker[Session],
         state: StateWriter,
         detector: LinkDetector | None = None,
-        wall_clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        clock: Clock | None = None,
     ) -> None:
         self._sessions = sessions
         self._state = state
         self.detector = detector or LinkDetector()
-        self._wall_clock = wall_clock
+        self._clock = clock or SystemClock()
         self._next_run = 0.0
         self._seeded = False
 
@@ -222,7 +223,7 @@ class LinkWatchdog:
             log.warning("link watchdog failed (%s), retrying", type(exc).__name__)
 
     def _seed(self, now: float) -> None:
-        wall = self._wall_clock()
+        wall = self._clock.utcnow()
         with self._sessions.begin() as session:
             self.detector.seed_lost(store.open_link_lost(session))
         for drone_id, heard_at in self._state.last_heartbeats().items():
@@ -230,7 +231,7 @@ class LinkWatchdog:
         self._seeded = True
 
     def _raise_confirmed(self, silent: list[str], now: float) -> None:
-        wall = self._wall_clock()
+        wall = self._clock.utcnow()
         shared = self._state.last_heartbeats(silent)
         for drone_id in silent:
             heard_at = shared.get(drone_id)
@@ -253,7 +254,7 @@ class LinkWatchdog:
 
     def _clear(self, drone_id: str) -> None:
         with self._sessions.begin() as session:
-            cleared = store.clear_link_lost(session, drone_id, self._wall_clock())
+            cleared = store.clear_link_lost(session, drone_id, self._clock.utcnow())
             events = [{"event": ALERT_UPDATED, "data": alert_json(a)} for a in cleared]
         self.detector.mark_up(drone_id)
         self._state.set_link(drone_id, "UP")

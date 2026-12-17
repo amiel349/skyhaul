@@ -16,9 +16,10 @@ import logging
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any, Final
 
+from skyhaul_fleet_core.clock import Clock, SystemClock
 from skyhaul_fleet_core.commands import COMMAND_UPDATED, command_json
 from skyhaul_fleet_core.missions import (
     ALERT_RAISED,
@@ -80,14 +81,14 @@ class Flusher:
         registry: RegistryCache,
         state: StateWriter,
         counters: Counter[str],
-        wall_clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        clock: Clock | None = None,
         on_heartbeats: Callable[[set[str]], None] | None = None,
     ) -> None:
         self._sessions = sessions
         self._registry = registry
         self._state = state
         self._counters = counters
-        self._wall_clock = wall_clock
+        self._clock = clock or SystemClock()
         # Registered drones that sent a HEARTBEAT in the flushed batch (the link watchdog).
         self._on_heartbeats = on_heartbeats
         self._battery = OpenBatteryAlerts()
@@ -118,7 +119,7 @@ class Flusher:
             for item in batch.items
             if item.drone_id in known and (state := item.handled.state) is not None
         ]
-        self._state.write(updates + batch.speeds, self._wall_clock())
+        self._state.write(updates + batch.speeds, self._clock.utcnow())
         self._state.publish(batch.events)
         batch.events.clear()
         batch.speeds.clear()
@@ -177,7 +178,7 @@ class Flusher:
         clears, open_battery = self._battery.plan(raised, readings)
         events: list[dict[str, Any]] = []
         for clear in clears:
-            cleared = store.clear_battery_alerts(session, clear, self._wall_clock())
+            cleared = store.clear_battery_alerts(session, clear, self._clock.utcnow())
             events += [{"event": ALERT_UPDATED, "data": alert_json(a)} for a in cleared]
         return events, open_battery
 
@@ -213,7 +214,7 @@ class Flusher:
         self, session: Session, mission: Mission, applied: Counter[str]
     ) -> list[dict[str, Any]]:
         """The MISSION_FAILED alert of a mission this batch moved to FAILED (#283)."""
-        alerts = raise_mission_failed(session, [mission], self._wall_clock())
+        alerts = raise_mission_failed(session, [mission], self._clock.utcnow())
         applied["alerts"] += len(alerts)
         return [{"event": ALERT_RAISED, "data": alert_json(a)} for a in alerts]
 

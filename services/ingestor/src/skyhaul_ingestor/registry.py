@@ -6,24 +6,25 @@ drone's telemetry for 30 s, never attribute it to another drone.
 
 from __future__ import annotations
 
-import time
 from collections.abc import Callable, Iterable
 from typing import Final
+
+from skyhaul_fleet_core.clock import Clock, SystemClock
 
 POSITIVE_TTL_S: Final = 30.0
 NEGATIVE_TTL_S: Final = 5.0
 
 
 class RegistryCache:
-    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
-        self._clock = clock
+    def __init__(self, clock: Clock | None = None) -> None:
+        self._clock = clock or SystemClock()
         self._entries: dict[str, tuple[bool, float]] = {}
 
     def registered(
         self, drone_ids: Iterable[str], load: Callable[[set[str]], set[str]]
     ) -> set[str]:
         """The registered subset of ``drone_ids``. ``load`` is called once, for the misses."""
-        now = self._clock()
+        now = self._clock.monotonic()
         wanted = set(drone_ids)
         misses = {d for d in wanted if self._entries.get(d, (False, 0.0))[1] <= now}
         if misses:

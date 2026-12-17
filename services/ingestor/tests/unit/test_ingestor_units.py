@@ -19,6 +19,7 @@ from skyhaul_contracts.v1 import (
     HeartbeatPayload,
     MissionStatusPayload,
 )
+from skyhaul_fleet_core.clock import FakeClock
 from skyhaul_fleet_core.models import CommandStatus
 from skyhaul_ingestor import batch as batch_module
 from skyhaul_ingestor import store
@@ -204,8 +205,8 @@ def test_the_link_watchdog_raises_nothing_for_a_deleted_drone_and_stops_watching
 
 
 def test_registry_cache_keeps_positives_30_s_and_negatives_5_s() -> None:
-    now = [0.0]
-    cache = RegistryCache(clock=lambda: now[0])
+    clock = FakeClock()
+    cache = RegistryCache(clock)
     loads: list[set[str]] = []
 
     def load(ids: set[str]) -> set[str]:
@@ -213,11 +214,11 @@ def test_registry_cache_keeps_positives_30_s_and_negatives_5_s() -> None:
         return ids & {"yes-d001"}
 
     assert cache.registered({"yes-d001", "no-d001"}, load) == {"yes-d001"}
-    now[0] = 4.9
+    clock.advance(4.9)
     cache.registered({"yes-d001", "no-d001"}, load)
-    now[0] = 5.0
+    clock.advance(0.1)
     cache.registered({"yes-d001", "no-d001"}, load)
-    now[0] = 30.0
+    clock.advance(25.0)
     cache.registered({"yes-d001"}, load)
     assert loads == [{"yes-d001", "no-d001"}, {"no-d001"}, {"yes-d001"}]
 
@@ -244,6 +245,31 @@ def test_undecodable_message_is_rejected_without_requeue_and_good_ones_keep_flow
     assert channel.rejected == [(1, False)]
     assert counters["undecodable"] == 1
     assert [item.tag for item in ingestor.batch.items] == [2]
+
+
+def test_every_periodic_job_runs_on_the_injected_clock() -> None:
+    class Job:
+        def __init__(self) -> None:
+            self.ran_at: list[float] = []
+
+        def maybe_run(self, now: float) -> None:
+            self.ran_at.append(now)
+
+    retention, sweeper, link = Job(), Job(), Job()
+    clock = FakeClock(start_s=100.0)
+    ingestor = Ingestor(
+        flusher=None,  # type: ignore[arg-type]
+        retention=retention,  # type: ignore[arg-type]
+        counters=Counter(),
+        sweeper=sweeper,  # type: ignore[arg-type]
+        link=link,  # type: ignore[arg-type]
+        clock=clock,
+    )
+    ingestor.tick(FakeChannel())
+    clock.advance(2.5)
+    ingestor.tick(FakeChannel())
+
+    assert retention.ran_at == sweeper.ran_at == link.ran_at == [100.0, 102.5]
 
 
 def test_retention_batch_size_is_10000() -> None:

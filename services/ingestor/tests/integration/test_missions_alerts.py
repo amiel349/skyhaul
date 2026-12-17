@@ -19,6 +19,7 @@ from skyhaul_contracts.codec import Codec
 from skyhaul_contracts.message import Message
 from skyhaul_contracts.types import MessageType
 from skyhaul_contracts.v1 import HeartbeatPayload, MissionStatusPayload
+from skyhaul_fleet_core.clock import FakeClock
 from skyhaul_fleet_core.db import make_engine, make_session_factory
 from skyhaul_fleet_core.keys import drone_state_key
 from skyhaul_fleet_core.models import (
@@ -92,9 +93,9 @@ def status(drone_id: str, mission_id: uuid.UUID, state: str, progress: float) ->
     return codec.new(MessageType.MISSION_STATUS, drone_id, payload, str(uuid.uuid4()))
 
 
-def heartbeat(drone_id: str) -> Any:
+def heartbeat(drone_id: str, ts: datetime | None = None) -> Any:
     payload = HeartbeatPayload(flight_state="LANDED", armed=False, uptime_s=3)
-    return codec.new(MessageType.HEARTBEAT, drone_id, payload, None)
+    return codec.new(MessageType.HEARTBEAT, drone_id, payload, None, ts=ts)
 
 
 def test_mission_status_moves_the_mission_forward_only_and_strangers_are_ignored(
@@ -196,7 +197,10 @@ def test_silence_raises_one_link_lost_and_the_next_heartbeat_clears_it(
     register(drone_id)
     quiet = f"it{secrets.token_hex(4)}-d009"  # registered, never sends a heartbeat
     register(quiet)
-    start_ingestor(link_loss_after_s=1)
+    # The watchdog compares the drone's last heartbeat (the message's ts) with the clock, so
+    # the heartbeats are stamped by the fake clock too: no real second can leak into the test.
+    clock = FakeClock(start_s=1000.0, wall_start=datetime.now(UTC).replace(microsecond=0))
+    running = start_ingestor(clock=clock, link_loss_after_s=5)
 
     def open_alerts(drone: str) -> list[Alert]:
         with Session(engine) as session:
@@ -209,7 +213,24 @@ def test_silence_raises_one_link_lost_and_the_next_heartbeat_clears_it(
     def link() -> Any:
         return json.loads(redis_client.hget(drone_state_key(drone_id), "link") or "null")
 
-    publish(heartbeat(drone_id), "")
+    def in_batch() -> bool:
+        return any(item.drone_id == drone_id for item in list(running.ingestor.batch.items))
+
+    def heard_at() -> datetime | None:
+        raw = redis_client.hget(drone_state_key(drone_id), "last_heartbeat_at")
+        return datetime.fromisoformat(json.loads(raw)) if raw else None
+
+    def heartbeat_flushed() -> None:
+        """Send a heartbeat stamped now on the fake clock, then move the clock until the
+        ingestor has stored it and told the watchdog (the batch is cleared after both)."""
+        sent = clock.utcnow()
+        publish(heartbeat(drone_id, ts=sent), "")
+        wait_until(in_batch, what="the heartbeat in the batch")
+        clock.advance(0.3)  # the batch is due after 0.2 s
+        wait_until(lambda: (heard_at() or sent) >= sent and not in_batch(), what="it flushed")
+
+    heartbeat_flushed()
+    clock.advance(6.0)  # past the 5 s of silence
     lost = wait_until(lambda: open_alerts(drone_id), what="LINK_LOST")
     assert [(a.code, a.severity.value, a.source.value) for a in lost] == [
         (AlertCode.LINK_LOST, "WARNING", "DERIVED")
@@ -220,7 +241,7 @@ def test_silence_raises_one_link_lost_and_the_next_heartbeat_clears_it(
     with sessions.begin() as session:
         assert store.raise_link_lost(session, drone_id, datetime.now(UTC)) is None
 
-    publish(heartbeat(drone_id), "")
+    heartbeat_flushed()
     wait_until(lambda: not open_alerts(drone_id), what="LINK_LOST cleared")
     wait_until(lambda: link() == "UP", what="link UP")
     assert open_alerts(quiet) == []
