@@ -15,7 +15,7 @@ import pytest
 from playwright.sync_api import expect
 
 from tests.client.models import Sandbox, SandboxState
-from tests.client.transport import ApiError
+from tests.client.refusal import refused
 from tests.ui.infra.facade import UiSkyhaul
 from tests.ui.infra.pages.fleet import FleetPage
 from tests.ui.infra.visitor import Visitor
@@ -78,9 +78,8 @@ class TestVisitorIsolation:
 
         expect_no_rows_of(a.page, b.run.drone_ids)
         expect_no_rows_of(b.page, a.run.drone_ids)
-        with pytest.raises(ApiError) as refused:
+        with refused(404):  # not 403: the server does not confirm it exists
             a.visitor.api.drones.get(b.run.drone_ids[0])
-        assert refused.value.status == 404  # not 403: the server does not confirm it exists
 
     def test_restart_of_one_visitors_simulation_leaves_the_others_live_updates_and_fleet_untouched(
         self, two_visits: TwoVisits

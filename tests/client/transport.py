@@ -30,14 +30,25 @@ class ApiError(Exception):
     """The answer had another status than the caller expected."""
 
     def __init__(
-        self, method: str, path: str, status: int, code: str, detail: str, correlation_id: str
+        self,
+        method: str,
+        path: str,
+        status: int,
+        code: str,
+        detail: str,
+        correlation_id: str,
+        headers: Mapping[str, str] | None = None,
     ) -> None:
         super().__init__(
             f"{method} {path} -> {status} {code}: {detail} (correlation_id={correlation_id})"
         )
         self.status = status
         self.code = code
+        self.detail = detail
         self.correlation_id = correlation_id
+        self.headers: Mapping[str, str] = headers or {}
+        """The response headers by lower-case name, without the ones that carry a credential
+        (``set-cookie``, ``authorization``, ...); values are redacted."""
 
 
 class ServerError(ApiError):
@@ -143,7 +154,15 @@ class HttpTransport:
         if failed:
             detail = self._log.redact(str(error.get("detail", error.get("message", ""))))
             error_type = ServerError if response.status_code >= 500 else ApiError
-            raise error_type(method, path, response.status_code, code, detail, correlation_id)
+            raise error_type(
+                method,
+                path,
+                response.status_code,
+                code,
+                detail,
+                correlation_id,
+                self._safe_headers(response),
+            )
         return answer
 
     def probe(self, method: str, path: str, *, content: bytes | None = None) -> ProbeAnswer:
@@ -183,6 +202,15 @@ class HttpTransport:
             security_policy=response.headers.get("content-security-policy", ""),
         )
 
+    def _safe_headers(self, response: httpx.Response) -> dict[str, str]:
+        """Without the headers that carry a credential; every other value is redacted like the
+        detail is, so a registered secret is masked whatever header it comes in."""
+        return {
+            name.lower(): self._log.redact(value)
+            for name, value in response.headers.items()
+            if name.lower() not in _CREDENTIAL_HEADERS
+        }
+
     def _record(
         self, method: str, path: str, correlation_id: str, started: float, **result: object
     ) -> None:
@@ -194,6 +222,11 @@ class HttpTransport:
             duration_ms=round((time.monotonic() - started) * 1000, 1),
             **result,
         )
+
+
+_CREDENTIAL_HEADERS: Final = frozenset(
+    {"set-cookie", "authorization", "proxy-authenticate", "authentication-info"}
+)
 
 
 def _revealed(body: Mapping[str, object]) -> dict[str, object]:
