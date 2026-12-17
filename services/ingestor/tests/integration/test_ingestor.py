@@ -37,7 +37,7 @@ from skyhaul_contracts.v1 import (
 )
 from skyhaul_fleet_core.db import make_engine, make_session_factory
 from skyhaul_fleet_core.keys import EVENTS_CHANNEL
-from skyhaul_fleet_core.models import Telemetry
+from skyhaul_fleet_core.models import Alert, Telemetry
 from skyhaul_ingestor import consumer
 from skyhaul_ingestor.batch import Flusher
 from skyhaul_ingestor.consumer import EXIT_NO_QUEUE
@@ -164,13 +164,17 @@ def test_mission_status_and_alert_are_stored_once_with_their_envelope(
     publish(status, "")
     publish(status, "")  # a redelivery: same msg_id
     publish(alert, "")
-    wait_until(lambda: len(rows(engine, drone_id)) == 2 and running.counters["acked"] >= 3)
+    publish(alert, "")  # a redelivered alert: the same msg_id
+    wait_until(lambda: len(rows(engine, drone_id)) == 2 and running.counters["acked"] >= 4)
 
     by_type = {r.type: r for r in rows(engine, drone_id)}
     assert str(by_type["MISSION_STATUS"].msg_id) == status.msg_id
     assert str(by_type["MISSION_STATUS"].correlation_id) == status.correlation_id
     assert by_type["MISSION_STATUS"].ts.isoformat().startswith(status.ts[:19])
     assert by_type["ALERT"].payload["message"] == "<b>low</b>"  # plain data, unchanged
+    with Session(engine) as session:
+        stored = session.scalars(select(Alert).where(Alert.drone_id == drone_id)).all()
+    assert [(a.code.value, a.message) for a in stored] == [("LOW_BATTERY", "<b>low</b>")]
     assert running.counters["duplicates"] >= 1
     running.close()
 
