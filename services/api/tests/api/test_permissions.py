@@ -75,7 +75,8 @@ def test_every_gated_route_is_403_for_the_roles_without_its_permission_and_each_
         for route, permission in gated:
             answer = call(person.api, route)
             if holds(contract, role, permission):
-                assert answer.status not in (401, 403), (role, route.operation_id, answer.status)
+                held = answer.status < 500 and answer.status not in (401, 403)
+                assert held, (role, route.operation_id, answer.status)
             else:
                 denials += 1
                 assert (answer.status, answer.error) == FORBIDDEN, (role, route.operation_id)

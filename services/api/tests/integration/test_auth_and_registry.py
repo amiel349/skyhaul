@@ -4,7 +4,6 @@ One behavior test per acceptance criterion."""
 from __future__ import annotations
 
 import logging
-import re
 import secrets
 import uuid
 from collections.abc import Callable, Iterator
@@ -24,8 +23,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 pytestmark = pytest.mark.integration
-
-CONVERTER = re.compile(r"<(?:[^<>:]+:)?([^<>]+)>")
 
 MakeUser = Callable[[Role], User]
 TokenFor = Callable[[User], str]
