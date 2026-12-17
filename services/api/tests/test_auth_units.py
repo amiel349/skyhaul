@@ -77,7 +77,7 @@ def test_a_token_lasts_15_minutes_and_carries_every_claim() -> None:
     assert verify_token(token, SECRET) == user_id
 
 
-def test_a_token_expires_on_the_clock_it_is_checked_against_not_on_real_time() -> None:
+def test_a_token_is_judged_on_the_clock_it_is_checked_against_not_on_real_time() -> None:
     user_id = uuid.uuid4()
     issued = datetime(2031, 1, 1, tzinfo=UTC)  # years from now: real time would call it valid
     token = issue_token(user_id, "viewer", SECRET, now=issued)
@@ -88,6 +88,10 @@ def test_a_token_expires_on_the_clock_it_is_checked_against_not_on_real_time() -
         verify_token(token, SECRET, issued + TOKEN_TTL)
     with pytest.raises(InvalidTokenError):  # issued in the future of that clock
         verify_token(token, SECRET, issued - timedelta(seconds=1))
+
+    long_ago = datetime(2020, 1, 1, tzinfo=UTC)  # real time would call this one expired
+    old = issue_token(user_id, "viewer", SECRET, now=long_ago)
+    assert verify_token(old, SECRET, long_ago + timedelta(minutes=1)) == user_id
 
 
 @pytest.mark.parametrize(
