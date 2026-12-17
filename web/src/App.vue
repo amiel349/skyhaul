@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import AppHeader from "./components/AppHeader.vue";
 import ChatPanel from "./components/ChatPanel.vue";
+import HumanCheck from "./components/HumanCheck.vue";
 import IdleBanner from "./components/IdleBanner.vue";
 import { useDocumentTitle } from "./layout/useDocumentTitle";
 import { useAuthStore } from "./stores/auth";
@@ -95,6 +96,11 @@ const showHeader = computed(() => !route.meta.public);
       />
       <!-- A page that has no drones to show can ask for the New simulation dialog. -->
       <RouterView @new-simulation="newSimulation" />
+      <!-- A visitor's starts pass Cloudflare's human check when the server wants one (issue #314). -->
+      <HumanCheck
+        v-if="showHeader && auth.isVisitor && sandbox.challengeSiteKey"
+        :site-key="sandbox.challengeSiteKey"
+      />
     </div>
   </div>
 </template>

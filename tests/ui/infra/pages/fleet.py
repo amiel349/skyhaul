@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from typing import ClassVar, Self
+from typing import ClassVar
 
 from playwright.sync_api import Locator, Page
 
@@ -19,7 +19,6 @@ from tests.ui.infra.panels.fleet_map import FleetMapPanel
 from tests.ui.infra.panels.missions import MissionsPanel
 from tests.ui.infra.panels.simulation import SimulationPanel
 from tests.ui.infra.panels.user_menu import UserMenu
-from tests.ui.infra.panels.welcome_card import WelcomeCard
 from tests.ui.infra.widgets.confirm_dialog import ConfirmDialog
 from tests.ui.infra.widgets.new_simulation_dialog import NewSimulationDialog
 
@@ -110,11 +109,6 @@ class FleetPageLocators:
         return switch.get_by_role("button", name="Missions", exact=True)
 
     @property
-    def welcome_card(self) -> Locator:
-        """A visitor's welcome card, over the map until they start a simulation."""
-        return self._page.get_by_role("region", name="Fly a drone fleet", exact=True)
-
-    @property
     def connection_badge(self) -> Locator:
         """The connection badge in any state: a visitor with no running simulation has none."""
         return self._page.get_by_test_id("connection-badge")
@@ -149,7 +143,6 @@ class FleetPage(BasePage):
             new_dialog=NewSimulationDialog(self.locators.dialog("New simulation")),
             stop_dialog=self._dialog("Stop the simulation?"),
         )
-        self.welcome = WelcomeCard(self.locators.welcome_card)
         self.command_log = CommandLog(self.locators.command_log)
         self.copilot = CopilotPanel(
             self.locators.dialog("Ask SkyhaulAI"), launcher=self.locators.ask_skyhaul
@@ -162,14 +155,6 @@ class FleetPage(BasePage):
         """The map, and the badge that says the socket is up: from there on, what happens in
         the system is pushed to the page, so a test can act and then watch it arrive."""
         return (self.locators.fleet_map, self.locators.live_connection)
-
-    def start_first_simulation(self) -> Self:
-        """A visitor's way in: open the page, which welcomes them and starts nothing, then
-        press Start simulation. Ready once the map and the live badge are there."""
-        self.visit()
-        self.welcome.start()
-        self.wait_until_ready()
-        return self
 
     def show_missions(self) -> None:
         self.locators.missions_switch.click()

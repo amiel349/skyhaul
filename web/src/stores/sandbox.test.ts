@@ -20,6 +20,7 @@ import { useAuthStore } from "./auth";
 import { useCommandsStore } from "./commands";
 import { useFleetStore } from "./fleet";
 import { useSandboxStore } from "./sandbox";
+import { provideHumanCheck, resetHumanCheck } from "../auth/humanCheck";
 import { useSelectionStore } from "./selection";
 
 vi.mock("../realtime/socket", async () => await import("../../tests/fake-socket"));
@@ -37,6 +38,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetHumanCheck();
   useSandboxStore().reset();
   useFleetStore().stopRealtime();
   vi.useRealTimers();
@@ -67,18 +69,13 @@ describe("sandbox store", () => {
     expect(sandbox.sandbox?.idle_expires_at).toBe(late);
   });
 
-  it("starts nothing for a visitor who never had a run until Start: then 5 patrolling drones, until RUNNING", async () => {
+  it("starts 5 patrolling drones by itself for a visitor who never had a run, until RUNNING", async () => {
     fakeDb.sandbox.enable();
     const { sandbox } = openPage();
 
     await sandbox.init();
 
-    expect(fakeDb.sandbox.starts).toEqual([]);
-    expect(sandbox.screen).toBe("welcome");
     expect(sandbox.available).toBe(true);
-
-    await sandbox.retry(); // "Start simulation"
-
     expect(fakeDb.sandbox.starts).toEqual([{ drone_count: 5, patrols: true }]);
     expect(sandbox.screen).toBe("starting");
     // The socket was refused before there was a run: it is opened again for it.
@@ -123,11 +120,67 @@ describe("sandbox store", () => {
     fakeDb.sandbox.enable();
     server.use(sandboxEndpoints.startRefused(status, code));
     const { sandbox } = openPage();
+
     await sandbox.init();
 
-    await sandbox.retry(); // "Start simulation"
-
+    expect(fakeDb.sandbox.starts).toHaveLength(1);
     expect(sandbox.screen).toBe(screen);
+  });
+
+  it("asks the human check for a fresh token before each start when the server wants one", async () => {
+    fakeDb.sandbox.enable();
+    fakeDb.sandbox.siteKey = "site-key";
+    let issued = 0;
+    provideHumanCheck(async () => `token-${++issued}`);
+    const { sandbox } = openPage();
+    await sandbox.init();
+    fake.handlers?.onSandboxUpdated(fakeDb.sandbox.move({ state: "RUNNING" }));
+
+    await sandbox.start(); // New simulation
+
+    expect(sandbox.challengeSiteKey).toBe("site-key");
+    expect(fakeDb.sandbox.starts).toEqual([
+      { drone_count: 5, patrols: true, challenge_token: "token-1" },
+      { drone_count: 5, patrols: true, challenge_token: "token-2" },
+    ]);
+  });
+
+  it("asks again for the check before a start when the first read failed, and never starts without a token", async () => {
+    fakeDb.sandbox.enable();
+    fakeDb.sandbox.siteKey = "site-key";
+    provideHumanCheck(async () => "token-1");
+    server.use(http.get(apiUrl("/sandbox/challenge"), () => HttpResponse.json({}, { status: 500 }), { once: true }));
+    const { sandbox } = openPage();
+
+    await sandbox.init();
+
+    expect(fakeDb.sandbox.starts).toEqual([{ drone_count: 5, patrols: true, challenge_token: "token-1" }]);
+  });
+
+  it("starts nothing and offers Try again when the human check fails", async () => {
+    fakeDb.sandbox.enable();
+    fakeDb.sandbox.siteKey = "site-key";
+    provideHumanCheck(() => Promise.reject(new Error("no")));
+    const { sandbox } = openPage();
+
+    await sandbox.init();
+
+    expect(fakeDb.sandbox.starts).toEqual([]);
+    expect(sandbox.screen).toBe("error");
+    expect(sandbox.problem?.message).toBe("Could not confirm that you're a person. Try again.");
+  });
+
+  it.each([
+    [403, "challenge_failed", "Could not confirm that you're a person. Try again."],
+    [503, "challenge_unavailable", "The check that you're a person is unavailable. Try again in a minute."],
+  ] as const)("explains a start the server refuses with %i %s", async (status, code, message) => {
+    fakeDb.sandbox.enable();
+    server.use(sandboxEndpoints.startRefused(status, code));
+    const { sandbox } = openPage();
+
+    await sandbox.init();
+
+    expect(sandbox.problem?.message).toBe(message);
   });
 
   it("says Failed, not the welcome, when the started run fails before the POST answers", async () => {
@@ -141,12 +194,12 @@ describe("sandbox store", () => {
       }),
     );
     const { sandbox } = openPage();
-    await sandbox.init();
+    const opened = sandbox.init(); // starts by itself
+    await vi.waitFor(() => expect(sandbox.starting).toBe(true));
 
-    const pressed = sandbox.retry(); // "Start simulation"
     sandbox.applyEvent(sandboxFaketory.build({ namespace: NEW, state: "FAILED" }));
     answer();
-    await pressed;
+    await opened;
 
     expect(sandbox.screen).toBe("failed");
   });

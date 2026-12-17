@@ -1,5 +1,6 @@
-"""A visitor of the public demo runs their own simulation: nothing starts until they press
-Start simulation; then it takes a command or a chat flight, is restarted and stopped.
+"""A visitor of the public demo runs their own simulation: it starts by itself, takes a
+command or a chat flight, is restarted and stopped. The E2E stack sets no Turnstile keys, so
+there is no human check here (issue #314: the API integration and component tests prove it).
 
 One behaviour per test, so that a failure early on does not hide what comes after it. Each
 test has a visitor and a simulation of its own, as a test that changes a simulation must.
@@ -64,40 +65,21 @@ class ChatFlight(NamedTuple):
 class TestVisitorSimulation:
     @pytest.fixture
     def visit(self, skyhaul: UiSkyhaul) -> Visit:
-        """The way in that the tests below start from, as a person would: open the page, press
-        Start simulation and wait until the patrol is ACTIVE, so a fault set up afterwards
-        cannot be spent on one of the drone's own start commands. New for every test: it
-        changes its simulation."""
+        """The way in that the tests below start from, as a person would: open the page and
+        wait until the patrol is ACTIVE, so a fault set up afterwards cannot be spent on one
+        of the drone's own start commands. New for every test: it changes its simulation."""
         visitor = skyhaul.new_visitor()
-        page = visitor.ui.fleet.start_first_simulation()
+        page = visitor.ui.fleet.open()
         first = visitor.wait_for_simulation(SandboxState.RUNNING)
         visitor.wait_until_patrolling(first.drone_ids[0])
         return Visit(visitor, page, first)
 
-    def test_opening_the_page_welcomes_the_visitor_and_starts_nothing(
-        self, skyhaul: UiSkyhaul
-    ) -> None:
-        visitor = skyhaul.new_visitor()
-        fleet_page = visitor.ui.fleet
-
-        fleet_page.visit()
-
-        expect(fleet_page.welcome.locators.title).to_be_visible()
-        expect(fleet_page.welcome.locators.start_button).to_be_visible()
-        # The card shows once the app has read the visitor's simulation: had it started one,
-        # the server would hold it by now.
-        assert visitor.api.sandbox.current() is None
-        # The page is all there around the card, with nothing yet to be live or offline about.
-        expect(fleet_page.locators.fleet_map).to_be_visible()
-        expect(fleet_page.locators.fleet_list).to_be_visible()
-        expect(fleet_page.locators.connection_badge).to_have_count(0)
-
-    def test_start_simulation_starts_a_five_drone_simulation_that_patrols(
+    def test_opening_the_page_starts_a_five_drone_simulation_that_patrols(
         self, skyhaul: UiSkyhaul
     ) -> None:
         visitor = skyhaul.new_visitor()
 
-        fleet_page = visitor.ui.fleet.start_first_simulation()
+        fleet_page = visitor.ui.fleet.open()
 
         expect(fleet_page.simulation.locators.state).to_have_text("Running")
         expect(fleet_page.simulation.locators.drone_count).to_have_text("5")
@@ -214,7 +196,7 @@ class TestVisitorSimulation:
     @pytest.fixture
     def chat_flight(self, skyhaul: UiSkyhaul) -> ChatFlight:
         visitor = skyhaul.new_visitor()
-        page = visitor.ui.fleet.start_first_simulation()
+        page = visitor.ui.fleet.open()
         first = visitor.wait_for_simulation(SandboxState.RUNNING)
         # Start close enough to the destination to fly the entire route during the test.
         visitor.api.sandbox.start(positions=[HOME])

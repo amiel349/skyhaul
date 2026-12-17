@@ -17,6 +17,8 @@ export const sandboxDb = {
   stops: 0,
   /** The body of every POST /sandbox/faults received. */
   faults: [] as components["schemas"]["SandboxFault"][],
+  /** The server's Turnstile site key (issue #314); null: no human check, GET /sandbox/challenge is 404. */
+  siteKey: null as string | null,
   /** Every POST /auth/visitor received. */
   visitorRequests: [] as Array<{ body: string; contentType: string | null }>,
   /** Sandboxes are on for this test. */
@@ -49,6 +51,7 @@ export const sandboxDb = {
     this.reads = 0;
     this.stops = 0;
     this.faults = [];
+    this.siteKey = null;
     this.visitorRequests = [];
   },
 };

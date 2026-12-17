@@ -233,13 +233,12 @@ describe("DronesView", () => {
     expect(fakeDb.sandbox.starts).toEqual([]);
   });
 
-  it("starts nothing for a visitor who never had a simulation, and offers New simulation", async () => {
+  it("starts five patrolling drones by itself for a visitor who never had a simulation", async () => {
     fakeDb.sandbox.enable();
 
     await render("visitor");
 
-    await expect.element(button("New simulation")).toBeVisible();
-    expect(fakeDb.sandbox.starts).toEqual([]);
+    await expect.poll(() => fakeDb.sandbox.starts).toEqual([{ drone_count: 5, patrols: true }]);
   });
 
   it("asks for the visitor's running simulation when the page opens, and starts no other", async () => {

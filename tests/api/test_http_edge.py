@@ -22,10 +22,12 @@ class TestHttpEdge:
 
         assert (answer.status, answer.media_type) == (200, "text/html")
         policy = directives_of(answer.security_policy)
-        # Only the app's own code runs, nothing can frame it, and no plugin or base change.
-        assert {name: policy.get(name) for name in ("default-src", "script-src")} == {
+        # Only the app's own code runs, and Cloudflare's human check (issue #314) in its frame;
+        # nothing can frame the app, and no plugin or base change.
+        assert {name: policy.get(name) for name in ("default-src", "script-src", "frame-src")} == {
             "default-src": "'self'",
-            "script-src": "'self'",
+            "script-src": "'self' https://challenges.cloudflare.com",
+            "frame-src": "https://challenges.cloudflare.com",
         }
         assert policy.get("frame-ancestors") == "'none'"
         assert policy.get("object-src") == "'none'"
