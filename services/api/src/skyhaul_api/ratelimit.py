@@ -3,11 +3,11 @@
 sandbox for a visitor). Alert removal (ADR 0020): bulk 20/min per user (dry runs included),
 single 300/min per user. Visitor sessions (ADR 0019): 5/min and 30/day per ip; the daily cap
 answers ``visitor_daily_limit``. Sandboxes (ADR 0019): 5 starts/hour per user and
-``SANDBOX_DAILY_PER_IP``/day per ip (``sandbox_daily_limit``), mission writes 20/min and
-fault actions 6/min per sandbox. An admin's own sandbox (#111) has the same start caps and
-fault limit; their commands and mission writes keep the staff counters (per user) on every
-drone, theirs included. With Redis down the limiter fails closed: the limited
-endpoint answers 503.
+``SANDBOX_DAILY_PER_IP``/day per ip (``sandbox_daily_limit``), refused human checks 10/min
+per ip (issue #314), mission writes 20/min and fault actions 6/min per sandbox. An admin's own
+sandbox (#111) has the same start caps and fault limit; their commands and mission writes
+keep the staff counters (per user) on every drone, theirs included. With Redis down the
+limiter fails closed: the limited endpoint answers 503.
 
 Every per-ip key comes from ``skyhaul_api.client_ip``. Keys carry a hash of the email, never
 the email itself.
@@ -65,6 +65,10 @@ VISITOR_ENDPOINT: Final = "auth.start_visitor_session"
 # ``rl:sbx:<namespace>:`` so its stop finds and deletes them.
 SANDBOX_START_ENDPOINT: Final = "sandbox.start_sandbox"
 SANDBOX_STARTS_PER_USER: Final = "5/hour"
+# Refused human checks (issue #314) per ip: each one costs a call to Cloudflare, and a refused
+# start uses up no allowance above, so without this a bot could make the API call Cloudflare
+# without end. Visitor sessions are cheap, so it is per address, not per user.
+HUMAN_CHECKS_REFUSED_PER_IP: Final = "10/minute"
 MISSION_WRITE_ENDPOINTS: Final = (
     *MISSION_COMMAND_ENDPOINTS,
     "missions.cancel_mission",
@@ -132,6 +136,14 @@ def _not_in_sandbox() -> bool:
 def _accepted(response: Response) -> bool:
     """Only a sandbox that was started (202) uses up the hourly and daily allowance."""
     return response.status_code == 202
+
+
+def _check_refused(response: Response) -> bool:
+    """A start the human check refused (403 challenge_failed, 503 challenge_unavailable)."""
+    if response.status_code not in (403, 503):
+        return False
+    body = response.get_json(silent=True)
+    return isinstance(body, dict) and str(body.get("error", "")).startswith("challenge_")
 
 
 def _created(response: Response) -> bool:
@@ -237,6 +249,12 @@ def init_rate_limits(app: Flask, config: Config) -> Limiter:
         exempt_when=_sandbox_off_or_admin,
         deduct_when=_accepted,
         on_breach=_sandbox_daily_limit,
+    )(start)
+    start = limiter.limit(
+        HUMAN_CHECKS_REFUSED_PER_IP,
+        key_func=ip_key,
+        exempt_when=_sandbox_off_or_admin,
+        deduct_when=_check_refused,
     )(start)
     app.view_functions[SANDBOX_START_ENDPOINT] = start
     fault: Any = app.view_functions[SANDBOX_FAULT_ENDPOINT]

@@ -640,3 +640,24 @@ def test_an_unreachable_siteverify_is_503_and_starts_nothing(
 
         assert (down.status_code, down.get_json()["error"]) == (503, "challenge_unavailable")
         assert visitor_sandboxes(db_session, visitor) == 0
+
+
+def test_after_ten_refused_checks_a_minute_the_address_is_429_before_cloudflare_is_asked(
+    api_app: Flask,
+    stack: Stack,
+    monkeypatch: pytest.MonkeyPatch,
+    make_actor: MakeActor,
+    siteverify: str,
+) -> None:
+    with switch_on_sandboxes(api_app, stack, monkeypatch, **checked(siteverify)) as on:
+        visitor = make_actor(Role.VISITOR)
+        forged = {"drone_count": 1, "challenge_token": "forged"}
+        refused = [visitor.client.sandbox.start(forged).status_code for _ in range(10)]
+
+        # A new visitor session from the same address is counted too.
+        limited = make_actor(Role.VISITOR).client.sandbox.start(forged)
+
+        assert refused == [403] * 10
+        assert (limited.status_code, limited.get_json()["error"]) == (429, "rate_limited")
+        assert len(FakeSiteverify.seen) == 10
+        on.settle()
