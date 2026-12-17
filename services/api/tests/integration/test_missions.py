@@ -61,7 +61,8 @@ UNSENT = f"{NAMESPACE}-d013"  # a row only, no simulator: its START_MISSION is r
 
 @pytest.fixture(scope="module")
 def drones(stack: Stack) -> None:
-    """Registers the drones of this module as rows."""
+    """Registers the drones of this module as rows. Nothing answers a started mission, so it stays
+    DISPATCHING (live): a test that starts one takes a drone of its own."""
     engine = create_engine(stack.database_url)
     with Session(engine) as session, session.begin():
         for drone_id in (RACER, PLANNER, REMOVER, LIVER):
