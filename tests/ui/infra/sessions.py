@@ -23,14 +23,15 @@ from playwright.sync_api import Error as PlaywrightError
 from tests.client.client import Credentials
 from tests.client.models import StaffRole
 from tests.client.redaction import Redactor
+from tests.client.routes import LOGIN
 from tests.client.session_probe import KeptSession
 from tests.infra.timeouts import Timeouts
 from tests.ui.infra.network import stay_on_origin
 from tests.ui.infra.session_secrets import BrowserSecrets, PasswordSentinel
 from tests.ui.infra.visitor_access import VisitorAccess
 
-LOGIN_PATH: Final = "/api/v1/auth/login"
-AUTH_PATH: Final = "/api/v1/auth/"
+LOGIN_PATH: Final = LOGIN.target()
+AUTH_PATH: Final = LOGIN.target().removesuffix("login")
 VIEWPORT: Final[ViewportSize] = {"width": 1440, "height": 900}
 """Wide enough for the three-column desktop layout."""
 VIDEO_SIZE: Final[ViewportSize] = {"width": 960, "height": 600}

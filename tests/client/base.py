@@ -1,28 +1,61 @@
 """The base of every API domain client: the same shape as the in-process Flask helpers
-(services/api/tests/api_support), over a real HTTP transport."""
+(services/api/tests/api_support), over a real HTTP transport. A call names a ``Route`` of
+``tests/client/routes.py``, never a path."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any
+from urllib.parse import urlencode
 
+from tests.client.route import Route
 from tests.client.transport import HttpTransport
 
 
 class ApiBase:
-    prefix = "/api/v1"
-
     def __init__(self, transport: HttpTransport) -> None:
         self._transport = transport
 
-    def _get(self, path: str, *, expect: int = 200) -> Any:
-        return self._transport.request("GET", self.prefix + path, expect=expect)
+    def _send(
+        self,
+        method: str,
+        route: Route,
+        body: Mapping[str, object] | None,
+        expect: int | tuple[int, ...],
+        query: Mapping[str, str | int] | None,
+        params: Mapping[str, str],
+    ) -> Any:
+        if route.method != method:
+            raise ValueError(f"{route.operation_id} is a {route.method} route, not {method}")
+        target = route.target(**params)
+        if query:
+            target += "?" + urlencode(query)
+        return self._transport.request(method, target, expect=expect, body=body)
 
-    def _post(self, path: str, body: Mapping[str, object] | None = None, *, expect: int) -> Any:
-        return self._transport.request("POST", self.prefix + path, expect=expect, body=body)
+    def _get(
+        self,
+        route: Route,
+        *,
+        expect: int = 200,
+        query: Mapping[str, str | int] | None = None,
+        **params: str,
+    ) -> Any:
+        return self._send("GET", route, None, expect, query, params)
 
-    def _patch(self, path: str, body: Mapping[str, object], *, expect: int = 200) -> Any:
-        return self._transport.request("PATCH", self.prefix + path, expect=expect, body=body)
+    def _post(
+        self,
+        route: Route,
+        body: Mapping[str, object] | None = None,
+        *,
+        expect: int,
+        **params: str,
+    ) -> Any:
+        return self._send("POST", route, body, expect, None, params)
 
-    def _delete(self, path: str, *, expect: int | tuple[int, ...] = 204) -> Any:
-        return self._transport.request("DELETE", self.prefix + path, expect=expect)
+    def _patch(
+        self, route: Route, body: Mapping[str, object], *, expect: int = 200, **params: str
+    ) -> Any:
+        return self._send("PATCH", route, body, expect, None, params)
+
+    def _delete(self, route: Route, *, expect: int | tuple[int, ...] = 204, **params: str) -> Any:
+        return self._send("DELETE", route, None, expect, None, params)

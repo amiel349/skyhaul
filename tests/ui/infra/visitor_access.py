@@ -18,8 +18,9 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from tests.client.models import LoginResult, User
 from tests.client.redaction import Redactor, Secret
+from tests.client.routes import REFRESH_SESSION, START_VISITOR_SESSION
 
-ISSUING_PATHS: Final = ("/api/v1/auth/visitor", "/api/v1/auth/refresh")
+ISSUING_PATHS: Final = (START_VISITOR_SESSION.target(), REFRESH_SESSION.target())
 """The only answers with an access token and the user: the session's start, and every page
 load after it."""
 

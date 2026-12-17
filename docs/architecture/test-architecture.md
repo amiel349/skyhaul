@@ -112,7 +112,7 @@ Every phase is a few small PRs that keep `make check`, `make test-integration` a
 ### Phase 2 · One client (M)
 
 1. **Done:** the client moved out of `tests/infra`. `tests/infra/api`, with `artifacts/redaction.py` (`Secret`, `Redactor`), `artifacts/framework_log.py` (`FrameworkLog`) and `actor.py` (`Actor`), became `tests/client`; 93 import lines in 52 files were updated, and `test_layers.py` enforces the directions (see "The shared test code"). A pure move.
-2. Generate `routes.py` and the event names from the spec. Domain methods use the route constants. Add the self-tests: every route has one method, no path literal in a test or domain, the generated files are up to date.
+2. **Done:** `make contracts` generates `tests/client/routes.py` (one `Route` per operation of both OpenAPI contracts, plus the Socket.IO event names); `contracts-check` fails when it is stale. Domain methods and the UI path constants use the constants. Self-tests (`tests/infra_tests/test_routes.py`): the table equals the spec, each domain call passes exactly its route's path parameters and verb, and no test or framework file spells an `/api/v1` path (`edge.py` keeps the one deliberately wrong path). "Every route has a method" is not enforced: a method is added when a case needs it.
 3. Add `refused`, `body=`, the typed `ApiError` with headers, and the needed domain methods to `tests/client`.
 4. Add the API layer's own fixture in `services/api/tests/api/conftest.py`: the served app (`create_app` on `127.0.0.1:0`, as `test_realtime.py:75` does), actors, its database access and the broker command listener. Put the repository root on the API tests' import path, and split the dependency group so the integration CI job installs the client's dependencies without Playwright.
 
