@@ -178,7 +178,9 @@ def test_mission_status_and_alert_are_stored_once_with_their_envelope(
     assert by_type["ALERT"].payload["message"] == "<b>low</b>"  # plain data, unchanged
     with Session(engine) as session:
         stored = session.scalars(select(Alert).where(Alert.drone_id == drone_id)).all()
-    assert [(a.code.value, a.message) for a in stored] == [("LOW_BATTERY", "<b>low</b>")]
+    assert [
+        (a.code.value, a.severity.value, a.message, a.value, a.source.value) for a in stored
+    ] == [("LOW_BATTERY", "WARNING", "<b>low</b>", 19.0, "DRONE")]
     assert running.counters["duplicates"] >= 1
     running.close()
 
