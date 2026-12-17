@@ -28,6 +28,9 @@ from tests.ui.infra.facade import UiSkyhaul
 HOP_DEGREES = 0.0004
 """About 45 m: nothing flies here, the drone is played by the test."""
 LOW_ALTITUDE_M = 8
+SENT_ORDER = ("ARM", "START_MISSION", "RETURN_HOME")
+"""The order ``History`` sends its commands in: the launch arms the landed drone and starts the
+mission, then the abort sends RETURN_HOME."""
 
 
 class History(NamedTuple):
@@ -44,9 +47,11 @@ class Logged(NamedTuple):
 
     history: History
     commands: tuple[Command, ...]
-    """The drone's commands, newest first."""
+    """The drone's commands, newest first by the order they were sent in (``SENT_ORDER``), not
+    by the order the API listed them in."""
     events: tuple[MissionEvent, ...]
-    """The live mission's events, newest first."""
+    """The live mission's events, newest first by their ids, which the database hands out in
+    the order the events happen, not by the order the API listed them in."""
 
 
 class TestConsolePages:
@@ -78,16 +83,19 @@ class TestConsolePages:
         """Waits until the drone has answered every command and the ingestor has stored what
         followed, so the Logs page is compared with a settled server."""
         api = skyhaul.dispatcher.api
-        commands = skyhaul.waiter.wait_until(
+        sent = skyhaul.waiter.wait_until(
             lambda: api.drones.commands(history.drone.id),
-            lambda sent: (
-                {"START_MISSION", "RETURN_HOME"} <= {c.type for c in sent}
-                and all(c.status in FINAL_COMMAND_STATUSES for c in sent)
+            lambda listed: (
+                {"START_MISSION", "RETURN_HOME"} <= {c.type for c in listed}
+                and all(c.status in FINAL_COMMAND_STATUSES for c in listed)
             ),
             description=f"the drone's replies to the commands of {history.live.id}",
         )
-        events = api.missions.events(history.live.id)  # oldest first
-        return Logged(history, commands, tuple(reversed(events)))
+        commands = tuple(sorted(sent, key=lambda c: SENT_ORDER.index(c.type), reverse=True))
+        events = tuple(
+            sorted(api.missions.events(history.live.id), key=lambda e: e.id, reverse=True)
+        )
+        return Logged(history, commands, events)
 
     def test_admin_reaches_fleet_missions_alerts_and_logs_from_the_top_navigation(
         self, skyhaul: UiSkyhaul
