@@ -278,6 +278,12 @@ def _get_sandbox(w: World, response: TestResponse) -> None:
         assert response.get_json()["namespace"] == w.me.namespace
 
 
+def _no_challenge(_w: World, response: TestResponse) -> None:
+    """No human check in this walk (no Turnstile keys): 404. It holds no namespace data either
+    way, only the server's public site key (issue #314)."""
+    assert response.status_code == 404
+
+
 def _started(w: World, response: TestResponse) -> None:
     """A new namespace of the caller's own (their earlier run ends; B's never)."""
     body = _seen(w, response).get_json()
@@ -399,6 +405,9 @@ WALK: dict[tuple[str, str], Check] = {
     ),
     # Last: these change the caller's own sandbox.
     ("GET", "/sandbox"): _gate(P.SANDBOX_USE, lambda w: w.me.client.sandbox.get(), _get_sandbox),
+    ("GET", "/sandbox/challenge"): _gate(
+        P.SANDBOX_USE, lambda w: w.me.client.sandbox.challenge(), _no_challenge
+    ),
     ("POST", "/sandbox"): _gate(
         P.SANDBOX_USE, lambda w: w.me.client.sandbox.start({"drone_count": 1}), _started
     ),
