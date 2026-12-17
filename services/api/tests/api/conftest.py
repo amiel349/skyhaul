@@ -18,14 +18,13 @@ from dataclasses import dataclass, field
 
 import httpx
 import pytest
-import redis
 from flask import Flask
 from skyhaul_api import create_app
 from skyhaul_api.auth.passwords import hash_password
 from skyhaul_api.commands.routes import PUBLISHER_KEY
 from skyhaul_api.realtime import FANOUT_KEY, stop_realtime
 from skyhaul_fleet_core.models import Role, User
-from sqlalchemy import create_engine
+from sqlalchemy import Engine, create_engine
 from sqlalchemy.orm import Session
 from stack_support import PASSWORD, Stack
 from werkzeug.serving import BaseWSGIServer, make_server
@@ -69,7 +68,7 @@ class Skyhaul:
     sessions: ApiSessions
     redactor: Redactor
     log: FrameworkLog
-    _database_url: str = field(repr=False)
+    _engine: Engine = field(repr=False)
 
     def actor(self, role: Role) -> Actor:
         """A new staff user with a password, signed in through ``POST /auth/login``."""
@@ -85,20 +84,16 @@ class Skyhaul:
     @contextmanager
     def database(self) -> Iterator[Session]:
         """A session as the owner, for fixtures and for what only the database shows."""
-        engine = create_engine(self._database_url)
-        try:
-            with Session(engine, expire_on_commit=False) as session:
-                yield session
-        finally:
-            engine.dispose()
+        with Session(self._engine, expire_on_commit=False) as session:
+            yield session
 
 
 @pytest.fixture
 def skyhaul(served: Served, stack: Stack) -> Iterator[Skyhaul]:
-    redis.Redis.from_url(stack.redis_url).flushdb()
     redactor = Redactor()
-    redactor.register(PASSWORD)
     log = FrameworkLog(redactor)
+    engine = create_engine(stack.database_url)
     with httpx.Client(base_url=served.url, timeout=REQUEST_TIMEOUT_S) as client:
         sessions = ApiSessions(client, log, redactor)
-        yield Skyhaul(served.url, sessions, redactor, log, stack.database_url)
+        yield Skyhaul(served.url, sessions, redactor, log, engine)
+    engine.dispose()

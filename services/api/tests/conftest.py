@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import redis
 from api_support.skyhaul_client import SkyhaulClient
 from flask import Flask, jsonify, request
 from jsonschema import Draft202012Validator
@@ -30,6 +31,13 @@ def stack() -> Iterator[Stack]:
     layer both use it (needs Docker; only tests marked ``integration`` ask for it)."""
     with running_stack() as running:
         yield running
+
+
+@pytest.fixture(autouse=True)
+def _flush_rate_limits(request: pytest.FixtureRequest) -> None:
+    """Redis holds the rate-limit counters: every test that uses the stack starts with none."""
+    if "stack" in request.fixturenames:
+        redis.Redis.from_url(request.getfixturevalue("stack").redis_url).flushdb()
 
 
 @pytest.fixture(scope="session")

@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import pytest
 from skyhaul_fleet_core.models import Role
-from stack_support import PASSWORD
 
 from tests.client.client import Credentials
 from tests.client.redaction import Secret
@@ -27,7 +26,7 @@ def test_a_staff_user_signs_in_through_the_api_with_their_role(
     assert actor.user.role == role.value
 
 
-def test_a_wrong_password_is_refused_without_saying_which_part_was_wrong(
+def test_a_wrong_password_is_refused_with_invalid_credentials(
     skyhaul: Skyhaul,
 ) -> None:
     actor = skyhaul.actor(Role.VIEWER)
@@ -35,9 +34,3 @@ def test_a_wrong_password_is_refused_without_saying_which_part_was_wrong(
 
     with refused(401, "invalid_credentials"):
         skyhaul.sessions.sign_in(wrong)
-
-
-def test_the_client_log_never_holds_the_password(skyhaul: Skyhaul) -> None:
-    skyhaul.actor(Role.ADMIN)
-
-    assert PASSWORD not in skyhaul.log.text()

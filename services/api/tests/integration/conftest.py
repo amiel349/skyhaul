@@ -15,7 +15,6 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 
 import pytest
-import redis
 from api_support.fake_control import FakeControl
 from api_support.skyhaul_client import Actor, SkyhaulClient
 from flask import Flask
@@ -63,12 +62,6 @@ def make_app() -> Iterator[Callable[[Config], Flask]]:
     for app in apps:
         app.extensions[PUBLISHER_KEY].stop()
         stop_realtime(app)
-
-
-@pytest.fixture(autouse=True)
-def _flush_rate_limits(request: pytest.FixtureRequest) -> None:
-    if "stack" in request.fixturenames:
-        redis.Redis.from_url(request.getfixturevalue("stack").redis_url).flushdb()
 
 
 @pytest.fixture
