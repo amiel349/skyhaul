@@ -9,7 +9,7 @@ The regular suite has 13 API tests and 32 UI tests (45 in all). Two API tests an
 | [Alerts](alerts.md) | 0 / 4 | Single removal is covered. The first acknowledgement audit is checked in integration. |
 | [Missions](missions.md) | 0 / 6 | Active-mission link loss is checked in mission integration. |
 | [Console pages](console-pages.md) | 0 / 5 | Table behaviour, filters and the 429 stop stay in component tests. |
-| [Staff sessions](sessions.md) | 0 / 3 | Keep rotation and replay timing in service integration. |
+| [Staff sessions](sessions.md) | 2 / 3 | Keep rotation and replay timing in service integration. |
 | [Visitor sandboxes](visitors.md) | 0 / 7 | Nothing planned; idle expiry and the concurrency races stay in integration. |
 | [Copilot chat](copilot.md) | 1 / 1 | Eval cases and confirmation failures stay at lower layers. |
 | [Deployment and failure evidence](operations.md) | 4 / 0, plus the opt-in canary | Four API probes cover the deployed HTTP edge. |
