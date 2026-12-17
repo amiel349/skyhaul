@@ -50,8 +50,8 @@ class Logged(NamedTuple):
     """The drone's commands, newest first by the order they were sent in (``SENT_ORDER``), not
     by the order the API listed them in."""
     events: tuple[MissionEvent, ...]
-    """The live mission's events, newest first by their ids, which the database hands out in
-    the order the events happen, not by the order the API listed them in."""
+    """The live mission's events, newest first by time and then id (the product's own meaning
+    of newest, from the fields of each event), not by the order the API listed them in."""
 
 
 class TestConsolePages:
@@ -93,7 +93,7 @@ class TestConsolePages:
         )
         commands = tuple(sorted(sent, key=lambda c: SENT_ORDER.index(c.type), reverse=True))
         events = tuple(
-            sorted(api.missions.events(history.live.id), key=lambda e: e.id, reverse=True)
+            sorted(api.missions.events(history.live.id), key=lambda e: (e.ts, e.id), reverse=True)
         )
         return Logged(history, commands, events)
 
