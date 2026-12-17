@@ -19,6 +19,7 @@ from skyhaul_contracts.codec import Codec
 from skyhaul_contracts.message import Message
 from skyhaul_contracts.types import MessageType
 from skyhaul_contracts.v1 import HeartbeatPayload, MissionStatusPayload
+from skyhaul_fleet_core.clock import FakeClock
 from skyhaul_fleet_core.db import make_engine, make_session_factory
 from skyhaul_fleet_core.keys import drone_state_key
 from skyhaul_fleet_core.models import (
@@ -196,7 +197,8 @@ def test_silence_raises_one_link_lost_and_the_next_heartbeat_clears_it(
     register(drone_id)
     quiet = f"it{secrets.token_hex(4)}-d009"  # registered, never sends a heartbeat
     register(quiet)
-    start_ingestor(link_loss_after_s=1)
+    clock = FakeClock(start_s=1000.0, wall_start=datetime.now(UTC))
+    running = start_ingestor(clock=clock, link_loss_after_s=5)
 
     def open_alerts(drone: str) -> list[Alert]:
         with Session(engine) as session:
@@ -209,7 +211,15 @@ def test_silence_raises_one_link_lost_and_the_next_heartbeat_clears_it(
     def link() -> Any:
         return json.loads(redis_client.hget(drone_state_key(drone_id), "link") or "null")
 
-    publish(heartbeat(drone_id), "")
+    def heartbeat_flushed() -> None:
+        """Send a heartbeat and move the clock until the ingestor has stored it."""
+        publish(heartbeat(drone_id), "")
+        wait_until(lambda: running.ingestor.batch.items, what="the heartbeat in the batch")
+        clock.advance(0.3)  # the batch is due after 0.2 s
+        wait_until(lambda: not running.ingestor.batch.items, what="the batch flushed")
+
+    heartbeat_flushed()
+    clock.advance(6.0)  # past the 5 s of silence
     lost = wait_until(lambda: open_alerts(drone_id), what="LINK_LOST")
     assert [(a.code, a.severity.value, a.source.value) for a in lost] == [
         (AlertCode.LINK_LOST, "WARNING", "DERIVED")
@@ -220,7 +230,7 @@ def test_silence_raises_one_link_lost_and_the_next_heartbeat_clears_it(
     with sessions.begin() as session:
         assert store.raise_link_lost(session, drone_id, datetime.now(UTC)) is None
 
-    publish(heartbeat(drone_id), "")
+    heartbeat_flushed()
     wait_until(lambda: not open_alerts(drone_id), what="LINK_LOST cleared")
     wait_until(lambda: link() == "UP", what="link UP")
     assert open_alerts(quiet) == []

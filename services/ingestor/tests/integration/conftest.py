@@ -31,6 +31,7 @@ from pydantic import BaseModel
 from skyhaul_contracts.codec import Codec
 from skyhaul_contracts.message import Message
 from skyhaul_contracts.topology import TELEMETRY_EXCHANGE, declare_ingestor_queue, declare_topology
+from skyhaul_fleet_core.clock import Clock
 from skyhaul_fleet_core.migrate import alembic_config
 from skyhaul_fleet_core.models import Drone
 from skyhaul_ingestor.config import IngestorConfig
@@ -147,14 +148,18 @@ type StartIngestor = Callable[..., RunningIngestor]
 def start_ingestor(stack: Stack, tmp_path: Path) -> Iterator[StartIngestor]:
     started: list[RunningIngestor] = []
 
-    def start(ingestor: Ingestor | None = None, **changes: Any) -> RunningIngestor:
+    def start(
+        ingestor: Ingestor | None = None, clock: Clock | None = None, **changes: Any
+    ) -> RunningIngestor:
+        """A running ingestor. With a ``FakeClock`` no job is due until the test advances it,
+        so the test decides when a batch flushes and a watchdog looks."""
         config = stack.config(tmp_path, **changes)
-        ingestor = ingestor or build(config)
+        ingestor = ingestor or build(config, clock)
         stop, result, errors = threading.Event(), [], []
 
         def target() -> None:
             try:
-                result.append(run(config, stop, ingestor))
+                result.append(run(config, stop, ingestor, clock))
             except Exception as exc:  # a test's injected crash
                 errors.append(exc)
 
