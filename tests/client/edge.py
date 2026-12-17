@@ -16,6 +16,7 @@ import httpx
 
 from tests.client.actor import Actor
 from tests.client.framework_log import FrameworkLog
+from tests.client.routes import REMOVE_ALERTS, SEND_COPILOT_MESSAGE
 from tests.client.transport import HttpTransport, ProbeAnswer
 
 API_BODY_LIMIT_BYTES: Final = 64 * 1024
@@ -57,7 +58,7 @@ class EdgeProbes:
 
     def chat_message(self, actor: Actor) -> ProbeAnswer:
         transport = HttpTransport(self._web, self._log, token=actor.token)
-        return transport.probe("POST", "/api/v1/copilot/messages", content=b'{"text":"Hello"}')
+        return transport.probe("POST", SEND_COPILOT_MESSAGE.target(), content=b'{"text":"Hello"}')
 
     def oversized_alert_preview(self, actor: Actor) -> ProbeAnswer:
         """A valid dry-run alert removal, one byte over the API's body limit, through the web
@@ -66,4 +67,4 @@ class EdgeProbes:
         body = {"filter": {"drone_id": f"edge-{uuid.uuid4().hex[:12]}"}, "dry_run": True}
         content = padded_json(body, API_BODY_LIMIT_BYTES + 1)
         transport = HttpTransport(self._web, self._log, token=actor.token)
-        return transport.probe("POST", "/api/v1/alerts/remove", content=content)
+        return transport.probe("POST", REMOVE_ALERTS.target(), content=content)
