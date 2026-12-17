@@ -22,7 +22,7 @@ from typing import Final
 
 import pytest
 
-from tests.infra.api.transport import ServerError
+from tests.client.transport import ServerError
 from tests.infra.policy.quarantine import ISSUE_LINK_RE, QuarantineEntry, QuarantineState
 
 FLAKY_MARKER: Final = "skyhaul_flaky"

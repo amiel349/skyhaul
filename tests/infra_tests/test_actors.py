@@ -9,13 +9,13 @@ from unittest.mock import Mock
 import httpx
 import pytest
 
-from tests.infra.actor import Actor
+from tests.client.actor import Actor
+from tests.client.client import Account, ApiSessions, Credentials
+from tests.client.framework_log import FrameworkLog
+from tests.client.models import StaffRole
+from tests.client.redaction import Redactor, Secret
+from tests.client.transport import ApiError
 from tests.infra.actors import ActorFactory, Actors, SharedActors
-from tests.infra.api.client import Account, ApiSessions, Credentials
-from tests.infra.api.models import StaffRole
-from tests.infra.api.transport import ApiError
-from tests.infra.artifacts.framework_log import FrameworkLog
-from tests.infra.artifacts.redaction import Redactor, Secret
 from tests.infra.skyhaul import Skyhaul
 
 LIFETIME_S = 900

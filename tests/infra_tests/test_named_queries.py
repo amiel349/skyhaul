@@ -9,8 +9,8 @@ from typing import Any
 
 import pytest
 
-from tests.infra.artifacts.framework_log import FrameworkLog
-from tests.infra.artifacts.redaction import Redactor
+from tests.client.framework_log import FrameworkLog
+from tests.client.redaction import Redactor
 from tests.infra.db import postgres_db
 from tests.infra.db.postgres_db import NamespaceRows, PostgresDb, SandboxRow
 from tests.infra.db.redis_db import RedisDb, SandboxKeys

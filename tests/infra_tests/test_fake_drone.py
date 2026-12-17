@@ -23,7 +23,7 @@ from skyhaul_contracts.message import Message
 from skyhaul_contracts.types import TELEMETRY_TYPES, AlertCode, MessageType
 from skyhaul_contracts.v1 import ArmPayload, StartMissionPayload, Waypoint
 
-from tests.infra.api.models import Drone, GeoPoint
+from tests.client.models import Drone, GeoPoint
 from tests.infra.drones.fake import HEARTBEAT_PERIOD_S, FakeDrone
 from tests.infra.drones.fleet import FakeFleet
 from tests.infra.drones.radio import DroneRadio, RadioError

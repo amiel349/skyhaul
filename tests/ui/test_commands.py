@@ -7,7 +7,7 @@ import re
 import pytest
 from playwright.sync_api import expect
 
-from tests.infra.api.models import CommandStatus, Drone, GeoPoint
+from tests.client.models import CommandStatus, Drone, GeoPoint
 from tests.infra.drones.factory import DroneFactory, DroneReserve
 from tests.infra.drones.replies import Nack, NoReply
 from tests.infra.utils.geo import distance_m

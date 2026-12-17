@@ -13,9 +13,9 @@ from pathlib import Path
 
 import pytest
 
+from tests.client.redaction import Redactor
 from tests.infra.artifacts.allure_redaction import WITHHELD
 from tests.infra.artifacts.publishing import ApprovedBinaries, TestArtifacts
-from tests.infra.artifacts.redaction import Redactor
 from tools import upload_gate
 
 PNG = b"\x89PNG\r\n\x1a\n" + bytes(range(256))

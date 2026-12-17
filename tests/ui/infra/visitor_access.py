@@ -16,8 +16,8 @@ from playwright.sync_api import BrowserContext, Response
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
-from tests.infra.api.models import LoginResult, User
-from tests.infra.artifacts.redaction import Redactor, Secret
+from tests.client.models import LoginResult, User
+from tests.client.redaction import Redactor, Secret
 
 ISSUING_PATHS: Final = ("/api/v1/auth/visitor", "/api/v1/auth/refresh")
 """The only answers with an access token and the user: the session's start, and every page

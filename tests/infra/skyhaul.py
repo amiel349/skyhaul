@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from tests.infra.actor import Actor
+from tests.client.actor import Actor
+from tests.client.client import Account, SkyhaulApi, VisitorSession
+from tests.client.edge import EdgeProbes
+from tests.client.models import StaffRole
+from tests.client.session_probe import SessionProbe
 from tests.infra.actors import Actors
-from tests.infra.api.client import Account, SkyhaulApi, VisitorSession
-from tests.infra.api.edge import EdgeProbes
-from tests.infra.api.models import StaffRole
-from tests.infra.api.session_probe import SessionProbe
 from tests.infra.copilot import ScriptedChat
 from tests.infra.db.postgres_db import PostgresDb
 from tests.infra.db.redis_db import RedisDb

@@ -5,9 +5,9 @@ from __future__ import annotations
 from functools import cached_property
 from typing import Protocol
 
-from tests.infra.actor import Actor
-from tests.infra.api.client import Account
-from tests.infra.api.models import StaffRole
+from tests.client.actor import Actor
+from tests.client.client import Account
+from tests.client.models import StaffRole
 from tests.ui.infra.actor_ui import ActorUi
 
 

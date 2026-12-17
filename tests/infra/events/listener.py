@@ -18,9 +18,9 @@ from typing import Any, Final, Protocol
 
 import socketio
 
-from tests.infra.api.models import FINAL_COMMAND_STATUSES, Command
-from tests.infra.api.transport import TokenSource
-from tests.infra.artifacts.framework_log import FrameworkLog
+from tests.client.framework_log import FrameworkLog
+from tests.client.models import FINAL_COMMAND_STATUSES, Command
+from tests.client.transport import TokenSource
 from tests.infra.events.mailbox import Mailbox
 
 NAMESPACE: Final = "/fleet"

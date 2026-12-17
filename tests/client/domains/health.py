@@ -1,4 +1,4 @@
-from tests.infra.api.base import ApiBase
+from tests.client.base import ApiBase
 
 
 class HealthApi(ApiBase):

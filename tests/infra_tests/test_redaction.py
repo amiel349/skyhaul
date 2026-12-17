@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.infra.artifacts.framework_log import FrameworkLog
-from tests.infra.artifacts.redaction import PLACEHOLDER, Redactor, Secret
+from tests.client.framework_log import FrameworkLog
+from tests.client.redaction import PLACEHOLDER, Redactor, Secret
 from tests.infra_tests.conftest import Project
 
 

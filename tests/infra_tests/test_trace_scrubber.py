@@ -13,8 +13,8 @@ from urllib.parse import quote_plus
 
 import pytest
 
+from tests.client.redaction import PLACEHOLDER, Redactor
 from tests.infra.artifacts.leak_check import LeakCheck, UnsafeArtifact
-from tests.infra.artifacts.redaction import PLACEHOLDER, Redactor
 from tests.infra.artifacts.trace_scrubber import TraceScrubber
 
 JPEG = b"\xff\xd8\xff\xe0" + bytes(range(256))

@@ -48,9 +48,9 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Final
 
+from tests.client.redaction import Redactor
 from tests.infra.artifacts.allure_redaction import WITHHELD
 from tests.infra.artifacts.leak_check import LeakCheck
-from tests.infra.artifacts.redaction import Redactor
 from tests.infra.artifacts.trace_scrubber import BINARY_KINDS
 from tools.e2e_stack import Stack, StackError
 

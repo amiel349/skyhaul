@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from playwright.sync_api import expect
 
-from tests.infra.api.models import GeoPoint
+from tests.client.models import GeoPoint
 from tests.ui.infra.facade import UiSkyhaul
 
 NORTH_DEGREES = 0.004

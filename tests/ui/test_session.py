@@ -5,9 +5,9 @@ from __future__ import annotations
 import pytest
 from playwright.sync_api import expect
 
+from tests.client.client import Account
+from tests.client.models import StaffRole
 from tests.infra.actors import Actors
-from tests.infra.api.client import Account
-from tests.infra.api.models import StaffRole
 from tests.ui.infra.facade import UiSkyhaul
 
 

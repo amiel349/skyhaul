@@ -5,7 +5,7 @@ from collections.abc import Mapping, Sequence
 from contextlib import ExitStack
 from uuid import uuid4
 
-from tests.infra.api.transport import HttpTransport
+from tests.client.transport import HttpTransport
 
 
 class ScriptedChat:

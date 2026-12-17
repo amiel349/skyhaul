@@ -10,10 +10,10 @@ from unittest.mock import Mock
 
 import pytest
 
-from tests.infra.api.models import Command, CommandStatus, Drone, GeoPoint
-from tests.infra.api.transport import StaticToken
-from tests.infra.artifacts.framework_log import FrameworkLog
-from tests.infra.artifacts.redaction import PLACEHOLDER, Redactor, Secret
+from tests.client.framework_log import FrameworkLog
+from tests.client.models import Command, CommandStatus, Drone, GeoPoint
+from tests.client.redaction import PLACEHOLDER, Redactor, Secret
+from tests.client.transport import StaticToken
 from tests.infra.events.hub import Events
 from tests.infra.events.listener import EventListener, EventListenerError
 from tests.infra.events.mailbox import Mailbox, MailboxBrokenError

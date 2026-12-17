@@ -24,8 +24,8 @@ from skyhaul_contracts.topology import (
 from skyhaul_contracts.types import MessageType
 from skyhaul_contracts.v1 import ArmPayload, BatteryPayload
 
-from tests.infra.artifacts.framework_log import FrameworkLog
-from tests.infra.artifacts.redaction import Redactor, Secret
+from tests.client.framework_log import FrameworkLog
+from tests.client.redaction import Redactor, Secret
 from tests.infra.drones.broker import QUEUE_PREFIX, BrokerChannel, BrokerError
 from tools import e2e_stack
 from tools.e2e_stack import DRONE_PERMISSIONS, DRONE_USER, Stack, StackError

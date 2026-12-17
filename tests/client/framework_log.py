@@ -10,7 +10,7 @@ import json
 from collections.abc import Callable
 from datetime import UTC, datetime
 
-from tests.infra.artifacts.redaction import Redactor
+from tests.client.redaction import Redactor
 
 
 def _utc_now() -> datetime:

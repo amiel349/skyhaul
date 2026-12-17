@@ -25,6 +25,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Final
 
+from tests.client.redaction import PLACEHOLDER, Redactor
 from tests.infra.artifacts.leak_check import (
     SENSITIVE_COOKIES,
     SENSITIVE_HEADERS,
@@ -33,7 +34,6 @@ from tests.infra.artifacts.leak_check import (
     UnsafeArtifact,
     json_documents,
 )
-from tests.infra.artifacts.redaction import PLACEHOLDER, Redactor
 
 BINARY_KINDS: Final = (
     b"\xff\xd8\xff",  # JPEG: the screencast frames

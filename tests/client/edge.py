@@ -14,9 +14,9 @@ from typing import Final
 
 import httpx
 
-from tests.infra.actor import Actor
-from tests.infra.api.transport import HttpTransport, ProbeAnswer
-from tests.infra.artifacts.framework_log import FrameworkLog
+from tests.client.actor import Actor
+from tests.client.framework_log import FrameworkLog
+from tests.client.transport import HttpTransport, ProbeAnswer
 
 API_BODY_LIMIT_BYTES: Final = 64 * 1024
 """The API refuses a body larger than this (``MAX_BODY_BYTES``)."""

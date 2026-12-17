@@ -9,9 +9,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Final
 
-from tests.infra.api.domains.auth import AuthApi
-from tests.infra.api.transport import ApiError
-from tests.infra.artifacts.redaction import Redactor, Secret
+from tests.client.domains.auth import AuthApi
+from tests.client.redaction import Redactor, Secret
+from tests.client.transport import ApiError
 
 REFUSED: Final = (401, "session_invalid")
 

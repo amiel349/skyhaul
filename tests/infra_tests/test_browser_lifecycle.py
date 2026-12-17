@@ -10,10 +10,10 @@ from unittest.mock import MagicMock, Mock
 
 import pytest
 
+from tests.client.client import Account, Credentials
+from tests.client.models import StaffRole, User
+from tests.client.redaction import Redactor, Secret
 from tests.infra.actors import Actors
-from tests.infra.api.client import Account, Credentials
-from tests.infra.api.models import StaffRole, User
-from tests.infra.artifacts.redaction import Redactor, Secret
 from tests.infra.timeouts import Timeouts
 from tests.ui.infra.browser import BrowserHost
 from tests.ui.infra.browser_artifacts import BrowserArtifacts

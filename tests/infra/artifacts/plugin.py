@@ -10,10 +10,10 @@ from typing import Any, Final
 import allure
 import pytest
 
-from tests.infra.artifacts.framework_log import FrameworkLog
+from tests.client.framework_log import FrameworkLog
+from tests.client.redaction import Redactor
 from tests.infra.artifacts.outcome import FAILED
 from tests.infra.artifacts.publishing import TestArtifacts
-from tests.infra.artifacts.redaction import Redactor
 from tests.infra.artifacts.service_logs import ARTIFACT_NAME, ServiceLogCollector
 
 LOG_NAME: Final = "framework log"

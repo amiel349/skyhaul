@@ -2,8 +2,8 @@
 
 from typing import Literal
 
-from tests.infra.api.base import ApiBase
-from tests.infra.api.models import ApiModel
+from tests.client.base import ApiBase
+from tests.client.models import ApiModel
 
 
 class CopilotProposal(ApiModel):

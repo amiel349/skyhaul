@@ -15,8 +15,8 @@ import allure_commons
 import attr
 from allure_commons.logger import AllureFileLogger
 
+from tests.client.redaction import Redactor
 from tests.infra.artifacts.publishing import ApprovedBinaries
-from tests.infra.artifacts.redaction import Redactor
 
 WITHHELD = b"Attachment withheld: it is not text, and there is no scrubber for its type.\n"
 """Fail closed. A binary passes only if ``publishing.py`` checked and approved those exact

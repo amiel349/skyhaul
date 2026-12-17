@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.infra.api.models import Drone
+from tests.client.models import Drone
 from tests.infra.drones.factory import DroneFactory
 from tests.infra.skyhaul import Databases, Skyhaul
 

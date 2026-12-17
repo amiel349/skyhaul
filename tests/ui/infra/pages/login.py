@@ -4,7 +4,7 @@ from typing import ClassVar
 
 from playwright.sync_api import Locator, Page
 
-from tests.infra.api.client import Credentials
+from tests.client.client import Credentials
 from tests.ui.infra.pages.base import BasePage
 
 

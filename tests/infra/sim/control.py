@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Final
 
-from tests.infra.api.models import ApiModel, GeoPoint
-from tests.infra.api.transport import ApiError, HttpTransport
+from tests.client.models import ApiModel, GeoPoint
+from tests.client.transport import ApiError, HttpTransport
 from tests.infra.waiting import Waiter
 
 UNCONFIRMED: Final = "reset_unconfirmed"

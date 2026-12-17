@@ -22,14 +22,14 @@ import httpx
 import pytest
 from skyhaul_contracts.codec import Codec
 
+from tests.client.client import ApiSessions, Credentials, SkyhaulApi
+from tests.client.edge import EdgeProbes
+from tests.client.framework_log import FrameworkLog
+from tests.client.models import Drone, StaffRole
+from tests.client.redaction import Redactor
+from tests.client.transport import ApiError, HttpTransport, StaticToken, TransportError
 from tests.infra import plugins
 from tests.infra.actors import ActorFactory, Actors, SharedActors
-from tests.infra.api.client import ApiSessions, Credentials, SkyhaulApi
-from tests.infra.api.edge import EdgeProbes
-from tests.infra.api.models import Drone, StaffRole
-from tests.infra.api.transport import ApiError, HttpTransport, StaticToken, TransportError
-from tests.infra.artifacts.framework_log import FrameworkLog
-from tests.infra.artifacts.redaction import Redactor
 from tests.infra.copilot import ScriptedChat
 from tests.infra.db.postgres_db import PostgresDb, read_only_connector
 from tests.infra.db.redis_db import RedisDb

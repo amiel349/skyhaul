@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from typing import Final
 
-from tests.infra.api.models import GeoPoint
+from tests.client.models import GeoPoint
 
 METRES_PER_DEGREE: Final = 111_320.0
 

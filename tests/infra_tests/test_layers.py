@@ -3,7 +3,10 @@
 - tests/infra, the core, and the root conftest import neither the browser layer nor Playwright;
 - tests/api imports neither: no module of the browser layer and no browser fixture reaches
   an API test (the pytest-playwright plugin still loads with pytest, as any installed plugin);
-- tests/ui/infra, the browser layer, builds on the core and on itself, never on a suite.
+- tests/ui/infra, the browser layer, builds on the core and on itself, never on a suite;
+- tests/client, the one HTTP client (ADR 0028), imports no other test package, no browser and no
+  service, so the API layer can use it without reaching the E2E framework;
+- the API layer (services/*/tests/api) imports nothing from tests/infra or the browser layer.
 
 A browser in an API test is a type error: there ``skyhaul`` is the core ``Skyhaul``, with no
 ``ui`` (tests/ui/infra/facade.py)."""
@@ -20,11 +23,17 @@ import pytest
 from tests.infra_tests.conftest import REPOSITORY
 
 BROWSER = ("tests.ui", "playwright", "pytest_playwright")
+SERVICES = ("skyhaul_api", "skyhaul_ingestor", "skyhaul_drone_sim", "skyhaul_copilot")
+E2E = ("tests.infra", "tests.api", "tests.canary", "tests.conftest", "tests.ui")
 RULES: dict[str, tuple[str, ...]] = {
     "tests/infra": BROWSER,
     "tests/conftest.py": BROWSER,
     "tests/api": BROWSER,
     "tests/ui/infra": ("tests.api", "tests.canary", "tests.ui"),
+    "tests/client": (*E2E, *BROWSER, *SERVICES),
+    "services/api/tests/api": (*E2E, *BROWSER),
+    "services/copilot/tests/api": (*E2E, *BROWSER),
+    "services/drone_sim/tests/api": (*E2E, *BROWSER),
 }
 ALLOWED: dict[str, tuple[str, ...]] = {"tests/ui/infra": ("tests.ui.infra",)}
 """Inside a refused name, what a layer may still import: the browser layer, itself."""
@@ -119,6 +128,20 @@ def test_the_browser_layer_may_import_itself_and_not_a_ui_suite() -> None:
     assert refused_imports(source, rule, allowed) == {"tests.ui.test_alerts", "tests.ui.conftest"}
 
 
+def test_the_client_imports_no_other_test_package_and_the_api_layer_no_e2e_framework() -> None:
+    client = (
+        "from tests.infra.skyhaul import Skyhaul\n"
+        "import skyhaul_api\n"
+        "from tests.client.models import Mission\n"
+    )
+    api_layer = (
+        "from tests.infra.waiting import Waiter\nfrom tests.client.client import SkyhaulApi\n"
+    )
+
+    assert refused_imports(client, RULES["tests/client"]) == {"tests.infra.skyhaul", "skyhaul_api"}
+    assert refused_imports(api_layer, RULES["services/api/tests/api"]) == {"tests.infra.waiting"}
+
+
 def test_the_rules_cover_every_layer() -> None:
     covered = {str(path.relative_to(REPOSITORY)) for path, _ in _checked()}
 
@@ -127,4 +150,5 @@ def test_the_rules_cover_every_layer() -> None:
         "tests/infra/skyhaul.py",
         "tests/api/test_drones.py",
         "tests/ui/infra/facade.py",
+        "tests/client/transport.py",
     } <= covered

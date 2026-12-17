@@ -15,7 +15,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Final
 
-from tests.infra.artifacts.redaction import PLACEHOLDER, Redactor
+from tests.client.redaction import PLACEHOLDER, Redactor
 
 SENSITIVE_HEADERS: Final = frozenset(
     {"authorization", "proxy-authorization", "cookie", "set-cookie", "x-csrf-token"}

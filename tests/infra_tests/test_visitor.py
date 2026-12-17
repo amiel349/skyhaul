@@ -18,12 +18,12 @@ import httpx
 import pytest
 from playwright.sync_api import Error as PlaywrightError
 
+from tests.client.client import ApiSessions, Credentials
+from tests.client.domains.sandbox import SandboxApi
+from tests.client.framework_log import FrameworkLog
+from tests.client.models import Sandbox, SandboxState
+from tests.client.redaction import PLACEHOLDER, Redactor, Secret
 from tests.infra.actors import Actors
-from tests.infra.api.client import ApiSessions, Credentials
-from tests.infra.api.domains.sandbox import SandboxApi
-from tests.infra.api.models import Sandbox, SandboxState
-from tests.infra.artifacts.framework_log import FrameworkLog
-from tests.infra.artifacts.redaction import PLACEHOLDER, Redactor, Secret
 from tests.infra.settings import REQUIRED
 from tests.infra.timeouts import Timeouts
 from tests.infra.waiting import Waiter
@@ -481,7 +481,7 @@ import httpx
 import pytest
 from tests.conftest import framework_log, redactor, settings, waiter
 from tests.ui.infra.fixtures import skyhaul
-from tests.infra.api.client import ApiSessions
+from tests.client.client import ApiSessions
 from tests.ui.infra.scope import VisitorBrowser
 from tests.ui.infra.visitor_access import VisitorAccess
 
@@ -594,7 +594,7 @@ def test_the_visitors_api_manages_its_own_simulation_without_a_reset_handle() ->
 VISITOR_FILES = (
     "tests/infra/visitor.py",
     "tests/ui/infra/visitor_access.py",
-    "tests/infra/api/domains/sandbox.py",
+    "tests/client/domains/sandbox.py",
     "tests/ui/infra/panels/simulation.py",
     "tests/ui/infra/panels/break_something.py",
     "tests/ui/infra/widgets/new_simulation_dialog.py",

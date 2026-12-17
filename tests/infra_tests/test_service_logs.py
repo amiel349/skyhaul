@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.client.redaction import Redactor
 from tests.infra.artifacts.publishing import ApprovedBinaries, TestArtifacts
-from tests.infra.artifacts.redaction import Redactor
 from tests.infra.artifacts.service_logs import ServiceLogCollector, filtered_lines
 from tests.infra_tests.conftest import Project
 

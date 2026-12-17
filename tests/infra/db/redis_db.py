@@ -14,8 +14,8 @@ from skyhaul_fleet_core.keys import (
 )
 from skyhaul_fleet_core.live_state import read_live_state
 
-from tests.infra.artifacts.framework_log import FrameworkLog
-from tests.infra.artifacts.redaction import Secret
+from tests.client.framework_log import FrameworkLog
+from tests.client.redaction import Secret
 
 
 @dataclass(frozen=True)

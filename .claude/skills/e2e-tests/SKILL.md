@@ -49,7 +49,7 @@ from __future__ import annotations
 import pytest
 from playwright.sync_api import expect  # the only name a test takes from Playwright
 
-from tests.infra.api.models import GeoPoint, MissionState
+from tests.client.models import GeoPoint, MissionState
 from tests.infra.drones.factory import DroneFactory, DroneReserve
 from tests.ui.infra.facade import UiSkyhaul  # a UI test; an API test takes Skyhaul
 
@@ -254,7 +254,7 @@ class TestStaffSession:
 `skyhaul.new_visitor()` is an anonymous visitor: a browser context of its own for every call (never shared, never reused by a rerun), no password and no session yet. **Opening `/` makes the app start the session by itself** and, with it, a five-drone patrol. `visitor.api` is that same session (the framework takes the access token the browser was given: no second login and no copied refresh cookie), `visitor.ui` is its tab, `visitor.user` the user the server made.
 
 ```python
-from tests.infra.api.models import SandboxState
+from tests.client.models import SandboxState
 
 visitor = skyhaul.new_visitor()
 fleet_page = visitor.ui.fleet.open()  # the app starts the session and the simulation
@@ -313,7 +313,7 @@ Never CSS classes, tags, structure or XPath. A hook that is missing is the front
 
 ## The API client and the API layer
 
-`tests/client` is the one client for every test that sends a request (it is `tests/infra/api` until the move of phase 2, step 1; the code samples below keep today's imports until then): the API layer (`services/*/tests/api/`) and both E2E suites (ADR 0028). It imports nothing from `tests/infra`, `tests/ui`, Playwright or a service. The API layer builds its own `skyhaul` fixture in `services/<svc>/tests/api/conftest.py` (served app on `127.0.0.1:0`, actors, its database access, the broker listener) and never imports `tests/infra`; E2E points the same client at the stack through its own `skyhaul`. The tests read the same way in both.
+`tests/client` is the one client for every test that sends a request: the API layer (`services/*/tests/api/`) and both E2E suites (ADR 0028). It imports nothing from `tests/infra`, `tests/ui`, Playwright or a service. The API layer builds its own `skyhaul` fixture in `services/<svc>/tests/api/conftest.py` (served app on `127.0.0.1:0`, actors, its database access, the broker listener) and never imports `tests/infra`; E2E points the same client at the stack through its own `skyhaul`. The tests read the same way in both.
 
 1. **No endpoint is written in a test.** A test calls domain methods (`dispatcher.api.missions.create(...)`) and never holds a path, a URL or an HTTP verb. The only path literals outside the route table are the probes in `tests/client/edge.py` (an unknown route, a trailing slash, an oversized body).
 2. **One domain method per route.** Routes and Socket.IO event names are generated from the OpenAPI spec (`operationId`, `x-socketio`) by `make contracts`; a domain method uses the route constant, never a string. A new endpoint gets its method in the same PR. Until the generated table lands (plan phase 2), a domain method may hold its path, and only a domain method.
@@ -464,7 +464,7 @@ from typing import ClassVar
 
 from playwright.sync_api import Locator, Page
 
-from tests.infra.api.client import Credentials
+from tests.client.client import Credentials
 from tests.ui.infra.pages.base import BasePage
 
 
@@ -530,8 +530,8 @@ self.missions = MissionsPanel(
 One class per domain in `tests/client/domains/`, added to `SkyhaulApi` in `tests/client/client.py`. Response models are in `tests/client/models.py`, with only the fields tests read. A list is always filtered to the test's own data. The path below is what a domain method holds until the generated route table lands (see "The API client and the API layer"); then it names the route constant instead.
 
 ```python
-from tests.infra.api.base import ApiBase
-from tests.infra.api.models import Mission
+from tests.client.base import ApiBase
+from tests.client.models import Mission
 
 
 class MissionsApi(ApiBase):

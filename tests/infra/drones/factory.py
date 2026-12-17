@@ -6,9 +6,9 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Final
 
-from tests.infra.api.domains.alerts import AlertsApi
-from tests.infra.api.domains.drones import DronesApi
-from tests.infra.api.models import Alert, Drone, GeoPoint
+from tests.client.domains.alerts import AlertsApi
+from tests.client.domains.drones import DronesApi
+from tests.client.models import Alert, Drone, GeoPoint
 from tests.infra.drones.fake import FULL_CHARGE_PCT, FakeDrone
 from tests.infra.drones.fleet import FakeFleet
 from tests.infra.namespace import Namespace, demo_center

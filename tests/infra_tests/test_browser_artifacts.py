@@ -12,10 +12,10 @@ from unittest.mock import MagicMock
 import pytest
 from playwright.sync_api import Error as PlaywrightError
 
+from tests.client.framework_log import FrameworkLog
+from tests.client.redaction import PLACEHOLDER, Redactor
 from tests.infra.artifacts.allure_redaction import WITHHELD, RedactingFileLogger
-from tests.infra.artifacts.framework_log import FrameworkLog
 from tests.infra.artifacts.publishing import ApprovedBinaries, TestArtifacts, safe_name
-from tests.infra.artifacts.redaction import PLACEHOLDER, Redactor
 from tests.infra_tests.conftest import Project
 from tests.ui.infra.browser_artifacts import BrowserArtifacts
 from tests.ui.infra.browser_log import BrowserLog

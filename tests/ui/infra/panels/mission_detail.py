@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from playwright.sync_api import Locator
 
-from tests.infra.api.models import Waypoint
+from tests.client.models import Waypoint
 from tests.ui.infra.panels.command_form import CommandForm
 from tests.ui.infra.widgets.chip import Chip
 from tests.ui.infra.widgets.confirm_dialog import ConfirmDialog

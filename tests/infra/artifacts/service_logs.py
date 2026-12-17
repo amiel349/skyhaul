@@ -19,9 +19,9 @@ from collections.abc import Callable, Collection
 from datetime import datetime, timedelta
 from typing import Final, Protocol
 
+from tests.client.redaction import Redactor
 from tests.infra.artifacts.leak_check import LeakCheck
 from tests.infra.artifacts.publishing import TestArtifacts
-from tests.infra.artifacts.redaction import Redactor
 
 ID_FIELDS: Final = ("correlation_id", "request_id")
 ALLOWED_FIELDS: Final = (

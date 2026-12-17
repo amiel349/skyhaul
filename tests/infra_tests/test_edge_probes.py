@@ -8,10 +8,10 @@ from unittest.mock import Mock
 
 import httpx
 
-from tests.infra.api.edge import API_BODY_LIMIT_BYTES, EdgeProbes, padded_json
-from tests.infra.api.transport import StaticToken
-from tests.infra.artifacts.framework_log import FrameworkLog
-from tests.infra.artifacts.redaction import Redactor, Secret
+from tests.client.edge import API_BODY_LIMIT_BYTES, EdgeProbes, padded_json
+from tests.client.framework_log import FrameworkLog
+from tests.client.redaction import Redactor, Secret
+from tests.client.transport import StaticToken
 
 
 def _canary(kind: str) -> str:

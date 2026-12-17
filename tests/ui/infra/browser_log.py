@@ -14,8 +14,8 @@ from typing import Final
 from playwright.sync_api import ConsoleMessage, Page, Request, Response
 from playwright.sync_api import Error as PlaywrightError
 
-from tests.infra.artifacts.framework_log import FrameworkLog
-from tests.infra.artifacts.redaction import Redactor
+from tests.client.framework_log import FrameworkLog
+from tests.client.redaction import Redactor
 
 CORRELATION_RESPONSE_HEADER: Final = "x-request-id"
 

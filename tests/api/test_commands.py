@@ -5,8 +5,8 @@ from __future__ import annotations
 
 import pytest
 
-from tests.infra.api.client import SkyhaulApi
-from tests.infra.api.models import Command, CommandStatus
+from tests.client.client import SkyhaulApi
+from tests.client.models import Command, CommandStatus
 from tests.infra.drones.factory import DroneFactory
 from tests.infra.drones.replies import Nack, NoReply
 from tests.infra.skyhaul import Databases, Skyhaul

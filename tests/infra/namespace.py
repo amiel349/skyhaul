@@ -20,7 +20,7 @@ from typing import Final, Protocol
 
 from skyhaul_fleet_core.namespaces import is_reserved
 
-from tests.infra.api.models import ApiModel, GeoPoint
+from tests.client.models import ApiModel, GeoPoint
 from tests.infra.utils.json_files import read_json
 
 NAMESPACE_RE: Final = re.compile(r"[a-z0-9]{1,16}")

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from tests.infra.api.models import Drone
+from tests.client.models import Drone
 from tests.infra.drones.fake import FakeDrone
 from tests.infra.drones.radio import DroneRadio
 

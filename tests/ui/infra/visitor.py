@@ -13,8 +13,8 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from tests.infra.api.client import ApiSessions, SkyhaulApi
-from tests.infra.api.models import Drone, Mission, MissionState, Sandbox, SandboxState, User
+from tests.client.client import ApiSessions, SkyhaulApi
+from tests.client.models import Drone, Mission, MissionState, Sandbox, SandboxState, User
 from tests.infra.missions import MissionWaits
 from tests.infra.visitor import Visitors, end_simulation
 from tests.infra.waiting import Waiter

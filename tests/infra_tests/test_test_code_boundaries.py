@@ -70,7 +70,7 @@ def plumbing_in(source: str) -> list[str]:
                 if imported.startswith("playwright"):
                     taken = set(names) if module else {imported}
                     problems += [f"imports {n} from Playwright" for n in taken - PLAYWRIGHT_NAMES]
-            if module.startswith("tests.infra"):
+            if module.startswith(("tests.infra", "tests.client")):
                 framework_classes |= {a.asname or a.name for a in node.names if a.name[0].isupper()}
         elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
             arguments = (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs)
@@ -411,7 +411,7 @@ def test_the_check_finds_the_files() -> None:
         "import tests.infra.settings",
         "from tests.conftest import namespace",
         "from tests.infra.waiting import Waiter\ndef test_x():\n    Waiter(timeout=1)",
-        "from tests.infra.api.client import ApiSessions as S\ndef test_x():\n    S(None)",
+        "from tests.client.client import ApiSessions as S\ndef test_x():\n    S(None)",
         "def test_x(page): pass",
         "def test_x(browser_scope): pass",
         "from playwright.sync_api import Page",
@@ -429,7 +429,7 @@ def test_the_check_refuses_plumbing(source: str) -> None:
 def test_the_check_allows_what_tests_are_meant_to_do() -> None:
     source = (
         "from playwright.sync_api import expect\n"
-        "from tests.infra.api.models import GeoPoint, StaffRole\n"
+        "from tests.client.models import GeoPoint, StaffRole\n"
         "from tests.infra.skyhaul import Skyhaul\n"
         "def test_x(skyhaul: Skyhaul, skyhaul_api, skyhaul_db, suite_drones):\n"
         "    skyhaul.new_actor(StaffRole.VIEWER)\n"

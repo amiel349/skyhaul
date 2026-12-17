@@ -14,8 +14,8 @@ from typing import Any, Final, LiteralString
 import psycopg
 from psycopg.rows import DictRow, dict_row
 
-from tests.infra.artifacts.framework_log import FrameworkLog
-from tests.infra.artifacts.redaction import Secret
+from tests.client.framework_log import FrameworkLog
+from tests.client.redaction import Secret
 
 Connection = psycopg.Connection[DictRow]
 
