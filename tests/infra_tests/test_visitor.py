@@ -40,6 +40,7 @@ from tests.ui.infra.visitor_access import VisitorAccess, VisitorNotEnteredError
 
 WEB = "http://web.test:28080"
 VISIT = "/api/v1/auth/visitor"
+WAIT_MS = Timeouts().event * 1000
 REFRESH = "/api/v1/auth/refresh"
 
 
@@ -106,7 +107,7 @@ class FakeBrowsers:
         self.made: list[VisitorBrowser] = []
 
     def visitor(self) -> VisitorBrowser:
-        access, context = VisitorAccess(self._redactor), MagicMock()
+        access, context = VisitorAccess(self._redactor, wait_ms=WAIT_MS), MagicMock()
         access.watch(context)
         self.listeners.append(context.on.call_args.args[1])
         browser = VisitorBrowser(Mock(), access)
@@ -507,7 +508,7 @@ class Scope:
         self.redactor = redactor
 
     def visitor(self):
-        access, context = VisitorAccess(self.redactor), MagicMock()
+        access, context = VisitorAccess(self.redactor, wait_ms=1000), MagicMock()
         access.watch(context)
         answer = MagicMock(url="http://web.test/api/v1/auth/visitor", status=201)
         answer.json.return_value = {
@@ -718,7 +719,7 @@ def report(tmp_path: Path) -> Report:
 def test_a_visitors_tokens_and_cookies_reach_no_log_or_artifact(report: Report) -> None:
     access_token, csrf, refresh = _canary("Access"), _canary("Csrf"), _canary("Refresh")
     context = MagicMock()
-    VisitorAccess(report.redactor).watch(context)
+    VisitorAccess(report.redactor, wait_ms=WAIT_MS).watch(context)
     BrowserSecrets(report.redactor).watch(context)
     answer = _answer(VISIT, access_token)
     answer.frame.page.context.cookies.return_value = [
@@ -753,11 +754,29 @@ def _unreadable(path: str) -> MagicMock:
     return answer
 
 
+def test_the_token_waits_for_an_answer_the_browser_got_before_its_handler_ran(
+    redactor: Redactor,
+) -> None:
+    """The page shows the app before Playwright has run the response handler: it runs only
+    during a Playwright call. ``bearer()`` makes that call, so the queued answer is handled."""
+    context = MagicMock()
+    access = VisitorAccess(redactor, wait_ms=WAIT_MS)
+    access.watch(context)
+    handler = context.on.call_args.args[1]
+    token = _canary("Access")
+    context.wait_for_event.side_effect = lambda *_a, **_k: handler(_answer(VISIT, token))
+
+    bearer = access.bearer()
+
+    assert bearer.reveal() == token
+    assert context.wait_for_event.call_args.kwargs["timeout"] == WAIT_MS
+
+
 def test_an_answer_that_issues_credentials_and_cannot_be_read_marks_the_capture_as_failed(
     redactor: Redactor,
 ) -> None:
     context = MagicMock()
-    access = VisitorAccess(redactor)
+    access = VisitorAccess(redactor, wait_ms=WAIT_MS)
     access.watch(context)
     assert access.capture_failed is False
 
@@ -772,7 +791,7 @@ def test_the_cookies_of_the_context_are_registered_whatever_happens_to_the_answe
     refresh = _canary("Refresh")
     context = MagicMock()
     context.cookies.return_value = [{"name": "skyhaul_refresh", "value": refresh}]
-    access = VisitorAccess(redactor)
+    access = VisitorAccess(redactor, wait_ms=WAIT_MS)
     access.watch(context)
     answer = _unreadable(VISIT)
     answer.frame.page.context.cookies.side_effect = PlaywrightError("the frame is gone")
@@ -787,7 +806,7 @@ def test_a_context_whose_cookies_cannot_be_read_marks_the_capture_as_failed(
 ) -> None:
     context = MagicMock()
     context.cookies.side_effect = PlaywrightError("the context closed")
-    access = VisitorAccess(redactor)
+    access = VisitorAccess(redactor, wait_ms=WAIT_MS)
     access.watch(context)
 
     context.on.call_args.args[1](_answer(VISIT, _canary("Access")))

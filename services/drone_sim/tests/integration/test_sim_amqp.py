@@ -312,13 +312,16 @@ def test_signal_with_messages_in_flight_exits_0_within_10s_with_the_outbox_drain
     assert elapsed < 10.0
     (stopped,) = [line for line in sim.logs() if line["msg"] == "simulator stopped"]
     assert stopped["dropped"] == 0
-    # Everything acked was answered; everything else was requeued and is answered by the
+    # Everything the first instance published arrived: its replies, and the heartbeats it had
+    # time to send (``published`` counts both; a loaded runner gives it time for one).
+    client.wait_received(stopped["published"])
+    answered = [r.command_msg_id for r in client.replies]
+    # Everything acked was answered once; everything else was requeued and is answered by the
     # next instance. Nothing is lost.
-    answered = {r.command_msg_id for r in client.wait_replies(stopped["published"])}
     start_sim([drone])
     client.wait_replies(total, timeout_s=60)
     assert {r.command_msg_id for r in client.replies} == set(sent)
-    assert len(answered) == stopped["published"]
+    assert len(answered) == len(set(answered))
 
 
 def test_unreachable_broker_at_startup_exits_non_zero_with_a_clear_log(

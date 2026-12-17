@@ -118,8 +118,11 @@ class SimProcess:
     control: ControlClient
 
     def logs(self) -> list[dict[str, Any]]:
-        lines = self.log_path.read_text(errors="replace").splitlines()
-        return [json.loads(line) for line in lines if line.startswith("{")]
+        """The JSON lines the simulator has finished writing. The last line is skipped until
+        its newline arrives: the process may be writing it while the test reads."""
+        text = self.log_path.read_text(errors="replace")
+        complete = text[: text.rfind("\n") + 1]
+        return [json.loads(line) for line in complete.splitlines() if line.startswith("{")]
 
     def has_logged(self, msg: str) -> bool:
         return any(line.get("msg") == msg for line in self.logs())
@@ -163,6 +166,8 @@ def start_sim(broker: Broker, tmp_path: Path) -> Iterator[StartSim]:
             "SIM_CONTROL_PORT": str(port),
             **env,
         }
+        # One file: the JSON log lines are on stderr (skyhaul_drone_sim.logs). A traceback
+        # is not JSON and is skipped by logs(); the failure messages show the whole file.
         log_file = log_path.open("wb")
         process = subprocess.Popen(  # noqa: S603 - our own interpreter and module
             [sys.executable, "-m", module], env=environ, stderr=log_file, stdout=log_file

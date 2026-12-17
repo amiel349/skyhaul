@@ -40,6 +40,11 @@ class ApiError(Exception):
         self.correlation_id = correlation_id
 
 
+class ServerError(ApiError):
+    """A 5xx answer the test did not expect: a bug of the server, never retried (the
+    selection plugin's rerun marker excludes it), so a rerun cannot hide it."""
+
+
 class TokenSource(Protocol):
     def bearer(self) -> Secret: ...
 
@@ -137,7 +142,8 @@ class HttpTransport:
         )
         if failed:
             detail = self._log.redact(str(error.get("detail", error.get("message", ""))))
-            raise ApiError(method, path, response.status_code, code, detail, correlation_id)
+            error_type = ServerError if response.status_code >= 500 else ApiError
+            raise error_type(method, path, response.status_code, code, detail, correlation_id)
         return answer
 
     def probe(self, method: str, path: str, *, content: bytes | None = None) -> ProbeAnswer:

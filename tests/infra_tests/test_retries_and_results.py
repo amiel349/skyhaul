@@ -96,6 +96,35 @@ def test_a_flaky_fixture_makes_the_test_flaky(project: Project, workers: list[st
     assert found == {"test_setup": Outcome.FLAKY, "test_teardown": Outcome.FLAKY}
 
 
+SERVER_ERRORS = (
+    FIRST_TIME
+    + """
+from tests.infra.api.transport import ApiError, ServerError
+
+def test_server_error_once():
+    if first_time("server"):
+        raise ServerError("POST", "/api/v1/sandbox", 500, "internal_error", "boom", "c-1")
+
+def test_refusal_once():
+    if first_time("refusal"):
+        raise ApiError("POST", "/api/v1/sandbox", 409, "sandbox_active", "busy", "c-2")
+"""
+)
+
+
+def test_a_server_error_fails_at_once_while_a_refusal_is_retried(project: Project) -> None:
+    """A rerun hid a 500 from POST /sandbox (run 49495716496, issue #319)."""
+    project.write("tests/api/test_server.py", SERVER_ERRORS)
+
+    project.run("--skyhaul-retries", "--skyhaul-results=out/results.json")
+
+    found = {name: (r.outcome, r.attempts) for name, r in _results(project).items()}
+    assert found == {
+        "test_server_error_once": (Outcome.FAILED, 1),
+        "test_refusal_once": (Outcome.FLAKY, 2),
+    }
+
+
 def test_retries_are_off_unless_asked_for(project: Project) -> None:
     project.write("tests/api/test_sample.py", TESTS)
 
