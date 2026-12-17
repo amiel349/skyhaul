@@ -2,18 +2,18 @@
 
 import uuid
 from collections.abc import Callable
-from concurrent.futures import Future
-from typing import Any
+from dataclasses import dataclass
 
 import pytest
-from api_support.skyhaul_client import Actor
+from api_support.fake_publisher import ScriptedPublisher
+from api_support.skyhaul_client import SkyhaulClient
 from flask import Flask
 from skyhaul_api.commands.publisher import Outcome
-from skyhaul_api.commands.routes import PUBLISHER_KEY
 from skyhaul_api.missions import service
-from skyhaul_fleet_core.models import Drone, Mission
+from skyhaul_fleet_core.models import Drone, Mission, Role, User
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from stack_support import Stack
 from werkzeug.test import TestResponse
 
 pytestmark = pytest.mark.integration
@@ -27,12 +27,36 @@ def drone_id(db_session: Session) -> str:
     return drone_id
 
 
+@dataclass(frozen=True)
+class Broker:
+    """An app whose command publisher answers from a script, and a dispatcher signed in to it."""
+
+    publisher: ScriptedPublisher
+    client: SkyhaulClient
+
+
 @pytest.fixture
-def launch(dispatcher: Actor, drone_id: str) -> Callable[[str], TestResponse]:
+def broker(
+    request: pytest.FixtureRequest,
+    stack: Stack,
+    make_app: Callable[..., Flask],
+    make_user: Callable[[Role], User],
+    password: str,
+) -> Broker:
+    """The outcomes come from ``@pytest.mark.parametrize("broker", [...], indirect=True)``; a
+    test that sends nothing needs none."""
+    publisher = ScriptedPublisher(getattr(request, "param", ()))
+    client = SkyhaulClient(make_app(stack.config(), publisher=publisher))
+    client.sign_in(make_user(Role.DISPATCHER).email, password)
+    return Broker(publisher, client)
+
+
+@pytest.fixture
+def launch(broker: Broker, drone_id: str) -> Callable[[str], TestResponse]:
     key = str(uuid.uuid4())
 
     def post(expected: str) -> TestResponse:
-        return dispatcher.client.mission.create(
+        return broker.client.mission.create(
             {
                 "drone_id": drone_id,
                 "waypoints": [{"lat": 32.01, "lon": 34.8, "altitude_m": 40}],
@@ -52,23 +76,6 @@ def landed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(service, "live_states", lambda ids: [{"flight_state": next(states)}])
 
 
-@pytest.fixture
-def broker(
-    api_app: Flask, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
-) -> list[tuple[str, str]]:
-    sent: list[tuple[str, str]] = []
-    results = iter(request.param)
-
-    def submit(message: Any, body: bytes) -> Future[Outcome]:
-        sent.append((message.type.value, message.msg_id))
-        future: Future[Outcome] = Future()
-        future.set_result(next(results))
-        return future
-
-    monkeypatch.setattr(api_app.extensions[PUBLISHER_KEY], "submit", submit)
-    return sent
-
-
 @pytest.mark.usefixtures("landed")
 def test_precondition_mismatch_creates_no_mission(
     launch: Callable[[str], TestResponse], db_session: Session, drone_id: str
@@ -82,10 +89,10 @@ def test_precondition_mismatch_creates_no_mission(
 @pytest.mark.usefixtures("landed")
 @pytest.mark.parametrize("broker", [(Outcome.CONFIRMED, Outcome.CONFIRMED)], indirect=True)
 def test_launch_publishes_the_sequence_from_the_checked_state(
-    launch: Callable[[str], TestResponse], broker: list[tuple[str, str]]
+    launch: Callable[[str], TestResponse], broker: Broker
 ) -> None:
     assert launch("LANDED").status_code == 201
-    assert [kind for kind, _ in broker] == ["ARM", "START_MISSION"]
+    assert [kind for kind, _ in broker.publisher.sent] == ["ARM", "START_MISSION"]
 
 
 @pytest.mark.usefixtures("landed")
@@ -99,7 +106,7 @@ def test_launch_publishes_the_sequence_from_the_checked_state(
 )
 def test_partial_launch_identifies_the_confirmed_command(
     launch: Callable[[str], TestResponse],
-    broker: list[tuple[str, str]],
+    broker: Broker,
     uncertain: str,
     db_session: Session,
     drone_id: str,
@@ -110,20 +117,20 @@ def test_partial_launch_identifies_the_confirmed_command(
     assert response.headers["X-Mission-Id"] == str(
         db_session.scalar(select(Mission.id).where(Mission.drone_id == drone_id))
     )
-    assert response.headers["X-Confirmed-Command-Ids"] == broker[0][1]
+    assert response.headers["X-Confirmed-Command-Ids"] == broker.publisher.sent[0][1]
     assert response.headers["X-Dispatch-Uncertain"] == uncertain
 
 
 @pytest.mark.usefixtures("landed")
 @pytest.mark.parametrize("broker", [(Outcome.CONFIRMED, Outcome.EXPIRED)], indirect=True)
 def test_partial_launch_replay_returns_previous_command_without_dispatch(
-    launch: Callable[[str], TestResponse], broker: list[tuple[str, str]]
+    launch: Callable[[str], TestResponse], broker: Broker
 ) -> None:
     original = launch("LANDED")
     replay = launch("LANDED")
 
     assert replay.status_code == 503
     assert replay.headers["X-Mission-Id"] == original.headers["X-Mission-Id"]
-    assert replay.headers["X-Confirmed-Command-Ids"] == broker[0][1]
+    assert replay.headers["X-Confirmed-Command-Ids"] == broker.publisher.sent[0][1]
     assert replay.headers["X-Dispatch-Uncertain"] == "true"
-    assert len(broker) == 2
+    assert len(broker.publisher.sent) == 2

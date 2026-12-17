@@ -140,14 +140,13 @@ def test_a_start_answers_starting_and_patrols_wait_for_every_first_heartbeat(
     assert current["idle_expires_at"] is not None
 
 
+@pytest.mark.parametrize("sandbox_settings", [{"sandbox_heartbeat_timeout_s": 0.5}], indirect=True)
 def test_a_heartbeat_timeout_ends_failed_and_resets_the_namespace(
     sandboxes: Sandboxes,
     make_actor: MakeActor,
     db_session: Session,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     sandboxes.control.heartbeats = False  # the drones never report
-    monkeypatch.setattr(sandboxes.manager, "_heartbeat_timeout_s", 0.5)
     visitor = make_actor(Role.VISITOR)
     namespace = started(visitor.client.sandbox.start({"drone_count": 1}))["namespace"]
     sandboxes.settle()

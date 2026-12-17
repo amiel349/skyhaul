@@ -13,6 +13,7 @@ import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from typing import Any
 
 import pytest
 from api_support.fake_control import FakeControl
@@ -51,12 +52,19 @@ def api_app(stack: Stack) -> Iterator[Flask]:
 
 @pytest.fixture
 def make_app() -> Iterator[Callable[..., Flask]]:
-    """Builds an API app from a config (and a clock, when the test moves time); every app is
-    stopped after the test, also a failed one."""
+    """Builds an API app from a config. The seams of ``create_app`` are keywords: ``clock`` when
+    the test moves time, ``publisher`` for a scripted or counting one, ``sandbox_control`` for a
+    fake simulator. Every app is stopped after the test, also a failed one."""
     apps: list[Flask] = []
 
-    def make(config: Config, clock: Clock | None = None) -> Flask:
-        app = create_app(config, clock=clock)
+    def make(
+        config: Config,
+        clock: Clock | None = None,
+        *,
+        publisher: Any = None,
+        sandbox_control: Any = None,
+    ) -> Flask:
+        app = create_app(config, publisher, sandbox_control, clock)
         apps.append(app)
         return app
 
@@ -64,6 +72,7 @@ def make_app() -> Iterator[Callable[..., Flask]]:
     for app in apps:
         app.extensions[PUBLISHER_KEY].stop()
         stop_realtime(app)
+        stop_sandboxes(app)
 
 
 @pytest.fixture
@@ -94,10 +103,12 @@ def switch_on_sandboxes(
     _end_live_sandboxes(stack)
     config = replace(
         app.extensions["skyhaul.config"],
-        sandbox_enabled=True,
-        sandbox_reaper_s=3600,
-        sandbox_heartbeat_timeout_s=HEARTBEAT_TIMEOUT_S,
-        **settings,
+        **{
+            "sandbox_enabled": True,
+            "sandbox_reaper_s": 3600,
+            "sandbox_heartbeat_timeout_s": HEARTBEAT_TIMEOUT_S,
+            **settings,
+        },
     )
     monkeypatch.setitem(app.extensions, "skyhaul.config", config)
     control = FakeControl(stack.redis_url)
@@ -122,8 +133,20 @@ def switch_on_sandboxes(
 
 
 @pytest.fixture
-def sandboxes(api_app: Flask, stack: Stack, monkeypatch: pytest.MonkeyPatch) -> Iterator[Sandboxes]:
-    with switch_on_sandboxes(api_app, stack, monkeypatch) as on:
+def sandbox_settings(request: pytest.FixtureRequest) -> dict[str, object]:
+    """Config values for ``sandboxes``; a test sets them with
+    ``@pytest.mark.parametrize("sandbox_settings", [{...}], indirect=True)``."""
+    return dict(getattr(request, "param", {}))
+
+
+@pytest.fixture
+def sandboxes(
+    api_app: Flask,
+    stack: Stack,
+    monkeypatch: pytest.MonkeyPatch,
+    sandbox_settings: dict[str, object],
+) -> Iterator[Sandboxes]:
+    with switch_on_sandboxes(api_app, stack, monkeypatch, **sandbox_settings) as on:
         yield on
 
 
