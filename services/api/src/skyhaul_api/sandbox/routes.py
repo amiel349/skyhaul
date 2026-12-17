@@ -164,7 +164,8 @@ def get_sandbox_challenge() -> Response:
         "(SANDBOX_ENABLED=false). With the human check on (GET /sandbox/challenge is 200), a "
         "visitor's start needs challenge_token: 403 challenge_failed when it is missing or "
         "Cloudflare rejects it, 503 challenge_unavailable when Cloudflare cannot be asked; "
-        "nothing starts either way. Staff are not checked. ADR 0019, issue #314."
+        "nothing starts either way; after 10 refused checks a minute from one address, 429 "
+        "rate_limited. Staff are not checked. ADR 0019, issue #314."
     ),
     parameters=[REQUEST_ID_PARAMETER],
     requestBody=json_body("SandboxStart"),
