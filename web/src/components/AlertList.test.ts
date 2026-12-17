@@ -4,11 +4,11 @@ import { describe, expect, it } from "vitest";
 import { alertFaketory, commandFaketory, droneFaketory, liveStateFaketory } from "../../tests/faketories";
 import { THEMES, axeViolations, useTheme } from "../../tests/axe";
 import { fakeDb } from "../../tests/fake-db";
+import { fakeSocket } from "../../tests/fake-socket";
 import { alertEndpoints, commandEndpoints } from "../../tests/fake-endpoints";
 import { renderComponent } from "../../tests/render";
 import { worker } from "../../tests/worker";
 import { useAlertsStore } from "../stores/alerts";
-import { useCommandsStore } from "../stores/commands";
 import { useConnectionStore } from "../stores/connection";
 import { useFleetStore } from "../stores/fleet";
 import { useSelectionStore } from "../stores/selection";
@@ -20,7 +20,7 @@ const A1 = "00000000-0000-4000-8000-0000000000a1";
 const A2 = "00000000-0000-4000-8000-0000000000a2";
 const A3 = "00000000-0000-4000-8000-0000000000a3";
 
-const render = (role: "dispatcher" | "viewer" = "dispatcher") => renderComponent(AlertList, { user: { role } });
+const render = (role: "dispatcher" | "viewer" = "dispatcher") => renderComponent(AlertList, { user: { role }, realtime: true });
 const rows = () => page.getByRole("listitem");
 const tray = () => page.getByRole("region", { name: "Alerts" });
 const toggle = () => page.getByRole("button", { name: /open|critical/ });
@@ -143,10 +143,10 @@ describe("AlertList", () => {
 
   it("puts a raised alert at the top without a reload", async () => {
     fakeDb.alerts.add(alertOf({ id: A1, message: "Old one", raised_at: "2026-01-01T00:00:00Z" }));
-    const { pinia } = await render();
+    await render();
     await expect.element(page.getByText("Old one")).toBeInTheDocument();
 
-    useAlertsStore(pinia).applyUpdate(
+    fakeSocket.push("alert.updated",
       alertOf({ id: A2, message: "Fresh one", raised_at: "2026-01-01T00:10:00Z" }),
     );
 
@@ -155,12 +155,12 @@ describe("AlertList", () => {
 
   it("opens itself for a new unacknowledged critical alert and announces it politely, without moving the focus", async () => {
     fakeDb.alerts.add(alertOf({ id: A1, message: "Old one", ...acked }));
-    const { pinia } = await render();
+    await render();
     await expect.element(toggle()).toHaveAttribute("aria-expanded", "false"); // everything open is acknowledged
     const button = page.getByRole("button", { name: /open/ }).element() as HTMLElement;
     button.focus();
 
-    useAlertsStore(pinia).applyUpdate(
+    fakeSocket.push("alert.updated",
       alertOf({ id: A2, code: "GEOFENCE_BREACH", message: "Outside the area" }),
     );
 
@@ -213,10 +213,10 @@ describe("AlertList", () => {
 
   it("does not open for a new warning while the dispatcher has the tray folded", async () => {
     fakeDb.alerts.add(alertOf({ id: A1, message: "Old one" }));
-    const { pinia } = await render();
+    await render();
     await userEvent.click(toggle());
 
-    useAlertsStore(pinia).applyUpdate(alertOf({ id: A2, severity: "WARNING", message: "Another warning" }));
+    fakeSocket.push("alert.updated", alertOf({ id: A2, severity: "WARNING", message: "Another warning" }));
 
     await expect.element(page.getByText(/^2 open/)).toBeInTheDocument();
     await expect.element(page.getByText("Another warning")).not.toBeInTheDocument();
@@ -302,10 +302,10 @@ describe("AlertList", () => {
 
   it("drops the row and the count when someone else removes an alert", async () => {
     fakeDb.alerts.add(alertOf({ id: A1, message: "Goes away" }), alertOf({ id: A2, message: "Stays here" }));
-    const { pinia } = await render();
+    await render();
     await expect.element(page.getByText(/^2 open/)).toBeInTheDocument();
 
-    useAlertsStore(pinia).applyRemoved([A1]);
+    fakeSocket.push("alert.removed", { ids: [A1] });
 
     await expect.element(page.getByText("Goes away")).not.toBeInTheDocument();
     await expect.element(page.getByText("Stays here")).toBeInTheDocument();
@@ -364,14 +364,13 @@ describe("AlertList", () => {
 
   it("Go home sends RETURN_HOME, follows the reply on the alert, and leaves the alert as it was", async () => {
     fakeDb.alerts.add(alertOf({ id: A1 }));
-    const { pinia } = await render();
+    await render();
 
     await userEvent.click(goHome());
 
     await expect.element(page.getByText("Go home sent. Waiting for the drone.")).toBeInTheDocument();
     expect(fakeDb.commands.requests.map((r) => [r.droneId, r.body])).toEqual([["d1", { type: "RETURN_HOME", payload: {} }]]);
-    // What command.updated does.
-    useCommandsStore(pinia).applyUpdate(
+    fakeSocket.push("command.updated",
       commandFaketory.build({ id: "cmd-1", drone_id: "d1", type: "RETURN_HOME", status: "ACKED" }),
     );
     await expect.element(page.getByText("The drone accepted Go home.")).toBeInTheDocument();
@@ -383,13 +382,13 @@ describe("AlertList", () => {
 
   it("holds both battery actions pending, then permits retry after a refusal", async () => {
     fakeDb.alerts.add(alertOf({ id: A1 }), alertOf({ id: A2, code: "CRITICAL_BATTERY", severity: "CRITICAL" }));
-    const { pinia } = await render();
+    await render();
 
     await userEvent.click(goHome());
     await expect.element(page.getByText("Go home sent. Waiting for the drone.")).toBeInTheDocument();
     await expect.element(goHome()).toHaveAttribute("aria-busy", "true");
     await expect.element(goHome("CRITICAL_BATTERY")).toHaveAttribute("aria-busy", "true");
-    useCommandsStore(pinia).applyUpdate(
+    fakeSocket.push("command.updated",
       commandFaketory.build({ id: "cmd-1", type: "RETURN_HOME", status: "NACKED", nack_reason: "INVALID_STATE" }),
     );
 

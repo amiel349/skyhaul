@@ -9,12 +9,17 @@ import { useMissionsStore } from "../stores/missions";
 import { worker } from "../../tests/worker";
 import { renderComponent } from "../../tests/render";
 import { fakeDb } from "../../tests/fake-db";
+import { fakeSocket } from "../../tests/fake-socket";
 import { liveStateFaketory } from "../../tests/faketories";
 import { commandEndpoints } from "../../tests/fake-endpoints";
 import CommandForm from "./CommandForm.vue";
 
 async function renderForm(linkLost = false) {
-  const { pinia } = await renderComponent(CommandForm, { props: { droneId: "d1", linkLost, liveState: null } });
+  const { pinia } = await renderComponent(CommandForm, {
+    props: { droneId: "d1", linkLost, liveState: null },
+    user: { role: "dispatcher" },
+    realtime: true,
+  });
   return useCommandsStore(pinia);
 }
 
@@ -22,6 +27,8 @@ async function renderForm(linkLost = false) {
 async function renderFor(over: Parameters<typeof liveStateFaketory.build>[0]) {
   const view = await renderComponent(CommandForm, {
     props: { droneId: "d1", linkLost: false, liveState: liveStateFaketory.build(over) },
+    user: { role: "dispatcher" },
+    realtime: true,
   });
   const connection = useConnectionStore(view.pinia);
   connection.set("live");
@@ -29,7 +36,11 @@ async function renderFor(over: Parameters<typeof liveStateFaketory.build>[0]) {
 }
 
 async function renderGoTo() {
-  const { pinia } = await renderComponent(CommandForm, { props: { droneId: "d1", linkLost: false, liveState: null } });
+  const { pinia } = await renderComponent(CommandForm, {
+    props: { droneId: "d1", linkLost: false, liveState: null },
+    user: { role: "dispatcher" },
+    realtime: true,
+  });
   await choose("GOTO");
   return useMapPickStore(pinia);
 }
@@ -94,19 +105,18 @@ describe("CommandForm", () => {
   });
 
   it("shows the first refusal once, even when later steps report first", async () => {
-    const { view } = await renderFor({ flight_state: "LANDED" });
+    await renderFor({ flight_state: "LANDED" });
     await fillFlyTo();
     await flyToButton().click();
     await expect.element(page.getByText("Arm sent. Waiting for the drone.")).toBeVisible();
     const [arm, ...remaining] = fakeDb.commands.forDrone("d1");
     expect.assert(arm);
-    const commands = useCommandsStore(view.pinia);
 
     for (const command of remaining) {
-      commands.applyUpdate({ ...command, status: "NACKED", nack_reason: "INVALID_STATE" });
+      fakeSocket.push("command.updated", { ...command, status: "NACKED", nack_reason: "INVALID_STATE" });
     }
     await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
-    commands.applyUpdate({ ...arm, status: "NACKED", nack_reason: "BATTERY_TOO_LOW" });
+    fakeSocket.push("command.updated", { ...arm, status: "NACKED", nack_reason: "BATTERY_TOO_LOW" });
 
     await expect.element(page.getByRole("alert")).toHaveTextContent(
       "The drone refused Arm. Battery too low. The remaining steps were refused.",
@@ -317,8 +327,7 @@ describe("CommandForm", () => {
 
     await expect.element(page.getByTestId("command-result")).toMatchTextContent("Waiting for the drone");
     const id = fakeDb.commands.forDrone("d1")[0]!.id;
-    const commands = useCommandsStore();
-    commands.applyUpdate(commandFaketory.build({ id, type: "GOTO", status: "NACKED", nack_reason: "MISSION_ACTIVE" }));
+    fakeSocket.push("command.updated", commandFaketory.build({ id, type: "GOTO", status: "NACKED", nack_reason: "MISSION_ACTIVE" }));
     await expect.element(page.getByRole("alert")).toMatchTextContent("Mission active");
     await expect.element(field("Altitude (m)")).toHaveValue("30");
     expect(pick.target).toEqual({ lat: 32.1, lon: 34.8, altitude_m: 30 });
@@ -326,7 +335,7 @@ describe("CommandForm", () => {
     await send().click();
     await expect.element(page.getByTestId("command-result")).toMatchTextContent("Waiting for the drone");
     const retry = fakeDb.commands.forDrone("d1").find((row) => row.id !== id)!;
-    commands.applyUpdate(commandFaketory.build({ id: retry.id, type: "GOTO", status: "ACKED" }));
+    fakeSocket.push("command.updated", commandFaketory.build({ id: retry.id, type: "GOTO", status: "ACKED" }));
     await expect.poll(() => pick.target).toBeNull();
   });
 
@@ -474,7 +483,7 @@ describe("CommandForm", () => {
     await userEvent.fill(field("Altitude (m)"), "30");
     await send().click();
     await expect.element(page.getByTestId("command-result")).toMatchTextContent("Waiting for the drone");
-    useCommandsStore(view.pinia).applyUpdate(commandFaketory.build({ id: "cmd-1", type: "GOTO", status: "ACKED" }));
+    fakeSocket.push("command.updated", commandFaketory.build({ id: "cmd-1", type: "GOTO", status: "ACKED" }));
     await expect.element(page.getByTestId("command-result")).toMatchTextContent("accepted Go to");
     await userEvent.fill(field("Latitude (deg)"), "32.2");
 
@@ -504,14 +513,18 @@ describe("CommandForm", () => {
   });
 
   it("shows the result of the command just sent under Send, and follows it to the drone's answer", async () => {
-    const { pinia } = await renderComponent(CommandForm, { props: { droneId: "d1", linkLost: false, liveState: null } });
+    await renderComponent(CommandForm, {
+    props: { droneId: "d1", linkLost: false, liveState: null },
+    user: { role: "dispatcher" },
+    realtime: true,
+  });
     await userEvent.click(quick("Return home"));
 
     await userEvent.click(send());
 
     await expect.element(page.getByText("Return home sent. Waiting for the drone.")).toBeInTheDocument();
     const id = fakeDb.commands.forDrone("d1")[0]!.id;
-    useCommandsStore(pinia).applyUpdate(commandFaketory.build({ id, drone_id: "d1", type: "RETURN_HOME", status: "NACKED", nack_reason: "INVALID_STATE", nack_detail: "not flying" }));
+    fakeSocket.push("command.updated", commandFaketory.build({ id, drone_id: "d1", type: "RETURN_HOME", status: "NACKED", nack_reason: "INVALID_STATE", nack_detail: "not flying" }));
     await expect.element(page.getByRole("alert")).toMatchTextContent("The drone refused Return home. Invalid flight state: not flying");
   });
 
