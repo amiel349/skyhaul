@@ -28,7 +28,7 @@ Evidence: [`docs/reviews/2026-12-test-architecture-review.md`](../reviews/2026-1
 | **Concurrency** | `services/drone_sim/tests/concurrency/` | threads on shared state | none | the jobs board, publisher-only-sends, shutdown |
 | **Contract** | `contracts/tests/` | schemas, specs, generated code | none | the JSON Schemas and golden examples (`contracts/examples/`), the OpenAPI spec equals the app, generated types and routes up to date |
 | **Integration** | `services/<svc>/tests/integration/` | **production functions and classes, directly** | Postgres, Redis or RabbitMQ (Testcontainers) | only what a request cannot show: migrations, constraints, DB roles, `EXPLAIN`, publisher confirms, acks, redelivery, dead-letter, Redis expiry and ACLs, races on locks and stale objects. For the ingestor and the simulator, which have no HTTP: messages in, rows, keys and messages out |
-| **API** | `services/<svc>/tests/api/` for the services with HTTP: `api`, `copilot`, `drone_sim` (control API) | **HTTP and Socket.IO only**, through the `tests/infra` client, against the app served on `127.0.0.1:0` | Postgres, Redis, RabbitMQ | every rule of every endpoint: status, body, validation, permissions per role, tenant and visitor isolation, idempotency, rate limits, audit, push rooms; the command the API publishes |
+| **API** | `services/<svc>/tests/api/` for the services with HTTP: `api`, `copilot`, `drone_sim` (control API) | **HTTP and Socket.IO only**, through the `tests/client` client, against the app served on `127.0.0.1:0` | Postgres, Redis, RabbitMQ | every rule of every endpoint: status, body, validation, permissions per role, tenant and visitor isolation, idempotency, rate limits, audit, push rooms; the command the API publishes |
 | **E2E API** | `tests/api/` (target `tests/e2e/api/`) | the deployed stack over HTTP and Socket.IO | the compose stack, fake drones, the simulator | flows that cross services (command ACK, NACK, timeout, link loss; mission lifecycle; isolation smoke) and the edge (nginx, CSP, body limit, proxy) |
 | **E2E UI** | `tests/ui/` (target `tests/e2e/ui/`) | a browser on the deployed stack | the stack plus the web app behind nginx | 10 to 15 critical journeys |
 | **Web unit** | next to the source, `*.test.ts` (jsdom) | a store, composable or function | none | merge rules, filters, formatting |
@@ -38,22 +38,25 @@ Smoke (after a deploy), stress (200 drones) and real-model evals are CI jobs, no
 
 The **command loop** is split across three layers:
 
-- **API:** `POST /commands` publishes the right message. A small broker listener in `tests/infra` reads it; there is no drone and no ingestor.
+- **API:** `POST /commands` publishes the right message. A small broker listener in the API layer's own support code reads it; there is no drone and no ingestor.
 - **Ingestor integration:** a reply becomes the right row, key and push. A late ACK wins once; a NACK never moves a command back; the sweep times out on the clock.
 - **E2E API:** the round trip, one test per outcome.
 
-## The shared test code: `tests/infra`
+## The shared test code: `tests/client`, and `tests/infra` for E2E
 
-`tests/infra` is today's E2E framework core. It never imports Playwright (ADR 0021 §20, `test_layers.py`). It becomes the shared code of the API layer and E2E, and `services/api/tests/api_support` is deleted. The browser layer stays in `tests/ui/infra`.
+[ADR 0028](../adr/0028-shared-test-client.md). The one client is its own package, `tests/client`. It imports nothing from `tests/infra`, `tests/ui`, Playwright or a service package, so the API layer can use it without reaching the E2E framework. `tests/infra` stays the E2E framework core (stack, fake drones, simulator, waits, artifacts) and builds on `tests/client`; the browser layer stays in `tests/ui/infra`. `services/api/tests/api_support` is deleted when the last domain moves. `test_layers.py` checks the directions: `tests/client` imports no other test package, and `services/*/tests/api/` imports nothing from `tests/infra` or `tests/ui`.
 
-- **One client** (`tests/infra/api`), on httpx, with typed models, the correlation id and the redacted log. The API layer and E2E use it the same way. Only `base_url` differs: the served app or the stack.
-- **Routes are generated** from the OpenAPI spec into `tests/infra/api/routes.py`, keyed by `operationId` (42 today). **Event names** are generated from the spec's `x-socketio` section. `make contracts` does both, and `make contracts-check` fails on drift.
+**The API layer has its own `skyhaul` fixture**, from `services/<svc>/tests/api/conftest.py`: actors and `api` built from `tests/client`, the app served from `create_app` on `127.0.0.1:0`, its own database access and the broker listener. It has no drones, simulator or browser. The E2E and UI `skyhaul` fixtures stay where they are. A test reads the same in every layer; the folder and the annotation say which.
+
+- **One client** (`tests/client`), on httpx, with typed models, the correlation id and the redacted log. The API layer and E2E use it the same way. Only `base_url` differs: the served app or the stack.
+- **Routes are generated** from the OpenAPI spec into `tests/client/routes.py`, keyed by `operationId` (42 today). **Event names** are generated from the spec's `x-socketio` section. `make contracts` does both, and `make contracts-check` fails on drift.
 - **One domain method per route.** Domain methods use only the generated route constants. A self-test fails when a route has no method, or more than one.
 - **Success returns a model.** A method whose caller needs a response header returns a small typed result that carries it.
 - **Refusals raise `ApiError`**, with status, code, detail, request id and headers. Tests use `with refused(403, "forbidden"):`, built on `pytest.raises`. An invalid body for a validation test goes through `body=`. Headers are named parameters (`idempotency_key=`).
-- **Probes that need a path no route has** (an unknown route, a trailing slash, an oversized body) are methods of `tests/infra/api/edge.py`. That file is the only place outside `routes.py` that holds a path literal.
+- **Probes that need a path no route has** (an unknown route, a trailing slash, an oversized body) are methods of `tests/client/edge.py`. That file is the only place outside `routes.py` that holds a path literal.
 - **Auth goes through the API**: `/auth/login` for staff, `/auth/visitor` for a visitor. No test mints a token.
 - **Isolation in the API layer** follows ADR 0004: a namespace and unique users per test, containers once per session, safe under xdist.
+- **E2E database writes** (ADR 0028). `tests/infra/db` already has the real Postgres and Redis clients with named read queries; there is no separate mocker. When a test needs state no endpoint or fake drone can create, or that costs real minutes to reach, the PR adds a named write method there, on its own write-capable connection (settings only `tools/e2e_stack.py` sets, loopback hosts only). A test never writes SQL or a raw Redis command, each method states why it exists, and a Redis method touches only a key no running service writes for that test (the ingestor writes `drone:<id>` for any drone of the namespace, issue #149).
 
 ## Seams in the product
 
@@ -108,10 +111,12 @@ Every phase is a few small PRs that keep `make check`, `make test-integration` a
 
 ### Phase 2 · One client (M)
 
-1. Generate `routes.py` and the event names from the spec. Domain methods use the route constants. Add the self-tests: every route has one method, no path literal in a test or domain, the generated files are up to date.
-2. Add `refused`, `body=`, the typed `ApiError` with headers, and the needed domain methods to `tests/infra/api`.
-3. Add a served-app fixture (`create_app` on `127.0.0.1:0`, as `test_realtime.py:75` does) and the broker command listener.
-4. Write ADR 0028: `tests/infra` is shared by the API layer and E2E. It amends ADR 0021, whose `e2e` dependency group then also installs in the integration CI job, and whose `tests/infra` is no longer E2E-only. Put the repository root on the API tests' import path.
+1. Move the client out of `tests/infra`: `tests/infra/api`, with `artifacts/redaction.py` (`Secret`, `Redactor`), `artifacts/framework_log.py` (`FrameworkLog`) and `actor.py` (`Actor`) that it imports, become `tests/client`. Every import is updated (93 lines in 52 files), and `test_layers.py` enforces the directions (see "The shared test code"). A pure move, its own PR.
+2. Generate `routes.py` and the event names from the spec. Domain methods use the route constants. Add the self-tests: every route has one method, no path literal in a test or domain, the generated files are up to date.
+3. Add `refused`, `body=`, the typed `ApiError` with headers, and the needed domain methods to `tests/client`.
+4. Add the API layer's own fixture in `services/api/tests/api/conftest.py`: the served app (`create_app` on `127.0.0.1:0`, as `test_realtime.py:75` does), actors, its database access and the broker command listener. Put the repository root on the API tests' import path, and split the dependency group so the integration CI job installs the client's dependencies without Playwright.
+
+ADR 0028 is written with this plan.
 
 ### Phase 3 · Product seams (M)
 
@@ -145,5 +150,5 @@ Then the same for `copilot` and the simulator's control API.
 - No test outside E2E runs two Skyhaul services together.
 - No test or domain method writes a path; every route has one domain method.
 - No test patches production code or sleeps.
-- `api_support` is gone.
+- `api_support` is gone, and `services/*/tests/api/` imports nothing from `tests/infra`.
 - The integration job time and the E2E rerun rate are not higher than before phase 1 (baseline: 5 min; 4 of the last 29 E2E runs had a rerun).
