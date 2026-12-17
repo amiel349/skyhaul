@@ -2,16 +2,15 @@ import { commandFaketory } from "../../tests/faketories";
 import { page, userEvent } from "vitest/browser";
 import { describe, expect, it } from "vitest";
 import type { Command } from "../api/types";
-import { useCommandsStore } from "../stores/commands";
 import { THEMES, axeViolations, useTheme } from "../../tests/axe";
 import { fakeDb } from "../../tests/fake-db";
+import { fakeSocket } from "../../tests/fake-socket";
 import { renderComponent } from "../../tests/render";
 import CommandList from "./CommandList.vue";
 
 // A router, because the admin's "See all in Logs" is a link to the Logs page.
 async function renderList(role: "dispatcher" | "admin" = "dispatcher") {
-  const { pinia } = await renderComponent(CommandList, { props: { droneId: "d1" }, route: "/", user: { role } });
-  return useCommandsStore(pinia);
+  await renderComponent(CommandList, { props: { droneId: "d1" }, route: "/", user: { role }, realtime: true });
 }
 
 const id = (n: number) => `00000000-0000-4000-8000-0000000000${String(n).padStart(2, "0")}`;
@@ -112,10 +111,10 @@ describe("CommandList", () => {
 
   it("changes the status of a row in place when command.updated arrives", async () => {
     fakeDb.commands.add(commandFaketory.build({ id: id(1), status: "SENT" }));
-    const store = await renderList();
+    await renderList();
     await expect.element(shown("Sent")).toBeInTheDocument();
 
-    store.applyUpdate(commandFaketory.build({ id: id(1), status: "ACKED" }));
+    fakeSocket.push("command.updated", commandFaketory.build({ id: id(1), status: "ACKED" }));
 
     await expect.element(shown("Accepted")).toBeInTheDocument();
     expect(items().elements()).toHaveLength(1);
@@ -136,10 +135,10 @@ describe("CommandList", () => {
 
   it("shows No reply from drone for TIMED_OUT, then the new status with Late reply", async () => {
     fakeDb.commands.add(commandFaketory.build({ id: id(1), status: "TIMED_OUT" }));
-    const store = await renderList();
+    await renderList();
     await expect.element(shown("No reply from drone")).toBeInTheDocument();
 
-    store.applyUpdate(commandFaketory.build({ id: id(1), status: "ACKED", late: true }));
+    fakeSocket.push("command.updated", commandFaketory.build({ id: id(1), status: "ACKED", late: true }));
 
     await expect.element(shown("Accepted")).toBeInTheDocument();
     await expect.element(shown("Late reply")).toBeInTheDocument();

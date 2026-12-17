@@ -2,11 +2,11 @@ import { page, userEvent } from "vitest/browser";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { axeViolations } from "../../tests/axe";
 import { fakeDb } from "../../tests/fake-db";
+import { fakeSocket } from "../../tests/fake-socket";
 import { chatFaketory, commandFaketory, droneFaketory, missionFaketory } from "../../tests/faketories";
 import { renderComponent } from "../../tests/render";
 import { worker } from "../../tests/worker";
 import { useCommandNoticesStore } from "../stores/commandNotices";
-import { useCommandsStore } from "../stores/commands";
 import { useFleetStore } from "../stores/fleet";
 import { useFlightOutcomesStore } from "../stores/flightOutcomes";
 import FlightNotifications from "./FlightNotifications.vue";
@@ -16,20 +16,19 @@ const history = () => page.getByRole("region", { name: "Recent notifications" })
 
 async function renderNotifications() {
   fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Courier" }), droneFaketory.build({ id: "d2", name: "Scout" }));
-  const view = await renderComponent(FlightNotifications, { route: "/", user: { role: "dispatcher" } });
+  const view = await renderComponent(FlightNotifications, { route: "/", user: { role: "dispatcher" }, realtime: true });
   await useFleetStore(view.pinia).loadAll();
   const store = useFlightOutcomesStore(view.pinia);
   const failMission = () => store.missionEnded(missionFaketory.build({
     drone_id: "d1", state: "FAILED", ended_at: "2026-01-01T00:01:00Z",
   }), []);
-  const commands = useCommandsStore(view.pinia);
   const notices = useCommandNoticesStore(view.pinia);
   const land = (droneId: string, n: number) => commandFaketory.build({
     id: `00000000-0000-4000-8000-00000000000${n}`, correlation_id: `00000000-0000-4000-8000-00000000010${n}`, drone_id: droneId, type: "LAND",
   });
   const refuse = (command: ReturnType<typeof land>) =>
-    commands.applyUpdate({ ...command, status: "NACKED", nack_reason: "BATTERY_TOO_LOW" }, true);
-  return { ...view, failMission, commands, notices, land, refuse };
+    fakeSocket.push("command.updated", { ...command, status: "NACKED", nack_reason: "BATTERY_TOO_LOW" });
+  return { ...view, failMission, notices, land, refuse };
 }
 
 describe("FlightNotifications", () => {
@@ -84,9 +83,9 @@ describe("FlightNotifications", () => {
   });
 
   it("pops up a refused command in the critical tone and opens its drone from Show", async () => {
-    const { commands, land, refuse, router } = await renderNotifications();
+    const { land, refuse, router } = await renderNotifications();
     const command = land("d1", 1);
-    commands.applyUpdate(command);
+    fakeSocket.push("command.updated", command);
 
     refuse(command);
 
@@ -97,7 +96,7 @@ describe("FlightNotifications", () => {
   });
 
   it("lists the failed drones of a chat request under its summary in the bell", async () => {
-    const { commands, notices, land, refuse } = await renderNotifications();
+    const { notices, land, refuse } = await renderNotifications();
     const [first, second] = [land("d1", 1), land("d2", 2)];
     notices.chatStarted();
     notices.chatFinished("p1", chatFaketory.confirmed({
@@ -107,7 +106,7 @@ describe("FlightNotifications", () => {
       })),
     }));
     refuse(first);
-    commands.applyUpdate({ ...second, status: "ACKED" }, true);
+    fakeSocket.push("command.updated", { ...second, status: "ACKED" });
 
     await userEvent.click(bell());
 

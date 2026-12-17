@@ -1,21 +1,16 @@
 import { page, userEvent } from "vitest/browser";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { THEMES, axeViolations, useTheme } from "../../tests/axe";
 import { droneFaketory, logEntryFaketory, userFaketory } from "../../tests/faketories";
-import { fake } from "../../tests/fake-socket";
+import { fakeSocket } from "../../tests/fake-socket";
 import { fakeDb } from "../../tests/fake-db";
 import { logEndpoints } from "../../tests/fake-endpoints";
 import { renderComponent } from "../../tests/render";
 import { worker } from "../../tests/worker";
 import { useAuthStore } from "../stores/auth";
-import { useMissionsStore } from "../stores/missions";
 import { missionFaketory } from "../../tests/faketories";
 import LogsView from "./LogsView.vue";
 
-// The live socket is the one thing the page reaches outside itself (it keeps the drone names).
-vi.mock("../realtime/socket", async () => await import("../../tests/fake-socket"));
-
-beforeEach(() => fake.reset());
 afterEach(() => page.viewport(1280, 800));
 
 const C1 = "00000000-0000-4000-8000-0000000000c1";
@@ -383,8 +378,9 @@ describe("LogsView", () => {
     it("titles an unnamed mission it holds by its drone's name and stops, in the cell and in the details label", async () => {
       fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Courier 1" }));
       fakeDb.logs.addEvents(event({ id: 1, mission_id: M2, mission_name: null, drone_id: "d1", kind: "state_changed" }));
-      const { pinia } = await render();
-      useMissionsStore(pinia).applyUpdate(
+      await render();
+      fakeSocket.push(
+        "mission.updated",
         missionFaketory.build({ id: M2, drone_id: "d1", name: null, waypoints: missionFaketory.waypoints(3) }),
       );
 

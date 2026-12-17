@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { axeViolations, THEMES, useTheme } from "../../tests/axe";
 import { chatFaketory, commandFaketory } from "../../tests/faketories";
 import { renderComponent } from "../../tests/render";
-import { useCommandsStore } from "../stores/commands";
+import { fakeSocket } from "../../tests/fake-socket";
 import ChatProposal from "./ChatProposal.vue";
 
 function reviewPatrol() {
@@ -77,9 +77,13 @@ describe("ChatProposal", () => {
       accepted: [],
       failed: chatFaketory.failed({ step, command_ids: [command.id], uncertain: true, reason: "Check the fleet." }),
     });
-    const view = await renderComponent(ChatProposal, { props: { proposal, result, consumed: true, busy: false } });
+    await renderComponent(ChatProposal, {
+      props: { proposal, result, consumed: true, busy: false },
+      user: { role: "dispatcher" },
+      realtime: true,
+    });
 
-    useCommandsStore(view.pinia).applyUpdate(command);
+    fakeSocket.push("command.updated", command);
 
     await expect.element(page.getByTestId("chat-proposal-result")).toHaveAttribute("data-state", "UNCERTAIN");
     await expect.element(page.getByText("Check the fleet.")).toBeInTheDocument();
