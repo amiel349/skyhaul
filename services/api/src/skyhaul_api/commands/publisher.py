@@ -24,7 +24,6 @@ import contextlib
 import logging
 import queue
 import threading
-import time
 from collections.abc import Callable
 from concurrent.futures import Future
 from dataclasses import dataclass
@@ -37,6 +36,7 @@ from pydantic import BaseModel
 from skyhaul_contracts.codec import Codec
 from skyhaul_contracts.message import Message
 from skyhaul_contracts.topology import COMMAND_EXCHANGE
+from skyhaul_fleet_core.clock import Clock, SystemClock
 
 log = logging.getLogger(__name__)
 
@@ -124,7 +124,7 @@ class CommandPublisher:
         *,
         queue_size: int = QUEUE_SIZE,
         deadline_s: float = DEADLINE_S,
-        clock: Callable[[], float] = time.monotonic,
+        clock: Clock | None = None,
         timer: DeadlineTimer = pika_deadline_timer,
         abort: Callable[[Any], None] = pika_abort,
     ) -> None:
@@ -133,7 +133,7 @@ class CommandPublisher:
         self._abort = abort
         self._expired = False
         self._connect = connect
-        self._clock = clock
+        self._clock = clock or SystemClock()
         self._queue: queue.Queue[Outgoing | None] = queue.Queue(queue_size)
         self._stop = threading.Event()
         self._connected = threading.Event()
@@ -165,7 +165,7 @@ class CommandPublisher:
         if self._stop.is_set() or not self._thread.is_alive():
             future.set_result(Outcome.STOPPED)
             return future
-        item = Outgoing(message, body, self._clock() + self.deadline_s, future)
+        item = Outgoing(message, body, self._clock.monotonic() + self.deadline_s, future)
         try:
             self._queue.put_nowait(item)
         except queue.Full:
@@ -210,13 +210,15 @@ class CommandPublisher:
         properties = Codec.amqp_properties(message, persistent=True)
         nacks = 0
         while True:
-            if self._clock() >= item.deadline:
+            if self._clock.monotonic() >= item.deadline:
                 return Outcome.EXPIRED
             channel = self._ensure_channel()
             if channel is None:
                 return Outcome.UNREACHABLE
             self._expired = False
-            cancel = self._timer(self._connection, item.deadline - self._clock(), self._expire)
+            cancel = self._timer(
+                self._connection, item.deadline - self._clock.monotonic(), self._expire
+            )
             try:
                 channel.basic_publish(
                     COMMAND_EXCHANGE, routing_key, item.body, properties=properties, mandatory=True
@@ -229,7 +231,7 @@ class CommandPublisher:
                 if nacks >= NACK_ATTEMPTS:
                     return Outcome.NACKED
                 backoff = min(NACK_BACKOFF_S * 2 ** (nacks - 1), 1.0)
-                self._stop.wait(min(backoff, max(item.deadline - self._clock(), 0.0)))
+                self._stop.wait(min(backoff, max(item.deadline - self._clock.monotonic(), 0.0)))
             except (AMQPConnectionError, AMQPChannelError) as exc:
                 if self._expired:  # our own abort at the deadline: no late confirm can come
                     self._close()
@@ -259,7 +261,7 @@ class CommandPublisher:
             channel.confirm_delivery()
         except Exception as exc:  # any connect failure means "unreachable"
             log.warning("cannot reach RabbitMQ (%s)", type(exc).__name__)
-            self._reconnect_at = self._clock() + RECONNECT_EVERY_S
+            self._reconnect_at = self._clock.monotonic() + RECONNECT_EVERY_S
             return None
         self._connection, self._channel = connection, channel
         self._connected.set()
@@ -275,7 +277,7 @@ class CommandPublisher:
                 log.warning("publisher connection lost while idle (%s)", type(exc).__name__)
                 self._close()
             return
-        if self._clock() >= self._reconnect_at:
+        if self._clock.monotonic() >= self._reconnect_at:
             self._ensure_channel()
 
     def _close(self) -> None:

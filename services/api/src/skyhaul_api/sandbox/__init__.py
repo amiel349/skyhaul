@@ -11,10 +11,12 @@ from typing import Final
 
 import redis
 from flask import Flask
+from skyhaul_fleet_core.clock import Clock
 from skyhaul_fleet_core.settings import SettingsError
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
+from skyhaul_api.clock import app_clock
 from skyhaul_api.config import Config
 from skyhaul_api.realtime import namespace_changed
 from skyhaul_api.sandbox.area import load_area
@@ -34,9 +36,11 @@ def init_sandboxes(
     sessions: sessionmaker[Session],
     redis_client: redis.Redis,
     control: ControlClient | None = None,
+    clock: Clock | None = None,
 ) -> SandboxManager:
     """Wire the manager into ``app`` and start the reaper. ``control`` replaces the HTTP
     client (tests). Raises ``SettingsError`` when the demo area file is missing."""
+    clock = clock or app_clock(app)
     try:
         demo_area = load_area()
     except FileNotFoundError:
@@ -58,8 +62,9 @@ def init_sandboxes(
         idle_s=config.sandbox_idle_s,
         heartbeat_timeout_s=config.sandbox_heartbeat_timeout_s,
         namespace_changed=follow,
+        clock=clock,
     )
-    reaper = Reaper(manager, engine, sessions, redis_client, config.sandbox_reaper_s)
+    reaper = Reaper(manager, engine, sessions, redis_client, config.sandbox_reaper_s, clock)
     reaper.start()
     app.extensions[SANDBOX_KEY] = manager
     app.extensions[REAPER_KEY] = reaper

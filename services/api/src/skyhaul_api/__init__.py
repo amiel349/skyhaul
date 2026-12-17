@@ -7,6 +7,7 @@ import sys
 import redis
 from flask import Flask
 from skyhaul_contracts.codec import Codec
+from skyhaul_fleet_core.clock import Clock, SystemClock
 from skyhaul_fleet_core.db import make_engine, make_session_factory
 from skyhaul_fleet_core.settings import SettingsError
 
@@ -16,6 +17,7 @@ from skyhaul_api.audit import routes as audit_routes
 from skyhaul_api.auth import routes as auth_routes
 from skyhaul_api.auth.guard import init_guard
 from skyhaul_api.cli import init_cli
+from skyhaul_api.clock import CLOCK_KEY
 from skyhaul_api.commands import routes as command_routes
 from skyhaul_api.commands.publisher import CommandPublisher, broker_connect
 from skyhaul_api.config import MAX_BODY_BYTES, Config, load_config
@@ -44,6 +46,7 @@ def create_app(
     config: Config | None = None,
     publisher: CommandPublisher | None = None,
     sandbox_control: ControlClient | None = None,
+    clock: Clock | None = None,
 ) -> Flask:
     """The fleet API. Without ``config`` it reads the environment and exits on a bad setting.
 
@@ -51,7 +54,8 @@ def create_app(
     ``/readyz`` answers 503. The command publisher thread connects in the background, and the
     Socket.IO fan-out and expiry sweep threads start (``skyhaul_api.realtime``). With
     ``SANDBOX_ENABLED`` the sandbox manager's workers and reaper start too; ``sandbox_control``
-    replaces its simulator client (tests).
+    replaces its simulator client (tests). ``clock`` is the time every sweep, deadline and
+    expiry of the app reads (``skyhaul_api.clock``); a test passes a ``FakeClock``.
     """
     if config is None:
         config = _config_or_exit()
@@ -66,6 +70,8 @@ def create_app(
     app.extensions[SESSIONS_KEY] = make_session_factory(engine)
     app.extensions["skyhaul.redis"] = redis_client
     app.extensions["skyhaul.config"] = config
+    clock = clock or SystemClock()
+    app.extensions[CLOCK_KEY] = clock
     init_rate_limits(app, config)
 
     health.register_readiness_check(app, "db", health.database_check(engine))
@@ -78,17 +84,24 @@ def create_app(
                 config.rabbitmq_vhost,
                 config.rabbitmq_user,
                 config.rabbitmq_password,
-            )
+            ),
+            clock=clock,
         )
         publisher.start()
     app.extensions[command_routes.PUBLISHER_KEY] = publisher
     app.extensions[command_routes.CODEC_KEY] = Codec()
     health.register_readiness_check(app, "publisher", lambda: publisher.connected)
-    init_realtime(app, config, app.extensions[SESSIONS_KEY])
+    init_realtime(app, config, app.extensions[SESSIONS_KEY], clock)
     if config.sandbox_enabled:
         try:
             init_sandboxes(
-                app, config, engine, app.extensions[SESSIONS_KEY], redis_client, sandbox_control
+                app,
+                config,
+                engine,
+                app.extensions[SESSIONS_KEY],
+                redis_client,
+                sandbox_control,
+                clock,
             )
         except SettingsError as exc:
             print(f"skyhaul-api: configuration error: {exc}", file=sys.stderr)

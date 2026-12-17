@@ -19,6 +19,7 @@ from skyhaul_api.commands.service import build_message
 from skyhaul_api.errors import ApiError
 from skyhaul_contracts.codec import Codec
 from skyhaul_contracts.topology import COMMAND_EXCHANGE
+from skyhaul_fleet_core.clock import FakeClock
 
 codec = Codec()
 DRONE = "u-d001"
@@ -142,6 +143,34 @@ def test_an_unreachable_broker_and_a_passed_deadline_still_resolve_the_future() 
     channel = FakeChannel([])
     assert run_one(lambda: FakeConnection(channel), deadline_s=0.0) is Outcome.EXPIRED
     assert not channel.published  # never sent once the deadline has passed
+
+
+def test_a_command_that_waited_in_the_queue_past_its_deadline_expires_unsent() -> None:
+    clock = FakeClock()
+    channel = FakeChannel([])
+    connecting, gate = threading.Event(), threading.Event()
+
+    def connect() -> Any:
+        connecting.set()
+        assert gate.wait(5), "the test never opened the gate"
+        return FakeConnection(channel)
+
+    publisher = CommandPublisher(
+        connect, deadline_s=5.0, clock=clock, timer=fake_timer, abort=fake_abort
+    )
+    publisher.start()
+    try:
+        first = publisher.submit(*takeoff())
+        assert connecting.wait(5)  # the thread holds the first command, waiting for the broker
+        second = publisher.submit(*takeoff())
+        clock.advance(6.0)  # the second one has now waited longer than its 5 s
+        gate.set()
+        outcomes = (first.result(timeout=5), second.result(timeout=5))
+    finally:
+        publisher.stop()
+
+    assert outcomes == (Outcome.CONFIRMED, Outcome.EXPIRED)
+    assert len(channel.published) == 1
 
 
 def test_a_stopped_publisher_resolves_at_once_and_send_refuses_other_threads() -> None:

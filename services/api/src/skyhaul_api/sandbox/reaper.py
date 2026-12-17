@@ -23,11 +23,12 @@ from __future__ import annotations
 import json
 import logging
 import threading
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Final
 
 import redis
 from skyhaul_contracts.message import parse_ts
+from skyhaul_fleet_core.clock import Clock
 from skyhaul_fleet_core.keys import drone_state_key
 from skyhaul_fleet_core.models import Sandbox, SandboxError, SandboxState
 from sqlalchemy import Engine, func, select
@@ -57,7 +58,9 @@ class Reaper:
         sessions: sessionmaker[Session],
         redis_client: redis.Redis,
         every_s: float,
+        clock: Clock,
     ) -> None:
+        self._clock = clock
         self._manager = manager
         self._engine = engine
         self._sessions = sessions
@@ -123,7 +126,7 @@ class Reaper:
     def _stop_lost(self) -> None:
         settled = Sandbox.state_changed_at < func.now() - LOST_AFTER
         running = self._rows(Sandbox.state == S.RUNNING, settled)
-        now = datetime.now(UTC)
+        now = self._clock.utcnow()
         for sandbox in running:
             if not self._all_silent(sandbox, now):
                 continue
@@ -155,14 +158,14 @@ class Reaper:
 
     def _prune_feedback(self) -> None:
         with self._sessions() as session:
-            deleted = feedback.prune(session, datetime.now(UTC))
+            deleted = feedback.prune(session, self._clock.utcnow())
             session.commit()
         if deleted:
             log.info("pruned %d feedback rows past retention", deleted)
 
     def _prune_visitors(self) -> None:
         with self._sessions() as session:
-            deleted = visitors.prune(session, datetime.now(UTC))
+            deleted = visitors.prune(session, self._clock.utcnow())
             session.commit()
         if deleted:
             log.info("pruned %d visitor users", deleted)

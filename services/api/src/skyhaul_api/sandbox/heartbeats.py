@@ -10,11 +10,11 @@ the deadline passes. No polling loop.
 from __future__ import annotations
 
 import json
-import time
-from collections.abc import Callable, Collection
+from collections.abc import Collection
 from typing import Any, Final
 
 import redis
+from skyhaul_fleet_core.clock import Clock, SystemClock
 from skyhaul_fleet_core.keys import EVENTS_CHANNEL, drone_state_key
 
 MAX_BLOCK_S: Final = 1.0
@@ -46,11 +46,12 @@ def wait_for_heartbeats(
     client: redis.Redis,
     drone_ids: Collection[str],
     timeout_s: float,
-    clock: Callable[[], float] = time.monotonic,
+    clock: Clock | None = None,
 ) -> set[str]:
     """Wait until every drone was heard; returns the ones that were not (empty: all heard)."""
     wanted = set(drone_ids)
-    deadline = clock() + timeout_s
+    clock = clock or SystemClock()
+    deadline = clock.monotonic() + timeout_s
     pubsub = client.pubsub()
     try:
         pubsub.subscribe(EVENTS_CHANNEL)
@@ -60,7 +61,7 @@ def wait_for_heartbeats(
         if confirmed is None or confirmed.get("type") != "subscribe":
             return wanted
         missing = wanted - heard_in_redis(client, wanted)
-        while missing and (left := deadline - clock()) > 0:
+        while missing and (left := deadline - clock.monotonic()) > 0:
             message = pubsub.get_message(timeout=min(left, MAX_BLOCK_S))
             if message is not None and message.get("type") == "message":
                 drone_id = heard_in_event(message["data"], missing)
