@@ -27,8 +27,8 @@ from skyhaul_ingestor.config import IngestorConfig
 from skyhaul_ingestor.consumer import run
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
+from stack_support import AMQP_USER, Stack
 
-from .conftest import AMQP_USER, Stack
 from .mission_support import HOME, wait_command, wait_for, wait_landed, wait_state, waypoint
 
 pytestmark = [pytest.mark.integration, pytest.mark.timeout(180)]

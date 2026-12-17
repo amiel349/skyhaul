@@ -32,8 +32,7 @@ from skyhaul_ingestor.config import IngestorConfig
 from skyhaul_ingestor.consumer import run
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
-
-from .conftest import AMQP_USER, Stack
+from stack_support import AMQP_USER, Stack
 
 pytestmark = [pytest.mark.integration, pytest.mark.timeout(120)]
 

@@ -12,8 +12,7 @@ import redis
 from api_support.skyhaul_client import Actor
 from skyhaul_fleet_core.models import Drone, Role, Telemetry
 from sqlalchemy.orm import Session
-
-from .conftest import Stack
+from stack_support import Stack
 
 pytestmark = pytest.mark.integration
 

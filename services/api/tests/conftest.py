@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import redis
 from api_support.skyhaul_client import SkyhaulClient
 from flask import Flask, jsonify, request
 from jsonschema import Draft202012Validator
@@ -18,9 +19,25 @@ from skyhaul_api.auth.permissions import public
 from skyhaul_api.commands.publisher import CommandPublisher
 from skyhaul_api.config import Config
 from skyhaul_api.realtime import stop_realtime
+from stack_support import Stack, running_stack
 
 CONTRACT_PATH = Path(__file__).resolve().parents[3] / "contracts" / "openapi" / "fleet-api.v1.json"
 FAULT_MARKER = "fault-detail-that-must-not-leak"
+
+
+@pytest.fixture(scope="session")
+def stack() -> Iterator[Stack]:
+    """Real Postgres, Redis and RabbitMQ for the session: the integration tests and the API
+    layer both use it (needs Docker; only tests marked ``integration`` ask for it)."""
+    with running_stack() as running:
+        yield running
+
+
+@pytest.fixture(autouse=True)
+def _flush_rate_limits(request: pytest.FixtureRequest) -> None:
+    """Redis holds the rate-limit counters: every test that uses the stack starts with none."""
+    if "stack" in request.fixturenames:
+        redis.Redis.from_url(request.getfixturevalue("stack").redis_url).flushdb()
 
 
 @pytest.fixture(scope="session")
