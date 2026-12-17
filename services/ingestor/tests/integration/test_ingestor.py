@@ -165,7 +165,11 @@ def test_mission_status_and_alert_are_stored_once_with_their_envelope(
     publish(status, "")  # a redelivery: same msg_id
     publish(alert, "")
     publish(alert, "")  # a redelivered alert: the same msg_id
-    wait_until(lambda: len(rows(engine, drone_id)) == 2 and running.counters["acked"] >= 4)
+    # A fence: the queue is in order, so once this position is stored both alerts were handled.
+    # Counting acks would not do: the shared queue may hold leftovers from earlier tests.
+    publish(position(drone_id, 32.0, datetime.now(UTC)), "")
+    wait_until(lambda: rows(engine, drone_id, "POSITION"), what="the fence message")
+    assert sorted(r.type for r in rows(engine, drone_id)) == ["ALERT", "MISSION_STATUS", "POSITION"]
 
     by_type = {r.type: r for r in rows(engine, drone_id)}
     assert str(by_type["MISSION_STATUS"].msg_id) == status.msg_id
