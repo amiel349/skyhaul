@@ -18,8 +18,8 @@ const inSeconds = (seconds: number) => new Date(NOW + seconds * 1000).toISOStrin
 async function renderBanner(seconds: number) {
   vi.useFakeTimers({ now: NOW, toFake: ["Date", "setInterval", "clearInterval"] });
   fakeDb.sandbox.enable(sandboxFaketory.build({ idle_expires_at: inSeconds(seconds) }));
-  await renderComponent(IdleBanner, { user: { role: "visitor" }, realtime: true });
-  await useSandboxStore().refresh();
+  const view = await renderComponent(IdleBanner, { user: { role: "visitor" }, realtime: true });
+  await useSandboxStore(view.pinia).refresh();
 }
 
 const banner = () => page.getByRole("region", { name: "Idle warning" });
