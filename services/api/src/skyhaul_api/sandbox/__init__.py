@@ -62,7 +62,6 @@ def init_sandboxes(
         idle_s=config.sandbox_idle_s,
         heartbeat_timeout_s=config.sandbox_heartbeat_timeout_s,
         namespace_changed=follow,
-        clock=clock,
     )
     reaper = Reaper(manager, engine, sessions, redis_client, config.sandbox_reaper_s, clock)
     reaper.start()

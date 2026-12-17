@@ -157,7 +157,9 @@ class GatedBroker:
 
 
 @pytest.fixture
-def gated_broker() -> Iterator[GatedBroker]:
+def gated_broker(monkeypatch: pytest.MonkeyPatch) -> Iterator[GatedBroker]:
+    # The thread connects for a queued command, not on its own idle timer (0.5 s).
+    monkeypatch.setattr(publisher_module, "IDLE_S", 60.0)
     clock, channel = FakeClock(), FakeChannel([])
     connecting, gate = threading.Event(), threading.Event()
 

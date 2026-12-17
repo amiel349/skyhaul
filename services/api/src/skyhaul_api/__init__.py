@@ -84,8 +84,7 @@ def create_app(
                 config.rabbitmq_vhost,
                 config.rabbitmq_user,
                 config.rabbitmq_password,
-            ),
-            clock=clock,
+            )
         )
         publisher.start()
     app.extensions[command_routes.PUBLISHER_KEY] = publisher

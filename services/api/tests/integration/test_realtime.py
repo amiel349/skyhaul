@@ -67,7 +67,7 @@ class Served:
     app: Flask
     url: str
     secret: str = field(repr=False)
-    clock: FakeClock
+    clock: FakeClock  # moves only when a test advances it, and never back: not real time
 
 
 @pytest.fixture(scope="module")

@@ -35,7 +35,6 @@ from typing import Any, Final
 import redis
 from flask import Flask
 from psycopg.errors import UniqueViolation
-from skyhaul_fleet_core.clock import Clock
 from skyhaul_fleet_core.keys import (
     EVENTS_CHANNEL,
     namespace_drone_state_pattern,
@@ -136,7 +135,6 @@ class SandboxManager:
         idle_s: int,
         heartbeat_timeout_s: float,
         namespace_changed: Callable[[uuid.UUID, str], int],
-        clock: Clock,
     ) -> None:
         self._app = app
         self._sessions = sessions
@@ -148,7 +146,6 @@ class SandboxManager:
         self.idle_s = idle_s
         self._heartbeat_timeout_s = heartbeat_timeout_s
         self._namespace_changed = namespace_changed
-        self._clock = clock
         self._rng = random.Random()  # noqa: S311 - demo start points, not security relevant
 
     # -- request side --------------------------------------------------------------------
@@ -291,7 +288,7 @@ class SandboxManager:
                 return self._lost(sandbox)
             if self._control.spawn(sandbox.namespace, home) != drone_id:
                 raise ControlError("spawn: unexpected drone id")
-        missing = wait_for_heartbeats(self._redis, ids, self._heartbeat_timeout_s, self._clock)
+        missing = wait_for_heartbeats(self._redis, ids, self._heartbeat_timeout_s)
         if missing:
             log.warning("sandbox drones sent no heartbeat in time", extra=_extra(sandbox))
             return self._fail(sandbox_id, SandboxError.HEARTBEAT_TIMEOUT)
