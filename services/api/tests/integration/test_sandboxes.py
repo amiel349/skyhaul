@@ -22,9 +22,12 @@ import pytest
 import redis
 from api_support.skyhaul_client import Actor
 from flask import Flask
+from skyhaul_api.database import SESSIONS_KEY
 from skyhaul_api.sandbox import area as geo
 from skyhaul_api.sandbox.control import FAULT_BODIES, FaultAction
+from skyhaul_api.sandbox.reaper import Reaper
 from skyhaul_contracts.message import format_ts
+from skyhaul_fleet_core.clock import FakeClock
 from skyhaul_fleet_core.keys import drone_state_key
 from skyhaul_fleet_core.models import (
     Command,
@@ -459,6 +462,46 @@ def test_a_one_drone_sandbox_under_the_visitors_link_loss_is_not_stopped_by_the_
     current = row(db_session, sandbox.namespace)
     assert (current.state, current.error) == (S.RUNNING, None)
     assert sandbox.namespace not in sandboxes.control.resets
+
+
+def test_the_reaper_judges_silence_on_the_apps_clock(
+    sandboxes: Sandboxes,
+    api_app: Flask,
+    visitor_session: Callable[[bool], User],
+    db_session: Session,
+    stack: Stack,
+) -> None:
+    """A heartbeat is lost after 60 s of the clock the reaper was given: the test moves that
+    clock, and the heartbeat stays where it was."""
+    clock = FakeClock(wall_start=datetime.now(UTC))
+    reaper = Reaper(
+        sandboxes.manager,
+        api_app.extensions["skyhaul.engine"],
+        api_app.extensions[SESSIONS_KEY],
+        api_app.extensions["skyhaul.redis"],
+        every_s=3600,
+        clock=clock,
+    )
+    sandbox = add_sandbox(db_session, visitor_session(True), S.RUNNING, age=timedelta(minutes=2))
+    client = redis.Redis.from_url(stack.redis_url)
+    client.hset(
+        drone_state_key(f"{sandbox.namespace}-d001"),
+        "last_heartbeat_at",
+        json.dumps(format_ts(clock.utcnow())),
+    )
+    client.close()
+
+    assert reaper.run_once() is True
+    assert row(db_session, sandbox.namespace).state is S.RUNNING
+
+    clock.advance(59)
+    assert reaper.run_once() is True
+    assert row(db_session, sandbox.namespace).state is S.RUNNING
+
+    clock.advance(2)
+    assert reaper.run_once() is True
+    current = row(db_session, sandbox.namespace)
+    assert (current.state, current.error) == (S.STOPPED, "simulator_lost")
 
 
 def idle_for(session: Session, namespace: str, idle: timedelta) -> None:

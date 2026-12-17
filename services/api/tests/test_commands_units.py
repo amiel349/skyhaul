@@ -19,6 +19,7 @@ from skyhaul_api.commands.service import build_message
 from skyhaul_api.errors import ApiError
 from skyhaul_contracts.codec import Codec
 from skyhaul_contracts.topology import COMMAND_EXCHANGE
+from skyhaul_fleet_core.clock import FakeClock
 
 codec = Codec()
 DRONE = "u-d001"
@@ -142,6 +143,54 @@ def test_an_unreachable_broker_and_a_passed_deadline_still_resolve_the_future() 
     channel = FakeChannel([])
     assert run_one(lambda: FakeConnection(channel), deadline_s=0.0) is Outcome.EXPIRED
     assert not channel.published  # never sent once the deadline has passed
+
+
+@dataclass
+class GatedBroker:
+    """A publisher whose broker connect waits for the test, on a clock the test moves."""
+
+    publisher: CommandPublisher
+    channel: FakeChannel
+    clock: FakeClock
+    connecting: threading.Event
+    gate: threading.Event
+
+
+@pytest.fixture
+def gated_broker(monkeypatch: pytest.MonkeyPatch) -> Iterator[GatedBroker]:
+    # The thread connects for a queued command, not on its own idle timer (0.5 s).
+    monkeypatch.setattr(publisher_module, "IDLE_S", 60.0)
+    clock, channel = FakeClock(), FakeChannel([])
+    connecting, gate = threading.Event(), threading.Event()
+
+    def connect() -> Any:
+        connecting.set()
+        assert gate.wait(5), "the test never opened the gate"
+        return FakeConnection(channel)
+
+    publisher = CommandPublisher(
+        connect, deadline_s=5.0, clock=clock, timer=fake_timer, abort=fake_abort
+    )
+    publisher.start()
+    yield GatedBroker(publisher, channel, clock, connecting, gate)
+    gate.set()
+    publisher.stop()
+
+
+def test_a_command_that_waited_in_the_queue_past_its_deadline_expires_unsent(
+    gated_broker: GatedBroker,
+) -> None:
+    first = gated_broker.publisher.submit(*takeoff())
+    assert gated_broker.connecting.wait(5)  # the thread holds the first one, waiting for the broker
+    second = gated_broker.publisher.submit(*takeoff())
+    gated_broker.clock.advance(6.0)  # the second one has now waited longer than its 5 s
+    gated_broker.gate.set()
+
+    assert (first.result(timeout=5), second.result(timeout=5)) == (
+        Outcome.CONFIRMED,
+        Outcome.EXPIRED,
+    )
+    assert len(gated_broker.channel.published) == 1
 
 
 def test_a_stopped_publisher_resolves_at_once_and_send_refuses_other_threads() -> None:

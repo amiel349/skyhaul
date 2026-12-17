@@ -15,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from api_support.skyhaul_client import Actor
 from flask import Flask
+from skyhaul_api.clock import app_clock
 from skyhaul_api.database import SESSIONS_KEY
 from skyhaul_api.sandbox import area as geo
 from skyhaul_api.sandbox.reaper import Reaper
@@ -117,6 +118,7 @@ def test_two_reapers_one_acts(
         api_app.extensions[SESSIONS_KEY],
         api_app.extensions["skyhaul.redis"],
         every_s=3600,
+        clock=app_clock(api_app),
     )
     sandboxes.control.hold_resets()  # the first reaper waits inside its reset, lock held
 
