@@ -1,6 +1,6 @@
 """Mission state from telemetry, the dispatch timeout and the derived LINK_LOST, on real
 Postgres, Redis and RabbitMQ as the least-privilege ingestor role (#28). The flight with the
-simulator and the API is in services/api/tests/integration/test_missions.py.
+simulator and the API is in services/api/tests/integration/test_mission_flights.py.
 """
 
 from __future__ import annotations
