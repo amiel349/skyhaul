@@ -1,20 +1,14 @@
 import { page, userEvent } from "vitest/browser";
-import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import App from "./App.vue";
-import { useAlertsStore } from "./stores/alerts";
-import { useCommandsStore } from "./stores/commands";
 import { useAuthStore } from "./stores/auth";
-import { fake } from "../tests/fake-socket";
+import { fake, fakeSocket } from "../tests/fake-socket";
 import { THEMES } from "../tests/axe";
 import { useThemeStore } from "./theme/theme";
 import { renderComponent } from "../tests/render";
 import { fakeDb } from "../tests/fake-db";
 import { alertFaketory, commandFaketory, droneFaketory, liveStateFaketory, missionFaketory, sandboxFaketory, userFaketory } from "../tests/faketories";
 import type { Command, User } from "./api/types";
-import { useSandboxStore } from "./stores/sandbox";
-
-// The live socket is the one thing the real fleet page reaches outside the page.
-vi.mock("./realtime/socket", async () => await import("../tests/fake-socket"));
 
 // Renders App on the app's router, so the pages are the real login and fleet pages.
 async function renderApp(route: string, signedIn: boolean | User["role"] = false) {
@@ -42,8 +36,6 @@ async function renderWithConversation(route: string) {
   await expect.element(chatLog()).toMatchTextContent("Where is drone 1?");
   return view;
 }
-
-beforeEach(() => fake.reset());
 
 describe("App", () => {
   it("renders the page of the current route inside the app shell", async () => {
@@ -190,14 +182,13 @@ describe("App", () => {
     const run = sandboxFaketory.build();
     const aircraft = run.drone_ids[0]!;
     fakeDb.sandbox.enable(run);
-    const { pinia } = await renderApp("/", "visitor");
+    await renderApp("/", "visitor");
     const checklist = page.getByRole("button", { name: /^Try this/ });
     await expect.element(checklist).toHaveAccessibleName("Try this 0/4");
     await userEvent.click(checklist);
-    const commands = useCommandsStore(pinia);
-    commands.applyUpdate(commandFaketory.build({ id: "return", drone_id: aircraft, type: "RETURN_HOME", status: "ACKED" }));
-    commands.applyUpdate(commandFaketory.build({ id: "goto", drone_id: aircraft, type: "GOTO", status: "ACKED" }));
-    useAlertsStore(pinia).applyUpdate(alertFaketory.build({
+    fakeSocket.push("command.updated", commandFaketory.build({ id: "return", drone_id: aircraft, type: "RETURN_HOME", status: "ACKED" }));
+    fakeSocket.push("command.updated", commandFaketory.build({ id: "goto", drone_id: aircraft, type: "GOTO", status: "ACKED" }));
+    fakeSocket.push("alert.updated", alertFaketory.build({
       drone_id: aircraft, code: "LINK_LOST", acknowledged_at: "2026-01-01T00:10:00Z", acknowledged_by: userFaketory.build().id,
     }));
 
@@ -212,7 +203,7 @@ describe("App", () => {
 
     await expect.element(checklist).toHaveAccessibleName("Try this 0/4");
     await expect.element(page.getByRole("region", { name: "Try this" })).toBeVisible();
-    commands.applyUpdate(commandFaketory.build({
+    fakeSocket.push("command.updated", commandFaketory.build({
       id: "return-new", drone_id: aircraft, type: "RETURN_HOME", status: "ACKED",
       replied_at: new Date(Date.now() + 1000).toISOString(),
     }));
@@ -278,11 +269,11 @@ describe("App", () => {
   });
 
   it("clears the conversation when the simulation changes on a page that is not the Map", async () => {
-    const { pinia } = await renderWithConversation("/alerts");
+    await renderWithConversation("/alerts");
     await userEvent.click(launcher());
 
-    useSandboxStore(pinia).applyEvent(sandboxFaketory.build({ namespace: NEXT_NS, state: "STARTING" }));
-    useSandboxStore(pinia).applyEvent(sandboxFaketory.build({ namespace: NEXT_NS }));
+    fakeSocket.push("sandbox.updated", sandboxFaketory.build({ namespace: NEXT_NS, state: "STARTING" }));
+    fakeSocket.push("sandbox.updated", sandboxFaketory.build({ namespace: NEXT_NS }));
     await userEvent.click(launcher());
 
     await expect.element(drawer()).toBeInTheDocument();
@@ -304,7 +295,7 @@ describe("App", () => {
     await renderWithConversation("/drones");
     await expect.element(drawer()).toBeInTheDocument();
 
-    fake.handlers?.onSandboxUpdated(fakeDb.sandbox.move({ state: "STOPPING" }));
+    fakeSocket.push("sandbox.updated", fakeDb.sandbox.move({ state: "STOPPING" }));
 
     await expect.element(drawer()).not.toBeInTheDocument();
     await expect.element(launcher()).toBeInTheDocument();
