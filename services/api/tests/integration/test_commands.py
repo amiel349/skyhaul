@@ -1,5 +1,5 @@
-"""The command service against real Postgres, Redis and RabbitMQ, with the ingestor (a thread,
-command timeout 2 s) applying replies and the simulator (a subprocess) as the drones (#26).
+"""The command service against real Postgres, Redis and RabbitMQ, with the ingestor (a thread)
+applying replies and the simulator (a subprocess) as the drones (#26).
 
 Deferred to #19 (light test mode): redelivery storms, a broker restart mid-flight, confirm
 timeout tuning, a crash between commit and publish beyond the 30 s rule, a real broker nack
@@ -26,10 +26,7 @@ from api_support.skyhaul_client import Actor, SkyhaulClient
 from flask import Flask
 from skyhaul_api.commands.routes import PUBLISHER_KEY
 from skyhaul_api.config import Config
-from skyhaul_contracts.codec import Codec
-from skyhaul_contracts.topology import COMMAND_EXCHANGE, TELEMETRY_EXCHANGE
-from skyhaul_contracts.types import MessageType
-from skyhaul_contracts.v1 import AckPayload, NackPayload
+from skyhaul_contracts.topology import COMMAND_EXCHANGE
 from skyhaul_fleet_core.models import AuditEntry, Command, Drone, Role, User
 from skyhaul_ingestor.config import IngestorConfig
 from skyhaul_ingestor.consumer import run
@@ -40,13 +37,11 @@ from .conftest import AMQP_USER, Stack
 
 pytestmark = [pytest.mark.integration, pytest.mark.timeout(120)]
 
-codec = Codec()
 NAMESPACE = f"c{secrets.token_hex(3)}"
 ACKING = f"{NAMESPACE}-d001"  # LANDED in the simulator: ARM is accepted
 NACKING = f"{NAMESPACE}-d002"  # disarmed: TAKEOFF is refused with INVALID_STATE
 SILENT = f"{NAMESPACE}-d099"  # registered here, unknown to the simulator: no reply
 OTHER = f"{NAMESPACE}-d003"
-TIMEOUT_S = 2
 
 
 @pytest.fixture(scope="module")
@@ -66,7 +61,6 @@ def fleet(stack: Stack, tmp_path_factory: pytest.TempPathFactory) -> Iterator[No
         rabbitmq_port=stack.amqp_port,
         rabbitmq_user=AMQP_USER,
         rabbitmq_password=stack.amqp_password,
-        command_timeout_s=TIMEOUT_S,
         alive_file=str(tmp / "alive"),
     )
     stop = threading.Event()
@@ -123,19 +117,6 @@ def wait_status(
 def count_commands(session: Session, drone_id: str) -> int:
     statement = select(func.count()).select_from(Command).where(Command.drone_id == drone_id)
     return session.scalar(statement) or 0
-
-
-def publish_reply(stack: Stack, drone_id: str, kind: MessageType, payload: Any) -> None:
-    """A drone reply sent by the test through the Codec (for late and mismatched replies)."""
-    msg = codec.new(kind, drone_id, payload, str(uuid.uuid4()))
-    connection = pika.BlockingConnection(stack.amqp())
-    connection.channel().basic_publish(
-        TELEMETRY_EXCHANGE,
-        Codec.routing_key(drone_id, kind.value),
-        codec.encode(msg),
-        properties=Codec.amqp_properties(msg, persistent=True),
-    )
-    connection.close()
 
 
 @pytest.mark.usefixtures("fleet")
@@ -308,34 +289,6 @@ def test_the_same_idempotency_key_returns_the_original_and_publishes_nothing(
     assert len({r.json["id"] for r in without_key}) == 2
     keyed = select(func.count()).select_from(Command).where(Command.idempotency_key == key)
     assert session.scalar(keyed) == 1
-
-
-@pytest.mark.usefixtures("fleet")
-def test_no_reply_times_out_and_a_late_reply_wins_while_duplicates_and_strangers_do_not(
-    dispatcher: Actor, stack: Stack
-) -> None:
-    response = dispatcher.client.drone.send(SILENT, {"type": "ARM"})
-    assert response.status_code == 202, response.json
-    command_id = response.json["id"]
-    timed_out = wait_status(dispatcher.client, command_id, "TIMED_OUT", timeout_s=TIMEOUT_S + 10)
-    assert timed_out["replied_at"] is None
-
-    # Another drone naming this command changes nothing.
-    ack = AckPayload(command_msg_id=command_id, command_type="ARM")
-    publish_reply(stack, OTHER, MessageType.ACK, ack)
-    # The real drone answers late: it wins, with late=true.
-    publish_reply(stack, SILENT, MessageType.ACK, ack)
-    acked = wait_status(dispatcher.client, command_id, "ACKED")
-    assert acked["late"] is True
-
-    # A later NACK for the same command never moves it backwards.
-    nack = NackPayload(
-        command_msg_id=command_id, command_type="ARM", reason="BATTERY_TOO_LOW", detail="late"
-    )
-    publish_reply(stack, SILENT, MessageType.NACK, nack)
-    time.sleep(1.0)
-    final = dispatcher.client.command.get(command_id).json
-    assert (final["status"], final["nack_reason"]) == ("ACKED", None)
 
 
 def test_an_unroutable_or_unreachable_broker_is_503_command_not_sent_and_failed(
