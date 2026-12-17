@@ -44,6 +44,7 @@ Python: `uv run pytest` (per-package coverage floors: `scripts/coverage_floors.t
 - Simulator: three long-lived threads. The consumer (main) decodes and dispatches. The scheduler ticks every 100 ms. The publisher is the only thread that sends, on its own connection. Periodic state lives on an in-memory jobs board behind one lock. Handlers never sleep and never publish. See `docs/adr/0003-simulator-threading.md`.
 - Tests isolate by namespace plus a reset call, not by a fresh environment per test. See `docs/adr/0004-test-isolation.md`.
 - Push every check to the lowest test layer that can prove it. Which layer: `.claude/skills/choosing-tests/`.
+- Layers stay apart: integration tests call production functions with real Postgres, Redis or RabbitMQ and never send a request; API-layer tests (`services/api/tests/api/`) only send requests through `api_support` and never call service code. Boundaries and the move plan: `choosing-tests` and `docs/architecture/test-layers-refactor.md`.
 - Web component tests: one test file per `.vue`, rendering only that component. Follow `.claude/skills/web-component-tests/`.
 - E2E tests, page objects, fixtures and all of `tests/infra`: follow `.claude/skills/e2e-tests/`.
 - Anything a user sees in `web/` (components, styles, status words, times, icons): follow `.claude/skills/ui-design/`. Shared parts and tokens only; `pnpm lint` (Stylelint) enforces colours, radius and font size.
