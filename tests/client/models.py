@@ -5,6 +5,7 @@ Extra fields are ignored: the response shapes are proven by the contract tests, 
 
 from __future__ import annotations
 
+from datetime import datetime
 from enum import StrEnum
 from typing import Final
 
@@ -122,6 +123,9 @@ class MissionEvent(ApiModel):
     """One entry of a mission's history. The Logs page addresses its rows by ``id``."""
 
     id: int
+    ts: datetime
+    """When the event happened, as its writer stamped it. The history is ordered by it, then by
+    ``id``."""
     kind: str
 
 
