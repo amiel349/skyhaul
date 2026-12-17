@@ -74,6 +74,24 @@ def test_an_unexpected_status_names_the_error_and_the_correlation_id(log: Framew
     assert raised.value.correlation_id in str(raised.value)
 
 
+def test_a_refusal_carries_the_detail_and_the_headers_but_no_credential(
+    log: FrameworkLog,
+) -> None:
+    def server(_: httpx.Request) -> httpx.Response:
+        headers = {"Retry-After": "7", "Set-Cookie": f"skyhaul_refresh={_canary('Cookie')}"}
+        return httpx.Response(
+            429, json={"error": "rate_limited", "detail": "Slow."}, headers=headers
+        )
+
+    with _client(server) as client, pytest.raises(ApiError) as raised:
+        HttpTransport(client, log).request("POST", "/auth/login", expect=200, body={})
+
+    assert raised.value.detail == "Slow."
+    assert raised.value.headers["retry-after"] == "7"
+    assert "set-cookie" not in raised.value.headers
+    assert "Canary" not in str(raised.value.headers)
+
+
 @pytest.fixture
 def copilot_conflict(redactor: Redactor) -> Handler:
     token = _canary("Copilot")

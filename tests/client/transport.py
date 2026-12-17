@@ -30,14 +30,25 @@ class ApiError(Exception):
     """The answer had another status than the caller expected."""
 
     def __init__(
-        self, method: str, path: str, status: int, code: str, detail: str, correlation_id: str
+        self,
+        method: str,
+        path: str,
+        status: int,
+        code: str,
+        detail: str,
+        correlation_id: str,
+        headers: Mapping[str, str] | None = None,
     ) -> None:
         super().__init__(
             f"{method} {path} -> {status} {code}: {detail} (correlation_id={correlation_id})"
         )
         self.status = status
         self.code = code
+        self.detail = detail
         self.correlation_id = correlation_id
+        self.headers: Mapping[str, str] = headers or {}
+        """The response headers by lower-case name, without the ones that carry a credential
+        (``set-cookie``, ``authorization``)."""
 
 
 class ServerError(ApiError):
@@ -143,7 +154,15 @@ class HttpTransport:
         if failed:
             detail = self._log.redact(str(error.get("detail", error.get("message", ""))))
             error_type = ServerError if response.status_code >= 500 else ApiError
-            raise error_type(method, path, response.status_code, code, detail, correlation_id)
+            raise error_type(
+                method,
+                path,
+                response.status_code,
+                code,
+                detail,
+                correlation_id,
+                _safe_headers(response),
+            )
         return answer
 
     def probe(self, method: str, path: str, *, content: bytes | None = None) -> ProbeAnswer:
@@ -194,6 +213,17 @@ class HttpTransport:
             duration_ms=round((time.monotonic() - started) * 1000, 1),
             **result,
         )
+
+
+_CREDENTIAL_HEADERS: Final = frozenset({"set-cookie", "authorization", "proxy-authenticate"})
+
+
+def _safe_headers(response: httpx.Response) -> dict[str, str]:
+    return {
+        name.lower(): value
+        for name, value in response.headers.items()
+        if name.lower() not in _CREDENTIAL_HEADERS
+    }
 
 
 def _revealed(body: Mapping[str, object]) -> dict[str, object]:
