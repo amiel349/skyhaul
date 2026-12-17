@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Final
 
@@ -22,8 +23,9 @@ from tests.client.domains.users import UsersApi
 from tests.client.framework_log import FrameworkLog
 from tests.client.models import User
 from tests.client.redaction import Redactor, Secret
+from tests.client.route import Route
 from tests.client.session_probe import SessionProbe
-from tests.client.transport import HttpTransport, StaticToken, TokenSource
+from tests.client.transport import HttpTransport, ProbeAnswer, StaticToken, TokenSource
 
 RENEW_BEFORE_EXPIRY_S: Final = 60
 """Access tokens live 15 minutes, so a long run signs in again shortly before the end."""
@@ -75,6 +77,7 @@ class SkyhaulApi:
     """The Fleet and Copilot APIs with one user's token."""
 
     def __init__(self, transport: HttpTransport, *, copilot: HttpTransport | None = None) -> None:
+        self._transport = transport
         self.alerts = AlertsApi(transport)
         self.users = UsersApi(transport)
         self.drones = DronesApi(transport)
@@ -83,6 +86,14 @@ class SkyhaulApi:
         self.missions = MissionsApi(transport)
         self.sandbox = SandboxApi(transport)
         self.feedback = FeedbackApi(transport)
+
+    def call(
+        self, route: Route, *, body: Mapping[str, object] | None = None, **params: str
+    ) -> ProbeAnswer:
+        """One request to any route as this user, whatever the answer (never raises for a
+        status): what the permission matrix asks of every route. Path parameters are keywords."""
+        content = None if body is None else json.dumps(body).encode()
+        return self._transport.probe(route.method, route.target(**params), content=content)
 
 
 @dataclass(frozen=True)
@@ -123,6 +134,10 @@ class ApiSessions:
         self._log = log
         self._redactor = redactor
         self._clock = clock
+
+    def anonymous(self) -> SkyhaulApi:
+        """A client with no session, for what is asked before signing in."""
+        return SkyhaulApi(HttpTransport(self._client, self._log))
 
     def session_probe(self) -> SessionProbe:
         return SessionProbe(AuthApi(HttpTransport(self._client, self._log)), self._redactor)
