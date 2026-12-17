@@ -3,7 +3,7 @@
 Applies to `tests/**`, `**/tests/**`, `web/**/*.spec.ts` and `web/**/*.test.ts`. The test infrastructure is the centerpiece of this project; review it with the same rigor as product code. See ADR 0004.
 
 ## The pyramid
-- Each behavior is proven at the lowest layer that can prove it: unit, then contract, integration, API E2E, and UI E2E last. The `choosing-tests` skill has the decision order; a test at a higher layer than needed, or the same rule proven at several layers, is should-fix.
+- Each behavior is proven at the lowest layer that can prove it: unit, then contract, the API layer or integration, API E2E, and UI E2E last. The `choosing-tests` skill has the decision order; a test at a higher layer than needed, or the same rule proven at several layers, is should-fix.
 - A new UI E2E test needs a reason it cannot live lower. UI E2E covers critical dispatcher journeys only.
 - Every acceptance criterion maps to at least one test, and the test name says which behavior it proves.
 
@@ -16,8 +16,8 @@ Applies to `tests/**`, `**/tests/**`, `web/**/*.spec.ts` and `web/**/*.test.ts`.
 - No `try`/`except`/`finally` in a test body: cleanup is a `yield` fixture, an expected error is `pytest.raises`. `make test-infra` refuses one in any test of the repository, so a new one is blocking.
 
 ## Waiting and time
-- No `time.sleep`, `page.wait_for_timeout` or fixed delays. Wait on a condition with a timeout: UI state, a telemetry message, an event.
-- Periodic and timeout behavior is unit-tested on a controlled clock.
+- No `time.sleep`, `page.wait_for_timeout` or fixed delays. Wait on a condition with a timeout: UI state, a telemetry message, an event. A sleep that stands for "nothing else happened" is replaced by a fence. A new sleep in a test is blocking.
+- Periodic and timeout behavior is proven on a controlled clock: unit tests, and the API layer and integration once the injected `Clock` lands.
 - Timeouts are explicit and justified, not inflated to hide slowness.
 
 ## Isolation and parallelism
@@ -36,6 +36,20 @@ Applies to `tests/**`, `**/tests/**`, `web/**/*.spec.ts` and `web/**/*.test.ts`.
 ## Integration tests
 - Real dependencies through Testcontainers (Postgres, RabbitMQ, Redis), not mocks, for code whose correctness depends on them.
 - Containers are started once per session and isolated per test by namespace or transaction.
+- They call the production function or class directly, for what a request cannot show (migrations, constraints, DB roles, indexes, confirms, redelivery, expiry, races). One that builds or serves the Flask app, or sends any request, is in the wrong layer: blocking for a new test, should-fix for a moved one. The one exception is an interim HTTP-only API-layer file (next section), which calls no service function.
+- An endpoint's rules (status, permission, validation, isolation) asserted here belong to the API layer: should-fix.
+
+## API-layer tests (`services/*/tests/api/`, and new HTTP-only files in `services/api/tests/integration/` until that folder exists)
+- Requests and events only, through the `tests/infra` client. A service import other than `create_app` and `Config` is blocking. Interim exception, until phase 4 moves the domain: a new HTTP-only file in `services/api/tests/integration/` uses today's `api_support` actors and client and may import `Role` as data.
+- No path, URL or HTTP verb in a test: it calls domain methods. A literal path in a test is blocking; in a domain method it is allowed only until the generated route table lands. A new endpoint without a domain method is should-fix.
+- A fault comes from a product seam (`create_app` argument, `Config` value). A `monkeypatch` of production code, the Flask test client or `app.extensions` in a new test is blocking. A missing seam is added to the product in the same PR.
+- Auth through `/auth/login` or `/auth/visitor`. A minted token is blocking.
+- Expected answers are written in the test or read from a contract (the spec's `x-permission`), never from production code such as `has_permission`: blocking.
+- No other Skyhaul service runs (ingestor, simulator). A module that starts one is blocking for a new test. The command the API publishes is read with the broker listener (plan phase 2); until it exists, through the API (`GET /commands`).
+- A new test is never added to a file that also calls service functions, patches code or runs another service: should-fix.
+
+## Below E2E, one service
+- A test outside `tests/api` and `tests/ui` that runs two Skyhaul services together is E2E in disguise: blocking when new, should-fix when it exists.
 
 ## Evidence and flakiness
 - On failure: trace, screenshot and logs filtered by `correlation_id` are attached to the report.
@@ -46,4 +60,8 @@ Applies to `tests/**`, `**/tests/**`, `web/**/*.spec.ts` and `web/**/*.test.ts`.
 
 ## CI for tests
 - New suites are wired into CI and run on every PR or on a stated schedule.
+- Retries only in E2E. A rerun or retry plugin below E2E is blocking.
 - Coverage gates are not lowered to make a PR pass.
+
+## Web component tests
+- A server push reaches a component through the socket fake, not a store's `apply*` method: should-fix in a new or changed test.
