@@ -33,7 +33,8 @@ def init_realtime(
     app: Flask, config: Config, sessions: sessionmaker[Session], clock: Clock | None = None
 ) -> SocketIO:
     registry = SessionRegistry()
-    socketio = init_socketio(app, sessions, config.jwt_secret, registry)
+    clock = clock or app_clock(app)
+    socketio = init_socketio(app, sessions, config.jwt_secret, registry, clock)
 
     def emit(event: str, data: dict[str, Any], rooms: tuple[str, ...]) -> None:
         # python-socketio takes a list of rooms and sends once per socket; the stubs only
@@ -60,9 +61,7 @@ def init_realtime(
         return changed
 
     fanout = EventFanout(config.redis_url, emit)
-    sweep = ExpirySweep(
-        registry, sessions, disconnect, config.socket_sweep_s, clock or app_clock(app), move
-    )
+    sweep = ExpirySweep(registry, sessions, disconnect, config.socket_sweep_s, clock, move)
     fanout.start()
     sweep.start()
     app.extensions[SOCKETIO_KEY] = socketio
