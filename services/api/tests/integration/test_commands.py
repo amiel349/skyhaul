@@ -26,7 +26,6 @@ from api_support.skyhaul_client import Actor, SkyhaulClient
 from flask import Flask
 from skyhaul_api.commands.routes import PUBLISHER_KEY
 from skyhaul_api.config import Config
-from skyhaul_contracts.codec import Codec
 from skyhaul_contracts.topology import COMMAND_EXCHANGE
 from skyhaul_fleet_core.models import AuditEntry, Command, Drone, Role, User
 from skyhaul_ingestor.config import IngestorConfig
@@ -38,7 +37,6 @@ from .conftest import AMQP_USER, Stack
 
 pytestmark = [pytest.mark.integration, pytest.mark.timeout(120)]
 
-codec = Codec()
 NAMESPACE = f"c{secrets.token_hex(3)}"
 ACKING = f"{NAMESPACE}-d001"  # LANDED in the simulator: ARM is accepted
 NACKING = f"{NAMESPACE}-d002"  # disarmed: TAKEOFF is refused with INVALID_STATE
