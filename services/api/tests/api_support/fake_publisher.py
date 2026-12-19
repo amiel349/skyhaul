@@ -1,5 +1,4 @@
-"""Publishers for ``create_app(publisher=)``: a scripted one that never touches a broker, and a
-real one that counts what it is asked to send."""
+"""A publisher for ``create_app(publisher=)`` that never touches a broker."""
 
 from __future__ import annotations
 
@@ -7,8 +6,7 @@ from collections.abc import Iterable
 from concurrent.futures import Future
 from typing import Any
 
-from skyhaul_api.commands.publisher import CommandPublisher, Outcome, broker_connect
-from skyhaul_api.config import Config
+from skyhaul_api.commands.publisher import Outcome
 
 
 class ScriptedPublisher:
@@ -33,23 +31,3 @@ class ScriptedPublisher:
 
     def stop(self) -> None:
         """Nothing runs, so nothing stops (``make_app`` stops every publisher it was given)."""
-
-
-class CountingPublisher(CommandPublisher):
-    """The real publisher, which also lists the ``msg_id`` of every command it was given."""
-
-    def __init__(self, config: Config) -> None:
-        super().__init__(
-            broker_connect(
-                config.rabbitmq_host,
-                config.rabbitmq_port,
-                config.rabbitmq_vhost,
-                config.rabbitmq_user,
-                config.rabbitmq_password,
-            )
-        )
-        self.submitted: list[str] = []
-
-    def submit(self, message: Any, body: bytes) -> Future[Outcome]:
-        self.submitted.append(message.msg_id)
-        return super().submit(message, body)

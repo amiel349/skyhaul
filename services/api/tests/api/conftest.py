@@ -10,25 +10,31 @@ Isolation is by unique emails; Redis (rate-limit counters) is flushed before eac
 
 from __future__ import annotations
 
+import json
+import secrets
 import threading
+import time
 import uuid
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 
 import httpx
+import pika
 import pytest
 from api_support.fake_control import FakeControl
 from flask import Flask
 from skyhaul_api import create_app
 from skyhaul_api.auth.passwords import hash_password
 from skyhaul_api.commands.routes import PUBLISHER_KEY
+from skyhaul_api.config import Config
 from skyhaul_api.realtime import FANOUT_KEY, stop_realtime
 from skyhaul_api.sandbox import SANDBOX_KEY, stop_sandboxes
+from skyhaul_contracts.topology import COMMAND_EXCHANGE
 from skyhaul_fleet_core.models import Role, User
 from sqlalchemy import Engine, create_engine
 from sqlalchemy.orm import Session
-from stack_support import PASSWORD, Stack
+from stack_support import AMQP_USER, PASSWORD, Stack
 from werkzeug.serving import BaseWSGIServer, make_server
 
 from tests.client.actor import Actor
@@ -40,6 +46,7 @@ REQUEST_TIMEOUT_S = 10.0
 SUBSCRIBE_TIMEOUT_S = 10.0
 WORKER_DRAIN_S = 20.0
 HEARTBEAT_TIMEOUT_S = 5.0
+PUBLISHED_S = 10.0
 
 
 @dataclass(frozen=True)
@@ -130,6 +137,19 @@ def skyhaul_with_sandboxes(served_with_sandboxes: Served, stack: Stack) -> Itera
     yield from _skyhaul(served_with_sandboxes, stack)
 
 
+@pytest.fixture
+def skyhaul_on(stack: Stack) -> Callable[[Config], AbstractContextManager[Skyhaul]]:
+    """An app of its own, served with ``config`` for the ``with`` block: what a broker that
+    is unreachable, or has no queue for a command, needs."""
+
+    @contextmanager
+    def on(config: Config) -> Iterator[Skyhaul]:
+        with serving(create_app(config)) as running:
+            yield from _skyhaul(running, stack)
+
+    return on
+
+
 def _skyhaul(served: Served, stack: Stack) -> Iterator[Skyhaul]:
     redactor = Redactor()
     log = FrameworkLog(redactor)
@@ -138,3 +158,74 @@ def _skyhaul(served: Served, stack: Stack) -> Iterator[Skyhaul]:
         sessions = ApiSessions(client, log, redactor)
         yield Skyhaul(served.url, sessions, redactor, log, engine)
     engine.dispose()
+
+
+@dataclass(frozen=True)
+class Published:
+    """One command message as the API put it on the broker."""
+
+    routing_key: str
+    envelope: dict[str, object]
+
+
+class BrokerListener:
+    """The broker listener of the design doc: reads the commands the app publishes, on a queue
+    of its own bound to the command exchange for the drones it is told to listen to. No drone
+    and no ingestor run in this layer; what a drone answers is the ingestor's integration tests
+    and E2E's."""
+
+    def __init__(self, parameters: pika.ConnectionParameters) -> None:
+        self._connection = pika.BlockingConnection(parameters)
+        self._channel = self._connection.channel()
+        declared = self._channel.queue_declare("", exclusive=True, auto_delete=True)
+        self._queue: str = declared.method.queue
+
+    def listen(self, drone_id: str) -> None:
+        """Every command for ``drone_id`` from now on lands on this listener's queue."""
+        self._channel.queue_bind(self._queue, COMMAND_EXCHANGE, routing_key=f"drone.{drone_id}.*")
+
+    def next(self, timeout_s: float = PUBLISHED_S) -> Published:
+        """The next command on the queue, in the order the app published them."""
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            method, _, body = self._channel.basic_get(self._queue, auto_ack=True)
+            if method is not None:
+                return Published(method.routing_key, json.loads(body))
+            self._connection.process_data_events(time_limit=0.05)
+        raise AssertionError(f"no command published within {timeout_s} s")
+
+    def until(self, msg_id: str) -> list[Published]:
+        """Every command up to and including the one with ``msg_id``. Send a command after the
+        ones that must not be published and wait for it: the app publishes in order, so what
+        has not arrived before it never will."""
+        seen: list[Published] = []
+        while not seen or seen[-1].envelope["msg_id"] != msg_id:
+            seen.append(self.next())
+        return seen
+
+    def close(self) -> None:
+        self._connection.close()
+
+
+@pytest.fixture
+def broker(stack: Stack) -> Iterator[BrokerListener]:
+    listener = BrokerListener(stack.amqp())
+    yield listener
+    listener.close()
+
+
+@pytest.fixture
+def vhost_without_queues(stack: Stack) -> str:
+    """A virtual host with the command exchange and no queue, so the app's ``mandatory``
+    publish comes back unroutable."""
+    vhost = f"empty-{secrets.token_hex(3)}"
+    for args in (
+        ["add_vhost", vhost],
+        ["set_permissions", "-p", vhost, AMQP_USER, ".*", ".*", ".*"],
+    ):
+        code, output = stack.rabbit.exec(["rabbitmqctl", *args])
+        assert code == 0, output
+    connection = pika.BlockingConnection(stack.amqp(vhost))
+    connection.channel().exchange_declare(COMMAND_EXCHANGE, "topic", durable=True)
+    connection.close()
+    return vhost

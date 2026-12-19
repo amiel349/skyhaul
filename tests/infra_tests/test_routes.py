@@ -100,7 +100,7 @@ def test_the_domain_clients_call_the_api_only_through_routes() -> None:
 
 
 def test_a_domain_call_passes_exactly_the_parameters_of_its_route() -> None:
-    reserved = {"expect", "query"}
+    reserved = {"expect", "query", "headers"}
     for name, call in client_calls():
         route = getattr(routes, cast(ast.Name, call.args[0]).id)
         given = {k.arg for k in call.keywords if k.arg and k.arg not in reserved}

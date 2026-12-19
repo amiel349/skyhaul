@@ -3,8 +3,8 @@
 (``database_url``).
 
 Tests isolate by unique emails and drone ids; Redis (rate-limit counters) is flushed before
-each test. The command tests also start the ingestor (a thread) and the simulator (a
-subprocess); see ``test_commands.py``.
+each test. The flying mission tests also start the ingestor (a thread) and the simulator (a
+subprocess); see ``test_mission_flights.py``.
 """
 
 from __future__ import annotations
