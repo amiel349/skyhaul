@@ -149,4 +149,3 @@ def test_an_unchanged_namespace_moves_nothing(
 
     assert rooms.moves == []
     assert registry.get(SID) == joined
-
