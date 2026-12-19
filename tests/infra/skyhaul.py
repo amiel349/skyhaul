@@ -56,7 +56,8 @@ class Skyhaul:
         self.db = db
         self.waiter = waiter
         self.sessions = sessions
-        """Whether the server still accepts a session kept from a browser."""
+        """Sessions as a browser holds them: ``start`` signs in and keeps the two cookies,
+        ``end`` signs out, and ``refresh`` asks whether the server still accepts one."""
         self.missions = missions
         """Waits for what a mission becomes. Create and read missions through ``api``."""
         self.events = events

@@ -1,6 +1,6 @@
 # End-to-end test plans
 
-The regular suite has 13 API tests and 32 UI tests (45 in all). Two API tests and thirteen UI tests carry the real-simulator marker (the mission lifecycle and console page tests use fake drones). Each existing case below names the test and links to its source file and explains the assertion, the boundary it exercises and the cost or timing risk. The intentional failure canary runs separately.
+The regular suite has 15 API tests and 32 UI tests (47 in all). Two API tests and thirteen UI tests carry the real-simulator marker (the mission lifecycle and console page tests use fake drones). Each existing case below names the test and links to its source file and explains the assertion, the boundary it exercises and the cost or timing risk. The intentional failure canary runs separately.
 
 | Domain | Existing API / UI | Next decision |
 |---|---:|---|

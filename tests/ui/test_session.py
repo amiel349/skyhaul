@@ -51,7 +51,9 @@ class TestStaffSession:
 
         expect(ui.login.locators.form).to_be_visible()
         # With sandboxes on, a stranger at "/" becomes a visitor. A signed-in browser is sent
-        # from the login page to the fleet, and a page load restores a session the server
-        # still accepts: the form shows only if the sign-out reached the server.
+        # from the login page to the fleet, and a page load restores a session while the
+        # browser holds its refresh cookie: the form shows only if the browser's sign-out
+        # reached the server and its answer cleared the cookies. That the server revoked the
+        # session is tests/api/test_sessions.py.
         ui.login.visit()
         expect(ui.login.locators.form).to_be_visible()
