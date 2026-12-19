@@ -120,8 +120,8 @@ ADR 0028 is written with this plan.
 
 ### Phase 3 · Product seams (M)
 
-1. Add `Clock` to `create_app` and the ingestor's `run`; move sweeps, heartbeats, expiry and rate-limit windows to it.
-2. Replace the patches that have a seam (`publisher`, `Config`). Move the three without one to integration and unit (table above).
+1. **Done:** add `Clock` to `create_app` and the ingestor's `run`; move sweeps, heartbeats, expiry and rate-limit windows to it.
+2. **Done:** replace the patches that have a seam (`publisher`, `Config`). Move the three without one to integration and unit (table above): the login decision is `auth.login.refusal` (unit, `test_login_units.py`), the drone insert is `drones.store.insert` (integration, `test_drone_store.py`), and the connect re-check is `realtime.socket.recheck_namespace` (integration, `test_socket_recheck.py`). `switch_on_sandboxes` still swaps the shared app's config; it goes with phase 4's sandboxes domain.
 
 ### Phase 4 · The API layer, one domain per PR (M to L)
 

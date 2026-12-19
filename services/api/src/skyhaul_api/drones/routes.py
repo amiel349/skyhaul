@@ -14,7 +14,6 @@ import redis
 from flask import Response, current_app, jsonify, request
 from flask_smorest import Blueprint
 from marshmallow import RAISE, Schema, ValidationError, fields, validate
-from psycopg.errors import UniqueViolation
 from skyhaul_contracts.message import format_ts
 from skyhaul_contracts.topology import DRONE_ID_RE
 from skyhaul_fleet_core.keys import drone_state_key
@@ -22,12 +21,12 @@ from skyhaul_fleet_core.live_state import read_live_state
 from skyhaul_fleet_core.models import NAMESPACE_SQL_PATTERN, Drone, Telemetry
 from skyhaul_fleet_core.namespaces import is_reserved, namespace_of
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
 
 from skyhaul_api.audit.service import record
 from skyhaul_api.auth.guard import principal
 from skyhaul_api.auth.permissions import Permission, require
 from skyhaul_api.database import db
+from skyhaul_api.drones.store import DroneIdTaken, insert
 from skyhaul_api.errors import ApiError
 from skyhaul_api.openapi import (
     BODY_ERRORS,
@@ -175,12 +174,9 @@ def create_drone() -> Response:
     drone = Drone(
         id=body["id"], name=body["name"], home_lat=body["home"]["lat"], home_lon=body["home"]["lon"]
     )
-    session.add(drone)
     try:
-        session.flush()
-    except IntegrityError as exc:
-        if not isinstance(exc.orig, UniqueViolation):
-            raise
+        insert(session, drone)
+    except DroneIdTaken:
         raise _id_taken() from None
     _audit(session, "drone.create", drone.id)
     session.commit()
