@@ -39,6 +39,7 @@ class ApiError(Exception):
         detail: str,
         correlation_id: str,
         headers: Mapping[str, str] | None = None,
+        fields: tuple[str, ...] = (),
     ) -> None:
         super().__init__(
             f"{method} {path} -> {status} {code}: {detail} (correlation_id={correlation_id})"
@@ -50,6 +51,9 @@ class ApiError(Exception):
         self.headers: Mapping[str, str] = headers or {}
         """The response headers by lower-case name, without the ones that carry a credential
         (``set-cookie``, ``authorization``, ...); values are redacted."""
+        self.fields = fields
+        """The names of the invalid fields of a validation refusal (``home.lon``), in the
+        answer's order; not their messages, which can quote the input."""
 
 
 class ServerError(ApiError):
@@ -195,6 +199,7 @@ class HttpTransport:
                 detail,
                 correlation_id,
                 self._safe_headers(response),
+                _field_names(error.get("fields"), self._log),
             )
         return _Exchange(answer, _cookies_set(response, cookie_names))
 
@@ -288,6 +293,13 @@ _CREDENTIAL_HEADERS: Final = frozenset(
 
 def _revealed(body: Mapping[str, object]) -> dict[str, object]:
     return {k: v.reveal() if isinstance(v, Secret) else v for k, v in body.items()}
+
+
+def _field_names(fields: object, log: FrameworkLog) -> tuple[str, ...]:
+    """The keys of an error's ``fields`` object, redacted; nothing when it has none."""
+    if not isinstance(fields, dict):
+        return ()
+    return tuple(log.redact(str(name)) for name in fields)
 
 
 def _decode(response: httpx.Response) -> Any:

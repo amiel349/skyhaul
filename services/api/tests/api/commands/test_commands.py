@@ -162,7 +162,7 @@ def test_the_same_idempotency_key_returns_the_first_command_and_publishes_once(
     drones.send(drone_id, "GOTO", GOTO, idempotency_key=goto_key)
     with refused(409, "idempotency_key_reused"):
         drones.send(drone_id, "GOTO", {**GOTO, "lat": 32.1}, idempotency_key=goto_key)
-    fence = drones.send(drone_id, "DISARM")
+    fence = drones.send(drone_id, "LAND")
 
     assert again.id == first.id
     assert len({c.id for c in unkeyed}) == 2
