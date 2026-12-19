@@ -22,9 +22,9 @@ from typing import Any
 
 import pika
 import pytest
+from api_support.fake_publisher import CountingPublisher
 from api_support.skyhaul_client import Actor, SkyhaulClient
 from flask import Flask
-from skyhaul_api.commands.routes import PUBLISHER_KEY
 from skyhaul_api.config import Config
 from skyhaul_contracts.topology import COMMAND_EXCHANGE
 from skyhaul_fleet_core.models import AuditEntry, Command, Drone, Role, User
@@ -249,42 +249,41 @@ def test_viewers_get_403_unknown_drones_404_and_a_31st_command_a_minute_429(
     )
 
 
+@pytest.fixture
+def counting_publisher(stack: Stack) -> Iterator[tuple[Config, CountingPublisher]]:
+    config = stack.config()
+    publisher = CountingPublisher(config)
+    publisher.start()
+    yield config, publisher
+    publisher.stop()  # also stopped with the app; a second stop is harmless
+
+
 @pytest.mark.usefixtures("fleet")
 def test_the_same_idempotency_key_returns_the_original_and_publishes_nothing(
-    dispatcher: Actor,
+    counting_publisher: tuple[Config, CountingPublisher],
     session: Session,
-    api_app: Flask,
-    monkeypatch: pytest.MonkeyPatch,
+    make_app: Callable[..., Flask],
+    make_user: Callable[[Role], User],
+    password: str,
 ) -> None:
-    publisher = api_app.extensions[PUBLISHER_KEY]
-    submitted: list[str] = []
-    original_submit = publisher.submit
-
-    def counting_submit(message: Any, body: bytes) -> Any:
-        submitted.append(message.msg_id)
-        return original_submit(message, body)
-
-    monkeypatch.setattr(publisher, "submit", counting_submit)
+    config, publisher = counting_publisher
+    client = SkyhaulClient(make_app(config, publisher=publisher))
+    client.sign_in(make_user(Role.DISPATCHER).email, password)
     key = secrets.token_hex(8)
-    first = dispatcher.client.drone.send(OTHER, {"type": "ARM"}, headers={"Idempotency-Key": key})
-    second = dispatcher.client.drone.send(OTHER, {"type": "ARM"}, headers={"Idempotency-Key": key})
-    without_key = [dispatcher.client.drone.send(OTHER, {"type": "ARM"}) for _ in range(2)]
+    first = client.drone.send(OTHER, {"type": "ARM"}, headers={"Idempotency-Key": key})
+    second = client.drone.send(OTHER, {"type": "ARM"}, headers={"Idempotency-Key": key})
+    without_key = [client.drone.send(OTHER, {"type": "ARM"}) for _ in range(2)]
 
     goto_key = secrets.token_hex(8)
     goto = {"type": "GOTO", "payload": {"lat": 32.0, "lon": 34.8, "altitude_m": 30}}
     elsewhere = {"type": "GOTO", "payload": {"lat": 32.1, "lon": 34.8, "altitude_m": 30}}
-    assert (
-        dispatcher.client.drone.send(
-            SILENT, goto, headers={"Idempotency-Key": goto_key}
-        ).status_code
-        == 202
-    )
-    reused = dispatcher.client.drone.send(SILENT, elsewhere, headers={"Idempotency-Key": goto_key})
+    assert client.drone.send(SILENT, goto, headers={"Idempotency-Key": goto_key}).status_code == 202
+    reused = client.drone.send(SILENT, elsewhere, headers={"Idempotency-Key": goto_key})
     assert (reused.status_code, reused.json["error"]) == (409, "idempotency_key_reused")
 
     assert (first.status_code, second.status_code) == (202, 202)
     assert second.json["id"] == first.json["id"]
-    assert len(submitted) == 4  # the first keyed one, two without a key, the first GOTO
+    assert len(publisher.submitted) == 4  # the first keyed one, two without a key, the first GOTO
     assert len({r.json["id"] for r in without_key}) == 2
     keyed = select(func.count()).select_from(Command).where(Command.idempotency_key == key)
     assert session.scalar(keyed) == 1
