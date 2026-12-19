@@ -4,7 +4,8 @@ command. Moved from the integration folder in phase 4 of docs/architecture/test-
 
 No drone and no ingestor run here: what is published is read with the broker listener, and
 the drone's answer (ACK, NACK, timeout) is proven by the ingestor's integration tests (the
-NACK's reason and detail, every reply's time) and the E2E command outcomes. Which role may send is the permission matrix's (test_permissions.py)."""
+NACK's reason and detail, every reply's time) and the E2E command outcomes. Which role may send
+is the permission matrix's (test_permissions.py)."""
 
 from __future__ import annotations
 
