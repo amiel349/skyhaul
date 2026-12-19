@@ -127,7 +127,7 @@ class MissionEvent(ApiModel):
     """When the event happened, as its writer stamped it. The history is ordered by it, then by
     ``id``."""
     kind: str
-    data: dict[str, object] | None = None
+    data: dict[str, object]
     """What changed, by kind (a ``renamed`` event: ``{"name": ...}``)."""
 
 
