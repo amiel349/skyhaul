@@ -15,13 +15,14 @@ import secrets
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 
 import httpx
 import pika
 import pytest
+import redis
 from api_support.fake_control import FakeControl
 from flask import Flask
 from skyhaul_api import create_app
@@ -31,6 +32,7 @@ from skyhaul_api.config import Config
 from skyhaul_api.realtime import FANOUT_KEY, stop_realtime
 from skyhaul_api.sandbox import SANDBOX_KEY, stop_sandboxes
 from skyhaul_contracts.topology import COMMAND_EXCHANGE
+from skyhaul_fleet_core.keys import drone_state_key
 from skyhaul_fleet_core.models import Role, User
 from sqlalchemy import Engine, create_engine
 from sqlalchemy.orm import Session
@@ -96,14 +98,16 @@ def served_with_sandboxes(stack: Stack) -> Iterator[Served]:
 
 @dataclass
 class Skyhaul:
-    """What an API-layer test uses: staff who sign in over HTTP, and a way to read or write
-    the database as the owner. Visitors start only on ``skyhaul_with_sandboxes``."""
+    """What an API-layer test uses: staff who sign in over HTTP, a way to read or write the
+    database as the owner, and the drones' latest state in Redis. Visitors start only on
+    ``skyhaul_with_sandboxes``."""
 
     url: str
     sessions: ApiSessions
     redactor: Redactor
     log: FrameworkLog
     _engine: Engine = field(repr=False)
+    _redis_url: str = field(repr=False)
 
     def actor(self, role: Role) -> Actor:
         """A new staff user with a password, signed in through ``POST /auth/login``."""
@@ -125,6 +129,19 @@ class Skyhaul:
         """A session as the owner, for fixtures and for what only the database shows."""
         with Session(self._engine, expire_on_commit=False) as session:
             yield session
+
+    def set_live_state(self, drone_id: str, state: Mapping[str, object]) -> None:
+        """Write a drone's latest state where the ingestor keeps it (the Redis hash
+        ``drone:<id>``, each field JSON-encoded): no ingestor runs in this layer, and the drone
+        endpoints merge that state into their answers."""
+        client = redis.Redis.from_url(self._redis_url)
+        try:
+            client.hset(
+                drone_state_key(drone_id),
+                mapping={name: json.dumps(value) for name, value in state.items()},
+            )
+        finally:
+            client.close()
 
 
 @pytest.fixture
@@ -156,7 +173,7 @@ def _skyhaul(served: Served, stack: Stack) -> Iterator[Skyhaul]:
     engine = create_engine(stack.database_url)
     with httpx.Client(base_url=served.url, timeout=REQUEST_TIMEOUT_S) as client:
         sessions = ApiSessions(client, log, redactor)
-        yield Skyhaul(served.url, sessions, redactor, log, engine)
+        yield Skyhaul(served.url, sessions, redactor, log, engine, stack.redis_url)
     engine.dispose()
 
 

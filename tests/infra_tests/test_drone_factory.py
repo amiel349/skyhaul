@@ -11,7 +11,9 @@ from tests.infra.waiting import Waiter, WaitTimeout
 
 
 def _drone(drone_id: str, flight_state: str | None) -> Drone:
-    state = None if flight_state is None else DroneState(flight_state=flight_state, armed=False)
+    state = None
+    if flight_state is not None:
+        state = DroneState(flight_state=flight_state, armed=False, est_remaining_s=None)
     return Drone(id=drone_id, name="n", home=GeoPoint(lat=1, lon=2), state=state)
 
 
@@ -116,7 +118,7 @@ def test_a_fake_drone_is_registered_before_it_talks_and_returned_once_the_api_sh
     api.register.side_effect = lambda *_: recorded("register", _drone("e1-d901", None))
     fakes.power_on.side_effect = lambda *_: recorded("power on", Mock(id="e1-d901"))
     not_yet = _drone("e1-d901", "LANDED")  # landed, but the battery has not arrived
-    state = DroneState(flight_state="LANDED", armed=False, battery_pct=40)
+    state = DroneState(flight_state="LANDED", armed=False, battery_pct=40, est_remaining_s=None)
     api.get.side_effect = [not_yet, not_yet.model_copy(update={"state": state})]
 
     _fake_factory(api, Mock(), fakes).fake(battery_pct=40)

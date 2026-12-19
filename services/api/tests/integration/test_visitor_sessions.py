@@ -16,7 +16,6 @@ import redis
 from api_support.fake_control import FakeControl
 from api_support.skyhaul_client import Actor, SkyhaulClient
 from flask import Flask
-from skyhaul_api.auth import routes as auth_routes
 from skyhaul_fleet_core.models import (
     AuditEntry,
     Command,
@@ -120,21 +119,15 @@ def test_the_body_must_be_the_json_object_and_nothing_else(client: SkyhaulClient
 
 
 def test_a_visitor_address_never_signs_in_and_fails_like_an_unknown_email(
-    client: SkyhaulClient, make_user: MakeUser, monkeypatch: pytest.MonkeyPatch
+    client: SkyhaulClient,
 ) -> None:
+    """Same work as an unknown email, so the same timing: test_login_units.py."""
     visitor = started(client.auth.start_visitor())["user"]
-    dummy_calls: list[str] = []
-    real_dummy = auth_routes.verify_dummy
-    monkeypatch.setattr(
-        auth_routes, "verify_dummy", lambda p: dummy_calls.append(p) or real_dummy(p)
-    )
-
     as_visitor = client.auth.login(visitor["email"], "any-password-1")
     unknown = client.auth.login("nobody-at-all@example.com", "any-password-2")
     assert as_visitor.status_code == unknown.status_code == 401
     strip = lambda body: {k: v for k, v in body.items() if k != "request_id"}  # noqa: E731
     assert strip(as_visitor.get_json()) == strip(unknown.get_json())
-    assert dummy_calls == ["any-password-1", "any-password-2"]  # same work, same timing
     assert "Set-Cookie" not in as_visitor.headers
 
 
