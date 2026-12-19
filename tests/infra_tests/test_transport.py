@@ -100,7 +100,6 @@ def test_a_refusal_carries_the_detail_and_the_headers_but_no_credential(
     assert "Canary" not in str(raised.value.headers)
 
 
-
 def test_a_validation_refusal_names_its_invalid_fields_but_not_their_messages(
     log: FrameworkLog, redactor: Redactor
 ) -> None:
@@ -125,6 +124,7 @@ def test_a_refusal_without_fields_names_none(log: FrameworkLog) -> None:
         HttpTransport(client, log).request("GET", "/drones/x", expect=200)
 
     assert raised.value.fields == ()
+
 
 @pytest.fixture
 def copilot_conflict(redactor: Redactor) -> Handler:
