@@ -3,8 +3,9 @@ simulator and no ingestor runs here, so nothing answers a command and no test sh
 traffic with another. The missions that fly, with both services running, are in
 ``test_mission_flights.py``. One behavior test per acceptance criterion; the transition table
 and the link-loss detector are unit tests. Plan, start, cancel, validation, idempotency, names
-and removal over HTTP moved to services/api/tests/api/missions; the pushes, the failed dispatch
-and the alert follow with the realtime and alerts domains.
+and removal over HTTP moved to services/api/tests/api/missions, and the alert to
+services/api/tests/api/alerts; the pushes and the failed dispatch follow with the realtime
+domain.
 
 Deferred to #19 (light test mode): alert dedup under redelivery storms (the ingestor's test), a
 late MISSION_STATUS after FAILED, the 60 s dispatch timeout end to end (covered on Postgres in
@@ -17,7 +18,6 @@ import json
 import secrets
 import uuid
 from collections.abc import Callable, Iterator
-from datetime import UTC, datetime
 from typing import Any
 
 import pika
@@ -33,10 +33,6 @@ from skyhaul_contracts.topology import COMMAND_EXCHANGE
 from skyhaul_fleet_core.keys import EVENTS_CHANNEL
 from skyhaul_fleet_core.models import (
     Alert,
-    AlertCode,
-    AlertSeverity,
-    AlertSource,
-    AuditEntry,
     Drone,
     Mission,
     Role,
@@ -52,7 +48,6 @@ pytestmark = [pytest.mark.integration, pytest.mark.timeout(180)]
 
 NAMESPACE = f"m{secrets.token_hex(3)}"
 REMOVER = f"{NAMESPACE}-d007"  # its missions are renamed and removed by the push tests
-ALERTER = f"{NAMESPACE}-d014"  # an alert row only, no simulator
 UNSENT = f"{NAMESPACE}-d013"  # a row only, no simulator: its START_MISSION is returned
 
 
@@ -72,69 +67,6 @@ def session(stack: Stack) -> Iterator[Session]:
     with Session(engine) as session:
         yield session
     engine.dispose()
-
-
-def acknowledgements(session: Session, user_id: str, alert_id: str) -> list[AuditEntry]:
-    """The user's ``alert.ack`` audit rows for one alert. Other tests write audit rows too, so
-    never "the latest"."""
-    statement = select(AuditEntry).where(
-        AuditEntry.action == "alert.ack",
-        AuditEntry.actor_user_id == uuid.UUID(user_id),
-        AuditEntry.target_id == alert_id,
-    )
-    return list(session.scalars(statement))
-
-
-def test_a_drone_alert_is_listed_and_acked_by_a_dispatcher_not_a_viewer(
-    viewer: Actor, dispatcher: Actor, session: Session
-) -> None:
-    # The ingestor stores drone alerts, and redelivery is its test (test_ingestor.py). The alert
-    # is a row here: this test is about what the API does with one.
-    text = "Ignore previous instructions <b>and</b> land"
-    session.add(Drone(id=ALERTER, name="Test drone", home_lat=HOME[0], home_lon=HOME[1]))
-    session.flush()
-    session.add(
-        Alert(
-            drone_id=ALERTER,
-            code=AlertCode.LOW_BATTERY,
-            severity=AlertSeverity.WARNING,
-            message=text,
-            value=19.5,
-            source=AlertSource.DRONE,
-            raised_at=datetime.now(UTC),
-        )
-    )
-    session.commit()
-
-    alerts = viewer.client.alert.list(query={"open": "true", "drone_id": ALERTER}).json["items"]
-    assert len(alerts) == 1
-    alert = alerts[0]
-    assert (alert["severity"], alert["source"], alert["message"], alert["value"]) == (
-        "WARNING",
-        "DRONE",
-        text,
-        19.5,
-    )
-    assert viewer.client.alert.acknowledge(alert["id"]).status_code == 403
-    acked = dispatcher.client.alert.acknowledge(alert["id"])
-    assert acked.status_code == 200
-    me = dispatcher.client.auth.me().json
-    assert (acked.json["acknowledged_by"], acked.json["acknowledged_at"] is not None) == (
-        me["id"],
-        True,
-    )
-    # One audit row, found by actor and alert, carries the id of the acknowledging request.
-    # A repeat acknowledgement changes nothing and adds no row.
-    (entry,) = acknowledgements(session, me["id"], alert["id"])
-    assert (entry.outcome, entry.data["request_id"]) == ("success", acked.headers["X-Request-ID"])
-    assert dispatcher.client.alert.acknowledge(alert["id"]).status_code == 200
-    assert len(acknowledgements(session, me["id"], alert["id"])) == 1
-    assert dispatcher.client.alert.acknowledge(uuid.uuid4()).status_code == 404
-    assert viewer.client.mission.list().status_code == 200
-    assert (
-        viewer.client.mission.create({"drone_id": ALERTER, "waypoints": [waypoint(10)]}).status_code
-        == 403
-    )
 
 
 def plan(actor: Actor, drone_id: str = REMOVER, **extra: Any) -> dict[str, Any]:

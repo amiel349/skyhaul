@@ -135,7 +135,11 @@ def test_raising_an_alert_returns_the_new_one_not_an_earlier_one_of_the_same_cod
             drone_id="e1-d901",
             code="LOW_BATTERY",
             severity="WARNING",
+            message="Battery low",
+            value=None,
+            source="DRONE",
             acknowledged_by=None,
+            acknowledged_at=None,
             cleared_at=None,
         )
 

@@ -165,8 +165,33 @@ class Alert(ApiModel):
     drone_id: str
     code: str
     severity: str
+    message: str
+    value: float | None
+    source: str
     acknowledged_by: str | None
+    acknowledged_at: str | None
     cleared_at: str | None
+
+
+class AlertPage(ApiModel):
+    """One page of alerts, newest first."""
+
+    items: tuple[Alert, ...]
+    next_cursor: str | None
+
+
+class AlertRemoval(ApiModel):
+    """How many alerts one bulk removal took, and whether more matched than its cap."""
+
+    removed: int
+    capped: bool
+
+
+class AlertCount(ApiModel):
+    """A bulk removal's dry run: how many alerts it would take, and whether more matched."""
+
+    matched: int
+    capped: bool
 
 
 class Sandbox(ApiModel):
