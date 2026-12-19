@@ -11,6 +11,7 @@ from typing import Final
 import httpx
 
 from tests.client.domains.alerts import AlertsApi
+from tests.client.domains.audit import AuditApi
 from tests.client.domains.auth import AuthApi
 from tests.client.domains.commands import CommandsApi
 from tests.client.domains.copilot import CopilotApi
@@ -78,6 +79,8 @@ class SkyhaulApi:
 
     def __init__(self, transport: HttpTransport, *, copilot: HttpTransport | None = None) -> None:
         self._transport = transport
+        self.auth = AuthApi(transport)
+        self.audit = AuditApi(transport)
         self.alerts = AlertsApi(transport)
         self.users = UsersApi(transport)
         self.drones = DronesApi(transport)
