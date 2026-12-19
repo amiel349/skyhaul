@@ -1,9 +1,8 @@
 import { page, userEvent } from "vitest/browser";
 import { describe, expect, it, vi } from "vitest";
-import { useAlertsStore } from "../stores/alerts";
-import { useCommandsStore } from "../stores/commands";
 import { useSandboxStore } from "../stores/sandbox";
 import { fakeDb } from "../../tests/fake-db";
+import { fakeSocket } from "../../tests/fake-socket";
 import { alertFaketory, commandFaketory, sandboxFaketory, userFaketory } from "../../tests/faketories";
 import { renderComponent } from "../../tests/render";
 import { axeViolations, THEMES, useTheme } from "../../tests/axe";
@@ -13,13 +12,12 @@ const [NS, NEXT_NS] = [sandboxFaketory.namespace(0), sandboxFaketory.namespace(1
 const DRONE = `${NS}-d001`;
 const ME = userFaketory.build().id;
 
-// The checklist of a running simulation; the test plays what the socket would feed the stores.
+// The checklist of a running simulation; the test plays the server on the socket.
 async function renderList(route = "/") {
   fakeDb.sandbox.enable(sandboxFaketory.build({ namespace: NS }));
-  const view = await renderComponent(TryThis, { route, user: { role: "visitor" } });
-  const sandbox = useSandboxStore(view.pinia);
-  await sandbox.refresh();
-  return { view, sandbox, commands: useCommandsStore(view.pinia), alerts: useAlertsStore(view.pinia) };
+  const view = await renderComponent(TryThis, { route, user: { role: "visitor" }, realtime: true });
+  await useSandboxStore(view.pinia).refresh();
+  return { view };
 }
 
 const pill = () => page.getByRole("button", { name: /^Try this/ });
@@ -34,8 +32,8 @@ const lostLink = (over = {}) =>
 
 describe("TryThis", () => {
   it("is a Try this 1/4 pill in the header: the steps stay hidden until it is opened", async () => {
-    const { commands } = await renderList();
-    commands.applyUpdate(accepted("c1", "RETURN_HOME"));
+    await renderList();
+    fakeSocket.push("command.updated", accepted("c1", "RETURN_HOME"));
 
     await expect.element(pill()).toHaveAccessibleName("Try this 1/4");
     await expect.element(panel()).not.toBeInTheDocument();
@@ -62,29 +60,29 @@ describe("TryThis", () => {
   });
 
   it("ticks each step when the stores observe it, with a way to do the next one", async () => {
-    const { commands, alerts } = await renderList();
+    await renderList();
     await expect.element(count()).toHaveTextContent("0/4");
     await openPanel();
 
-    commands.applyUpdate(accepted("c1", "RETURN_HOME"));
+    fakeSocket.push("command.updated", accepted("c1", "RETURN_HOME"));
     await expect.element(step("Send a drone home")).toMatchTextContent("(done)");
     await expect.element(page.getByText(/^Next: .*Go to/)).toBeInTheDocument();
-    commands.applyUpdate(accepted("c2", "GOTO"));
-    alerts.applyUpdate(lostLink());
+    fakeSocket.push("command.updated", accepted("c2", "GOTO"));
+    fakeSocket.push("alert.updated", lostLink());
     await expect.element(step("Cut a drone's link")).toMatchTextContent("(done)");
     await expect.element(step("Acknowledge the Link lost alert")).toMatchTextContent("(to do)");
-    alerts.applyUpdate(lostLink({ acknowledged_by: ME, acknowledged_at: "2026-01-01T00:00:10Z" }));
+    fakeSocket.push("alert.updated", lostLink({ acknowledged_by: ME, acknowledged_at: "2026-01-01T00:00:10Z" }));
 
     await expect.element(pill()).not.toBeInTheDocument();
     await expect.element(page.getByText(/^All done/)).toBeInTheDocument();
   });
 
   it("ignores a refused command, another fleet's drone and someone else's acknowledgement", async () => {
-    const { commands, alerts } = await renderList();
+    await renderList();
 
-    commands.applyUpdate(commandFaketory.build({ id: "c1", drone_id: DRONE, type: "GOTO", status: "NACKED" }));
-    commands.applyUpdate(accepted("c2", "RETURN_HOME", "d1"));
-    alerts.applyUpdate(lostLink({ acknowledged_by: "someone-else", acknowledged_at: "2026-01-01T00:00:10Z" }));
+    fakeSocket.push("command.updated", commandFaketory.build({ id: "c1", drone_id: DRONE, type: "GOTO", status: "NACKED" }));
+    fakeSocket.push("command.updated", accepted("c2", "RETURN_HOME", "d1"));
+    fakeSocket.push("alert.updated", lostLink({ acknowledged_by: "someone-else", acknowledged_at: "2026-01-01T00:00:10Z" }));
 
     await expect.element(count()).toHaveTextContent("1/4"); // only the lost link
     await openPanel();
@@ -93,14 +91,14 @@ describe("TryThis", () => {
 
   it("keeps the ticks over a reload and starts over for a new simulation", async () => {
     const first = await renderList();
-    first.commands.applyUpdate(accepted("c1", "GOTO"));
+    fakeSocket.push("command.updated", accepted("c1", "GOTO"));
     await expect.element(count()).toHaveTextContent("1/4");
     await first.view.unmount();
 
-    const { sandbox } = await renderList(); // fresh stores: nothing to observe, only what was kept
+    await renderList(); // fresh stores: nothing to observe, only what was kept
     await expect.element(count()).toHaveTextContent("1/4");
-    sandbox.applyEvent(sandboxFaketory.build({ namespace: NEXT_NS, state: "STARTING" }));
-    sandbox.applyEvent(sandboxFaketory.build({ namespace: NEXT_NS }));
+    fakeSocket.push("sandbox.updated", sandboxFaketory.build({ namespace: NEXT_NS, state: "STARTING" }));
+    fakeSocket.push("sandbox.updated", sandboxFaketory.build({ namespace: NEXT_NS }));
 
     await expect.element(count()).toHaveTextContent("0/4");
   });
@@ -123,9 +121,9 @@ describe("TryThis", () => {
         throw new DOMException("blocked", "SecurityError");
       });
     }
-    const { commands } = await renderList();
+    await renderList();
 
-    commands.applyUpdate(accepted("c1", "GOTO"));
+    fakeSocket.push("command.updated", accepted("c1", "GOTO"));
 
     await expect.element(count()).toHaveTextContent("1/4");
   });

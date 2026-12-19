@@ -11,6 +11,7 @@ import { useSelectionStore } from "../stores/selection";
 import { DEFAULT_ATTRIBUTION } from "./tiles";
 import { token, useThemeStore } from "../theme/theme";
 import { fakeDb } from "../../tests/fake-db";
+import { fakeSocket } from "../../tests/fake-socket";
 import { THEMES, axeViolations, useTheme } from "../../tests/axe";
 import { renderComponent } from "../../tests/render";
 import FleetMap from "./FleetMap.vue";
@@ -19,7 +20,7 @@ import FleetMap from "./FleetMap.vue";
 // The fleet store is filled through the fake GET /drones.
 async function renderMap(...drones: ReturnType<typeof droneFaketory.build>[]) {
   fakeDb.drones.add(...drones);
-  const view = await renderComponent(FleetMap);
+  const view = await renderComponent(FleetMap, { realtime: true });
   const { pinia } = view;
   // A grid box with a fixed size, so the map card stretches to fill it.
   view.container.style.cssText = "display: grid; grid-template-rows: 1fr; width: 600px; height: 400px";
@@ -111,10 +112,10 @@ describe("FleetMap", () => {
   });
 
   it("moves a marker on an event and marks a LOST drone with a text label", async () => {
-    const { pinia } = await renderMap(droneFaketory.build({ id: "d1" }));
+    await renderMap(droneFaketory.build({ id: "d1" }));
     await expect.element(marker("Drone d1")).toHaveAttribute("data-link", "UP");
 
-    useFleetStore(pinia).applyState(
+    fakeSocket.push("drone.state",
       droneStateEventFaketory.build({
         drone_id: "d1",
         state: liveStateFaketory.build({ link: "LOST", position: at(32.5, 34.9), ts: "2026-01-01T00:01:00.000Z" }),
@@ -128,14 +129,14 @@ describe("FleetMap", () => {
   });
 
   it("moves the drawn marker north on the screen when the drone moves north", async () => {
-    const { pinia } = await renderMap(
+    await renderMap(
       droneFaketory.build({ id: "d1", state: liveStateFaketory.build({ position: at(32.0, 34.8) }) }),
     );
     await mapIsReady();
     const top = () => marker("Drone d1").element().getBoundingClientRect().top;
     const before = top();
 
-    useFleetStore(pinia).applyState(move("d1", 32.02));
+    fakeSocket.push("drone.state", move("d1", 32.02));
 
     // The data attributes follow the event on their own; only Leaflet moving the marker moves its label.
     await expect.poll(top).toBeLessThan(before - 5);
@@ -150,7 +151,7 @@ describe("FleetMap", () => {
     selection.select("d1");
     selection.setFollow(true);
 
-    useFleetStore(pinia).applyState(
+    fakeSocket.push("drone.state",
       droneStateEventFaketory.build({
         drone_id: "d1",
         state: liveStateFaketory.build({ position: at(32.01, 34.81), ts: "2026-01-01T00:01:00.000Z" }),
@@ -202,7 +203,7 @@ describe("FleetMap", () => {
     const pan = vi.spyOn(L.Map.prototype, "panTo");
     pan.mockClear();
 
-    useFleetStore(pinia).applyState(
+    fakeSocket.push("drone.state",
       droneStateEventFaketory.build({
         drone_id: "d2",
         state: liveStateFaketory.build({ position: at(32.2, 34.95), ts: "2026-01-01T00:01:00.000Z" }),
@@ -379,7 +380,7 @@ describe("FleetMap", () => {
     const pan = vi.spyOn(L.Map.prototype, "panTo");
     pan.mockClear();
 
-    useFleetStore(pinia).applyState(
+    fakeSocket.push("drone.state",
       droneStateEventFaketory.build({
         drone_id: "d1",
         state: liveStateFaketory.build({ position: at(32.01, 34.81), ts: "2026-01-01T00:01:00.000Z" }),
@@ -412,7 +413,7 @@ describe("FleetMap", () => {
 
   it("opens on the Tel Aviv area and does not re-fit when a drone moves", async () => {
     const fit = vi.spyOn(L.Map.prototype, "fitBounds");
-    const { pinia } = await renderMap(
+    await renderMap(
       droneFaketory.build({ id: "d1", state: liveStateFaketory.build({ position: at(32.05, 34.79) }) }),
     );
 
@@ -429,7 +430,7 @@ describe("FleetMap", () => {
     await frame();
     const fitsBefore = fit.mock.calls.length;
 
-    useFleetStore(pinia).applyState(
+    fakeSocket.push("drone.state",
       droneStateEventFaketory.build({
         drone_id: "d1",
         state: liveStateFaketory.build({ position: at(32.06, 34.8), ts: "2026-01-01T00:01:00.000Z" }),
@@ -629,18 +630,17 @@ describe("FleetMap", () => {
 
   it("draws a thin see-through line in the drone's colour that grows as the drone moves", async () => {
     const lines = watchLines();
-    const { pinia } = await renderMap(droneFaketory.build({ id: "d1" }), droneFaketory.build({ id: "d2", name: "Drone d2", state: null }));
-    const fleet = useFleetStore(pinia);
+    await renderMap(droneFaketory.build({ id: "d1" }), droneFaketory.build({ id: "d2", name: "Drone d2", state: null }));
     await trailPoints(0);
 
-    fleet.applyState(move("d1", 32.07));
-    fleet.applyState(move("d1", 32.071));
+    fakeSocket.push("drone.state", move("d1", 32.07));
+    fakeSocket.push("drone.state", move("d1", 32.071));
 
     await trailPoints(2);
     const [line] = lines.trails();
     expect(lines.trails()).toHaveLength(1); // none for the drone with no position
     expect(line!.options).toMatchObject({ color: token("--accent"), weight: 3, opacity: 0.8, interactive: false });
-    fleet.applyState(move("d1", 32.072));
+    fakeSocket.push("drone.state", move("d1", 32.072));
     await trailPoints(3);
     expect(lines.trails()).toEqual([line]);
     await settleCanvas();
@@ -649,10 +649,9 @@ describe("FleetMap", () => {
   it("highlights the trail of the selected drone", async () => {
     const lines = watchLines();
     const { pinia } = await renderMap(droneFaketory.build({ id: "d1" }), droneFaketory.build({ id: "d2" }));
-    const fleet = useFleetStore(pinia);
     for (const lat of [32.07, 32.071]) {
-      fleet.applyState(move("d1", lat, 34.8));
-      fleet.applyState(move("d2", lat, 34.81));
+      fakeSocket.push("drone.state", move("d1", lat, 34.8));
+      fakeSocket.push("drone.state", move("d2", lat, 34.81));
     }
     await trailPoints(4);
 
@@ -667,9 +666,8 @@ describe("FleetMap", () => {
 
   it("fades a long trail towards its old end, in joined pieces that hold no more than the stored points", async () => {
     const lines = watchLines();
-    const { pinia } = await renderMap(droneFaketory.build({ id: "d1" }));
-    const fleet = useFleetStore(pinia);
-    for (let i = 0; i < 75; i++) fleet.applyState(move("d1", 32.06 + i * 0.0001));
+    await renderMap(droneFaketory.build({ id: "d1" }));
+    for (let i = 0; i < 75; i++) fakeSocket.push("drone.state", move("d1", 32.06 + i * 0.0001));
     await trailPoints(75);
 
     const pieces = () => lines.trails();
@@ -680,7 +678,7 @@ describe("FleetMap", () => {
     expect(ends(pieces()[0]!).at(-1)).toEqual(ends(pieces()[1]!)[0]); // no gap at a joint
 
     // Past the cap the oldest points and then whole pieces go; the number drawn stays the cap.
-    for (let i = 75; i < 260; i++) fleet.applyState(move("d1", 32.06 + i * 0.0001));
+    for (let i = 75; i < 260; i++) fakeSocket.push("drone.state", move("d1", 32.06 + i * 0.0001));
     await trailPoints(180);
     await expect.poll(() => pieces().reduce((sum, line, n) => sum + ends(line).length - (n > 0 ? 1 : 0), 0)).toBe(180);
     expect(pieces().length).toBeLessThanOrEqual(7);
@@ -708,10 +706,9 @@ describe("FleetMap", () => {
   it("shows all trails by default, only the selected drone's, or none", async () => {
     const lines = watchLines();
     const { pinia } = await renderMap(droneFaketory.build({ id: "d1" }), droneFaketory.build({ id: "d2" }));
-    const fleet = useFleetStore(pinia);
     for (const lat of [32.07, 32.071]) {
-      fleet.applyState(move("d1", lat, 34.8));
-      fleet.applyState(move("d2", lat, 34.81));
+      fakeSocket.push("drone.state", move("d1", lat, 34.8));
+      fakeSocket.push("drone.state", move("d2", lat, 34.81));
     }
     await openLayers();
     await expect.element(trailMode()).toHaveValue("all");
@@ -726,7 +723,7 @@ describe("FleetMap", () => {
     await userEvent.selectOptions(trailMode(), "off");
     await trailPoints(0);
     expect(lines.trails()).toHaveLength(0);
-    fleet.applyState(move("d2", 32.072, 34.81)); // still stored while hidden
+    fakeSocket.push("drone.state", move("d2", 32.072, 34.81)); // still stored while hidden
     await userEvent.selectOptions(trailMode(), "all");
     await trailPoints(5);
     await settleCanvas();
@@ -760,9 +757,8 @@ describe("FleetMap", () => {
   it("appends to the lines of 200 moving drones instead of redrawing them", async () => {
     const lines = watchLines();
     const ids = Array.from({ length: 200 }, (_, i) => `d${String(i).padStart(3, "0")}`);
-    const { pinia } = await renderMap(...ids.map((id) => droneFaketory.build({ id, name: id })));
-    const fleet = useFleetStore(pinia);
-    const tick = (lat: number) => ids.forEach((id, i) => fleet.applyState(move(id, lat, 34.75 + i * 0.0005)));
+    await renderMap(...ids.map((id) => droneFaketory.build({ id, name: id })));
+    const tick = (lat: number) => ids.forEach((id, i) => fakeSocket.push("drone.state", move(id, lat, 34.75 + i * 0.0005)));
     tick(32.07);
     tick(32.071);
     await trailPoints(400);
@@ -841,7 +837,7 @@ describe("FleetMap", () => {
     const target = goto("Drone d1");
     await expect.element(target).toBeVisible();
 
-    useFleetStore(pinia).applyState(droneStateEventFaketory.build({
+    fakeSocket.push("drone.state", droneStateEventFaketory.build({
       drone_id: "d1",
       state: liveStateFaketory.build({ ts: new Date().toISOString(), flight_state: "HOVERING", target: null }),
     }));
@@ -869,7 +865,7 @@ describe("FleetMap", () => {
         [32.08, 34.79],
       ],
     ]);
-    useFleetStore(pinia).applyState(move("d1", 32.01));
+    fakeSocket.push("drone.state", move("d1", 32.01));
     await expect.poll(() => ends(lines.dashed()[0]!)[0]).toEqual([32.01, 34.8]);
     selection.select(null);
     await expect.element(selectedHome("Drone d1")).not.toBeInTheDocument();
@@ -880,7 +876,7 @@ describe("FleetMap", () => {
   it("shows every drone's home with Show all homes, off by default, and nothing for a drone with no home", async () => {
     const { pinia } = await renderMap(droneFaketory.build({ id: "d1" }), droneFaketory.build({ id: "d2", name: "Drone d2", state: null }));
     // Known only from an event, and the registry does not answer for it: no home.
-    useFleetStore(pinia).applyState(move("d9", 32.07));
+    fakeSocket.push("drone.state", move("d9", 32.07));
     await expect.element(fleetMap()).toHaveAttribute("data-marker-count", "2");
     await openLayers();
     await expect.element(showAllHomes()).not.toBeChecked();
@@ -977,8 +973,8 @@ describe("FleetMap", () => {
     await expect.element(selectedHome("Drone d1")).toBeVisible();
     useMapPickStore(pinia).setTarget({ lat: 32.065, lon: 34.81 });
     await expect.element(goto("Drone d1")).toBeVisible();
-    useFleetStore(pinia).applyState(move("d1", 32.07));
-    useFleetStore(pinia).applyState(move("d1", 32.071));
+    fakeSocket.push("drone.state", move("d1", 32.07));
+    fakeSocket.push("drone.state", move("d1", 32.071));
     await trailPoints(2);
     const dark = token("--accent");
     expect(lines.dashed().map((line) => line.options.color)).toEqual([dark, dark]);
