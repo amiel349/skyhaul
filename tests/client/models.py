@@ -83,6 +83,7 @@ class DroneState(ApiModel):
     armed: bool | None
     battery_pct: float | None = None
     position: GeoPoint | None = None
+    est_remaining_s: float | None = None
 
 
 class Drone(ApiModel):
@@ -90,6 +91,28 @@ class Drone(ApiModel):
     name: str
     home: GeoPoint
     state: DroneState | None
+
+
+class DronePage(ApiModel):
+    items: tuple[Drone, ...]
+    next_cursor: str | None
+
+
+class TelemetryRecord(ApiModel):
+    msg_id: str
+    drone_id: str
+    type: str
+    ts: datetime
+    received_at: datetime
+    correlation_id: str | None
+    payload: dict[str, object]
+
+
+class TelemetryPage(ApiModel):
+    """One page of a drone's stored telemetry, newest first."""
+
+    items: tuple[TelemetryRecord, ...]
+    next_cursor: str | None
 
 
 class Command(ApiModel):

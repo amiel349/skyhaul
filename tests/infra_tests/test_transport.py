@@ -100,6 +100,32 @@ def test_a_refusal_carries_the_detail_and_the_headers_but_no_credential(
     assert "Canary" not in str(raised.value.headers)
 
 
+
+def test_a_validation_refusal_names_its_invalid_fields_but_not_their_messages(
+    log: FrameworkLog, redactor: Redactor
+) -> None:
+    redactor.register(_canary("Field"))
+
+    def server(_: httpx.Request) -> httpx.Response:
+        fields = {"id": ["Bad id."], "home.lon": [f"Not {_canary('Field')}."]}
+        return httpx.Response(422, json={"error": "validation_failed", "fields": fields})
+
+    with _client(server) as client, pytest.raises(ApiError) as raised:
+        HttpTransport(client, log).request("POST", "/drones", expect=201, body={})
+
+    assert raised.value.fields == ("id", "home.lon")
+    assert "Canary" not in str(raised.value)
+
+
+def test_a_refusal_without_fields_names_none(log: FrameworkLog) -> None:
+    def server(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(404, json={"error": "not_found", "detail": "No such drone."})
+
+    with _client(server) as client, pytest.raises(ApiError) as raised:
+        HttpTransport(client, log).request("GET", "/drones/x", expect=200)
+
+    assert raised.value.fields == ()
+
 @pytest.fixture
 def copilot_conflict(redactor: Redactor) -> Handler:
     token = _canary("Copilot")
