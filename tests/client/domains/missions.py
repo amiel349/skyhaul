@@ -10,19 +10,43 @@ from tests.client.routes import (
     LIST_MISSION_EVENTS,
     LIST_MISSIONS,
     REMOVE_MISSION,
+    START_MISSION,
+    UPDATE_MISSION,
 )
 
 
 class MissionsApi(ApiBase):
-    def create(self, drone_id: str, waypoints: Sequence[Waypoint], *, start: bool) -> Mission:
-        """With ``start`` it is launched too: DISPATCHING here, ACTIVE once the drone says."""
-        body = {
+    def create(
+        self,
+        drone_id: str,
+        waypoints: Sequence[Waypoint],
+        *,
+        start: bool,
+        name: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> Mission:
+        """With ``start`` it is launched too: DISPATCHING here, ACTIVE once the drone says. A
+        repeat with the same ``idempotency_key`` returns the first mission."""
+        body: dict[str, object] = {
             "drone_id": drone_id,
             "waypoints": [waypoint.model_dump() for waypoint in waypoints],
             "start": start,
         }
-        answer = self._post(CREATE_MISSION, body, expect=201)
+        if name is not None:
+            body["name"] = name
+        headers = None if idempotency_key is None else {"Idempotency-Key": idempotency_key}
+        answer = self._post(CREATE_MISSION, body, expect=201, headers=headers)
         return MissionDispatch.model_validate(answer).mission
+
+    def start(self, mission_id: str) -> Mission:
+        """A PLANNED mission is launched: DISPATCHING here, ACTIVE once the drone says."""
+        answer = self._post(START_MISSION, expect=202, mission_id=mission_id)
+        return MissionDispatch.model_validate(answer).mission
+
+    def rename(self, mission_id: str, name: str | None) -> Mission:
+        """``None`` clears the name."""
+        answer = self._patch(UPDATE_MISSION, {"name": name}, mission_id=mission_id)
+        return Mission.model_validate(answer)
 
     def get(self, mission_id: str) -> Mission:
         return Mission.model_validate(self._get(GET_MISSION, mission_id=mission_id))
@@ -51,9 +75,11 @@ class MissionsApi(ApiBase):
         page = self._get(LIST_MISSION_EVENTS, query={"limit": limit}, mission_id=mission_id)
         return tuple(MissionEvent.model_validate(item) for item in page["items"])
 
-    def remove(self, mission_id: str) -> None:
-        """Soft delete. Already removed counts as done, so a fixture can always clean up."""
-        self._delete(REMOVE_MISSION, expect=(204, 404), mission_id=mission_id)
+    def remove(self, mission_id: str, *, missing_ok: bool = True) -> None:
+        """Soft delete. Already removed counts as done, so a fixture can always clean up;
+        ``missing_ok=False`` refuses that (a test of the second delete)."""
+        expect = (204, 404) if missing_ok else 204
+        self._delete(REMOVE_MISSION, expect=expect, mission_id=mission_id)
 
     def read_removed(self, mission_id: str) -> None:
         """Asks for a removed mission, which the server answers with 404 (``ApiError`` for any

@@ -2,7 +2,9 @@
 simulator and no ingestor runs here, so nothing answers a command and no test shares live
 traffic with another. The missions that fly, with both services running, are in
 ``test_mission_flights.py``. One behavior test per acceptance criterion; the transition table
-and the link-loss detector are unit tests.
+and the link-loss detector are unit tests. Plan, start, cancel, validation, idempotency, names
+and removal over HTTP moved to services/api/tests/api/missions; the pushes, the failed dispatch
+and the alert follow with the realtime and alerts domains.
 
 Deferred to #19 (light test mode): alert dedup under redelivery storms (the ingestor's test), a
 late MISSION_STATUS after FAILED, the 60 s dispatch timeout end to end (covered on Postgres in
@@ -13,7 +15,6 @@ from __future__ import annotations
 
 import json
 import secrets
-import threading
 import uuid
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
@@ -36,13 +37,12 @@ from skyhaul_fleet_core.models import (
     AlertSeverity,
     AlertSource,
     AuditEntry,
-    Command,
     Drone,
     Mission,
     Role,
     User,
 )
-from sqlalchemy import create_engine, func, select
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 from stack_support import AMQP_USER, Stack
 
@@ -51,10 +51,7 @@ from .mission_support import HOME, waypoint
 pytestmark = [pytest.mark.integration, pytest.mark.timeout(180)]
 
 NAMESPACE = f"m{secrets.token_hex(3)}"
-RACER = f"{NAMESPACE}-d003"  # N concurrent launches
-PLANNER = f"{NAMESPACE}-d005"  # plan, start, cancel; nothing flies
-REMOVER = f"{NAMESPACE}-d007"  # names, renames and removes missions; a delete races a start
-LIVER = f"{NAMESPACE}-d008"  # holds a live mission that cannot be removed
+REMOVER = f"{NAMESPACE}-d007"  # its missions are renamed and removed by the push tests
 ALERTER = f"{NAMESPACE}-d014"  # an alert row only, no simulator
 UNSENT = f"{NAMESPACE}-d013"  # a row only, no simulator: its START_MISSION is returned
 
@@ -65,8 +62,7 @@ def drones(stack: Stack) -> None:
     DISPATCHING (live): a test that starts one takes a drone of its own."""
     engine = create_engine(stack.database_url)
     with Session(engine) as session, session.begin():
-        for drone_id in (RACER, PLANNER, REMOVER, LIVER):
-            session.add(Drone(id=drone_id, name="Test drone", home_lat=HOME[0], home_lon=HOME[1]))
+        session.add(Drone(id=REMOVER, name="Test drone", home_lat=HOME[0], home_lon=HOME[1]))
     engine.dispose()
 
 
@@ -87,90 +83,6 @@ def acknowledgements(session: Session, user_id: str, alert_id: str) -> list[Audi
         AuditEntry.target_id == alert_id,
     )
     return list(session.scalars(statement))
-
-
-def count_commands(session: Session, drone_id: str) -> int:
-    statement = select(func.count()).select_from(Command).where(Command.drone_id == drone_id)
-    return session.scalar(statement) or 0
-
-
-@pytest.mark.usefixtures("drones")
-def test_plan_then_start_and_cancel_and_illegal_moves_are_409_with_no_command(
-    dispatcher: Actor, session: Session
-) -> None:
-    planned = dispatcher.client.mission.create({"drone_id": PLANNER, "waypoints": [waypoint(30)]})
-    assert planned.status_code == 201, planned.json
-    assert (planned.json["mission"]["state"], planned.json["commands"]) == ("PLANNED", [])
-
-    cancelled = dispatcher.client.mission.cancel(planned.json["mission"]["id"])
-    assert (cancelled.status_code, cancelled.json["state"]) == (200, "CANCELLED")
-    before = count_commands(session, PLANNER)
-    for action in (dispatcher.client.mission.start, dispatcher.client.mission.cancel):
-        again = action(planned.json["mission"]["id"])
-        assert (again.status_code, again.json["error"]) == (409, "illegal_transition")
-    assert count_commands(session, PLANNER) == before
-
-    second = dispatcher.client.mission.create({"drone_id": PLANNER, "waypoints": [waypoint(30)]})
-    mission_id = second.json["mission"]["id"]
-    started = dispatcher.client.mission.start(mission_id)
-    assert started.status_code == 202, started.json
-    assert started.json["mission"]["state"] == "DISPATCHING"
-    assert started.json["commands"][-1]["type"] == "START_MISSION"
-    twice = dispatcher.client.mission.start(mission_id)
-    assert twice.status_code == 409
-    assert count_commands(session, PLANNER) == before + len(started.json["commands"])
-
-
-@pytest.mark.usefixtures("drones")
-def test_concurrent_launches_for_one_drone_give_one_201_and_the_rest_409(
-    dispatcher: Actor,
-) -> None:
-    body = {"drone_id": RACER, "waypoints": [waypoint(30)], "start": True}
-    barrier = threading.Barrier(5)
-    statuses: list[int] = []
-
-    def launch() -> None:
-        client = dispatcher.client.independent()
-        barrier.wait()
-        statuses.append(client.mission.create(body).status_code)
-
-    threads = [threading.Thread(target=launch) for _ in range(5)]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join(30)
-    assert sorted(statuses) == [201, 409, 409, 409, 409]
-
-
-@pytest.mark.usefixtures("drones")
-def test_bad_or_too_many_waypoints_are_422_and_an_unknown_drone_or_mission_is_404(
-    dispatcher: Actor,
-) -> None:
-    too_many = {"drone_id": PLANNER, "waypoints": [waypoint(10)] * 51}
-    too_high = {"drone_id": PLANNER, "waypoints": [waypoint(10, altitude_m=500)]}
-    for body in (too_many, too_high, {"drone_id": PLANNER, "waypoints": []}):
-        response = dispatcher.client.mission.create(body)
-        assert (response.status_code, response.json["error"]) == (422, "validation_failed")
-    unknown = dispatcher.client.mission.create(
-        {"drone_id": "nobody-d001", "waypoints": [waypoint(10)]}
-    )
-    assert unknown.status_code == 404
-    missing = uuid.uuid4()
-    assert dispatcher.client.mission.get(missing).status_code == 404
-    assert dispatcher.client.alert.acknowledge(missing).status_code == 404
-
-
-@pytest.mark.usefixtures("drones")
-def test_an_idempotency_key_replays_the_mission_and_sends_nothing(
-    dispatcher: Actor, session: Session
-) -> None:
-    key = secrets.token_hex(8)
-    body = {"drone_id": PLANNER, "waypoints": [waypoint(20)]}
-    first = dispatcher.client.mission.create(body, headers={"Idempotency-Key": key})
-    second = dispatcher.client.mission.create(body, headers={"Idempotency-Key": key})
-    assert (first.status_code, second.status_code) == (201, 201)
-    assert second.json["mission"]["id"] == first.json["mission"]["id"]
-    assert second.json["commands"] == []
 
 
 def test_a_drone_alert_is_listed_and_acked_by_a_dispatcher_not_a_viewer(
@@ -217,6 +129,7 @@ def test_a_drone_alert_is_listed_and_acked_by_a_dispatcher_not_a_viewer(
     assert (entry.outcome, entry.data["request_id"]) == ("success", acked.headers["X-Request-ID"])
     assert dispatcher.client.alert.acknowledge(alert["id"]).status_code == 200
     assert len(acknowledgements(session, me["id"], alert["id"])) == 1
+    assert dispatcher.client.alert.acknowledge(uuid.uuid4()).status_code == 404
     assert viewer.client.mission.list().status_code == 200
     assert (
         viewer.client.mission.create({"drone_id": ALERTER, "waypoints": [waypoint(10)]}).status_code
@@ -231,148 +144,6 @@ def plan(actor: Actor, drone_id: str = REMOVER, **extra: Any) -> dict[str, Any]:
     assert response.status_code == 201, response.json
     mission: dict[str, Any] = response.json["mission"]
     return mission
-
-
-@pytest.mark.usefixtures("drones")
-def test_a_mission_is_named_trimmed_renamed_and_cleared_with_one_event_per_change(
-    dispatcher: Actor,
-) -> None:
-    mission = plan(dispatcher, name="  Harbour run  ")
-    assert mission["name"] == "Harbour run"
-
-    renamed = dispatcher.client.mission.rename(mission["id"], "Pier 4")
-    assert (renamed.status_code, renamed.json["name"]) == (200, "Pier 4")
-    assert dispatcher.client.mission.rename(mission["id"], "Pier 4").status_code == 200
-    cleared = dispatcher.client.mission.rename(mission["id"], None)
-    assert (cleared.status_code, cleared.json["name"]) == (200, None)
-
-    events = dispatcher.client.mission.events(mission["id"]).json["items"]
-    assert [e["data"] for e in events if e["kind"] == "renamed"] == [
-        {"name": "Pier 4"},
-        {"name": None},
-    ]
-
-
-@pytest.mark.usefixtures("drones")
-@pytest.mark.parametrize(
-    "name",
-    [
-        "   ",
-        "",
-        "x" * 81,
-        "bell\x07",
-        "line\nbreak",
-        "a\u2028b",
-        "a\u200bb",
-        "\u2800\u2800",
-        " \u2800 ",
-    ],
-)
-def test_a_blank_long_or_control_character_name_is_422_and_nothing_changes(
-    dispatcher: Actor, name: str
-) -> None:
-    mission = plan(dispatcher, name="Keep")
-
-    renamed = dispatcher.client.mission.rename(mission["id"], name)
-    created = dispatcher.client.mission.create(
-        {"drone_id": REMOVER, "waypoints": [waypoint(30)], "name": name}
-    )
-
-    assert (renamed.status_code, created.status_code) == (422, 422)
-    assert dispatcher.client.mission.get(mission["id"]).json["name"] == "Keep"
-
-
-@pytest.mark.usefixtures("drones")
-def test_a_removed_mission_is_gone_from_every_read_and_write_and_a_second_delete_is_404(
-    dispatcher: Actor, session: Session
-) -> None:
-    mission = plan(dispatcher)
-
-    removed = dispatcher.client.mission.remove(mission["id"])
-
-    assert removed.status_code == 204
-    client = dispatcher.client.mission
-    assert client.get(mission["id"]).status_code == 404
-    assert client.events(mission["id"]).status_code == 404
-    assert client.rename(mission["id"], "x").status_code == 404
-    assert client.start(mission["id"]).status_code == 404
-    assert client.cancel(mission["id"]).status_code == 404
-    assert client.remove(mission["id"]).status_code == 404
-    listed = [m["id"] for m in client.list(query={"drone_id": REMOVER}).json["items"]]
-    assert mission["id"] not in listed
-    audited = session.scalars(
-        select(AuditEntry).where(
-            AuditEntry.action == "mission.remove", AuditEntry.target_id == mission["id"]
-        )
-    ).all()
-    assert len(audited) == 1
-
-
-@pytest.mark.usefixtures("drones")
-def test_a_finished_mission_can_be_removed(dispatcher: Actor) -> None:
-    mission = plan(dispatcher)
-    assert dispatcher.client.mission.cancel(mission["id"]).status_code == 200
-
-    assert dispatcher.client.mission.remove(mission["id"]).status_code == 204
-
-
-@pytest.mark.usefixtures("drones")
-def test_a_live_mission_cannot_be_removed_and_stays_live(dispatcher: Actor) -> None:
-    # Nothing answers START_MISSION, so the mission stays DISPATCHING (live) until it is
-    # removed or cancelled. With a simulator it could be FAILED, and so removable, at once (#305).
-    mission = plan(dispatcher, LIVER)
-    assert dispatcher.client.mission.start(mission["id"]).status_code == 202
-
-    refused = dispatcher.client.mission.remove(mission["id"])
-
-    assert refused.status_code == 409, refused.json
-    assert refused.json["error"] == "mission_live"
-    assert dispatcher.client.mission.get(mission["id"]).status_code == 200
-
-
-@pytest.mark.usefixtures("drones")
-def test_a_viewer_can_neither_rename_nor_remove(dispatcher: Actor, viewer: Actor) -> None:
-    mission = plan(dispatcher)
-
-    assert viewer.client.mission.rename(mission["id"], "x").status_code == 403
-    assert viewer.client.mission.remove(mission["id"]).status_code == 403
-    assert dispatcher.client.mission.get(mission["id"]).status_code == 200
-
-
-@pytest.mark.usefixtures("drones")
-def test_a_delete_racing_a_start_has_one_winner(dispatcher: Actor) -> None:
-    mission = plan(dispatcher)
-    barrier = threading.Barrier(2)
-    results: dict[str, int] = {}
-
-    def run(name: str, act: Callable[[Actor], int]) -> None:
-        barrier.wait()
-        results[name] = act(dispatcher)
-
-    threads = [
-        threading.Thread(
-            target=run,
-            args=(
-                "remove",
-                lambda a: a.client.independent().mission.remove(mission["id"]).status_code,
-            ),
-        ),
-        threading.Thread(
-            target=run,
-            args=(
-                "start",
-                lambda a: a.client.independent().mission.start(mission["id"]).status_code,
-            ),
-        ),
-    ]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join(30)
-
-    # The delete won (the start finds nothing, or loses its transition) or the start won (the
-    # delete sees a live mission). Never both: no 204 with a 202.
-    assert (results["remove"], results["start"]) in {(204, 404), (204, 409), (409, 202)}
 
 
 @pytest.fixture
@@ -497,15 +268,3 @@ def test_a_start_or_cancel_that_lost_to_a_removal_is_404_not_a_stale_409(
         getattr(service, move)(session, principal_for(dispatcher.user), stale)
 
     assert lost.value.status == 404
-
-
-@pytest.mark.usefixtures("drones")
-def test_an_idempotency_key_of_a_removed_mission_is_409_key_reused(dispatcher: Actor) -> None:
-    key = {"Idempotency-Key": secrets.token_hex(8)}
-    body = {"drone_id": REMOVER, "waypoints": [waypoint(30)]}
-    first = dispatcher.client.mission.create(body, headers=key)
-    dispatcher.client.mission.remove(first.json["mission"]["id"])
-
-    again = dispatcher.client.mission.create(body, headers=key)
-
-    assert (again.status_code, again.json["error"]) == (409, "idempotency_key_reused")
