@@ -21,6 +21,7 @@ from stack_support import Stack
 
 from tests.client.models import CommandStatus, GeoPoint
 from tests.client.refusal import refused
+from tests.client.transport import ServerError
 
 if TYPE_CHECKING:  # the fixtures' types; pytest finds the fixtures by name
     from ..conftest import BrokerListener, Skyhaul
@@ -188,6 +189,8 @@ def test_a_broker_that_cannot_take_the_command_is_503_and_the_command_failed(
     )
     with skyhaul_on(config) as skyhaul:
         drone_id = _drone(skyhaul)
-        with refused(503, "command_not_sent"):
+        # The one 5xx a test expects: ``refused`` never accepts one, so the error is read here.
+        with pytest.raises(ServerError) as failed:
             skyhaul.actor(Role.DISPATCHER).api.drones.send(drone_id, "ARM")
+        assert (failed.value.status, failed.value.code) == (503, "command_not_sent")
         assert [c.status.value for c in _stored(skyhaul, drone_id)] == ["FAILED"]

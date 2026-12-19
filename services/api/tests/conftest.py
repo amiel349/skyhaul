@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import secrets
 from collections.abc import Iterator
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
@@ -25,12 +26,51 @@ CONTRACT_PATH = Path(__file__).resolve().parents[3] / "contracts" / "openapi" / 
 FAULT_MARKER = "fault-detail-that-must-not-leak"
 
 
+HERE = Path(__file__).resolve().parent
+STACK_KEY = pytest.StashKey[Stack | BaseException]()
+STACK_EXIT_KEY = pytest.StashKey[ExitStack]()
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_finish(session: pytest.Session) -> None:
+    """Starts the stack before the first test when a selected test here needs it.
+
+    pytest-timeout counts a test's fixture setup against its 30 s, so a stack started by the
+    ``stack`` fixture would bill the containers' start to whichever test runs first. On a slow
+    runner that start alone took 28 s, and the first test timed out on its next request."""
+    if session.config.option.collectonly:
+        return
+    if not any(
+        "stack" in item.fixturenames and item.path.is_relative_to(HERE) for item in session.items
+    ):
+        return
+    exits = ExitStack()
+    session.stash[STACK_EXIT_KEY] = exits
+    try:
+        session.stash[STACK_KEY] = exits.enter_context(running_stack())
+    except Exception as error:  # surfaces in each test that asks for the stack, as before
+        session.stash[STACK_KEY] = error
+
+
+def pytest_sessionfinish(session: pytest.Session) -> None:
+    exits = session.stash.get(STACK_EXIT_KEY, None)
+    if exits is not None:
+        exits.close()
+
+
 @pytest.fixture(scope="session")
-def stack() -> Iterator[Stack]:
+def stack(request: pytest.FixtureRequest) -> Stack:
     """Real Postgres, Redis and RabbitMQ for the session: the integration tests and the API
-    layer both use it (needs Docker; only tests marked ``integration`` ask for it)."""
-    with running_stack() as running:
-        yield running
+    layer both use it (needs Docker; only tests marked ``integration`` ask for it). Started
+    in ``pytest_collection_finish``, outside any test's timeout, and stopped at session end."""
+    started = request.session.stash.get(STACK_KEY, None)
+    if started is None:
+        raise RuntimeError(
+            "the stack was not started: no selected test under services/api asked for it"
+        )
+    if isinstance(started, BaseException):
+        raise started
+    return started
 
 
 @pytest.fixture(autouse=True)
