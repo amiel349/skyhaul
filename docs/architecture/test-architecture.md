@@ -142,7 +142,7 @@ Then the same for `copilot` and the simulator's control API.
 1. Move the loose unit tests into `unit/` in `api`, `copilot` and `fleet_core`.
 2. Split the CI integration job per service. Publish the merged coverage report.
 3. Rename `tests/api` and `tests/ui` to `tests/e2e/api` and `tests/e2e/ui`, in its own PR. The cost: the Makefile, CI, quarantine ids (the bot's history restarts), the skills, the plans check and the README counts.
-4. Web: a `fakeSocket.push(event, data)` helper; replace the store `apply*` calls in the 19 component test files that use them.
+4. **Done.** Web: a `fakeSocket.push(event, data)` helper (`web/tests/fake-socket.ts`; `renderComponent(..., { realtime: true })` opens the socket for a component that is not a view); the store `apply*` calls in the 19 component test files that used them are replaced (#340, and the second PR). Left: the DronesView, FleetView and MissionsView tests call the socket handlers directly, and no web test compares the event names with the spec's `x-socketio` section.
 
 ## Done when
 

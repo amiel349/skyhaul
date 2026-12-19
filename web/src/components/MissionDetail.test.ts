@@ -4,11 +4,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { THEMES, axeViolations, useTheme } from "../../tests/axe";
 import type { Mission, User } from "../api/types";
 import { humanize } from "./format";
-import { useCommandsStore } from "../stores/commands";
 import { useFleetStore } from "../stores/fleet";
 import { useMapPickStore } from "../stores/mapPick";
 import { useMissionsStore } from "../stores/missions";
 import { fakeDb } from "../../tests/fake-db";
+import { fakeSocket } from "../../tests/fake-socket";
 import { missionEndpoints } from "../../tests/fake-endpoints";
 import { renderComponent } from "../../tests/render";
 import { worker } from "../../tests/worker";
@@ -19,7 +19,7 @@ async function renderDetail(over: Partial<Mission> = {}, role: User["role"] = "d
   const mission = missionFaketory.build(over);
   fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Alpha" }));
   fakeDb.missions.add(mission);
-  const { pinia } = await renderComponent(MissionDetail, { user: { role } });
+  const { pinia } = await renderComponent(MissionDetail, { user: { role }, realtime: true });
   await useFleetStore(pinia).loadAll();
   const missions = useMissionsStore(pinia);
   missions.open(mission.id);
@@ -108,7 +108,7 @@ describe("MissionDetail", () => {
     await expect.element(page.getByText("Go to sent. Waiting for the drone.")).toBeVisible();
 
     const command = fakeDb.commands.forDrone("d1")[0]!;
-    useCommandsStore(pinia).applyUpdate({ ...command, status: "NACKED", nack_reason: reason, nack_detail: detail });
+    fakeSocket.push("command.updated", { ...command, status: "NACKED", nack_reason: reason, nack_detail: detail });
 
     await expect.element(page.getByRole("alert")).toMatchTextContent(detail);
     await expect.element(state("Active")).toBeVisible();
@@ -116,9 +116,9 @@ describe("MissionDetail", () => {
 
   it("shows the progress, the waypoint and the route as mission.updated arrives", async () => {
     const waypoints = missionFaketory.waypoints(5);
-    const { pinia, missions, id } = await renderDetail({ state: "ACTIVE", waypoints });
+    const { pinia, id } = await renderDetail({ state: "ACTIVE", waypoints });
 
-    missions.applyEvent(fakeDb.missions.move(id, "ACTIVE", { progress_pct: 20, waypoint_index: 1 }));
+    fakeSocket.push("mission.updated", fakeDb.missions.move(id, "ACTIVE", { progress_pct: 20, waypoint_index: 1 }));
 
     await expect.element(await fact("Progress")).toHaveTextContent("20%");
     await expect.element(await fact("Waypoint")).toHaveTextContent("Waypoint 2 of 5");
@@ -135,7 +135,7 @@ describe("MissionDetail", () => {
       entry({ id: 2, ts: "2026-01-01T00:00:05Z", kind: "command", data: data({ type: "START_MISSION" }) }),
       entry({ id: 1, ts: "2026-01-01T00:00:00Z" }),
     );
-    const { missions, id } = await renderDetail({ state: "DISPATCHING" });
+    const { id } = await renderDetail({ state: "DISPATCHING" });
     const entries = () => page.getByRole("list", { name: "Timeline" }).getByRole("listitem");
     await expect.element(entries().nth(0)).toMatchTextContent("Mission created: Planned");
     await expect.element(entries().nth(1)).toMatchTextContent("Start mission requested");
@@ -146,7 +146,7 @@ describe("MissionDetail", () => {
       entry({ id: 4, ts: "2026-01-01T00:00:08Z", kind: "status", data: data({ state: "ACTIVE" }) }),
     );
 
-    missions.applyEvent(fakeDb.missions.move(id, "ACTIVE"));
+    fakeSocket.push("mission.updated", fakeDb.missions.move(id, "ACTIVE"));
 
     await expect.element(entries().nth(2)).toMatchTextContent("State changed: Active");
     await expect.element(entries().nth(3)).toMatchTextContent("Drone reported: Active");
@@ -156,10 +156,10 @@ describe("MissionDetail", () => {
   it.each(["COMPLETED", "ABORTED", "FAILED", "CANCELLED"] as const)(
     "removes the actions when a mission ends as %s",
     async (state) => {
-      const { missions, id } = await renderDetail({ state: "ACTIVE" });
+      const { id } = await renderDetail({ state: "ACTIVE" });
       await userEvent.click(button("Abort"));
 
-      missions.applyEvent(fakeDb.missions.move(id, state, { failure_reason: state === "FAILED" ? "BATTERY_TOO_LOW" : null }));
+      fakeSocket.push("mission.updated", fakeDb.missions.move(id, state, { failure_reason: state === "FAILED" ? "BATTERY_TOO_LOW" : null }));
 
       await expect.element(page.getByTitle(state, { exact: true })).toHaveTextContent(humanize(state));
       for (const name of ["Launch", "Cancel mission", "Abort"]) {
@@ -175,9 +175,9 @@ describe("MissionDetail", () => {
   );
 
   it("shows a lost drone link and keeps the last progress", async () => {
-    const { pinia } = await renderDetail({ state: "ACTIVE", progress_pct: 50, waypoint_index: 1 });
+    await renderDetail({ state: "ACTIVE", progress_pct: 50, waypoint_index: 1 });
 
-    useFleetStore(pinia).applyState(
+    fakeSocket.push("drone.state",
       droneStateEventFaketory.build({
         drone_id: "d1",
         state: liveStateFaketory.build({ link: "LOST", ts: "2026-01-01T00:01:00Z" }),
@@ -280,10 +280,10 @@ describe("MissionDetail", () => {
   });
 
   it("disables the confirm button when the mission went live while the dialog was open", async () => {
-    const { id, missions } = await renderDetail({ state: "PLANNED" });
+    const { id } = await renderDetail({ state: "PLANNED" });
     await chooseDelete();
 
-    missions.applyUpdate(missionFaketory.build({ id, state: "ACTIVE" }));
+    fakeSocket.push("mission.updated", missionFaketory.build({ id, state: "ACTIVE" }));
 
     await expect.element(page.getByRole("dialog")).toMatchTextContent("is live. Abort it first.");
     await expect.element(page.getByRole("dialog").getByRole("button", { name: "Delete", exact: true })).toBeDisabled();
@@ -300,10 +300,10 @@ describe("MissionDetail", () => {
   });
 
   it("closes the dialog and says so when someone else removed the mission meanwhile", async () => {
-    const { id, missions } = await renderDetail({ state: "PLANNED" });
+    const { id } = await renderDetail({ state: "PLANNED" });
     await chooseDelete();
 
-    missions.applyRemoved(id);
+    fakeSocket.push("mission.removed", { id, drone_id: "d1" });
 
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
     await expect.element(page.getByText("This mission was already removed")).toBeInTheDocument();
@@ -474,8 +474,8 @@ describe("MissionDetail", () => {
   });
 
   it("shows the time to the next stop and to the end of an active mission", async () => {
-    const { pinia } = await renderDetail({ state: "ACTIVE", waypoint_index: 0, progress_pct: 10 });
-    useFleetStore(pinia).applyState(
+    await renderDetail({ state: "ACTIVE", waypoint_index: 0, progress_pct: 10 });
+    fakeSocket.push("drone.state",
       droneStateEventFaketory.build({ drone_id: "d1", state: liveStateFaketory.build({ ts: "2026-01-01T00:02:00Z" }) }),
     );
 
@@ -484,8 +484,8 @@ describe("MissionDetail", () => {
   });
 
   it("says unknown when the drone's link is lost", async () => {
-    const { pinia } = await renderDetail({ state: "ACTIVE", waypoint_index: 0, progress_pct: 10 });
-    useFleetStore(pinia).applyState(
+    await renderDetail({ state: "ACTIVE", waypoint_index: 0, progress_pct: 10 });
+    fakeSocket.push("drone.state",
       droneStateEventFaketory.build({ drone_id: "d1", state: liveStateFaketory.build({ link: "LOST", ts: "2026-01-01T00:02:00Z" }) }),
     );
 
@@ -617,14 +617,14 @@ describe("MissionDetail", () => {
   });
 
   it("keeps the Stops list as the dispatcher left it when a plan is launched", async () => {
-    const { missions, id } = await renderDetail({ state: "PLANNED" });
+    const { id } = await renderDetail({ state: "PLANNED" });
     const toggle = page.getByRole("button", { name: /^Stops/ });
     await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
     await userEvent.click(toggle);
     await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
     await userEvent.click(toggle);
 
-    missions.applyEvent(fakeDb.missions.move(id, "ACTIVE"));
+    fakeSocket.push("mission.updated", fakeDb.missions.move(id, "ACTIVE"));
 
     await expect.element(state("Active")).toBeInTheDocument();
     await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
