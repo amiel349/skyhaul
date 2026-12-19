@@ -20,7 +20,7 @@ from typing import Any, Final
 
 from flask import Response, current_app, jsonify, request
 from flask_smorest import Blueprint
-from skyhaul_fleet_core.models import Role, User
+from skyhaul_fleet_core.models import User
 from sqlalchemy import select
 from werkzeug.exceptions import UnsupportedMediaType
 
@@ -33,7 +33,8 @@ from skyhaul_api.auth.cookies import (
     set_session_cookies,
 )
 from skyhaul_api.auth.guard import principal
-from skyhaul_api.auth.passwords import hash_password, needs_rehash, verify_dummy, verify_password
+from skyhaul_api.auth.login import refusal
+from skyhaul_api.auth.passwords import hash_password, needs_rehash
 from skyhaul_api.auth.permissions import public, require
 from skyhaul_api.auth.tokens import expiry, issue_for
 from skyhaul_api.clock import utcnow
@@ -83,21 +84,12 @@ def login() -> Response:
     body = load_body(LoginSchema())
     session = db()
     user = session.scalar(select(User).where(User.email == body["email"]))
-    stored_hash = None if user is None or user.role is Role.VISITOR else user.password_hash
-    if user is None or stored_hash is None:
-        # A visitor never signs in with a password: same work, same answer as an unknown email.
-        verify_dummy(body["password"])
-        reason = "unknown_email" if user is None else "visitor"
-    elif not verify_password(stored_hash, body["password"]):
-        reason = "wrong_password"
-    elif not user.is_active:
-        reason = "inactive"
-    else:
-        reason = ""
+    # A visitor never signs in with a password: same work, same answer as an unknown email.
+    reason = refusal(user, body["password"])
 
     actor = user.id if user else None
     target = str(user.id) if user else None
-    if user is None or stored_hash is None or reason:
+    if reason or user is None or user.password_hash is None:
         record(
             session,
             action="auth.login",
@@ -110,7 +102,7 @@ def login() -> Response:
         session.commit()
         raise ApiError(401, "invalid_credentials", "The email or password is wrong.")
 
-    if needs_rehash(stored_hash):
+    if needs_rehash(user.password_hash):
         user.password_hash = hash_password(body["password"])
     now = utcnow()
     _revoke_presented_cookie(session, now)
