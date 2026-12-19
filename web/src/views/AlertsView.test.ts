@@ -685,6 +685,7 @@ describe("AlertsView", () => {
       await expect.element(page.getByRole("dialog", { name: "Remove this alert?" })).toBeInTheDocument();
       await userEvent.click(page.getByRole("dialog").getByRole("button", { name: "Remove" }));
 
+      await expect.element(page.getByRole("cell", { name: /^Low battery/ })).not.toBeInTheDocument();
       expect(fakeDb.alerts.deleted).toEqual([A1]);
     });
   });
