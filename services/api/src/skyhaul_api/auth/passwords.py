@@ -11,7 +11,7 @@ from argon2.exceptions import InvalidHashError, VerificationError
 _hasher = PasswordHasher()
 
 # Hashed once for the dummy verify. check_password never reports a match against it.
-DUMMY_PASSWORD: Final = "dummy password for unknown accounts"
+DUMMY_PASSWORD: Final = "dummy password for unknown accounts"  # noqa: S105 - public on purpose
 
 
 def hash_password(password: str) -> str:
