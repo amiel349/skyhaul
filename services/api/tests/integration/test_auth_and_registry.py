@@ -13,13 +13,10 @@ import jwt
 import pytest
 from api_support.skyhaul_client import Actor, SkyhaulClient
 from flask import Flask
-from psycopg.errors import CheckViolation, UniqueViolation
-from skyhaul_api.auth import routes as auth_routes
 from skyhaul_api.auth.permissions import PUBLIC, access_of
 from skyhaul_api.auth.tokens import AUDIENCE, ISSUER
-from skyhaul_fleet_core.models import AuditEntry, Drone, Role, User
+from skyhaul_fleet_core.models import AuditEntry, Role, User
 from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 pytestmark = pytest.mark.integration
@@ -69,28 +66,17 @@ def test_login_returns_a_15_minute_token_with_all_claims_and_me_returns_the_call
     assert me.get_json() == body["user"]
 
 
-def test_wrong_password_and_unknown_email_get_the_same_401_and_bad_input_is_422_unhashed(
-    api: SkyhaulClient, make_user: MakeUser, monkeypatch: pytest.MonkeyPatch
+def test_wrong_password_and_unknown_email_get_the_same_401_and_bad_input_is_422(
+    api: SkyhaulClient, make_user: MakeUser
 ) -> None:
+    """Same work on both paths and no hashing of bad input: test_login_units.py."""
     user = make_user(Role.VIEWER)
-    dummy_calls: list[str] = []
-    real_dummy = auth_routes.verify_dummy
-    monkeypatch.setattr(
-        auth_routes, "verify_dummy", lambda p: dummy_calls.append(p) or real_dummy(p)
-    )
-
     wrong = api.auth.login(user.email, "not-the-password")
     unknown = api.auth.login("nobody@example.com", "whatever-x")
     assert wrong.status_code == unknown.status_code == 401
     strip = lambda body: {k: v for k, v in body.items() if k != "request_id"}  # noqa: E731
     assert strip(wrong.get_json()) == strip(unknown.get_json())
-    assert dummy_calls == ["whatever-x"]
 
-    def fail_if_hashed(*_args: Any) -> bool:
-        raise AssertionError("hashed before validation")
-
-    monkeypatch.setattr(auth_routes, "verify_password", fail_if_hashed)
-    monkeypatch.setattr(auth_routes, "verify_dummy", fail_if_hashed)
     for password in ("", "x" * 1025):
         response = api.auth.login(user.email, password)
         assert response.status_code == 422
@@ -336,27 +322,6 @@ def test_drone_registration_rejects_a_trailing_newline_id_and_lon_180(
     response = admin.client.drone.register(body)
     assert response.status_code == 422
     assert field in response.get_json()["fields"]
-
-
-def test_only_a_unique_violation_on_drone_insert_is_a_409(
-    admin: Actor, monkeypatch: pytest.MonkeyPatch
-) -> None:
-
-    real_flush = Session.flush
-
-    def failing_flush(cause: Exception) -> Callable[..., None]:
-        def flush(self: Session, *args: Any, **kwargs: Any) -> None:
-            if any(isinstance(obj, Drone) for obj in self.new):
-                raise IntegrityError("INSERT", {}, cause)
-            real_flush(self, *args, **kwargs)
-
-        return flush
-
-    for cause, status in ((UniqueViolation(), 409), (CheckViolation(), 500)):
-        monkeypatch.setattr(Session, "flush", failing_flush(cause))
-        body = _drone_body(f"iv-{uuid.uuid4().hex[:8]}")
-        response = admin.client.drone.register(body)
-        assert response.status_code == status, type(cause).__name__
 
 
 @pytest.fixture

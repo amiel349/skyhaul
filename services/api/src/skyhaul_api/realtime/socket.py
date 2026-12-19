@@ -105,6 +105,32 @@ class SessionRegistry:
             return True
 
 
+def recheck_namespace(
+    registry: SessionRegistry,
+    sid: str,
+    joined: SocketSession,
+    namespace: str | None,
+    *,
+    join: Callable[[str], None],
+    leave: Callable[[str], None],
+) -> None:
+    """The #83 race. ``joined`` is what the connect registered and joined, ``namespace`` the
+    user's live namespace read again after that. The sandbox may have changed namespace in
+    between, and its disconnect (or an admin's room move) then missed this socket: move it
+    to the new room (``leave`` and ``join`` take a room name), or, for a visitor whose run
+    ended, unregister it and refuse the connect. An admin whose run ended meanwhile keeps
+    the old room, as the sweep does."""
+    if namespace == joined.namespace or (namespace is None and not joined.visitor):
+        return
+    if joined.namespace is not None:
+        leave(namespace_room(joined.namespace))
+    if namespace is None:
+        registry.remove(sid)
+        raise Refused(SANDBOX_REQUIRED)
+    join(namespace_room(namespace))
+    registry.add(sid, replace(joined, namespace=namespace))
+
+
 def stale_sids(
     sessions: dict[str, SocketSession],
     active_user_ids: set[uuid.UUID],
@@ -168,25 +194,16 @@ def init_socketio(
         for room in rooms:
             join_room(room, sid=sid, namespace=NAMESPACE)
         if has_permission(principal.role, Permission.SANDBOX_USE):
-            _recheck_namespace(
-                SocketSession(claims.user_id, claims.expires_at, visitor, principal.namespace),
+            # Read again now that the socket is registered and in its rooms (#83).
+            current = tenancy.visitor_namespace(claims.user_id)
+            recheck_namespace(
+                registry,
                 sid,
+                SocketSession(claims.user_id, claims.expires_at, visitor, principal.namespace),
+                current,
+                join=lambda room: join_room(room, sid=sid, namespace=NAMESPACE),
+                leave=lambda room: leave_room(room, sid=sid, namespace=NAMESPACE),
             )
-
-    def _recheck_namespace(joined: SocketSession, sid: str) -> None:
-        """The #83 race: the sandbox may have changed namespace between the first read and
-        the registration, and its disconnect (or an admin's room move) then missed this
-        socket. An admin whose run ended meanwhile keeps the old room, as the sweep does."""
-        namespace = tenancy.visitor_namespace(joined.user_id)
-        if namespace == joined.namespace or (namespace is None and not joined.visitor):
-            return
-        if joined.namespace is not None:
-            leave_room(namespace_room(joined.namespace), sid=sid, namespace=NAMESPACE)
-        if namespace is None:
-            registry.remove(sid)
-            raise Refused(SANDBOX_REQUIRED)
-        join_room(namespace_room(namespace), sid=sid, namespace=NAMESPACE)
-        registry.add(sid, replace(joined, namespace=namespace))
 
     @socketio.on("disconnect", namespace=NAMESPACE)
     def on_disconnect(*_args: Any) -> None:
