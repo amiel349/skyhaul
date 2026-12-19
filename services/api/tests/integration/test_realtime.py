@@ -10,8 +10,8 @@ order, and each socket delivers in order, so whatever was pushed before the fenc
 not arrived with it never will.
 
 A visitor's namespace is the one of their live ``sandboxes`` row (``visitor_namespace``), so
-the tests write those rows. Restart and the connect race (#83) drive the real sandbox manager
-with a fake simulator.
+the tests write those rows. Restart drives the real sandbox manager with a fake simulator; the
+connect race (#83) is in test_socket_recheck.py.
 """
 
 from __future__ import annotations
@@ -19,7 +19,6 @@ from __future__ import annotations
 import json
 import threading
 import time
-import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -34,13 +33,13 @@ from skyhaul_api import create_app
 from skyhaul_api.auth.tokens import TOKEN_TTL, issue_token
 from skyhaul_api.commands.routes import PUBLISHER_KEY
 from skyhaul_api.realtime import FANOUT_KEY, SWEEP_KEY, stop_realtime
-from skyhaul_api.realtime.socket import NAMESPACE, SessionRegistry, SocketSession
+from skyhaul_api.realtime.socket import NAMESPACE
 from skyhaul_api.sandbox import area as geo
 from skyhaul_api.tenancy import STAFF_ROLES
 from skyhaul_fleet_core.clock import FakeClock
 from skyhaul_fleet_core.keys import EVENTS_CHANNEL
 from skyhaul_fleet_core.models import Role, Sandbox, SandboxState, User
-from sqlalchemy import create_engine, insert, update
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 from stack_support import Stack
 from werkzeug.serving import BaseWSGIServer, make_server
@@ -426,49 +425,3 @@ def test_an_admins_socket_follows_their_own_start_and_restart_without_a_disconne
             (second, "RUNNING"),
         ]
         listener.client.disconnect()
-
-
-def test_a_namespace_change_while_the_socket_connects_still_lands_it_in_the_new_room(
-    served: Served,
-    stack: Stack,
-    make_user: Callable[[Role], User],
-    give_sandbox: Callable[[User], str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The #83 race: the namespace changes after the connect read it, and the restart's
-    disconnect finds no registered socket yet. The re-check after registering fixes it."""
-    visitor = make_user(Role.VISITOR)
-    old, new = give_sandbox(visitor), geo.new_namespace()
-    engine = create_engine(stack.database_url)
-    real_add = SessionRegistry.add
-
-    def add_then_restart(self: SessionRegistry, sid: str, session: SocketSession) -> None:
-        real_add(self, sid, session)
-        if session.user_id == visitor.id and session.namespace == old:
-            with engine.begin() as connection:  # a New simulation commits right now
-                connection.execute(
-                    update(Sandbox)
-                    .where(Sandbox.namespace == old)
-                    .values(state=SandboxState.STOPPED)
-                )
-                connection.execute(
-                    insert(Sandbox).values(
-                        id=uuid.uuid4(),
-                        user_id=visitor.id,
-                        namespace=new,
-                        state=SandboxState.RUNNING,
-                        drone_count=1,
-                        options={},
-                    )
-                )
-
-    monkeypatch.setattr(SessionRegistry, "add", add_then_restart)
-    listener = listen(served.url, {"token": token(served, visitor)})
-    of_old, of_new = marker(), marker()
-    push_all(stack, old, of_old)
-    push_all(stack, new, of_new)
-    fence(stack, {listener: new})
-    assert sorted(listener.seen(of_new)) == sorted(ALL_EVENTS)
-    assert listener.seen(of_old) == []
-    listener.client.disconnect()
-    engine.dispose()
