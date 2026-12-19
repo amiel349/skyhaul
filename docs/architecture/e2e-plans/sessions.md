@@ -14,9 +14,15 @@
 
 ## Logout revokes only the chosen session
 
-**UI · no drone.** Open two distinct sessions of the same clerk. Retain wrapped refresh credentials for both, sign out of the first and open the login page again: a browser with a live session would be sent to the fleet, and `/` would now start a visitor, since the E2E stack has sandboxes on. Probe both sessions: the signed-out one has an audited revoked refusal; the untouched one still refreshes. This catches both client-only logout and account-wide revocation. The successful probe spends a token, so end that session’s use there.
+**API · no drone.** Two sessions of one clerk, each signed in on its own with its two cookies kept (the way a browser holds them). Sign out of the first, then ask the server about both. Two tests, each with its own pair of sessions, because a refresh spends a token and a sign-out ends a session. The signed-out session is refused, and the audit log names the reason `revoked`, so it was not an unknown or an expired one: a server that answered the sign-out without revoking the session would leave it accepted. The other session still refreshes: this catches revocation of the whole account, and it is also the control that shows the question can be answered yes. The rules of the endpoint (an unknown cookie, a wrong CSRF token, a second sign-out) are the API layer's and the integration tests'. Cost: two sign-ins and one or two cheap calls.
 
-[test_sign_out_ends_that_session_on_the_server_and_no_other_of_the_user](../../../tests/ui/test_session.py)
+[test_signed_out_session_is_refused_by_the_server_and_audited_as_revoked](../../../tests/api/test_sessions.py)
+
+[test_sign_out_leaves_the_other_session_of_the_user_working](../../../tests/api/test_sessions.py)
+
+**UI · no drone.** Open the fleet as the clerk in a dedicated session, sign out through the account menu and open the login page: the form shows. A signed-in browser is sent from the login page to the fleet, and a page load restores a session while the browser holds its refresh cookie, so the form shows only if the browser's sign-out reached the server and its answer cleared the cookies. That is the wiring of the button, the cookie and the proxy that only a browser shows. What the server then does with that session and with the user's other sessions is the API test above; the store's call to `POST /auth/logout` with the CSRF token is `auth.test.ts`.
+
+[test_signed_out_staff_are_not_restored_by_a_new_page_load](../../../tests/ui/test_session.py)
 
 ## Replay and authorization
 
