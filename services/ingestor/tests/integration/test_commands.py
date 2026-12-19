@@ -15,7 +15,7 @@ import pytest
 import redis
 from skyhaul_contracts.codec import Codec
 from skyhaul_contracts.types import MessageType
-from skyhaul_contracts.v1 import AckPayload
+from skyhaul_contracts.v1 import AckPayload, NackPayload
 from skyhaul_fleet_core.clock import FakeClock
 from skyhaul_fleet_core.db import make_engine, make_session_factory
 from skyhaul_fleet_core.live_state import read_live_state
@@ -145,3 +145,46 @@ def test_an_acked_set_speed_reaches_the_drone_s_live_state(
     state = read_live_state(redis_client.hgetall(f"drone:{drone_id}"))
     assert state is not None
     assert state["cruise_mps"] == 6.5
+
+
+def test_a_nack_is_stored_with_its_reason_and_detail_and_every_reply_with_its_time(
+    stack: Stack, engine: Engine, drone_id: str, register: Callable[[str], None]
+) -> None:
+    """From the drone's messages to the command rows: the API's own tests run no drone, and E2E
+    reads only the reason."""
+    register(drone_id)
+    refused = add_command(engine, drone_id, CommandStatus.SENT, 1, "TAKEOFF", {"altitude_m": 20})
+    accepted = add_command(engine, drone_id, CommandStatus.SENT, 1)
+    sessions = make_session_factory(make_engine(stack.ingestor_url, pool_size=1))
+    writer = StateWriter(redis.Redis.from_url(stack.redis_url))
+    flusher = Flusher(sessions, RegistryCache(), writer, Counter())
+    codec = Codec()
+    nack = NackPayload(
+        command_msg_id=str(refused),
+        command_type="TAKEOFF",
+        reason="INVALID_STATE",
+        detail="Not armed.",
+    )
+    ack = AckPayload(command_msg_id=str(accepted), command_type="ARM")
+    replies = [
+        codec.new(MessageType.NACK, drone_id, nack, None),
+        codec.new(MessageType.ACK, drone_id, ack, None),
+    ]
+    batch = Batch()
+    for tag, reply in enumerate(replies, start=1):
+        batch.add(Pending(tag, drone_id, handle(reply, NOW)), 0)
+
+    flusher.flush(batch, lambda _tag: None)
+
+    with Session(engine) as session:
+        nacked, acked = session.get(Command, refused), session.get(Command, accepted)
+        assert nacked is not None
+        assert acked is not None
+        assert (nacked.status, nacked.nack_reason, nacked.nack_detail) == (
+            CommandStatus.NACKED,
+            "INVALID_STATE",
+            "Not armed.",
+        )
+        assert acked.status is CommandStatus.ACKED
+        assert nacked.replied_at is not None
+        assert acked.replied_at is not None

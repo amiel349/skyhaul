@@ -24,13 +24,14 @@ class ApiBase:
         expect: int | tuple[int, ...],
         query: Mapping[str, str | int] | None,
         params: Mapping[str, str],
+        headers: Mapping[str, str] | None = None,
     ) -> Any:
         if route.method != method:
             raise ValueError(f"{route.operation_id} is a {route.method} route, not {method}")
         target = route.target(**params)
         if query:
             target += "?" + urlencode(query)
-        return self._transport.request(method, target, expect=expect, body=body)
+        return self._transport.request(method, target, expect=expect, body=body, headers=headers)
 
     def _get(
         self,
@@ -48,9 +49,12 @@ class ApiBase:
         body: Mapping[str, object] | None = None,
         *,
         expect: int,
+        headers: Mapping[str, str] | None = None,
         **params: str,
     ) -> Any:
-        return self._send("POST", route, body, expect, None, params)
+        """``headers`` are plain request headers a domain method names as parameters
+        (``idempotency_key=`` becomes ``Idempotency-Key``)."""
+        return self._send("POST", route, body, expect, None, params, headers)
 
     def _patch(
         self, route: Route, body: Mapping[str, object], *, expect: int = 200, **params: str

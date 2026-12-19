@@ -63,6 +63,23 @@ def test_each_request_is_authenticated_correlated_and_logged_without_secrets(
     assert "uthorization" not in log.text()
 
 
+def test_a_plain_header_is_sent_but_never_replaces_the_correlation_id(log: FrameworkLog) -> None:
+    seen: list[httpx.Request] = []
+
+    def server(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(202, json={})
+
+    with _client(server) as client:
+        headers = {"Idempotency-Key": "k-1", "X-Request-ID": "chosen-by-the-caller"}
+        HttpTransport(client, log).request("POST", "/one", expect=202, body={}, headers=headers)
+
+    (request,) = seen
+    assert request.headers["Idempotency-Key"] == "k-1"
+    assert request.headers["X-Request-ID"] in log.correlation_ids
+    assert request.headers["X-Request-ID"] != "chosen-by-the-caller"
+
+
 def test_an_unexpected_status_names_the_error_and_the_correlation_id(log: FrameworkLog) -> None:
     def server(_: httpx.Request) -> httpx.Response:
         return httpx.Response(409, json={"error": "drone_id_taken", "detail": "Taken."})
