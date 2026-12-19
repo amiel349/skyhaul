@@ -290,6 +290,27 @@ def test_no_token_password_or_authorization_header_in_logs_or_error_bodies(
         assert "Authorization" not in text
 
 
+def test_only_a_unique_violation_on_drone_insert_is_a_409(
+    admin: Actor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+
+    real_flush = Session.flush
+
+    def failing_flush(cause: Exception) -> Callable[..., None]:
+        def flush(self: Session, *args: Any, **kwargs: Any) -> None:
+            if any(isinstance(obj, Drone) for obj in self.new):
+                raise IntegrityError("INSERT", {}, cause)
+            real_flush(self, *args, **kwargs)
+
+        return flush
+
+    for cause, status in ((UniqueViolation(), 409), (CheckViolation(), 500)):
+        monkeypatch.setattr(Session, "flush", failing_flush(cause))
+        body = _drone_body(f"iv-{uuid.uuid4().hex[:8]}")
+        response = admin.client.drone.register(body)
+        assert response.status_code == status, type(cause).__name__
+
+
 @pytest.fixture
 def only_active_admin(admin: Actor, db_session: Session) -> Iterator[Actor]:
     """The admin, with every other admin deactivated until the test is over, also a failed one."""
