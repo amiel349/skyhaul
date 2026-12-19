@@ -1,5 +1,5 @@
-"""Auth, roles, users, audit and the drone registry against real Postgres and Redis (#25).
-One behavior test per acceptance criterion."""
+"""Auth, roles, users and audit against real Postgres and Redis (#25). One behavior test per
+acceptance criterion. The drone registry moved to the API layer (services/api/tests/api/fleet)."""
 
 from __future__ import annotations
 
@@ -29,10 +29,6 @@ def _audit(session: Session, **where: Any) -> list[AuditEntry]:
     session.expire_all()
     statement = select(AuditEntry).filter_by(**where).order_by(AuditEntry.id)
     return list(session.scalars(statement))
-
-
-def _drone_body(drone_id: str) -> dict[str, Any]:
-    return {"id": drone_id, "name": "Test drone", "home": {"lat": 52.1, "lon": 4.3}}
 
 
 def test_login_returns_a_15_minute_token_with_all_claims_and_me_returns_the_caller(
@@ -147,21 +143,14 @@ def test_bad_tokens_get_401_and_disabling_or_demoting_applies_to_the_next_reques
     assert api.with_token(token).fleet.get_fleet().status_code == 401
 
 
-def test_unknown_ids_are_404_for_authorized_users_and_viewers_get_403_on_writes(
+def test_an_unknown_user_is_404_to_an_admin_and_viewers_get_403_on_user_writes(
     admin: Actor, viewer: Actor, error_validator: Any
 ) -> None:
     missing_user = uuid.uuid4()
+    missing = admin.client.user.update(missing_user, {"role": "viewer"})
+    assert missing.status_code == 404
+    assert not list(error_validator.iter_errors(missing.get_json()))
     for response in (
-        admin.client.drone.get("no-such-drone"),
-        viewer.client.drone.get("no-such-drone"),
-        admin.client.drone.remove("no-such-drone"),
-        admin.client.user.update(missing_user, {"role": "viewer"}),
-    ):
-        assert response.status_code == 404
-        assert not list(error_validator.iter_errors(response.get_json()))
-    for response in (
-        viewer.client.drone.remove("no-such-drone"),
-        viewer.client.drone.register(_drone_body("v-any")),
         viewer.client.user.update(missing_user, {"role": "admin"}),
         viewer.client.user.create({}),
     ):
@@ -256,31 +245,6 @@ def test_bootstrap_creates_the_first_admin_once_and_there_is_no_signup(
     }
 
 
-def test_drone_registry_registers_refuses_taken_ids_and_soft_deletes(
-    admin: Actor, viewer: Actor, db_session: Session
-) -> None:
-    drone_id = f"reg-{uuid.uuid4().hex[:8]}"
-    created = admin.client.drone.register(_drone_body(drone_id))
-    assert created.status_code == 201
-    assert created.get_json()["home"] == {"lat": 52.1, "lon": 4.3}
-    assert viewer.client.drone.get(drone_id).status_code == 200
-    taken = admin.client.drone.register(_drone_body(drone_id))
-    assert (taken.status_code, taken.get_json()["error"]) == (409, "drone_id_taken")
-    assert viewer.client.drone.register(_drone_body("v-x")).status_code == 403
-    assert viewer.client.drone.remove(drone_id).status_code == 403
-
-    assert admin.client.drone.remove(drone_id).status_code == 204
-    assert viewer.client.drone.get(drone_id).status_code == 404
-    listed = viewer.client.fleet.get_fleet(query={"limit": "200"}).get_json()["items"]
-    assert drone_id not in {d["id"] for d in listed}
-    reused = admin.client.drone.register(_drone_body(drone_id))
-    assert reused.status_code == 409
-    assert [e.action for e in _audit(db_session, target_id=drone_id)] == [
-        "drone.create",
-        "drone.delete",
-    ]
-
-
 def test_no_token_password_or_authorization_header_in_logs_or_error_bodies(
     password: str,
     api: SkyhaulClient,
@@ -306,22 +270,6 @@ def test_no_token_password_or_authorization_header_in_logs_or_error_bodies(
         assert wrong_password not in text
         assert "Bearer " not in text
         assert "Authorization" not in text
-
-
-@pytest.mark.parametrize(
-    ("change", "field"),
-    [
-        ({"id": "ab\n"}, "id"),
-        ({"home": {"lat": 0, "lon": 180}}, "home.lon"),
-    ],
-)
-def test_drone_registration_rejects_a_trailing_newline_id_and_lon_180(
-    admin: Actor, change: dict[str, Any], field: str
-) -> None:
-    body = {**_drone_body(f"edge-{uuid.uuid4().hex[:8]}"), **change}
-    response = admin.client.drone.register(body)
-    assert response.status_code == 422
-    assert field in response.get_json()["fields"]
 
 
 @pytest.fixture
