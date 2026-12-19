@@ -1,4 +1,5 @@
-"""Asking the server whether a browser's session still works, with credentials kept from it.
+"""Asking the server whether a session still works, with the credentials kept from it, and
+starting and ending sessions the way a browser does.
 
 A page that shows the login form proves only that the browser forgot its session. What
 proves that the server ended it is that the old refresh credentials no longer work.
@@ -6,22 +7,14 @@ proves that the server ended it is that the old refresh credentials no longer wo
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Final
 
-from tests.client.domains.auth import AuthApi
+from tests.client.domains.auth import AuthApi, KeptSession
 from tests.client.redaction import Redactor, Secret
 from tests.client.transport import ApiError
 
 REFUSED: Final = (401, "session_invalid")
-
-
-@dataclass(frozen=True)
-class KeptSession:
-    """A session's refresh credentials, copied from a browser (``ActorUi.keep_session``)."""
-
-    refresh_token: Secret = field(repr=False)
-    csrf_token: Secret = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -37,6 +30,17 @@ class SessionProbe:
         self._auth = auth
         self._redactor = redactor
 
+    def start(self, email: str, password: Secret) -> KeptSession:
+        """A new session of the user, as a browser holds one: nothing is shared with the user's
+        other sessions, and the cookies are kept for ``refresh`` and ``end``."""
+        kept = self._auth.login_keeping_session(email, password)
+        self._redactor.register(kept.refresh_token, kept.csrf_token)
+        return kept
+
+    def end(self, kept: KeptSession) -> None:
+        """Sign that session out. The server revokes it, and only it."""
+        self._auth.logout(kept)
+
     def refresh(self, kept: KeptSession) -> RefreshAnswer:
         """Present the kept credentials once. Accepted spends them, so the browser they
         came from must not load a page afterwards.
@@ -46,7 +50,7 @@ class SessionProbe:
         session ended, and raises ``ApiError``.
         """
         try:
-            result = self._auth.refresh(kept.refresh_token, kept.csrf_token)
+            result = self._auth.refresh(kept)
         except ApiError as exc:
             if (exc.status, exc.code) != REFUSED:
                 raise
