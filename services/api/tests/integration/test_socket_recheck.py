@@ -5,7 +5,9 @@ namespace again (``tenancy.live_namespaces``, the query behind ``visitor_namespa
 ``recheck_namespace`` fixes the registration and the rooms.
 
 These replaced the patch of ``SessionRegistry.add`` in test_realtime.py (phase 3 of
-docs/architecture/test-architecture.md); the restart tests there drive the whole path."""
+docs/architecture/test-architecture.md). They prove the re-check, not that the connect handler
+calls it after registering: the restart tests there change the namespace after the connect, so
+they go through ``namespace_changed`` and the sweep."""
 
 from __future__ import annotations
 

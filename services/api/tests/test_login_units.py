@@ -1,6 +1,7 @@
 """The login decision without a database or a request (#25): one password check on every path,
-so an unknown email, a visitor and a wrong password cost the same work and take the same time,
-and a password over the limit is refused by the body schema, before anything is hashed.
+so an unknown email, a visitor and a wrong password cost the same work and take the same time;
+and the body schema refuses an empty or over-limit password (that ``login()`` loads the body
+before it checks a password is the route's order, which no test proves).
 
 These replaced the patches of ``verify_password`` and ``verify_dummy`` in the integration tests
 (phase 3 of docs/architecture/test-architecture.md). The HTTP answers stay there."""
@@ -81,7 +82,7 @@ def test_the_dummy_hash_never_matches_not_even_its_own_password() -> None:
 
 @pytest.mark.parametrize("password", ["", "x" * (PASSWORD_MAX + 1)])
 def test_a_password_out_of_bounds_is_refused_by_the_body_schema(password: str) -> None:
-    """The route loads the body before it looks the user up, so this is refused unhashed."""
+    """The schema's part only: the route's order (body first) is not proven here."""
     errors = LoginSchema().validate({"email": "staff@example.com", "password": password})
     assert list(errors) == ["password"]
 
