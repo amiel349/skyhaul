@@ -9,7 +9,6 @@ E2E command outcomes. Which role may send is the permission matrix's (test_permi
 from __future__ import annotations
 
 import secrets
-import uuid
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from typing import TYPE_CHECKING
