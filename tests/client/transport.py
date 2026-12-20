@@ -233,14 +233,17 @@ class HttpTransport:
         *,
         content: bytes | None = None,
         content_type: str = "application/json",
+        secret_headers: Mapping[str, Secret] | None = None,
     ) -> ProbeAnswer:
         """One request whose answer is the point, whatever its status. Never raises for a
         status. Logs method, URL (no query), status and correlation id only. ``content`` goes
-        as it is, with ``content_type``; without content no type is sent."""
+        as it is, with ``content_type``; without content no type is sent. ``secret_headers``
+        stay wrapped until the moment of sending, and are never logged."""
         correlation_id = self._new_correlation_id()
         headers = {CORRELATION_HEADER: correlation_id}
         if content is not None:
             headers["Content-Type"] = content_type
+        headers.update({name: value.reveal() for name, value in (secret_headers or {}).items()})
         if self._token is not None:
             headers["Authorization"] = f"Bearer {self._token.bearer().reveal()}"
         started = time.monotonic()

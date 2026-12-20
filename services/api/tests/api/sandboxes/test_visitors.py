@@ -8,7 +8,9 @@ and stays in integration."""
 
 from __future__ import annotations
 
+import json
 import re
+import secrets
 import uuid
 from collections.abc import Callable
 from contextlib import AbstractContextManager
@@ -22,13 +24,12 @@ from sqlalchemy import select
 
 from tests.client.domains.auth import REFRESH_COOKIE, CookieSession
 from tests.client.models import StaffRole
+from tests.client.redaction import Secret
 from tests.client.refusal import refused
 from tests.client.routes import START_VISITOR_SESSION
 from tests.client.transport import StaticToken
 
 if TYPE_CHECKING:  # the fixtures' types; pytest finds the fixtures by name
-    from stack_support import Stack
-
     from ..conftest import Skyhaul
 
 pytestmark = pytest.mark.integration
@@ -36,11 +37,16 @@ pytestmark = pytest.mark.integration
 VISITOR_EMAIL = re.compile(r"^visitor-[0-9a-f-]{36}@visitor\.invalid$")
 # The contract's LoginResponse, which allows no other field.
 BODY_FIELDS = frozenset({"access_token", "token_type", "expires_in", "user", "csrf_token"})
+BEARER = "Bearer"
 # ADR 0019 and Config's defaults: a visit lasts two hours; 5 starts a minute and 30 a day per
 # address.
 VISIT_S = 7200
 PER_MINUTE = 5
 PER_DAY = 30
+# The headers nginx sets behind the demo's edge (ADR 0027), and two documentation addresses.
+EDGE_HEADER = "X-Skyhaul-Edge"
+CLIENT_IP_HEADER = "X-Skyhaul-Client-IP"
+FIRST_ADDRESS, OTHER_ADDRESS = "203.0.113.7", "203.0.113.8"
 
 
 def _start(skyhaul: Skyhaul) -> CookieSession:
@@ -68,6 +74,7 @@ def test_a_visit_is_a_passwordless_visitor_user_with_a_two_hour_session(
 
     result = visit.result
     assert visit.fields == BODY_FIELDS
+    assert json.loads(visit.body.reveal())["token_type"] == BEARER
     assert (result.user.role, result.expires_in) == ("visitor", 900)
     assert VISITOR_EMAIL.match(result.user.email)
     assert {"HttpOnly", "SameSite=Strict", "Path=/api/v1/auth", f"Max-Age={VISIT_S}"} <= (
@@ -151,14 +158,37 @@ def test_visits_are_limited_to_5_a_minute_per_address(skyhaul_with_sandboxes: Sk
     assert int(limited.value.headers["retry-after"]) > 0
 
 
+def test_one_address_at_its_limit_leaves_another_address_its_own(
+    skyhaul_on: Callable[[Config], AbstractContextManager[Skyhaul]],
+    sandbox_config: Callable[..., Config],
+) -> None:
+    # Behind the demo's edge (ADR 0027) the address is the one nginx vouches for with its
+    # secret, so one test can be two visitors.
+    edge = secrets.token_urlsafe(32)
+    with skyhaul_on(sandbox_config(trusted_edge=True, edge_token=edge)) as skyhaul:
+        anonymous = skyhaul.sessions.anonymous()
+
+        def start_from(address: str) -> int:
+            headers = {
+                EDGE_HEADER: skyhaul.redactor.secret(edge),
+                CLIENT_IP_HEADER: Secret(address),
+            }
+            answer = anonymous.call(START_VISITOR_SESSION, raw=b"{}", secret_headers=headers)
+            return answer.status
+
+        first = [start_from(FIRST_ADDRESS) for _ in range(PER_MINUTE + 1)]
+        other = start_from(OTHER_ADDRESS)
+
+    assert first == [201] * PER_MINUTE + [429]
+    assert other == 201
+
+
 def test_visits_are_limited_to_30_a_day_per_address(
-    skyhaul_on: Callable[[Config], AbstractContextManager[Skyhaul]], stack: Stack
+    skyhaul_on: Callable[[Config], AbstractContextManager[Skyhaul]],
+    sandbox_config: Callable[..., Config],
 ) -> None:
     # The minute limit is raised so that the day's is reached within one minute.
-    config = stack.config(
-        sandbox_enabled=True, sandbox_reaper_s=3600, visitor_limit_per_ip=PER_DAY + 1
-    )
-    with skyhaul_on(config) as skyhaul:
+    with skyhaul_on(sandbox_config(visitor_limit_per_ip=PER_DAY + 1)) as skyhaul:
         auth = skyhaul.sessions.anonymous().auth
         for _ in range(PER_DAY):
             auth.start_visitor()

@@ -19,6 +19,7 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import partial
 
 import httpx
 import pika
@@ -89,6 +90,12 @@ def served_with_sandboxes(stack: Stack) -> Iterator[Served]:
     thread waits an hour."""
     with serving_sandboxes(stack, sandbox_config(stack)) as running:
         yield running
+
+
+@pytest.fixture(name="sandbox_config")
+def sandbox_config_fixture(stack: Stack) -> Callable[..., Config]:
+    """``sandbox_config`` for this stack: ``sandbox_config(visitor_limit_per_ip=31)``."""
+    return partial(sandbox_config, stack)
 
 
 def sandbox_config(stack: Stack, **settings: object) -> Config:
