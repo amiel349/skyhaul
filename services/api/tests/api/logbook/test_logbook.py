@@ -248,7 +248,8 @@ def test_a_bad_query_value_is_a_400_that_does_not_echo_it(
         listed(admin, which, **query)
 
     assert caught.value.code in {"bad_request", "bad_cursor"}
-    assert str(next(iter(query.values()))) not in str(caught.value)
+    # The answer's detail: the error's text also names the request, query included.
+    assert str(next(iter(query.values()))) not in caught.value.detail
 
 
 @pytest.mark.parametrize("limit", [0, 201])
