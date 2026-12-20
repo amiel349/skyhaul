@@ -1,6 +1,6 @@
 """Unit tests of alert removal (#69, #83): the request schema against the contract's golden
 examples, the filter building, the cap and one event per namespace. The routes themselves
-run on real Postgres in ``integration/test_alert_removal.py``."""
+run on real Postgres over HTTP in ``tests/api/alerts/test_alerts.py``."""
 
 from __future__ import annotations
 
