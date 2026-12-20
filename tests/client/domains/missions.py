@@ -24,9 +24,12 @@ class MissionsApi(ApiBase):
         start: bool,
         name: str | None = None,
         idempotency_key: str | None = None,
+        expected_flight_state: str | None = None,
     ) -> Mission:
         """With ``start`` it is launched too: DISPATCHING here, ACTIVE once the drone says. A
-        repeat with the same ``idempotency_key`` returns the first mission."""
+        repeat with the same ``idempotency_key`` returns the first mission. With
+        ``expected_flight_state`` (``LANDED`` or ``ARMED``) it launches only if the drone is
+        still in that state, with the sequence for it (409 ``flight_state_changed`` if not)."""
         body: dict[str, object] = {
             "drone_id": drone_id,
             "waypoints": [waypoint.model_dump() for waypoint in waypoints],
@@ -34,6 +37,8 @@ class MissionsApi(ApiBase):
         }
         if name is not None:
             body["name"] = name
+        if expected_flight_state is not None:
+            body["expected_flight_state"] = expected_flight_state
         headers = None if idempotency_key is None else {"Idempotency-Key": idempotency_key}
         answer = self._post(CREATE_MISSION, body, expect=201, headers=headers)
         return MissionDispatch.model_validate(answer).mission

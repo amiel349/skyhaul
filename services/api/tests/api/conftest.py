@@ -27,14 +27,16 @@ import pytest
 import redis
 from flask import Flask
 from seam_fakes.fake_control import FakeControl
+from seam_fakes.fake_publisher import ScriptedPublisher
 from skyhaul_api import create_app
 from skyhaul_api.auth.passwords import hash_password
+from skyhaul_api.commands.publisher import Outcome
 from skyhaul_api.commands.routes import PUBLISHER_KEY
 from skyhaul_api.config import Config
 from skyhaul_api.realtime import FANOUT_KEY, stop_realtime
 from skyhaul_api.sandbox import SANDBOX_KEY, stop_sandboxes
 from skyhaul_api.sandbox import area as geo
-from skyhaul_contracts.topology import COMMAND_EXCHANGE
+from skyhaul_contracts.topology import COMMAND_EXCHANGE, drone_binding, routing_key
 from skyhaul_fleet_core.clock import FakeClock
 from skyhaul_fleet_core.keys import EVENTS_CHANNEL, drone_state_key, sandbox_limit_pattern
 from skyhaul_fleet_core.models import (
@@ -439,6 +441,37 @@ def skyhaul_on(stack: Stack) -> Callable[[Config], AbstractContextManager[Skyhau
     return on
 
 
+@dataclass(frozen=True)
+class Scripted:
+    """An app whose command publisher answers from a script (the ``publisher`` seam of
+    ``create_app``), and what it was asked to publish."""
+
+    skyhaul: Skyhaul
+    publisher: ScriptedPublisher
+
+    @property
+    def sent(self) -> list[tuple[str, str]]:
+        """``(command type, msg_id)`` of each publish, in order."""
+        return self.publisher.sent
+
+
+@pytest.fixture
+def skyhaul_on_script(stack: Stack) -> Callable[..., AbstractContextManager[Scripted]]:
+    """An app of its own whose publisher answers each publish with the next outcome
+    (``"confirmed"``, ``"expired"``, ...), for the ``with`` block: for what a real broker
+    cannot do on cue, like confirming ARM and then letting START_MISSION's deadline pass.
+    Everything else (HTTP, Postgres, Redis) is real."""
+
+    @contextmanager
+    def on(*outcomes: str) -> Iterator[Scripted]:
+        publisher = ScriptedPublisher(Outcome(outcome) for outcome in outcomes)
+        with serving(create_app(stack.config(), publisher=publisher)) as running:
+            for skyhaul in _skyhaul(running, stack):
+                yield Scripted(skyhaul, publisher)
+
+    return on
+
+
 @pytest.fixture
 def skyhaul_with_sweep(stack: Stack) -> Iterator[Skyhaul]:
     """``skyhaul_with_clock`` whose socket sweep runs every second (its shortest interval),
@@ -521,9 +554,11 @@ class BrokerListener:
         declared = self._channel.queue_declare("", exclusive=True, auto_delete=True)
         self._queue: str = declared.method.queue
 
-    def listen(self, drone_id: str) -> None:
-        """Every command for ``drone_id`` from now on lands on this listener's queue."""
-        self._channel.queue_bind(self._queue, COMMAND_EXCHANGE, routing_key=f"drone.{drone_id}.*")
+    def listen(self, drone_id: str, only: str | None = None) -> None:
+        """Every command for ``drone_id`` from now on lands on this listener's queue, or only
+        the ``only`` ones (``"ARM"``): on a vhost with no other queue, the rest is unroutable."""
+        key = drone_binding(drone_id) if only is None else routing_key(drone_id, only)
+        self._channel.queue_bind(self._queue, COMMAND_EXCHANGE, routing_key=key)
 
     def next(self, timeout_s: float = PUBLISHED_S) -> Published:
         """The next command on the queue, in the order the app published them."""
@@ -551,6 +586,15 @@ class BrokerListener:
 @pytest.fixture
 def broker(stack: Stack) -> Iterator[BrokerListener]:
     listener = BrokerListener(stack.amqp())
+    yield listener
+    listener.close()
+
+
+@pytest.fixture
+def broker_without_queues(stack: Stack, vhost_without_queues: str) -> Iterator[BrokerListener]:
+    """A listener on ``vhost_without_queues``: what it listens to is the only routable command
+    there, so an app on that vhost has the rest come back unroutable."""
+    listener = BrokerListener(stack.amqp(vhost_without_queues))
     yield listener
     listener.close()
 

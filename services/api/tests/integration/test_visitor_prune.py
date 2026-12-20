@@ -33,7 +33,8 @@ MakeUser = Callable[[Role], User]
 
 def visitor(db: Session, *, expires_in: timedelta, revoked: bool = False) -> uuid.UUID:
     """A visitor with one session family, as ``POST /auth/visitor`` leaves it (and its audit
-    entry): its refresh token ends ``expires_in`` from now, or was revoked by a sign-out."""
+    entry): its refresh token ends ``expires_in`` from now, or was revoked by a sign-out (with
+    the sign-out's audit entry)."""
     now = datetime.now(UTC)
     user = User(email=visitor_email(), password_hash=None, role=Role.VISITOR)
     db.add(user)
@@ -49,15 +50,16 @@ def visitor(db: Session, *, expires_in: timedelta, revoked: bool = False) -> uui
             revoked_at=now if revoked else None,
         )
     )
-    db.add(
-        AuditEntry(
-            actor_user_id=user.id,
-            action="auth.visitor",
-            target_type="user",
-            target_id=str(user.id),
-            outcome="success",
+    for action in ("auth.visitor", "auth.logout") if revoked else ("auth.visitor",):
+        db.add(
+            AuditEntry(
+                actor_user_id=user.id,
+                action=action,
+                target_type="user",
+                target_id=str(user.id),
+                outcome="success",
+            )
         )
-    )
     db.commit()
     return user.id
 
@@ -65,7 +67,7 @@ def visitor(db: Session, *, expires_in: timedelta, revoked: bool = False) -> uui
 def test_prune_visitors_deletes_only_visitors_whose_session_is_over(
     api_app: Flask, make_user: MakeUser, db_session: Session
 ) -> None:
-    session_left = timedelta(days=7)
+    session_left = timedelta(hours=2)  # a visitor's session (VISITOR_SESSION_TTL_S default)
     gone = timedelta(seconds=-1)
     live = visitor(db_session, expires_in=session_left)
     logged_out = visitor(db_session, expires_in=session_left, revoked=True)
