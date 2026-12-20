@@ -6,8 +6,8 @@ the integration folder in phase 4 of docs/architecture/test-architecture.md.
 The simulator is the fake of its control API (the ``sandbox_control`` seam): it records what
 it was asked and plays each drone's first heartbeat. Nothing sleeps: starts and stops are
 awaited with ``skyhaul.settle()``. The reaper is a background job no request reaches, so its
-sweeps stay in integration (``test_sandbox_reaper.py``); the races are in
-``test_sandbox_races.py``, the fault actions in ``test_faults.py``."""
+sweeps stay in integration (``test_sandbox_reaper.py``); the start and stop races are in
+``test_races.py``, the fault actions in ``test_faults.py``."""
 
 from __future__ import annotations
 
