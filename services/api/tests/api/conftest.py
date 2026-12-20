@@ -19,6 +19,7 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import partial
 
 import httpx
 import pika
@@ -87,9 +88,30 @@ def served_with_sandboxes(stack: Stack) -> Iterator[Served]:
     """The app with ``SANDBOX_ENABLED`` and the fake of the simulator's control API (the
     ``sandbox_control`` seam): visitors start and the sandbox routes are reachable. The reaper
     thread waits an hour."""
-    config = stack.config(
-        sandbox_enabled=True, sandbox_reaper_s=3600, sandbox_heartbeat_timeout_s=HEARTBEAT_TIMEOUT_S
+    with serving_sandboxes(stack, sandbox_config(stack)) as running:
+        yield running
+
+
+@pytest.fixture(name="sandbox_config")
+def sandbox_config_fixture(stack: Stack) -> Callable[..., Config]:
+    """``sandbox_config`` for this stack: ``sandbox_config(visitor_limit_per_ip=31)``."""
+    return partial(sandbox_config, stack)
+
+
+def sandbox_config(stack: Stack, **settings: object) -> Config:
+    """The stack's config with sandboxes on; the reaper thread waits an hour."""
+    return stack.config(
+        sandbox_enabled=True,
+        sandbox_reaper_s=3600,
+        sandbox_heartbeat_timeout_s=HEARTBEAT_TIMEOUT_S,
+        **settings,
     )
+
+
+@contextmanager
+def serving_sandboxes(stack: Stack, config: Config) -> Iterator[Served]:
+    """``config``'s app with the fake of the simulator's control API, its sandbox workers
+    drained and stopped at the end."""
     control = FakeControl(stack.redis_url)
     app = create_app(config, sandbox_control=control)
     with serving(app) as running:
@@ -198,12 +220,17 @@ def skyhaul_with_sandboxes(served_with_sandboxes: Served, stack: Stack) -> Itera
 @pytest.fixture
 def skyhaul_on(stack: Stack) -> Callable[[Config], AbstractContextManager[Skyhaul]]:
     """An app of its own, served with ``config`` for the ``with`` block: what a broker that
-    is unreachable, or has no queue for a command, needs."""
+    is unreachable, or has no queue for a command, needs, or a visitor limit of its own
+    (``sandbox_config``: then with the fake simulator)."""
 
     @contextmanager
     def on(config: Config) -> Iterator[Skyhaul]:
-        with serving(create_app(config)) as running:
-            yield from _skyhaul(running, stack)
+        if config.sandbox_enabled:
+            with serving_sandboxes(stack, config) as running:
+                yield from _skyhaul(running, stack)
+        else:
+            with serving(create_app(config)) as running:
+                yield from _skyhaul(running, stack)
 
     return on
 

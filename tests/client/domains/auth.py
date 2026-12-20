@@ -72,6 +72,19 @@ class AuthApi(ApiBase):
     def start_visitor(self) -> LoginResult:
         return LoginResult.model_validate(self._post(START_VISITOR_SESSION, {}, expect=201))
 
+    def start_visitor_with_cookies(self, earlier: KeptSession | None = None) -> CookieSession:
+        """Start a visit as the app does, and keep the answer and what it set. ``earlier`` is
+        a session the browser still holds, which the server ends first."""
+        done = self._transport.request_keeping_cookies(
+            START_VISITOR_SESSION.method,
+            START_VISITOR_SESSION.target(),
+            expect=201,
+            body={},
+            secret_headers=None if earlier is None else _session_headers(earlier),
+            cookie_names=(REFRESH_COOKIE, CSRF_COOKIE),
+        )
+        return _session(SessionResult.model_validate(done.answer), done)
+
     def refresh_keeping_session(self, kept: KeptSession) -> CookieSession:
         """``refresh``, and keep the session it rotates to: the new cookies and the answer."""
         done = self._transport.request_keeping_cookies(

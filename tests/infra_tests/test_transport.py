@@ -178,6 +178,26 @@ def test_a_refusal_names_the_cookies_it_cleared_and_set_but_no_value(
     assert "Canary" not in str(raised.value)
 
 
+def test_a_probe_sends_a_raw_body_with_its_type_and_names_the_cookies_set(
+    log: FrameworkLog,
+) -> None:
+    seen: list[tuple[str, bytes]] = []
+
+    def server(request: httpx.Request) -> httpx.Response:
+        seen.append((request.headers.get("content-type", ""), request.content))
+        set_cookie = [("Set-Cookie", f"skyhaul_refresh={_canary('Probe')}; HttpOnly")]
+        return httpx.Response(415, json={"error": "unsupported_media_type"}, headers=set_cookie)
+
+    with _client(server) as client:
+        answer = HttpTransport(client, log).probe(
+            "POST", "/auth/visitor", content=b"x=1", content_type="text/plain"
+        )
+
+    assert seen == [("text/plain", b"x=1")]
+    assert (answer.status, answer.issued_cookies) == (415, frozenset({"skyhaul_refresh"}))
+    assert "Canary" not in repr(answer)
+
+
 def test_a_refusal_without_fields_names_none(log: FrameworkLog) -> None:
     def server(_: httpx.Request) -> httpx.Response:
         return httpx.Response(404, json={"error": "not_found", "detail": "No such drone."})

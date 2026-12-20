@@ -100,6 +100,8 @@ class ProbeAnswer:
     sent_request_id: str
     security_policy: str
     """The ``Content-Security-Policy`` the server returned, empty without one."""
+    issued_cookies: frozenset[str] = frozenset()
+    """The names of the cookies the answer set with a value: names only, never a value."""
 
 
 def _new_correlation_id() -> str:
@@ -224,13 +226,24 @@ class HttpTransport:
             _cleared(response),
         )
 
-    def probe(self, method: str, path: str, *, content: bytes | None = None) -> ProbeAnswer:
+    def probe(
+        self,
+        method: str,
+        path: str,
+        *,
+        content: bytes | None = None,
+        content_type: str = "application/json",
+        secret_headers: Mapping[str, Secret] | None = None,
+    ) -> ProbeAnswer:
         """One request whose answer is the point, whatever its status. Never raises for a
-        status. Logs method, URL (no query), status and correlation id only."""
+        status. Logs method, URL (no query), status and correlation id only. ``content`` goes
+        as it is, with ``content_type``; without content no type is sent. ``secret_headers``
+        stay wrapped until the moment of sending, and are never logged."""
         correlation_id = self._new_correlation_id()
         headers = {CORRELATION_HEADER: correlation_id}
         if content is not None:
-            headers["Content-Type"] = "application/json"
+            headers["Content-Type"] = content_type
+        headers.update({name: value.reveal() for name, value in (secret_headers or {}).items()})
         if self._token is not None:
             headers["Authorization"] = f"Bearer {self._token.bearer().reveal()}"
         started = time.monotonic()
@@ -259,6 +272,7 @@ class HttpTransport:
             header_request_id=response.headers.get(CORRELATION_HEADER, ""),
             sent_request_id=correlation_id,
             security_policy=response.headers.get("content-security-policy", ""),
+            issued_cookies=_issued(response),
         )
 
     def _safe_headers(self, response: httpx.Response) -> dict[str, str]:
