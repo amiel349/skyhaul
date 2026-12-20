@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from copilot_fakes.fake_fleet import FakeFleet, Visitor, answer, drone
+from copilot_fakes.fake_fleet import FakeFleet, Visitor, alert, answer, drone
 from jsonschema import Draft202012Validator
 from referencing import Registry
 from referencing.jsonschema import DRAFT202012
@@ -44,9 +44,24 @@ def _check(path: str, status: int, body: object) -> None:
     Draft202012Validator(schema, registry=REGISTRY).validate(body)
 
 
+ALERT_CODES = (
+    "LOW_BATTERY",
+    "CRITICAL_BATTERY",
+    "GEOFENCE_BREACH",
+    "LINK_LOST",
+    "LINK_RESTORED",
+    "MISSION_FAILED",
+)
 VISITORS: dict[str, Callable[[], Visitor]] = {
     "landed visitor": Visitor,
     "admin of a stopped sandbox": lambda: Visitor(role="admin", sandbox_state="STOPPED"),
+    "alerts of every code": lambda: Visitor(
+        namespace="sbcccccccccc",
+        alerts=[
+            alert("sbcccccccccc-d001", code, acknowledged=code == "LINK_LOST")
+            for code in ALERT_CODES
+        ],
+    ),
     "ten drones, one flying": lambda: Visitor(
         namespace="sbaaaaaaaaaa",
         drones=[drone(f"sbaaaaaaaaaa-d{n:03}") for n in range(1, 10)]

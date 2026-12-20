@@ -50,13 +50,43 @@ def live_state(**fields: object) -> dict[str, object]:
     return {**state, **fields}
 
 
-def drone(drone_id: str, name: str = "Courier 1", **state: object) -> dict[str, object]:
+def drone(
+    drone_id: str,
+    name: str = "Courier 1",
+    home: Mapping[str, float] = HOME,
+    **state: object,
+) -> dict[str, object]:
     return {
         "id": drone_id,
         "name": name,
-        "home": dict(HOME),
+        "home": dict(home),
         "created_at": NOW,
         "state": live_state(**state),
+    }
+
+
+def alert(
+    drone_id: str,
+    code: str = "LINK_LOST",
+    *,
+    severity: str = "WARNING",
+    message: str = "Telemetry lost",
+    raised_at: str = NOW,
+    acknowledged: bool = False,
+) -> dict[str, object]:
+    """An open alert as the fleet serves it."""
+    return {
+        "id": str(uuid.uuid4()),
+        "drone_id": drone_id,
+        "code": code,
+        "severity": severity,
+        "message": message,
+        "value": None,
+        "source": "DERIVED" if code in ("LINK_LOST", "MISSION_FAILED") else "DRONE",
+        "raised_at": raised_at,
+        "acknowledged_by": str(uuid.uuid4()) if acknowledged else None,
+        "acknowledged_at": NOW if acknowledged else None,
+        "cleared_at": None,
     }
 
 
@@ -107,6 +137,11 @@ class Visitor:
     @property
     def drone_ids(self) -> list[str]:
         return [str(row["id"]) for row in self.drones]
+
+    @property
+    def own(self) -> str:
+        """The first drone's id."""
+        return self.drone_ids[0]
 
     def override(
         self,

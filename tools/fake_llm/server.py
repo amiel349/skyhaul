@@ -111,6 +111,16 @@ def create_app(control_token: str | None = None) -> Flask:
             recorded.pop(message, None)
         return Response(status=204)
 
+    @app.delete("/control/all")
+    def reset() -> tuple[Response, int] | Response:
+        """Forget every script and record: one test's leftovers cannot reach the next."""
+        if not authorized():
+            return jsonify(error="unauthorized"), 401
+        with lock:
+            scripts.clear()
+            recorded.clear()
+        return Response(status=204)
+
     @app.get("/control/requests")
     def received() -> tuple[Response, int] | Response:
         """The input steps of each request for ``message``, oldest first."""

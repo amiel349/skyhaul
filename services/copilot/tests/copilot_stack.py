@@ -23,12 +23,20 @@ class CopilotRedis:
     port: int
     password: str = field(repr=False)
     """The ``copilot`` user's password."""
+    admin_password: str = field(repr=False, default="")
+    """The ``default`` user's, for a test that clears what earlier tests left."""
 
     def client(self) -> redis.Redis:
         """A client as the ``copilot`` user, as the service connects."""
         return redis.Redis(
             host=self.host, port=self.port, username="copilot", password=self.password
         )
+
+    def flush(self) -> None:
+        """Remove every key, as the ``default`` user: budgets, proposals and memory of earlier
+        tests (the global model budget is shared by every visitor)."""
+        with redis.Redis(host=self.host, port=self.port, password=self.admin_password) as admin:
+            admin.flushall()
 
 
 @contextmanager
@@ -40,5 +48,5 @@ def copilot_redis() -> Iterator[CopilotRedis]:
     server.with_command(["sh", "/start.sh"])
     with server:
         yield CopilotRedis(
-            server.get_container_host_ip(), int(server.get_exposed_port(6379)), password
+            server.get_container_host_ip(), int(server.get_exposed_port(6379)), password, admin
         )

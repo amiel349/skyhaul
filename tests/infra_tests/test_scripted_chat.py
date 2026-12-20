@@ -132,3 +132,21 @@ def test_every_request_is_recorded_under_its_message_for_the_control_token() -> 
     (call,) = record.json["requests"]
     assert json.loads(call["input"][-1]["content"][0]["text"]) == {"message": PROMPT}
     assert client.get("/control/requests", query_string={"message": PROMPT}).status_code == 401
+
+
+def test_a_reset_forgets_every_script_and_record_for_the_control_token() -> None:
+    token = token_urlsafe(32)
+    client = create_app(token).test_client()
+    headers = {"Authorization": f"Bearer {token}"}
+    body = {"status": "completed", "steps": []}
+    client.post(
+        "/control/replies", headers=headers, json={"message": "a", "status": 200, "body": body}
+    )
+    _ask(client, PROMPT)
+
+    assert client.delete("/control/all").status_code == 401
+    assert client.delete("/control/all", headers=headers).status_code == 204
+
+    record = client.get("/control/requests", headers=headers, query_string={"message": PROMPT})
+    assert record.json == {"requests": []}
+    assert _ask(client, "a").status_code == 400
