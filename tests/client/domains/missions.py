@@ -1,7 +1,7 @@
 from collections.abc import Sequence
 
 from tests.client.base import ApiBase
-from tests.client.models import Mission, MissionDispatch, MissionEvent, Waypoint
+from tests.client.models import Mission, MissionDispatch, MissionEvent, MissionPage, Waypoint
 from tests.client.routes import (
     ABORT_MISSION,
     CANCEL_MISSION,
@@ -55,6 +55,16 @@ class MissionsApi(ApiBase):
         """The drone's missions, newest first. Always filtered to one drone."""
         page = self._get(LIST_MISSIONS, query={"drone_id": drone_id, "limit": 200})
         return tuple(Mission.model_validate(item) for item in page["items"])
+
+    def page(
+        self, *, drone_id: str | None = None, limit: int | None = None, cursor: str | None = None
+    ) -> MissionPage:
+        """One page of the missions the caller can see, newest first. Without ``drone_id`` it
+        holds every drone's: only a test that owns the whole view (the isolation walk) asks
+        for that, as the tests beside it make missions of their own."""
+        given = {"drone_id": drone_id, "limit": limit, "cursor": cursor}
+        query = {name: value for name, value in given.items() if value is not None}
+        return MissionPage.model_validate(self._get(LIST_MISSIONS, query=query))
 
     def cancel(self, mission_id: str) -> Mission:
         """A PLANNED mission becomes CANCELLED at once: a finished mission without a flight."""

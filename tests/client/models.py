@@ -192,6 +192,13 @@ class MissionDispatch(ApiModel):
     mission: Mission
 
 
+class MissionPage(ApiModel):
+    """One page of missions, newest first."""
+
+    items: tuple[Mission, ...]
+    next_cursor: str | None
+
+
 class Alert(ApiModel):
     id: str
     drone_id: str
