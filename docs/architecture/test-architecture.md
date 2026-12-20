@@ -142,7 +142,64 @@ Coverage map of the flying tests (`integration/test_mission_flights.py`, deleted
 | A mission stays ACTIVE through a link loss | ingestor integration `test_missions_alerts.py` |
 | The whole flight, abort and fly-to with the simulator | E2E UI `tests/ui/test_missions.py`, `tests/ui/test_commands.py` |
 
-Then the same for `copilot` and the simulator's control API.
+Then the same for `copilot` and the simulator's control API: phase 4b below.
+
+### Phase 4b · Copilot and the simulator's control API (M to L)
+
+The fleet API's move left two services with HTTP whose tests still call the app in process. The rules are the fleet API's: requests and events only, through `tests/client` and the layer's own `skyhaul`-style fixture; a fault comes through a product seam or a fake of another service, never a patch; below E2E a test runs one Skyhaul service.
+
+#### Copilot today
+
+| File | Tests | How it runs today | Goes to |
+|---|---:|---|---|
+| `test_messages.py` | 82 | Flask test client; the fleet API through `httpx.MockTransport`; Redis methods patched with `Mock` (`eval`, `set`, `getdel`, `time`, `ConnectionError`); `GeminiProvider` patched; settings through `monkeypatch.setenv` | **API layer** |
+| `test_access.py` | 11 | Flask test client, fleet through `MockTransport`, Redis patched | **API layer** |
+| `integration/test_redis_acl.py` | 17 | real Redis with the Compose ACL script: the ACL, budget windows on Redis `TIME`, the Pacific day, proposal expiry and one-time consume, memory | stays **integration** |
+| `test_dispatch.py`, `test_steps.py`, `test_context.py`, `test_snapshot.py`, `test_places.py`, `test_budgets.py`, `test_instruction.py` | 61 | functions, the fleet through `MockTransport` where needed | stay **unit** (`unit/` in phase 6) |
+| `test_gemini.py` | 21 | the provider class against `tools/fake_llm` through a transport | stays **unit**: the provider's contract with the Interactions API |
+| `test_edge.py` | 5 | `Edge.from_env` with `monkeypatch.setenv` | stays **unit**: reading the environment is the function under test |
+| `test_eval_runner.py`, `test_redis_start.py` | 33 | the eval gates and the Redis start script | stay as they are |
+
+#### Copilot in the API layer
+
+`services/copilot/tests/api/`, with its own conftest:
+
+- **Copilot served** from `create_app` on `127.0.0.1:0`, called with the shared client (`tests/client/domains/copilot.py`, routes from `copilot-api.v1.json`).
+- **Real Redis** from Testcontainers, with the ACL written by the same start script Compose runs, so copilot connects as its own `copilot` user. The container setup moves from `integration/test_redis_acl.py` to a `copilot_stack` helper both layers share. A Redis outage is a stopped container or a config with a closed port, as in the fleet API's readiness tests.
+- **The model** is `tools/fake_llm`, the scripted Interactions server E2E already uses, served on `127.0.0.1:0`, with copilot's model URL pointed at it. A test scripts the reply for its message (an answer, actions, a clarify, a refusal, or a 429/500/503). If a case needs a reply the fake cannot give, the PR adds it to the fake.
+- **The fleet API** is a fake fleet server (new, `services/copilot/tests/api/fake_fleet.py`): a small Flask app on `127.0.0.1:0` that answers the fleet endpoints copilot calls (`/auth/me`, `/sandbox`, drones, missions, alerts, commands, fly-to, mission start and abort) from per-test state, and records each request with its bearer and idempotency key. A self-test validates every answer it gives against `fleet-api.v1.json`, so the fake cannot drift from the fleet contract. The fleet API is not served for real here: two Skyhaul services together is E2E, and `tests/api/test_copilot.py` already proves the real pair.
+- **Identity**: copilot forwards the caller's bearer to the fleet and trusts its answer. The fake fleet maps each test's opaque bearer to the user and sandbox the test set up; no token is minted.
+- **Logs**: what copilot logs (no user or model text, one line per call with its reason) is read from the served app's logger in the same process.
+
+Every rule of `test_messages.py` and `test_access.py` moves: auth and sandbox checks, country and consent eligibility, the model's context (allowlisted fields, server times, no home point), place and drone resolution, the rules fallback and "busy", retries and the global slot, the visitor and global limits with `Retry-After`, proposals and confirm (idempotency keys, the caller's token, another user's proposal, changed flight state, partial failures), memory (six turns, TTL, privacy, new chat), and the map point. The minute and day windows themselves stay in `test_redis_acl.py`, on real Redis `TIME`.
+
+#### Seams copilot needs
+
+| Seam | Exists | Use |
+|---|---|---|
+| `create_app(transport=)` for the fleet client | yes | stays for unit tests; the API layer uses the fake fleet over HTTP instead |
+| `create_app(config=)`, one `CopilotConfig` with `from_env()` | **no** | the fleet URL, Redis host, **port** (fixed today) and password, the model key, URL and name, the message limits and countries, the edge. The API layer passes a config; nothing sets the environment |
+| A model provider passed in | not needed | the model URL in the config points at `tools/fake_llm` |
+| A clock | not needed | the windows are Redis `TIME` and the Pacific day; their edges stay integration (`test_redis_acl.py`) and unit (`test_budgets.py`). The API layer reaches a limit by lowering it in the config |
+
+#### The simulator's control API
+
+Today `unit/test_control_api.py` (11 tests) calls the control API through the Flask test client on a real board with no broker, and `running_simulator` already runs the whole simulator in process with the real control API on an ephemeral port. `integration/test_control_api.py` (2) runs the real subprocess on RabbitMQ and reads the telemetry: messages out, so it stays integration. The control API has `services/drone_sim/openapi.yaml`, but no routes in `tests/client`, and E2E's `tests/infra/sim/control.py` writes its paths.
+
+- **Routes and client:** `make contracts` also reads the simulator's OpenAPI, so `tests/client/routes.py` has its routes, and a `tests/client/domains/simulator.py` client (spawn, list, get, delete, faults, reset, stats, health) replaces the paths in `tests/infra/sim/control.py`, which builds on it.
+- **API layer** (`services/drone_sim/tests/api/`): the simulator served with its control API on `127.0.0.1:0` and a real RabbitMQ from Testcontainers. The 11 tests move: the token (401, nothing changed, never logged), health (503 degraded with RabbitMQ stopped), stats, 409 and 400, list, get, delete, reset and its namespace rules.
+- **Stays unit:** the start refusals for an unset or short token (`SimConfig`), and the reset whose publisher fence cannot be confirmed: a real broker cannot be made to hold it, so it becomes a test of the reset function itself.
+
+#### Order, one PR each, docs updated with each
+
+1. **Copilot seams:** `CopilotConfig`, `create_app(config=)`, the Redis port. No behavior change; unit tests for `from_env`.
+2. **Copilot API harness and access:** the shared Redis helper, the fake fleet with its contract self-test, `tools/fake_llm` served, the conftest, a `test_layers.py` rule for `services/copilot/tests/api/` (from copilot only `create_app` and `CopilotConfig`); `test_access.py` moves.
+3. **Copilot messages, part 1:** eligibility, the model's context, resolution, the fallback, retries and limits.
+4. **Copilot messages, part 2:** proposals and confirm, memory, new chat and the map point; `test_messages.py` is deleted.
+5. **Simulator routes and client:** the contract in `make contracts`, the domain client, `tests/infra/sim/control.py` on it.
+6. **Simulator API layer:** the conftest and the 11 control API tests; the fence case becomes a unit test of reset.
+
+The real model is not called by any of these. The Copilot evals against Gemini (`tests/evals/cases.json`) stay where they are, a separate scored set that runs daily on `main` (`copilot-evals.yml`).
 
 ### Phase 5 · E2E (M)
 
