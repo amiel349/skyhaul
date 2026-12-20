@@ -117,14 +117,17 @@ class Page(Protocol):
     @property
     def next_cursor(self) -> str | None: ...
 
-    def model_dump_json(self) -> str: ...
-
 
 def probe(
-    w: World, route: Route, body: Mapping[str, object] | None = None, **params: str
+    w: World,
+    route: Route,
+    body: Mapping[str, object] | None = None,
+    query: Mapping[str, str | int] | None = None,
+    **params: str,
 ) -> ProbeAnswer:
-    """One call as the caller, whatever its status: never a 5xx, never a word of B."""
-    answer = w.me.api.call(route, body=body, watch=w.watched(), **params)
+    """One call as the caller, whatever its status: never a 5xx, never a word of B anywhere
+    in the raw body."""
+    answer = w.me.api.call(route, body=body, watch=w.watched(), query=query, **params)
     assert not answer.mentioned, f"{route.operation_id} mentions B: {sorted(answer.mentioned)}"
     assert answer.status < 500, f"{route.operation_id} failed: {answer.status}"
     return answer
@@ -135,10 +138,11 @@ def answers(
     route: Route,
     held: Expected,
     body: Mapping[str, object] | None = None,
+    query: Mapping[str, str | int] | None = None,
     **params: str,
 ) -> ProbeAnswer:
     """``held`` when the caller's role holds the operation's permission, else 403."""
-    got = probe(w, route, body, **params)
+    got = probe(w, route, body, query, **params)
     status, error = held if w.may(route) else FORBIDDEN
     assert got.status == status, f"{route.operation_id}: {got.status} {got.error}"
     if error is not None:
@@ -146,28 +150,26 @@ def answers(
     return got
 
 
-def refused_unless_held(w: World, route: Route, body: Mapping[str, object] | None = None) -> bool:
-    """For an operation whose call changes the caller's own state: 403 without the
-    permission (and nothing changed), or ``True`` for the test to call it through the client."""
-    if w.may(route):
-        return True
-    answers(w, route, FORBIDDEN, body)
-    return False
-
-
 def every(w: World, route: Route, fetch: Callable[[str | None], Page]) -> list[Any]:
-    """Every item of a list, page by page (staff lists hold the whole fleet): no page
-    mentions B."""
+    """Every item of a list, page by page (staff lists hold the whole fleet). Each page is
+    also asked as a probe, so its raw body is searched for B, fields the client's model does
+    not declare included."""
     items: list[Any] = []
     cursor: str | None = None
     while True:
+        query: dict[str, str | int] = {"limit": PAGE} | ({"cursor": cursor} if cursor else {})
+        answers(w, route, OK, query=query)
         page = fetch(cursor)
-        shown = {marker for marker in w.watched() if marker in page.model_dump_json()}
-        assert not shown, f"{route.operation_id} lists B's {sorted(shown)}"
         items += page.items
         if page.next_cursor is None:
             return items
         cursor = page.next_cursor
+
+
+def filtered_to_b(w: World, route: Route, fetch: Callable[[], Page], **query: str) -> None:
+    """The list filtered by B's id matches nothing, and its raw body says nothing of B."""
+    answers(w, route, OK, query=query)
+    assert fetch().items == (), f"{route.operation_id} filtered by B lists B's rows"
 
 
 def in_a_sandbox(drone_id: str) -> bool:
@@ -198,7 +200,7 @@ def login_as_b(w: World) -> None:
 
 def start_visitor_session(w: World) -> None:
     """A new visitor of their own: neither the caller nor B, and nothing of B in the answer."""
-    answers(w, routes.START_VISITOR_SESSION, STORED)
+    answers(w, routes.START_VISITOR_SESSION, STORED, {})
     started = w.me.api.auth.start_visitor().user
     assert started.role == Role.VISITOR
     assert started.id not in {w.me.user_id, w.b_visit.user.id}
@@ -219,45 +221,42 @@ def register_into_b(w: World) -> None:
 
 def list_drones(w: World) -> None:
     route = routes.LIST_DRONES
-    answers(w, route, OK)
     drones = every(w, route, lambda cursor: w.me.api.drones.list(limit=PAGE, cursor=cursor))
     listed(w, route, drones, w.me.own(lambda rows: rows.drone), lambda drone: drone.id)
 
 
 def list_missions(w: World) -> None:
     route = routes.LIST_MISSIONS
-    answers(w, route, OK)
     missions = every(w, route, lambda cursor: w.me.api.missions.page(limit=PAGE, cursor=cursor))
     listed(w, route, missions, w.me.own(lambda rows: rows.mission), lambda m: m.drone_id)
-    assert w.me.api.missions.page(drone_id=w.b.drone).items == ()
+    filtered_to_b(w, route, lambda: w.me.api.missions.page(drone_id=w.b.drone), drone_id=w.b.drone)
 
 
 def list_alerts(w: World) -> None:
     route = routes.LIST_ALERTS
-    answers(w, route, OK)
     alerts = every(w, route, lambda cursor: w.me.api.alerts.page(limit=PAGE, cursor=cursor))
     listed(w, route, alerts, w.me.own(lambda rows: rows.alert), lambda alert: alert.drone_id)
-    assert w.me.api.alerts.page(drone_id=w.b.drone).items == ()
+    filtered_to_b(w, route, lambda: w.me.api.alerts.page(drone_id=w.b.drone), drone_id=w.b.drone)
 
 
 def list_command_log(w: World) -> None:
     """Admin only (ADR 0024): the caller's own command among the rows, no sandbox row but
     theirs, and B's drone as a filter matches nothing."""
     route = routes.LIST_COMMAND_LOG
-    answers(w, route, OK)
     if not w.may(route):
+        answers(w, route, FORBIDDEN)
         return
     logs = w.me.api.logs
     rows = every(w, route, lambda cursor: logs.commands(limit=PAGE, cursor=cursor))
     listed(w, route, rows, w.me.own(lambda own: own.command), lambda row: row.drone_id)
-    assert logs.commands(drone_id=w.b.drone).items == ()
+    filtered_to_b(w, route, lambda: logs.commands(drone_id=w.b.drone), drone_id=w.b.drone)
 
 
 def list_mission_event_log(w: World) -> None:
     """As the command log; the rows are events, so the caller's own is found by mission."""
     route = routes.LIST_MISSION_EVENT_LOG
-    answers(w, route, OK)
     if not w.may(route):
+        answers(w, route, FORBIDDEN)
         return
     logs = w.me.api.logs
     events = every(w, route, lambda cursor: logs.mission_events(limit=PAGE, cursor=cursor))
@@ -267,8 +266,10 @@ def list_mission_event_log(w: World) -> None:
             assert not in_a_sandbox(event.drone_id), f"staff see event {event.id}"
     if mine is not None:
         assert mine in {event.mission_id for event in events}
-    assert logs.mission_events(mission_id=w.b.mission).items == ()
-    assert logs.mission_events(drone_id=w.b.drone).items == ()
+    filtered_to_b(
+        w, route, lambda: logs.mission_events(mission_id=w.b.mission), mission_id=w.b.mission
+    )
+    filtered_to_b(w, route, lambda: logs.mission_events(drone_id=w.b.drone), drone_id=w.b.drone)
 
 
 def remove_b_alerts(w: World) -> None:
@@ -307,18 +308,22 @@ def get_sandbox(w: World) -> None:
 
 def start_sandbox(w: World) -> None:
     """A new namespace of the caller's own (their earlier run ends; B's never)."""
-    if not refused_unless_held(w, routes.START_SANDBOX, {"drone_count": 1}):
+    route = routes.START_SANDBOX
+    answers(w, route, (202, ""), {"drone_count": 1})
+    if not w.may(route):
         return
-    started = w.me.api.sandbox.start(drone_count=1)
+    started = w.me.api.sandbox.current()
+    assert started is not None
     assert started.state == "STARTING"
     assert started.namespace not in {w.me.own(lambda rows: rows.namespace), w.b.namespace}
-    assert w.b.namespace not in started.model_dump_json()
 
 
 def stop_sandbox(w: World) -> None:
-    if not refused_unless_held(w, routes.STOP_SANDBOX):
+    route = routes.STOP_SANDBOX
+    answers(w, route, (202, ""))
+    if not w.may(route):
         return
-    stopped = w.me.api.sandbox.stop()
+    stopped = w.me.api.sandbox.current()
     assert stopped is not None
     assert stopped.namespace != w.b.namespace
 

@@ -7,6 +7,7 @@ import time
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from typing import Final
+from urllib.parse import urlencode
 
 import httpx
 
@@ -101,6 +102,7 @@ class SkyhaulApi:
         content_type: str = "application/json",
         secret_headers: Mapping[str, Secret] | None = None,
         watch: Collection[str] = (),
+        query: Mapping[str, str | int] | None = None,
         **params: str,
     ) -> ProbeAnswer:
         """One request to any route as this user, whatever the answer (never raises for a
@@ -108,13 +110,17 @@ class SkyhaulApi:
         ``raw`` is a body sent as it is, with ``content_type``, for a test of what the API
         does with a body it cannot read; ``body`` is JSON. ``secret_headers`` are sent wrapped
         until the moment of sending (an edge's secret). ``watch`` are strings the answer is
-        searched for (``mentioned``): what another user owns, which must never show."""
+        searched for (``mentioned``): what another user owns, which must never show. ``query``
+        goes after the path (a list's filter and page)."""
         if body is not None and raw is not None:
             raise ValueError("give body or raw, not both")
         content = raw if body is None else json.dumps(body).encode()
+        target = route.target(**params)
+        if query:
+            target += "?" + urlencode(query)
         return self._transport.probe(
             route.method,
-            route.target(**params),
+            target,
             content=content,
             content_type=content_type,
             secret_headers=secret_headers,
