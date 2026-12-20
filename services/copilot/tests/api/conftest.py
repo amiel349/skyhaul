@@ -6,7 +6,8 @@ Copilot reads the caller's identity, sandbox and fleet from the fleet API. Below
 one Skyhaul service, so ``copilot_fakes.fake_fleet`` stands in for the fleet: a test registers a
 ``Visitor`` there and talks to copilot with that visitor's token. What copilot asked the fleet is
 what the fake recorded. It imports nothing from ``tests/infra``; ``test_layers.py`` enforces
-that. Isolation is by a new visitor per test; Redis keys are per user."""
+that. Each test registers visitors of its own, and starts on an empty Redis and a model with no
+scripts (``fresh_state``), since the global model budget and the scripts are shared."""
 
 from __future__ import annotations
 
@@ -40,7 +41,7 @@ from tools.fake_llm.server import create_app as create_fake_llm
 
 REQUEST_TIMEOUT_S = 10.0
 MODEL_TIMEOUT_S = 1.0
-"""Short, so a test of a model that never answers waits seconds, not the production 20."""
+"""Short, so a test of a model that never answers waits a second, not the production 8."""
 MODEL_KEY = "e2e-fake-llm"
 """The one model key the scripted model takes (not a secret: it reaches no real model)."""
 
