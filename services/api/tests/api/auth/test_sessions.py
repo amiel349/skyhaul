@@ -35,6 +35,8 @@ TOKEN_TTL_S = 900
 # Config's default: 30 refreshes or sign-outs a minute per address.
 SESSION_LIMIT = 30
 BOTH = frozenset({REFRESH_COOKIE, CSRF_COOKIE})
+# The contract's LoginResponse and RefreshResponse, which allow no other field.
+BODY_FIELDS = frozenset({"access_token", "token_type", "expires_in", "user", "csrf_token"})
 NO_SESSION = KeptSession(Secret(""), Secret(""))
 
 
@@ -95,9 +97,8 @@ def test_a_sign_in_sets_the_refresh_and_csrf_cookies_and_answers_with_the_csrf_t
     assert {"SameSite=Strict", "Path=/", "Secure"} <= csrf_cookie
     assert f"Max-Age={WEEK_S}" in refresh & csrf_cookie
     assert "HttpOnly" not in csrf_cookie
-    # The contract allows no other field in the body, so the refresh token is in none.
-    tokens = {csrf, signed.result.access_token.get_secret_value()}
-    assert signed.kept.refresh_token.reveal() not in tokens
+    assert signed.fields == BODY_FIELDS
+    assert signed.kept.refresh_token.reveal() not in signed.body.reveal()
 
 
 def test_a_refresh_answers_a_new_token_and_rotates_the_cookie_and_the_old_one_is_409(
@@ -107,6 +108,8 @@ def test_a_refresh_answers_a_new_token_and_rotates_the_cookie_and_the_old_one_is
 
     second = _refresh(skyhaul, first.kept)
 
+    assert second.fields == BODY_FIELDS
+    assert second.kept.refresh_token.reveal() not in second.body.reveal()
     assert second.result.user == first.result.user
     assert second.kept.refresh_token.reveal() != first.kept.refresh_token.reveal()
     assert second.kept.csrf_token.reveal() != first.kept.csrf_token.reveal()
@@ -115,7 +118,7 @@ def test_a_refresh_answers_a_new_token_and_rotates_the_cookie_and_the_old_one_is
     # The old token, within the grace window: 409, and nothing issued or cleared.
     with refused(409, "refresh_superseded") as superseded:
         skyhaul.sessions.anonymous().auth.refresh(first.kept)
-    assert superseded.value.cleared_cookies == frozenset()
+    assert superseded.value.issued_cookies == superseded.value.cleared_cookies == frozenset()
 
 
 def test_a_replay_after_the_grace_window_revokes_every_token_of_the_session(
@@ -230,13 +233,15 @@ def test_refresh_and_sign_out_answer_429_after_30_calls_a_minute_from_one_addres
     for _ in range(SESSION_LIMIT):
         with refused(401, "session_invalid"):
             auth.refresh(NO_SESSION)
-    with refused(429, "rate_limited"):
+    with refused(429, "rate_limited") as refresh_limited:
         auth.refresh(NO_SESSION)
     cleared = [auth.logout(NO_SESSION) for _ in range(SESSION_LIMIT)]
 
     assert cleared == [BOTH] * SESSION_LIMIT
-    with refused(429, "rate_limited"):
+    with refused(429, "rate_limited") as logout_limited:
         auth.logout(NO_SESSION)
+    for limited in (refresh_limited, logout_limited):
+        assert int(limited.value.headers["retry-after"]) > 0
 
 
 def test_no_audit_entry_holds_a_token_a_csrf_token_or_a_cookie_header(skyhaul: Skyhaul) -> None:

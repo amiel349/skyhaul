@@ -41,6 +41,7 @@ class ApiError(Exception):
         headers: Mapping[str, str] | None = None,
         fields: tuple[str, ...] = (),
         cleared_cookies: frozenset[str] = frozenset(),
+        issued_cookies: frozenset[str] = frozenset(),
     ) -> None:
         super().__init__(
             f"{method} {path} -> {status} {code}: {detail} (correlation_id={correlation_id})"
@@ -58,6 +59,8 @@ class ApiError(Exception):
         self.cleared_cookies = cleared_cookies
         """The names of the cookies the answer cleared (an empty value with ``Max-Age=0``): a
         name only, never a value."""
+        self.issued_cookies = issued_cookies
+        """The names of the cookies the answer set with a value: a name only, never the value."""
 
 
 class ServerError(ApiError):
@@ -212,6 +215,7 @@ class HttpTransport:
                 self._safe_headers(response),
                 _field_names(error.get("fields"), self._log),
                 _cleared(response),
+                _issued(response),
             )
         return CookieAnswer(
             answer,
@@ -303,6 +307,10 @@ def _set_cookies(response: httpx.Response) -> list[tuple[str, str, frozenset[str
 
 def _attributes(response: httpx.Response, names: Collection[str]) -> dict[str, frozenset[str]]:
     return {name: kept for name, _, kept in _set_cookies(response) if name in names}
+
+
+def _issued(response: httpx.Response) -> frozenset[str]:
+    return frozenset(name for name, value, _ in _set_cookies(response) if value)
 
 
 def _cleared(response: httpx.Response) -> frozenset[str]:

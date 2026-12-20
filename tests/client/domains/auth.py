@@ -1,3 +1,4 @@
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Final
@@ -29,6 +30,10 @@ class CookieSession:
     result: SessionResult
     kept: KeptSession
     attributes: Mapping[str, frozenset[str]]
+    fields: frozenset[str]
+    """The top-level fields of the answer's body."""
+    body: Secret = field(repr=False)
+    """The whole body as JSON text, for a test that checks what it must never hold."""
 
 
 class MissingSessionCookieError(Exception):
@@ -112,7 +117,10 @@ def _kept(done: CookieAnswer) -> KeptSession:
 
 
 def _session(result: SessionResult, done: CookieAnswer) -> CookieSession:
-    return CookieSession(result, _kept(done), done.attributes)
+    answer = done.answer if isinstance(done.answer, dict) else {}
+    return CookieSession(
+        result, _kept(done), done.attributes, frozenset(answer), Secret(json.dumps(answer))
+    )
 
 
 def _session_headers(kept: KeptSession) -> Mapping[str, Secret]:

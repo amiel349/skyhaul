@@ -160,7 +160,7 @@ def test_the_cookies_an_answer_sets_come_back_as_secrets_with_their_attributes(
     assert "Canary" not in repr(done)
 
 
-def test_a_refusal_names_the_cookies_it_cleared_and_nothing_of_the_ones_it_set(
+def test_a_refusal_names_the_cookies_it_cleared_and_set_but_no_value(
     log: FrameworkLog,
 ) -> None:
     def server(_: httpx.Request) -> httpx.Response:
@@ -174,6 +174,7 @@ def test_a_refusal_names_the_cookies_it_cleared_and_nothing_of_the_ones_it_set(
         HttpTransport(client, log).request("POST", "/auth/refresh", expect=200)
 
     assert raised.value.cleared_cookies == frozenset({"skyhaul_refresh"})
+    assert raised.value.issued_cookies == frozenset({"skyhaul_csrf"})
     assert "Canary" not in str(raised.value)
 
 
