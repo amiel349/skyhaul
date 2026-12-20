@@ -73,9 +73,13 @@ class FakeFleetApi:
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
-        if request.method == "DELETE" and request.url.path.endswith("/sandbox"):
-            return httpx.Response(self.stop_status, json={} if self.stop_status == 202 else None)
         shown = self.by_visitor.get(request.headers.get("Authorization", ""), self.simulations)
+        if request.method == "DELETE" and request.url.path.endswith("/sandbox"):
+            if self.stop_status != 202:
+                return httpx.Response(self.stop_status)
+            # As the API answers a stop: the run, now STOPPING.
+            stopping = {**(shown[0] if shown else _simulation("sbone")), "state": "STOPPING"}
+            return httpx.Response(202, json=stopping)
         if request.url.path.endswith("/sandbox") and shown:
             return httpx.Response(200, json=shown.pop(0) if len(shown) > 1 else shown[0])
         return httpx.Response(404, json={"error": "not_found"})
@@ -586,9 +590,11 @@ def test_a_visitor_has_a_session_and_waits_and_no_simulator_handle() -> None:
 
 
 def test_the_visitors_api_manages_its_own_simulation_without_a_reset_handle() -> None:
+    """What a visitor may do to their own run (its human check and the fault actions of Break
+    something included), and no handle on the simulator itself."""
     public = {name for name in dir(SandboxApi) if not name.startswith("_")}
 
-    assert public == {"current", "start", "stop"}
+    assert public == {"challenge", "current", "fault", "start", "stop"}
 
 
 VISITOR_FILES = (
