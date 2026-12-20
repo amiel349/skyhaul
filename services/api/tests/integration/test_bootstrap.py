@@ -1,7 +1,7 @@
 """The first-admin bootstrap (#25): a CLI command, run here against real Postgres, and the
-check that no public route signs anyone up. Sign-in, tokens, users and the audit log over HTTP
-moved to services/api/tests/api/auth in phase 4 of docs/architecture/test-architecture.md;
-the drone registry to services/api/tests/api/fleet."""
+check that no public route signs anyone up. The admin it makes is read from the database. Sign-in,
+tokens, users and the audit log over HTTP are in services/api/tests/api/auth (phase 4 of
+docs/architecture/test-architecture.md), the drone registry in services/api/tests/api/fleet."""
 
 from __future__ import annotations
 
@@ -10,9 +10,9 @@ import uuid
 
 import pytest
 from flask import Flask
+from skyhaul_api.auth.passwords import verify_password
 from skyhaul_api.auth.permissions import PUBLIC, access_of
-from skyhaul_api.openapi import API_PREFIX
-from skyhaul_fleet_core.models import User
+from skyhaul_fleet_core.models import Role, User
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -30,11 +30,10 @@ def test_bootstrap_creates_the_first_admin_once_and_there_is_no_signup(
     )
     assert result.exit_code == 0, result.output
     assert boot_password not in result.output
-    login = api_app.test_client().post(
-        f"{API_PREFIX}/auth/login", json={"email": email, "password": boot_password}
-    )
-    assert login.status_code == 200
-    assert login.get_json()["user"]["role"] == "admin"
+    admin = db_session.scalars(select(User).where(User.email == email)).one()
+    assert admin.role is Role.ADMIN
+    assert admin.password_hash is not None
+    assert verify_password(admin.password_hash, boot_password)
 
     again = runner.invoke(
         args=["skyhaul", "bootstrap", "--admin-email", email],
