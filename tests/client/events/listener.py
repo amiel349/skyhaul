@@ -7,11 +7,13 @@ match a wait nor fill the buffer.
 
 ``connect`` returns once the server has put the socket in its rooms, so a listener opened
 before an action misses nothing the action causes. It never reconnects: what was pushed while
-it was away would be lost, so a disconnect fails the waits, and the test at teardown.
+it was away would be lost, so a disconnect fails the waits, and the test at teardown, unless
+the test said the server may end it (``allow_disconnect``: the expiry sweep, a restart).
 """
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Final, Protocol
@@ -24,6 +26,8 @@ from tests.client.models import FINAL_COMMAND_STATUSES, Command
 from tests.client.transport import TokenSource
 
 NAMESPACE: Final = "/fleet"
+SANDBOX_PREFIX: Final = "sb"
+"""Every sandbox namespace starts with it (the contract's ``SandboxNamespace``)."""
 COMMAND_UPDATED: Final = "command.updated"
 CAPACITY: Final = 2000
 """A drone pushes its state about once a second, so this is many minutes of a few drones."""
@@ -79,11 +83,13 @@ class SocketClient(Protocol):
         self,
         url: str,
         *,
-        auth: Mapping[str, str],
+        auth: Mapping[str, str] | None,
         namespaces: list[str],
         transports: list[str],
         wait_timeout: float,
     ) -> None: ...
+
+    def emit(self, event: str, data: object, namespace: str) -> object: ...
 
     def disconnect(self) -> None: ...
 
@@ -92,6 +98,36 @@ def new_socket_client() -> SocketClient:
     # No reconnection (see above), and no signal handler of its own inside pytest.
     client: SocketClient = socketio.Client(reconnection=False, handle_sigint=False)
     return client
+
+
+def refusal(
+    client: SocketClient,
+    url: str,
+    auth: Mapping[str, str] | None,
+    *,
+    connect_timeout: float,
+    redact: Callable[[str], str],
+) -> str:
+    """The reason the server gave (``connect_error``) for refusing a connect with ``auth``.
+    Raises if the server let the socket in."""
+    errors: list[object] = []
+    client.on("connect_error", errors.append, namespace=NAMESPACE)
+    try:
+        client.connect(
+            url,
+            auth=auth,
+            namespaces=[NAMESPACE],
+            transports=["websocket"],
+            wait_timeout=connect_timeout,
+        )
+    except Exception:  # the refusal: what the server said is in ``errors``
+        client.disconnect()
+    else:
+        client.disconnect()
+        raise EventListenerError(redact("the server let the socket in"))
+    if not errors or not isinstance(errors[0], Mapping):
+        raise EventListenerError(redact(f"the refusal gave no reason: {errors}"))
+    return str(errors[0].get("message", ""))
 
 
 class EventListener:
@@ -107,12 +143,16 @@ class EventListener:
         timeout: float,
         connect_timeout: float,
         capacity: int = CAPACITY,
+        every_sandbox: bool = False,
     ) -> None:
+        """``every_sandbox`` also hears every drone and event of a sandbox namespace: for an
+        owner whose sandbox does not exist yet, and the server must route only their own."""
         self._client = client
         self._url = url
         self._token = token
         self._drone_ids = frozenset(drone_ids)
-        if not self._drone_ids:
+        self._every_sandbox = every_sandbox
+        if not self._drone_ids and not every_sandbox:
             raise ValueError("name the drones to listen for: a listener hears only its own")
         self._namespaces = frozenset(namespace_of(drone_id) for drone_id in self._drone_ids)
         self._log = log
@@ -123,6 +163,8 @@ class EventListener:
             capacity=capacity, redact=redact, summarize=Event.summary
         )
         self._closing = False
+        self._may_disconnect = False
+        self._ended = threading.Event()
 
     def connect(self) -> None:
         """Returns once the socket is connected and hears what follows."""
@@ -154,7 +196,7 @@ class EventListener:
     ) -> Event:
         """The first ``name`` event of ``drone_id`` that ``where`` accepts, whether it arrived
         before this call or arrives within the event timeout."""
-        if drone_id not in self._drone_ids:
+        if not self._hears(drone_id):
             raise ValueError(f"this listener does not listen for {drone_id}")
         event = self._mailbox.wait_for(
             lambda e: e.name == name and e.is_about(drone_id) and where(e.data),
@@ -179,7 +221,7 @@ class EventListener:
         so far. To show that something was pushed once, or not at all, cause a later event
         and ``wait_for`` it first: the server pushes in order and the socket delivers in
         order, so what has not arrived before it never will."""
-        if drone_id not in self._drone_ids:
+        if not self._hears(drone_id):
             raise ValueError(f"this listener does not listen for {drone_id}")
         return tuple(
             self._mailbox.arrived(
@@ -187,6 +229,12 @@ class EventListener:
                 description=f"{name} of {drone_id}",
             )
         )
+
+    def received(self, name: str) -> tuple[Event, ...]:
+        """Every ``name`` event this listener kept so far, whatever its drone, in order of
+        arrival: with ``every_sandbox``, what the server sent of any sandbox. Count after a
+        fence, as with ``arrived``."""
+        return tuple(self._mailbox.arrived(lambda e: e.name == name, description=name))
 
     def wait_for_command_end(self, sent: Command, *, timeout: float | None = None) -> Command:
         """The command as the first ``command.updated`` with a final status pushed it: the
@@ -204,12 +252,45 @@ class EventListener:
         )
         return Command.model_validate(event.data)
 
+    def emit(self, name: str, data: object) -> None:
+        """An event sent by the client: what the server must ignore (it takes none)."""
+        self._client.emit(name, data, namespace=NAMESPACE)
+
+    def allow_disconnect(self) -> None:
+        """From now on the server may end this socket (the expiry sweep, a restart): that
+        fails no wait and not the close, and ``wait_disconnected`` sees it."""
+        self._may_disconnect = True
+
+    def wait_disconnected(self, timeout: float | None = None) -> None:
+        """Returns once the socket has been disconnected, or raises after the event timeout."""
+        if not self._ended.wait(self._timeout if timeout is None else timeout):
+            raise EventListenerError(self._redact("the socket was never disconnected"))
+
+    @property
+    def connected(self) -> bool:
+        """Until the server or ``close`` ends the socket."""
+        return not self._ended.is_set()
+
     def close(self) -> None:
         """Disconnect. Raises if events were lost, even when no wait noticed."""
         self._closing = True
         self._client.disconnect()
         if problem := self._mailbox.problem:
             raise EventListenerError(self._redact(f"the event listener lost events: {problem}"))
+
+    def _hears(self, drone_id: str) -> bool:
+        if drone_id in self._drone_ids:
+            return True
+        return self._every_sandbox and namespace_of(drone_id).startswith(SANDBOX_PREFIX)
+
+    def _hears_namespace(self, namespace: object) -> bool:
+        if namespace in self._namespaces:
+            return True
+        return (
+            self._every_sandbox
+            and isinstance(namespace, str)
+            and namespace.startswith(SANDBOX_PREFIX)
+        )
 
     def _receive(self, name: str, data: object = None) -> None:
         """On the client's thread. Anything unexpected fails the listener rather than that
@@ -218,14 +299,15 @@ class EventListener:
             if not isinstance(data, dict):
                 return
             drone_id = data.get("drone_id")
-            if drone_id in self._drone_ids:
-                self._mailbox.put(Event(name, str(drone_id), data))
-            elif drone_id is None and data.get("namespace") in self._namespaces:
+            if isinstance(drone_id, str) and self._hears(drone_id):
+                self._mailbox.put(Event(name, drone_id, data))
+            elif drone_id is None and self._hears_namespace(data.get("namespace")):
                 self._mailbox.put(Event(name, "", data))
         except Exception as exc:
             self._mailbox.fail(f"handling {name} failed: {type(exc).__name__}")
 
     def _disconnected(self, *reason: object) -> None:
-        if not self._closing:
+        self._ended.set()
+        if not self._closing and not self._may_disconnect:
             why = ", ".join(str(r) for r in reason) or "no reason given"
             self._mailbox.fail(f"the socket was disconnected ({why})")
