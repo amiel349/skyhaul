@@ -12,6 +12,7 @@ from flask import Flask
 from flask.testing import FlaskClient
 from jsonschema import Draft202012Validator
 from skyhaul_api.logs import JsonFormatter
+from skyhaul_api.openapi import API_PREFIX
 
 SENSITIVE_HEADER = "Bearer header-value-that-must-not-leak"
 
@@ -34,7 +35,7 @@ def test_a_fault_has_the_contract_shape_and_the_request_id_and_is_logged_without
     request_id = str(uuid.uuid4())
     headers = {"X-Request-ID": request_id, "Authorization": SENSITIVE_HEADER}
 
-    response = client.get("/api/v1/_test/fault", headers=headers)
+    response = client.get(f"{API_PREFIX}/_test/fault", headers=headers)
 
     body = response.get_json()
     assert response.status_code == 500
@@ -54,7 +55,7 @@ def test_the_access_line_has_the_request_id_the_api_made_in_place_of_an_invalid_
 ) -> None:
     caplog.set_level(logging.INFO)
 
-    response = client.get("/api/v1/nowhere", headers={"X-Request-ID": "not-a-uuid"})
+    response = client.get(f"{API_PREFIX}/nowhere", headers={"X-Request-ID": "not-a-uuid"})
 
     line = _access_line(caplog)
     assert line["request_id"] == response.headers["X-Request-ID"] != "not-a-uuid"

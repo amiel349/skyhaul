@@ -1,5 +1,7 @@
-"""Auth without a database (#25): argon2id, JWT validation, the permission matrix as declared,
-default deny, no token is 401, and a dead Redis makes login fail closed."""
+"""Auth without a database (#25): argon2id, JWT validation, the permission matrix as declared
+and default deny. That a request without a session is 401, and that sign-in fails closed when
+Redis is down, is proved against the served app (``tests/api/test_permissions.py``,
+``tests/api/edge/test_health.py``)."""
 
 from __future__ import annotations
 
@@ -14,15 +16,12 @@ import pytest
 from argon2 import extract_parameters
 from argon2.profiles import RFC_9106_LOW_MEMORY
 from flask import Flask
-from flask.testing import FlaskClient
 from skyhaul_api.auth.passwords import hash_password, verify_password
 from skyhaul_api.auth.permissions import (
-    ANY_USER,
     PUBLIC,
     ROLE_PERMISSIONS,
     Permission,
     access_of,
-    is_sandbox_only,
 )
 from skyhaul_api.auth.tokens import (
     AUDIENCE,
@@ -177,34 +176,3 @@ def test_a_route_without_a_marker_is_refused(app: Flask) -> None:
     response = app.test_client().get("/api/v1/_test/unmarked")
     assert response.status_code == 403
     assert "reachable" not in response.get_data(as_text=True)
-
-
-def test_every_protected_route_without_a_token_is_401(app: Flask, client: FlaskClient) -> None:
-    """With sandboxes off (the default) a sandbox route is 404 for everyone instead, before
-    any authentication: it looks like an unknown path."""
-    routes = [
-        (m, p, is_sandbox_only(app.view_functions[e]))
-        for m, p, e in _api_routes(app)
-        if access_of(app.view_functions[e]) != PUBLIC
-    ]
-    assert any(off for *_, off in routes)
-    assert any(not off for *_, off in routes)
-    for method, path, off in routes:
-        # Every path id is a UUID except the drone id.
-        path = re.sub(r"\{(?!drone_id)\w+_id\}", str(uuid.uuid4()), path)
-        url = API_PREFIX + path.replace("{drone_id}", "d-1")
-        status, error = (404, "not_found") if off else (401, "unauthorized")
-        for headers in ({}, {"Authorization": "Bearer not-a-token"}, {"Authorization": "Basic x"}):
-            response = client.open(url, method=method, headers=headers)
-            assert response.status_code == status, (method, path, headers)
-            assert response.get_json()["error"] == error
-    assert ANY_USER in {access_of(app.view_functions[e]) for _, _, e in _api_routes(app)}
-
-
-def test_login_fails_closed_with_503_when_redis_is_down(client: FlaskClient) -> None:
-    """The unit app's Redis is unreachable: the limiter refuses instead of letting it through."""
-    body = {"email": "a@example.com", "password": "secret-password"}
-    response = client.post(f"{API_PREFIX}/auth/login", json=body)
-    assert response.status_code == 503
-    assert response.get_json()["error"] == "rate_limit_unavailable"
-    assert "secret-password" not in response.get_data(as_text=True)

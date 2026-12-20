@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from collections.abc import Mapping
 from typing import Any
 
 import pytest
@@ -17,6 +18,7 @@ from sqlalchemy import select
 
 from tests.client import routes
 from tests.client.client import SkyhaulApi
+from tests.client.redaction import Secret
 from tests.client.route import Route
 from tests.client.transport import ProbeAnswer
 
@@ -40,14 +42,16 @@ def gated_routes(contract: dict[str, Any]) -> list[tuple[Route, str]]:
     ]
 
 
-def call(api: SkyhaulApi, route: Route) -> ProbeAnswer:
+def call(
+    api: SkyhaulApi, route: Route, secret_headers: Mapping[str, Secret] | None = None
+) -> ProbeAnswer:
     """With ids that route but name nothing: the permission check runs before any lookup."""
     params = {
         name: "missing-drone" if name == "drone_id" else str(uuid.uuid4())
         for name in re.findall(r"\{(\w+)\}", route.path)
     }
     body = {} if route.method in ("POST", "PATCH") else None
-    return api.call(route, body=body, **params)
+    return api.call(route, body=body, secret_headers=secret_headers, **params)
 
 
 def holds(contract: dict[str, Any], role: str, permission: str) -> bool:
@@ -96,11 +100,35 @@ def test_every_gated_route_is_403_for_the_roles_without_its_permission_and_each_
         assert len(audited) == denials, role
 
 
-def test_every_gated_route_refuses_a_request_without_a_session(
-    skyhaul_with_sandboxes: Skyhaul, contract: dict[str, Any]
-) -> None:
-    anonymous = skyhaul_with_sandboxes.sessions.anonymous()
+# What a request may carry instead of a session: nothing, a token that is not one, another scheme.
+NO_SESSION = {"none": None, "not-a-token": "Bearer not-a-token", "basic": "Basic x"}
+SANDBOX_PERMISSION = "sandbox:use"
 
+
+def anonymous_call(sky: Skyhaul, route: Route, authorization: str | None) -> ProbeAnswer:
+    sent = None if authorization is None else {"Authorization": Secret(authorization)}
+    return call(sky.sessions.anonymous(), route, secret_headers=sent)
+
+
+@pytest.mark.parametrize("authorization", NO_SESSION.values(), ids=NO_SESSION.keys())
+def test_every_gated_route_refuses_a_request_without_a_session(
+    skyhaul_with_sandboxes: Skyhaul, contract: dict[str, Any], authorization: str | None
+) -> None:
     for route, _ in gated_routes(contract):
-        answer = call(anonymous, route)
+        answer = anonymous_call(skyhaul_with_sandboxes, route, authorization)
         assert (answer.status, answer.error) == (401, "unauthorized"), route.operation_id
+
+
+@pytest.mark.parametrize("authorization", NO_SESSION.values(), ids=NO_SESSION.keys())
+def test_with_sandboxes_off_a_sandbox_route_is_an_unknown_path_before_any_authentication(
+    skyhaul: Skyhaul, contract: dict[str, Any], authorization: str | None
+) -> None:
+    """The default app has sandboxes off: a route that needs ``sandbox:use`` is 404 for
+    everyone, before the session is read; every other gated route is still 401."""
+    gated = gated_routes(contract)
+    assert any(permission == SANDBOX_PERMISSION for _, permission in gated)
+
+    for route, permission in gated:
+        answer = anonymous_call(skyhaul, route, authorization)
+        expected = (404, "not_found") if permission == SANDBOX_PERMISSION else (401, "unauthorized")
+        assert (answer.status, answer.error) == expected, route.operation_id

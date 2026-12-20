@@ -1,4 +1,4 @@
-"""``/healthz`` and ``/readyz`` over HTTP (#24, #26).
+"""``/healthz`` and ``/readyz`` over HTTP (#24, #26), and sign-in failing closed without Redis.
 
 Liveness is public and says nothing but ``ok``. Readiness names each dependency: the last test
 brings its own Postgres, Redis and RabbitMQ, because it stops them one by one.
@@ -23,6 +23,8 @@ from tests.client import routes
 from tests.client.client import ApiSessions
 from tests.client.domains.health import HealthApi
 from tests.client.models import Readiness, ReadinessChecks
+from tests.client.redaction import Secret
+from tests.client.transport import ServerError
 
 if TYPE_CHECKING:  # the fixture's type; pytest finds the fixture by name
     from ..conftest import Skyhaul
@@ -111,6 +113,8 @@ def unready(sessions: ApiSessions, checks: ReadinessChecks) -> None:
 def test_readiness_is_503_naming_each_dependency_that_stops_answering(
     dependencies: Dependencies,
 ) -> None:
+    """Without Redis, sign-in fails closed too: the limiter cannot count, so it refuses rather
+    than let the attempt through, and says so without quoting the password."""
     sessions = dependencies.sessions
     readiness_becomes(sessions.health(), ALL_UP)
 
@@ -121,6 +125,12 @@ def test_readiness_is_503_naming_each_dependency_that_stops_answering(
 
     dependencies.redis.get_wrapped_container().stop()
     unready(sessions, ReadinessChecks(db=True, redis=False, publisher=False))
+    password = secrets.token_urlsafe(12)
+    with pytest.raises(ServerError) as refused:
+        sessions.anonymous().auth.login("a@example.com", Secret(password))
+    assert (refused.value.status, refused.value.code) == (503, "rate_limit_unavailable")
+    error = refused.value  # what the client keeps of the answer: body and headers
+    assert password not in f"{error} {error.detail} {dict(error.headers)}"
 
     dependencies.postgres.get_wrapped_container().stop()
     unready(sessions, ReadinessChecks(db=False, redis=False, publisher=False))
