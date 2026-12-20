@@ -43,7 +43,14 @@ class AuthApi(ApiBase):
     def login_keeping_session(self, email: str, password: Secret) -> KeptSession:
         """Sign in as the login form does, and keep the two cookies the server sets: what a
         browser would hold. The access token of the answer is not kept."""
-        return self.sign_in_with_cookies(email, password).kept
+        done = self._transport.request_keeping_cookies(
+            LOGIN.method,
+            LOGIN.target(),
+            expect=200,
+            body={"email": email, "password": password},
+            cookie_names=(REFRESH_COOKIE, CSRF_COOKIE),
+        )
+        return _kept(done)
 
     def sign_in_with_cookies(self, email: str, password: Secret) -> CookieSession:
         """Sign in as the login form does, and keep the answer and what it set: the two
@@ -97,13 +104,15 @@ class AuthApi(ApiBase):
         return done.cleared
 
 
-def _session(result: SessionResult, done: CookieAnswer) -> CookieSession:
+def _kept(done: CookieAnswer) -> KeptSession:
     cookies = done.cookies
     if REFRESH_COOKIE not in cookies or CSRF_COOKIE not in cookies:
         raise MissingSessionCookieError("the answer did not set both session cookies")
-    return CookieSession(
-        result, KeptSession(cookies[REFRESH_COOKIE], cookies[CSRF_COOKIE]), done.attributes
-    )
+    return KeptSession(cookies[REFRESH_COOKIE], cookies[CSRF_COOKIE])
+
+
+def _session(result: SessionResult, done: CookieAnswer) -> CookieSession:
+    return CookieSession(result, _kept(done), done.attributes)
 
 
 def _session_headers(kept: KeptSession) -> Mapping[str, Secret]:
