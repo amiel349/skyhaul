@@ -1,42 +1,26 @@
 """Exercise the deployed Redis ACL using the same startup script as Compose."""
 
-import secrets
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, time, timedelta
-from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
 import redis
+from copilot_stack import copilot_redis
 from skyhaul_contracts.eta import Point
 from skyhaul_copilot.access import ChatError, Owner
 from skyhaul_copilot.budgets import PACIFIC, ChatBudgets
 from skyhaul_copilot.memory import Conversations, Turn
 from skyhaul_copilot.proposals import Proposals
 from skyhaul_copilot.steps import Step
-from testcontainers.community.redis import RedisContainer
 
 pytestmark = pytest.mark.integration
-SCRIPT = Path(__file__).resolve().parents[4] / "deploy/redis/start.sh"
 
 
 @pytest.fixture(scope="module")
 def copilot_cache() -> Iterator[redis.Redis]:
-    admin, password = secrets.token_hex(32), secrets.token_hex(32)
-    server = RedisContainer("redis:7.4-alpine", password=admin)
-    server.with_env("REDISCLI_AUTH", admin).with_env("COPILOT_REDIS_PASSWORD", password)
-    server.with_volume_mapping(SCRIPT, "/start.sh", mode="ro").with_kwargs(user="redis")
-    server.with_command(["sh", "/start.sh"])
-    with (
-        server,
-        redis.Redis(
-            host=server.get_container_host_ip(),
-            port=server.get_exposed_port(6379),
-            username="copilot",
-            password=password,
-        ) as client,
-    ):
+    with copilot_redis() as server, server.client() as client:
         yield client
 
 
