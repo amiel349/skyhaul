@@ -20,7 +20,7 @@ security:
 paths:
   /healthz:
     get:
-      operationId: healthz
+      operationId: simulatorHealthz
       summary: Liveness of the consumer, scheduler and publisher and both broker connections
       security: []
       responses:
@@ -47,7 +47,7 @@ paths:
 
   /drones:
     post:
-      operationId: spawnDrones
+      operationId: simulatorSpawnDrones
       summary: Spawn the namespace's next drones
       description: |
         Ids continue from the namespace's counter (`<ns>-d001` after a reset), all or
@@ -69,7 +69,7 @@ paths:
         "409": { $ref: "#/components/responses/Conflict" }
         "413": { $ref: "#/components/responses/TooLarge" }
     get:
-      operationId: listDrones
+      operationId: simulatorListDrones
       summary: The namespace's drones
       parameters:
         - name: namespace
@@ -99,7 +99,7 @@ paths:
         required: true
         schema: { type: string, minLength: 1, maxLength: 64 }
     get:
-      operationId: getDrone
+      operationId: simulatorGetDrone
       summary: One drone's state and jobs
       responses:
         "200":
@@ -110,7 +110,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
     delete:
-      operationId: deleteDrone
+      operationId: simulatorDeleteDrone
       summary: Remove a drone and its jobs; it stops sending telemetry
       responses:
         "204": { description: Removed }
@@ -124,7 +124,7 @@ paths:
         required: true
         schema: { type: string, minLength: 1, maxLength: 64 }
     post:
-      operationId: addFault
+      operationId: simulatorAddFault
       summary: Inject a fault into one drone
       description: |
         Replaces an active fault of the same kind. A fault with `duration_s` expires on the
@@ -156,7 +156,7 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "413": { $ref: "#/components/responses/TooLarge" }
     delete:
-      operationId: clearFaults
+      operationId: simulatorClearFaults
       summary: Remove all of the drone's faults; it behaves normally from the next tick
       description: Ending a link loss this way sends no LINK_RESTORED.
       responses:
@@ -166,7 +166,7 @@ paths:
 
   /reset:
     post:
-      operationId: resetNamespace
+      operationId: simulatorResetNamespace
       summary: Remove the namespace's drones, jobs, faults, dedup caches and delayed replies and bump its epoch
       description: |
         Atomic. Resets the namespace's id counter, so the next spawn starts at d001.
@@ -194,7 +194,7 @@ paths:
 
   /stats:
     get:
-      operationId: getStats
+      operationId: simulatorGetStats
       summary: Simulator counters, cumulative since start
       responses:
         "200":
