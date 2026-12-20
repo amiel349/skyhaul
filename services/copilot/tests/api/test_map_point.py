@@ -2,12 +2,13 @@
 the model only as the place map-pin, and flown to with its own coordinates (ADR 0025)."""
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 from copilot_fakes.fake_fleet import Visitor, drone
 
-from .conftest import Copilot, actions, answer
+from .conftest import Copilot, Options, actions, answer
 
 pytestmark = pytest.mark.integration
 
@@ -42,6 +43,19 @@ def test_a_map_point_must_be_a_lat_lon_pair_inside_the_demo_area(
     answer_ = copilot.as_(copilot.visitor()).send_raw(content, watch=[OUTSIDE])
 
     assert (answer_.status, answer_.error, answer_.mentioned) == (422, "invalid_message", {OUTSIDE})
+
+
+def test_a_refused_map_point_uses_none_of_the_visitors_budget(
+    copilot_with: Callable[[Options], Copilot],
+) -> None:
+    copilot = copilot_with(Options(visitor_limits=(1, 30)))
+    client = copilot.as_(copilot.visitor())
+    outside = json.dumps({"text": "Fly drone 1 here", "map_point": {"lat": 32.2, "lon": 34.8}})
+    refusals = [client.send_raw(outside.encode()).status for _ in range(2)]
+
+    reply = client.say("Is it landed?")
+
+    assert (refusals, reply["kind"]) == ([422, 422], "text")
 
 
 @pytest.mark.parametrize(
