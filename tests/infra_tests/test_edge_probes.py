@@ -61,6 +61,25 @@ def test_each_probe_asks_its_own_origin_and_a_new_request_id_every_time() -> Non
     assert len({r.headers["X-Request-ID"] for r in seen}) == 3
 
 
+def test_the_api_listener_probes_send_the_wrong_method_and_the_request_id_they_are_given() -> None:
+    probes, seen, _ = _probes(httpx.Response(404, json={"error": "not_found"}), httpx.Response(404))
+
+    probes.unknown_api_route()
+    probes.liveness_with_a_wrong_method()
+    sent = probes.unknown_api_route_with_request_id("not-a-uuid")
+    unsent = probes.unknown_api_route_with_request_id(None)
+
+    assert [(r.method, r.url.host, r.url.path) for r in seen] == [
+        ("GET", "api.test", "/api/v1/e2e-no-such-route"),
+        ("DELETE", "api.test", "/healthz"),
+        ("GET", "api.test", "/api/v1/e2e-no-such-route"),
+        ("GET", "api.test", "/api/v1/e2e-no-such-route"),
+    ]
+    assert seen[2].headers["X-Request-ID"] == sent.sent_request_id == "not-a-uuid"
+    assert "X-Request-ID" not in seen[3].headers
+    assert unsent.sent_request_id == ""
+
+
 def test_the_web_page_probe_asks_the_web_root_and_returns_its_security_policy() -> None:
     page = httpx.Response(
         200,

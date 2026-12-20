@@ -48,6 +48,22 @@ class EdgeProbes:
         """Anonymous ``GET /healthz`` at the API origin."""
         return HttpTransport(self._api, self._log).probe("GET", "/healthz")
 
+    def unknown_api_route(self) -> ProbeAnswer:
+        """Anonymous GET of a path that is not a route, at the API's own listener."""
+        return HttpTransport(self._api, self._log).probe("GET", RESERVED_MISSING_PATH)
+
+    def unknown_api_route_with_request_id(self, request_id: str | None) -> ProbeAnswer:
+        """As ``unknown_api_route``, sending ``request_id`` as the request id, or none at all
+        for ``None``: what the API does with an id it must not trust."""
+        transport = HttpTransport(self._api, self._log)
+        if request_id is None:
+            return transport.probe("GET", RESERVED_MISSING_PATH, send_request_id=False)
+        return transport.probe("GET", RESERVED_MISSING_PATH, request_id=request_id)
+
+    def liveness_with_a_wrong_method(self) -> ProbeAnswer:
+        """Anonymous ``DELETE /healthz`` at the API origin: the path exists, the method not."""
+        return HttpTransport(self._api, self._log).probe("DELETE", "/healthz")
+
     def web_app_page(self) -> ProbeAnswer:
         """Anonymous ``GET /`` at the web origin: the page that boots the app."""
         return HttpTransport(self._web, self._log).probe("GET", "/")

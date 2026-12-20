@@ -241,14 +241,20 @@ class HttpTransport:
         content_type: str = "application/json",
         secret_headers: Mapping[str, Secret] | None = None,
         watch: Collection[str] = (),
+        request_id: str | None = None,
+        send_request_id: bool = True,
     ) -> ProbeAnswer:
         """One request whose answer is the point, whatever its status. Never raises for a
         status. Logs method, URL (no query), status and correlation id only. ``content`` goes
         as it is, with ``content_type``; without content no type is sent. ``secret_headers``
         stay wrapped until the moment of sending, and are never logged. ``watch`` are strings
-        the answer must be searched for (``mentioned``), as the body itself is not kept."""
-        correlation_id = self._new_correlation_id()
-        headers = {CORRELATION_HEADER: correlation_id}
+        the answer must be searched for (``mentioned``), as the body itself is not kept.
+        ``request_id`` is sent in place of a new one (an edge probe's invalid id), or none at
+        all without ``send_request_id``."""
+        correlation_id = self._new_correlation_id() if request_id is None else request_id
+        headers = {CORRELATION_HEADER: correlation_id} if send_request_id else {}
+        if not send_request_id:
+            correlation_id = ""
         if content is not None:
             headers["Content-Type"] = content_type
         headers.update({name: value.reveal() for name, value in (secret_headers or {}).items()})

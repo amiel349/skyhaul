@@ -40,4 +40,4 @@ Four independent API tests in one class, with no drone, browser or simulator. Ea
 
 [test_proxy_returns_the_api_body_limit_error](../../../tests/api/test_http_edge.py)
 
-[Flask error tests](../../../services/api/tests/test_errors.py) · [Liveness tests](../../../services/api/tests/test_health.py) · [Readiness integration](../../../services/api/tests/integration/test_readyz.py) · [nginx routes](../../../deploy/web/nginx.conf) · [Dry-run handler](../../../services/api/src/skyhaul_api/alerts/routes.py)
+[Flask error tests](../../../services/api/tests/test_errors.py) · [Error answers over HTTP](../../../services/api/tests/api/edge/test_errors.py) · [Liveness and readiness](../../../services/api/tests/api/edge/test_health.py) · [nginx routes](../../../deploy/web/nginx.conf) · [Dry-run handler](../../../services/api/src/skyhaul_api/alerts/routes.py)
