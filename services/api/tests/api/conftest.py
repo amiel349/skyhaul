@@ -36,7 +36,7 @@ from skyhaul_api.sandbox import SANDBOX_KEY, stop_sandboxes
 from skyhaul_api.sandbox import area as geo
 from skyhaul_contracts.topology import COMMAND_EXCHANGE
 from skyhaul_fleet_core.clock import FakeClock
-from skyhaul_fleet_core.keys import drone_state_key, sandbox_limit_pattern
+from skyhaul_fleet_core.keys import EVENTS_CHANNEL, drone_state_key, sandbox_limit_pattern
 from skyhaul_fleet_core.models import (
     LIVE_SANDBOX_STATES,
     Role,
@@ -51,7 +51,7 @@ from werkzeug.serving import BaseWSGIServer, make_server
 
 from tests.client.actor import Actor
 from tests.client.client import ApiSessions, Credentials, VisitorSession
-from tests.client.events.listener import EventListener, new_socket_client
+from tests.client.events.listener import EventListener, new_socket_client, refusal
 from tests.client.framework_log import FrameworkLog
 from tests.client.redaction import Redactor
 
@@ -230,23 +230,46 @@ class Skyhaul:
         finally:
             client.close()
 
-    def listen(self, actor: Actor, *drone_ids: str) -> EventListener:
-        """A Socket.IO listener, already in its rooms, that hears what ``actor`` is sent about
-        ``drone_ids`` (and their namespaces). Open it before the action. It is closed after
-        the test, which fails if it lost an event."""
+    def listen(
+        self, who: Actor | VisitorSession, *drone_ids: str, every_sandbox: bool = False
+    ) -> EventListener:
+        """A Socket.IO listener, already in its rooms, that hears what ``who`` is sent about
+        ``drone_ids`` (and their namespaces; with ``every_sandbox``, of any sandbox). Open it
+        before the action. It is closed after the test, which fails if it lost an event."""
         listener = EventListener(
             new_socket_client(),
             self.url,
-            actor.token,
+            who.token,
             drone_ids,
             log=self.log,
             redact=self.redactor.redact,
             timeout=EVENT_TIMEOUT_S,
             connect_timeout=REQUEST_TIMEOUT_S,
+            every_sandbox=every_sandbox,
         )
         listener.connect()
         self._listeners.append(listener)
         return listener
+
+    def refusal(self, auth: Mapping[str, str] | None, query: str = "") -> str:
+        """The reason the server gives for refusing a socket that connects with ``auth``, and
+        ``query`` after the URL (``?token=...``, which the server must ignore)."""
+        return refusal(
+            new_socket_client(),
+            self.url + query,
+            auth,
+            connect_timeout=REQUEST_TIMEOUT_S,
+            redact=self.redactor.redact,
+        )
+
+    def publish(self, event: str, data: Mapping[str, object]) -> None:
+        """Publish ``event`` on the Redis channel the API fans out to its sockets, as the
+        ingestor and the sandbox manager do: no ingestor runs in this layer."""
+        client = redis.Redis.from_url(self._redis_url)
+        try:
+            client.publish(EVENTS_CHANNEL, json.dumps({"event": event, "data": dict(data)}))
+        finally:
+            client.close()
 
     def close_listeners(self) -> None:
         listeners, self._listeners = self._listeners, []
@@ -325,6 +348,15 @@ def skyhaul_on(stack: Stack) -> Callable[[Config], AbstractContextManager[Skyhau
                 yield from _skyhaul(running, stack)
 
     return on
+
+
+@pytest.fixture
+def skyhaul_with_sweep(stack: Stack) -> Iterator[Skyhaul]:
+    """``skyhaul_with_clock`` whose socket sweep runs every second (its shortest interval),
+    so a test that moves the clock past a token's expiry sees the sweep end the socket."""
+    clock = FakeClock(wall_start=datetime.now(UTC))
+    with serving(create_app(stack.config(socket_sweep_s=1), clock=clock)) as running:
+        yield from _skyhaul(running, stack, clock)
 
 
 @pytest.fixture

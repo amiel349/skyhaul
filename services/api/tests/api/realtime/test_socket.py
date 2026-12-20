@@ -1,0 +1,317 @@
+"""Socket.IO ``/fleet`` over the served app (#29, #83, #111): the connect's refusals, the rooms
+the server assigns (``all`` and ``role:<role>`` for staff, ``ns:<namespace>`` for a sandbox's
+owner), client events ignored, the expiry sweep, and a restart moving a socket to the new
+sandbox's room. Moved from the integration folder in phase 4 of
+docs/architecture/test-architecture.md; the connect race (#83) stays in integration
+(``test_socket_recheck.py``), which calls the re-check itself.
+
+Every socket signs in through the API: a staff user through ``/auth/login``, a visitor
+through ``/auth/visitor``. No ingestor runs here, so the events the fan-out routes are
+published on its Redis channel as the ingestor would (``skyhaul.publish``).
+
+Nothing sleeps or polls. To prove that an event did not arrive, a test publishes a fence
+after it and waits for the fence: the fan-out is one thread reading one channel in order, and
+each socket delivers in order, so whatever was published before the fence and has not arrived
+with it never will."""
+
+from __future__ import annotations
+
+import secrets
+import time
+from collections.abc import Mapping
+from datetime import timedelta
+from typing import TYPE_CHECKING
+
+import pytest
+from skyhaul_fleet_core.models import Role, SandboxState
+
+from tests.client.actor import Actor
+from tests.client.client import VisitorSession
+from tests.client.events.listener import EventListener
+
+if TYPE_CHECKING:  # the fixtures' types; pytest finds the fixtures by name
+    from ..conftest import Skyhaul
+
+pytestmark = pytest.mark.integration
+
+ALL_EVENTS = (
+    "drone.state",
+    "alert.raised",
+    "alert.updated",
+    "alert.removed",
+    "mission.updated",
+    "command.updated",
+)
+FLEET_EVENTS = frozenset(ALL_EVENTS) - {"command.updated"}
+SANDBOX_UPDATED = "sandbox.updated"
+STAFF_ROLES = (Role.VIEWER, Role.DISPATCHER, Role.ADMIN)
+TOKEN_TTL = timedelta(minutes=15)  # an access token's life (ADR 0007)
+
+
+def _staff_namespace() -> str:
+    """A namespace of the fleet outside the sandboxes, this test's own."""
+    return f"rt{secrets.token_hex(3)}"
+
+
+def _drone(namespace: str) -> str:
+    return f"{namespace}-d001"
+
+
+def _marker() -> str:
+    return f"m-{time.monotonic_ns()}"
+
+
+def _data(event: str, namespace: str, marker: str) -> dict[str, object]:
+    """A payload the fan-out can route: ``alert.removed`` and ``sandbox.updated`` name their
+    namespace, the rest a drone of it."""
+    named = event in ("alert.removed", SANDBOX_UPDATED)
+    where = {"namespace": namespace} if named else {"drone_id": _drone(namespace)}
+    return {"marker": marker, "event": event, **where}
+
+
+def _publish_all(skyhaul: Skyhaul, namespace: str, marker: str, *, sandbox: bool = False) -> None:
+    for event in (*ALL_EVENTS, SANDBOX_UPDATED) if sandbox else ALL_EVENTS:
+        skyhaul.publish(event, _data(event, namespace, marker))
+
+
+def _fence(skyhaul: Skyhaul, listeners: Mapping[EventListener, str]) -> None:
+    """One ``drone.state`` per namespace, and each listener waits for its own namespace's:
+    every event published earlier has then arrived or never will."""
+    marker = _marker()
+    for namespace in set(listeners.values()):
+        skyhaul.publish("drone.state", _data("drone.state", namespace, marker))
+    for listener, namespace in listeners.items():
+        listener.wait_for(
+            "drone.state",
+            _drone(namespace),
+            lambda data: data.get("marker") == marker,
+            description=f"the fence of {namespace}",
+        )
+
+
+def _seen(listener: EventListener, namespace: str, marker: str) -> list[str]:
+    """The names of the events with ``marker`` that ``listener`` got of ``namespace``."""
+    names = (*ALL_EVENTS, SANDBOX_UPDATED)
+    return sorted(
+        name
+        for name in names
+        for _ in listener.arrived(name, _drone(namespace), lambda d: d.get("marker") == marker)
+    )
+
+
+def _token(who: Actor | VisitorSession) -> dict[str, str]:
+    """The connect's ``auth``: the session's access token."""
+    return {"token": who.token.bearer().reveal()}
+
+
+@pytest.mark.parametrize(
+    ("auth", "query"),
+    [
+        ("none", ""),
+        ("forged", ""),
+        ("none", "?token={valid}"),
+        ("valid", "?token={valid}"),
+    ],
+    ids=["no-token", "invalid", "query-only", "query-and-auth"],
+)
+def test_connect_is_refused_without_a_valid_token_in_the_auth_payload(
+    skyhaul: Skyhaul, auth: str, query: str
+) -> None:
+    valid = _token(skyhaul.actor(Role.ADMIN))["token"]
+    sent = {"none": None, "forged": {"token": "not-a-jwt"}, "valid": {"token": valid}}[auth]
+
+    assert skyhaul.refusal(sent, query.format(valid=valid)) == "unauthorized"
+
+
+def test_an_expired_token_is_refused_with_token_expired(skyhaul_with_clock: Skyhaul) -> None:
+    skyhaul = skyhaul_with_clock
+    admin = skyhaul.actor(Role.ADMIN)
+    assert skyhaul.clock is not None
+
+    skyhaul.clock.advance((TOKEN_TTL + timedelta(seconds=5)).total_seconds())
+
+    assert skyhaul.refusal(_token(admin)) == "token_expired"
+
+
+def test_a_disabled_user_cannot_connect(skyhaul: Skyhaul) -> None:
+    dispatcher = skyhaul.actor(Role.DISPATCHER)
+
+    skyhaul.actor(Role.ADMIN).api.users.deactivate(dispatcher.user.id)
+
+    assert skyhaul.refusal(_token(dispatcher)) == "unauthorized"
+
+
+def test_a_visitor_without_a_sandbox_is_refused_with_sandbox_required(
+    skyhaul_with_sandboxes: Skyhaul,
+) -> None:
+    visitor = skyhaul_with_sandboxes.visitor()
+
+    assert skyhaul_with_sandboxes.refusal(_token(visitor)) == "sandbox_required"
+
+
+def test_a_sandbox_reaches_only_its_owner_and_staff_get_the_fleet_outside_sandboxes(
+    skyhaul_with_sandboxes: Skyhaul,
+) -> None:
+    """#111: no staff socket gets another user's sandbox events (sandbox.updated and
+    alert.removed included); an admin gets their own sandbox's in its room."""
+    skyhaul = skyhaul_with_sandboxes
+    visitor_a, visitor_b = skyhaul.visitor(), skyhaul.visitor()
+    admin, dispatcher, viewer = (skyhaul.actor(role) for role in reversed(STAFF_ROLES))
+    ns_a, ns_b, ns_c = (
+        skyhaul.add_sandbox(owner.user.id, SandboxState.RUNNING).namespace
+        for owner in (visitor_a, visitor_b, admin)
+    )
+    staff = _staff_namespace()
+    every = [_drone(namespace) for namespace in (ns_a, ns_b, ns_c, staff)]
+    a, b = skyhaul.listen(visitor_a, *every), skyhaul.listen(visitor_b, *every)
+    of_admin, of_dispatcher, of_viewer = (
+        skyhaul.listen(who, *every) for who in (admin, dispatcher, viewer)
+    )
+    of = {namespace: _marker() for namespace in (ns_a, ns_b, ns_c, staff)}
+
+    for namespace, marker in of.items():
+        _publish_all(skyhaul, namespace, marker, sandbox=True)
+    _fence(
+        skyhaul,
+        {a: ns_a, b: ns_b, of_admin: staff, of_dispatcher: staff, of_viewer: staff},
+    )
+
+    events = sorted((*ALL_EVENTS, SANDBOX_UPDATED))
+    # Each sandbox owner: every event of their own namespace (command replies too).
+    assert _seen(a, ns_a, of[ns_a]) == events
+    assert _seen(b, ns_b, of[ns_b]) == events
+    assert _seen(of_admin, ns_c, of[ns_c]) == events
+    # Staff: the fleet outside the sandboxes, command replies to dispatchers and admins only.
+    assert _seen(of_admin, staff, of[staff]) == events
+    assert _seen(of_dispatcher, staff, of[staff]) == events
+    assert set(_seen(of_viewer, staff, of[staff])) == FLEET_EVENTS | {SANDBOX_UPDATED}
+    # Nobody gets a sandbox that is not their own, nor visitors the fleet.
+    owned = {a: ns_a, b: ns_b, of_admin: ns_c, of_dispatcher: None, of_viewer: None}
+    for listener, own in owned.items():
+        for namespace in (ns_a, ns_b, ns_c):
+            if namespace != own:
+                assert _seen(listener, namespace, of[namespace]) == [], (own, namespace)
+    assert _seen(a, staff, of[staff]) == _seen(b, staff, of[staff]) == []
+
+
+def test_events_reach_rooms_by_role_and_commands_only_dispatchers_and_admins(
+    skyhaul: Skyhaul,
+) -> None:
+    staff = _staff_namespace()
+    listeners = {role: skyhaul.listen(skyhaul.actor(role), _drone(staff)) for role in STAFF_ROLES}
+    marker = _marker()
+
+    _publish_all(skyhaul, staff, marker)
+    _fence(skyhaul, dict.fromkeys(listeners.values(), staff))
+
+    assert set(_seen(listeners[Role.VIEWER], staff, marker)) == FLEET_EVENTS
+    assert _seen(listeners[Role.DISPATCHER], staff, marker) == sorted(ALL_EVENTS)
+    assert _seen(listeners[Role.ADMIN], staff, marker) == sorted(ALL_EVENTS)
+    # The payload is passed through as is (the REST shape the producer wrote).
+    (raised,) = listeners[Role.VIEWER].arrived(
+        "alert.raised", _drone(staff), lambda d: d.get("marker") == marker
+    )
+    assert raised.data == _data("alert.raised", staff, marker)
+
+
+def test_client_events_are_ignored_and_a_viewer_cannot_join_the_command_rooms(
+    skyhaul: Skyhaul,
+) -> None:
+    staff = _staff_namespace()
+    viewer = skyhaul.listen(skyhaul.actor(Role.VIEWER), _drone(staff))
+    for room in ("role:dispatcher", "role:admin", "ns:sbother"):
+        viewer.emit("join", {"room": room})
+        viewer.emit("join_room", room)
+        viewer.emit("enter_room", room)
+    viewer.emit("command.updated", {"forged": True})
+    marker = _marker()
+    # A payload naming a room does not redirect the emit either.
+    command = {**_data("command.updated", staff, marker), "room": "all", "to": "all"}
+
+    skyhaul.publish("command.updated", command)
+    skyhaul.publish("drone.state", _data("drone.state", staff, marker))
+    _fence(skyhaul, {viewer: staff})
+
+    assert _seen(viewer, staff, marker) == ["drone.state"]
+    assert viewer.arrived("command.updated", _drone(staff)) == ()
+    assert viewer.connected  # the server ignored the events, it did not crash
+
+
+def test_the_sweep_disconnects_expired_tokens_and_disabled_users(
+    skyhaul_with_sweep: Skyhaul,
+) -> None:
+    skyhaul = skyhaul_with_sweep
+    assert skyhaul.clock is not None
+    staff = _staff_namespace()
+    short = skyhaul.listen(skyhaul.actor(Role.VIEWER), _drone(staff))
+    short.allow_disconnect()
+    # The rest sign in ten minutes later, so their tokens outlive the first one.
+    skyhaul.clock.advance(timedelta(minutes=10).total_seconds())
+    admin = skyhaul.actor(Role.ADMIN)
+    disabled_user = skyhaul.actor(Role.DISPATCHER)
+    disabled = skyhaul.listen(disabled_user, _drone(staff))
+    disabled.allow_disconnect()
+    steady = skyhaul.listen(skyhaul.actor(Role.VIEWER), _drone(staff))
+
+    admin.api.users.deactivate(disabled_user.user.id)
+    skyhaul.clock.advance(timedelta(minutes=5, seconds=1).total_seconds())  # past the first
+
+    short.wait_disconnected()
+    disabled.wait_disconnected()
+    assert steady.connected
+    # A reconnect authenticates again.
+    assert skyhaul.refusal(_token(disabled_user)) == "unauthorized"
+
+
+def test_new_simulation_disconnects_the_visitors_socket_and_it_rejoins_the_new_room(
+    skyhaul_with_sandboxes: Skyhaul,
+) -> None:
+    """The real disconnect (#83 helper, #85 caller): a restart ends the socket's room."""
+    skyhaul = skyhaul_with_sandboxes
+    visitor = skyhaul.visitor()
+    old = visitor.api.sandbox.start(drone_count=1).namespace
+    skyhaul.settle()
+    first = skyhaul.listen(visitor, _drone(old))
+    first.allow_disconnect()
+
+    new = visitor.api.sandbox.start(drone_count=1).namespace
+
+    first.wait_disconnected()
+    skyhaul.settle()
+    second = skyhaul.listen(visitor, _drone(old), _drone(new))
+    of_old, of_new = _marker(), _marker()
+    _publish_all(skyhaul, old, of_old)
+    _publish_all(skyhaul, new, of_new)
+    _fence(skyhaul, {second: new})
+    assert _seen(second, new, of_new) == sorted(ALL_EVENTS)
+    assert _seen(second, old, of_old) == []
+
+
+def test_an_admins_socket_follows_their_own_start_and_restart_without_a_disconnect(
+    skyhaul_with_sandboxes: Skyhaul,
+) -> None:
+    """#111: an admin's socket is moved, never disconnected: from no sandbox room into the
+    first one, then into the restart's, and it gets every sandbox.updated of their own runs
+    (STARTING included) and nothing of the old room afterwards."""
+    skyhaul = skyhaul_with_sandboxes
+    admin = skyhaul.actor(Role.ADMIN)
+    listener = skyhaul.listen(admin, every_sandbox=True)
+    first = admin.api.sandbox.start(drone_count=1).namespace
+    skyhaul.settle()
+    second = admin.api.sandbox.start(drone_count=1).namespace
+    skyhaul.settle()
+
+    late = _marker()
+    _publish_all(skyhaul, first, late)
+    # Sandbox events reach only ns:<second>: this times out unless the socket moved there.
+    _fence(skyhaul, {listener: second})
+
+    assert listener.connected
+    assert _seen(listener, first, late) == []
+
+    def states(namespace: str) -> list[str]:
+        updates = listener.arrived(SANDBOX_UPDATED, _drone(namespace))
+        return [str(event.data["state"]) for event in updates]
+
+    assert states(first) == ["STARTING", "RUNNING", "STOPPING", "STOPPED"]
+    assert states(second) == ["STARTING", "RUNNING"]

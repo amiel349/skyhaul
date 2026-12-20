@@ -136,6 +136,8 @@ class VisitorSession:
 
     user: User
     api: SkyhaulApi = field(repr=False)
+    token: TokenSource = field(repr=False)
+    """The visit's access token, for what is not the REST API (the live events)."""
 
 
 class ApiSessions:
@@ -178,7 +180,7 @@ class ApiSessions:
         auth = AuthApi(HttpTransport(self._client, self._log))
         session = auth.start_visitor()
         token = StaticToken(self._redactor.secret(session.access_token.get_secret_value()))
-        return VisitorSession(session.user, self.acting_with(token))
+        return VisitorSession(session.user, self.acting_with(token), token)
 
     def sign_in(self, credentials: Credentials) -> Account:
         """A new session with a token of its own."""

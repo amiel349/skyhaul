@@ -10,7 +10,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from tests.client.events.listener import EventListener, EventListenerError
+from tests.client.events.listener import EventListener, EventListenerError, refusal
 from tests.client.events.mailbox import Mailbox, MailboxBrokenError
 from tests.client.framework_log import FrameworkLog
 from tests.client.models import Command, CommandStatus, Drone, GeoPoint
@@ -95,10 +95,13 @@ def test_overflow_is_never_silent() -> None:
 
 
 class FakeSocket:
-    def __init__(self, refuses: Exception | None = None) -> None:
+    def __init__(self, refuses: Exception | None = None, reason: object = None) -> None:
         self.refuses = refuses
+        self.reason = reason
+        """What a refusal's ``connect_error`` carries, when it carries one."""
         self.handlers: dict[str, Callable[..., None]] = {}
         self.connected_with: dict[str, Any] = {}
+        self.emitted: list[tuple[str, object, str]] = []
         self.disconnected = False
 
     def on(self, event: str, handler: Callable[..., None], namespace: str) -> None:
@@ -107,30 +110,39 @@ class FakeSocket:
 
     def connect(self, url: str, **options: Any) -> None:
         if self.refuses:
+            if self.reason is not None:
+                self.handlers["connect_error"](self.reason)
             raise self.refuses
         self.connected_with = {"url": url, **options}
 
+    def emit(self, event: str, data: object, namespace: str) -> None:
+        self.emitted.append((event, data, namespace))
+
     def disconnect(self) -> None:
         self.disconnected = True
-        self.handlers["disconnect"]("client disconnect")
+        if "disconnect" in self.handlers:
+            self.handlers["disconnect"]("client disconnect")
 
     def push(self, name: str, drone_id: str, **data: object) -> None:
         self.handlers["*"](name, {"drone_id": drone_id, **data})
 
 
-def _listener(socket: FakeSocket, capacity: int = 100) -> EventListener:
+def _listener(
+    socket: FakeSocket, capacity: int = 100, *, drones: tuple[str, ...] = (MINE,), **options: Any
+) -> EventListener:
     redactor = Redactor()
     redactor.register(TOKEN)
     listener = EventListener(
         socket,
         "http://stack.test",
         StaticToken(Secret(TOKEN)),
-        [MINE],
+        drones,
         log=FrameworkLog(redactor),
         redact=redactor.redact,
         timeout=0.01,
         connect_timeout=1,
         capacity=capacity,
+        **options,
     )
     listener.connect()
     return listener
@@ -296,6 +308,74 @@ def test_overflow_fails_the_close_even_if_no_wait_noticed() -> None:
 
     with pytest.raises(EventListenerError, match="overflow"):
         listener.close()
+
+
+def test_a_client_event_goes_to_the_fleet_namespace() -> None:
+    socket = FakeSocket()
+
+    _listener(socket).emit("join", {"room": "role:admin"})
+
+    assert socket.emitted == [("join", {"room": "role:admin"}, "/fleet")]
+
+
+def test_a_disconnect_the_test_allowed_fails_no_wait_and_not_the_close() -> None:
+    socket = FakeSocket()
+    listener = _listener(socket)
+    socket.push("drone.state", MINE, label="before")
+    listener.allow_disconnect()
+
+    socket.handlers["disconnect"]("io server disconnect")
+
+    listener.wait_disconnected()
+    assert not listener.connected
+    assert len(listener.arrived("drone.state", MINE)) == 1
+    listener.close()
+
+
+def test_a_disconnect_that_never_comes_fails_the_wait_for_it() -> None:
+    listener = _listener(FakeSocket())
+    listener.allow_disconnect()
+
+    with pytest.raises(EventListenerError, match="never disconnected"):
+        listener.wait_disconnected(timeout=0.01)
+
+    assert listener.connected
+
+
+def test_every_sandbox_hears_any_sandbox_namespace_and_nothing_else() -> None:
+    socket = FakeSocket()
+    listener = _listener(socket, drones=(), every_sandbox=True)
+
+    socket.push("drone.state", "sbaaaaaaaaaa-d001", label="drone")
+    socket.handlers["*"]("sandbox.updated", {"namespace": "sbbbbbbbbbbb", "state": "RUNNING"})
+    socket.push("drone.state", MINE, label="fleet")
+
+    assert len(listener.arrived("drone.state", "sbaaaaaaaaaa-d001")) == 1
+    assert len(listener.arrived("sandbox.updated", "sbbbbbbbbbbb-d001")) == 1
+    with pytest.raises(ValueError, match="does not listen"):
+        listener.arrived("drone.state", MINE)
+
+
+def _refusal(socket: FakeSocket) -> str:
+    redactor = Redactor()
+    redactor.register(TOKEN)
+    return refusal(
+        socket, "http://stack.test", {"token": TOKEN}, connect_timeout=1, redact=redactor.redact
+    )
+
+
+def test_a_refusal_is_the_reason_the_server_gave() -> None:
+    socket = FakeSocket(refuses=ConnectionError("refused"), reason={"message": "token_expired"})
+
+    assert _refusal(socket) == "token_expired"
+    assert socket.disconnected
+
+
+def test_a_connect_the_server_accepts_or_refuses_without_a_reason_is_no_refusal() -> None:
+    with pytest.raises(EventListenerError, match="let the socket in"):
+        _refusal(FakeSocket())
+    with pytest.raises(EventListenerError, match="gave no reason"):
+        _refusal(FakeSocket(refuses=ConnectionError("refused")))
 
 
 def test_the_hub_closes_every_listener_and_raises_their_failures_together() -> None:
