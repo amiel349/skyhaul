@@ -10,7 +10,15 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from copilot_fakes.fake_fleet import FakeFleet, Visitor, alert, answer, drone
+from copilot_fakes.fake_fleet import (
+    FakeFleet,
+    Visitor,
+    alert,
+    answer,
+    answer_write,
+    drone,
+    mission,
+)
 from jsonschema import Draft202012Validator
 from referencing import Registry
 from referencing.jsonschema import DRAFT202012
@@ -21,13 +29,13 @@ CONTRACT = json.loads(
 REGISTRY = Registry().with_resource("urn:fleet", DRAFT202012.create_resource(CONTRACT))
 
 
-def _operation(path: str) -> dict[str, Any]:
-    """The contract's GET operation whose template matches ``path`` (below ``/api/v1/``)."""
+def _operation(path: str, method: str = "get") -> dict[str, Any]:
+    """The contract's operation whose template matches ``path`` (below ``/api/v1/``)."""
     for template, item in CONTRACT["paths"].items():
         pattern = re.sub(r"\{[^}]+\}", "[^/]+", template)
-        if re.fullmatch(pattern, "/" + path) and "get" in item:
-            return dict(item["get"])
-    raise AssertionError(f"the fleet contract has no GET /{path}")
+        if re.fullmatch(pattern, "/" + path) and method in item:
+            return dict(item[method])
+    raise AssertionError(f"the fleet contract has no {method.upper()} /{path}")
 
 
 def _schema(operation: dict[str, Any], status: int) -> dict[str, Any]:
@@ -37,9 +45,9 @@ def _schema(operation: dict[str, Any], status: int) -> dict[str, Any]:
     return dict(response["content"]["application/json"]["schema"])
 
 
-def _check(path: str, status: int, body: object) -> None:
-    operation = _operation(path)
-    assert str(status) in operation["responses"], f"{status} is not documented for GET /{path}"
+def _check(path: str, status: int, body: object, method: str = "get") -> None:
+    operation = _operation(path, method)
+    assert str(status) in operation["responses"], f"{status} is not documented for /{path}"
     schema = {"$ref": "urn:fleet" + _schema(operation, status)["$ref"]}
     Draft202012Validator(schema, registry=REGISTRY).validate(body)
 
@@ -107,6 +115,39 @@ def test_every_answer_the_fake_builds_follows_the_fleet_contract(
     status, body = answer(visitor, path, {})
 
     _check(path, status, body)
+
+
+def _writes(visitor: Visitor) -> list[tuple[str, dict[str, object]]]:
+    own = visitor.own
+    stop = [{"lat": 32.074, "lon": 34.7912, "altitude_m": 40.0}]
+    return [
+        ("missions", {"drone_id": own, "waypoints": stop, "start": False}),
+        ("missions", {"drone_id": own, "waypoints": stop, "start": True}),
+        (
+            "missions",
+            {"drone_id": own, "waypoints": stop, "start": True, "expected_flight_state": "ARMED"},
+        ),
+        ("missions", {"drone_id": "sbzzzzzzzzzz-d001", "waypoints": stop, "start": False}),
+        (f"drones/{own}/commands", {"type": "LAND", "payload": {}}),
+        ("drones/sbzzzzzzzzzz-d001/commands", {"type": "LAND", "payload": {}}),
+        *((f"missions/{row['id']}/{verb}", {}) for row in visitor.missions for verb in WRITES),
+        ("missions/00000000-0000-4000-8000-000000000000/start", {}),
+    ]
+
+
+WRITES = ("start", "abort")
+
+
+@pytest.mark.parametrize("flight_state", ["LANDED", "HOVERING"])
+def test_every_write_answer_the_fake_builds_follows_the_fleet_contract(flight_state: str) -> None:
+    visitor = Visitor(namespace="sbdddddddddd")
+    visitor.drones = [drone(visitor.own, flight_state=flight_state)]
+    visitor.missions = [mission(visitor.own, state) for state in ("PLANNED", "ACTIVE", "ABORTED")]
+
+    for path, body in _writes(visitor):
+        status, answered = answer_write(visitor, path, body)
+
+        _check(path, status, answered, "post")
 
 
 def test_an_unknown_token_is_a_401_with_the_contracts_error_shape() -> None:

@@ -8,13 +8,15 @@
 # - A new package under services/ or contracts/ needs an entry here and a path in
 #   [tool.coverage.run] source (pyproject.toml); the check fails without either.
 #
-# skyhaul_api and skyhaul_ingestor are low on purpose: their integration tests (a separate CI
-# job, Testcontainers) prove most of their behaviour, and that coverage is not merged in yet.
+# skyhaul_api, skyhaul_ingestor and skyhaul_copilot are low on purpose: their integration and
+# API-layer tests (a separate CI job, Testcontainers) prove most of their behaviour, and that
+# coverage is not merged in yet. skyhaul_copilot went from 92 to 77 when its message tests moved
+# to the API layer (phase 4b); the merged coverage of phase 6 brings it back.
 
 [floors]
 skyhaul_api = 58
 skyhaul_contracts = 97
-skyhaul_copilot = 92
+skyhaul_copilot = 77
 skyhaul_drone_sim = 92
 skyhaul_fleet_core = 85
 skyhaul_ingestor = 61
