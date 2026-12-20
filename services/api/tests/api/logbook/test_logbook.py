@@ -14,7 +14,7 @@ import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import pytest
 from skyhaul_fleet_core.models import (
@@ -42,7 +42,8 @@ pytestmark = pytest.mark.integration
 
 T0 = datetime(2026, 12, 6, 10, 0, tzinfo=UTC)
 WAYPOINTS = [{"lat": 32.0, "lon": 34.8, "altitude_m": 30.0}]
-LISTS = ("commands", "mission_events")
+Which = Literal["commands", "mission_events"]
+LISTS: tuple[Which, ...] = ("commands", "mission_events")
 
 
 def at(seconds: int) -> datetime:
@@ -124,7 +125,7 @@ def rows(skyhaul: Skyhaul) -> Rows:
     return Rows(skyhaul, skyhaul.actor(Role.DISPATCHER).user.id)
 
 
-def listed(api: SkyhaulApi, which: str, **query: Query) -> list[Any]:
+def listed(api: SkyhaulApi, which: Which, **query: Query) -> list[Any]:
     """The ids of one page of ``which`` log."""
     page = api.logs.commands(**query) if which == "commands" else api.logs.mission_events(**query)
     return [item.id for item in page.items]
@@ -134,7 +135,7 @@ def listed(api: SkyhaulApi, which: str, **query: Query) -> list[Any]:
 
 
 @pytest.mark.parametrize("which", LISTS)
-def test_an_unauthenticated_caller_is_401(skyhaul: Skyhaul, which: str) -> None:
+def test_an_unauthenticated_caller_is_401(skyhaul: Skyhaul, which: Which) -> None:
     with refused(401, "unauthorized"):
         listed(skyhaul.sessions.anonymous(), which)
 
@@ -142,7 +143,7 @@ def test_an_unauthenticated_caller_is_401(skyhaul: Skyhaul, which: str) -> None:
 @pytest.mark.parametrize("which", LISTS)
 @pytest.mark.parametrize("role", [Role.VIEWER, Role.DISPATCHER, Role.VISITOR])
 def test_every_role_but_admin_is_refused_with_403(
-    skyhaul_with_sandboxes: Skyhaul, role: Role, which: str
+    skyhaul_with_sandboxes: Skyhaul, role: Role, which: Which
 ) -> None:
     sky = skyhaul_with_sandboxes
     api = sky.visitor().api if role is Role.VISITOR else sky.actor(role).api
@@ -223,7 +224,7 @@ def test_the_command_log_narrows_by_drone(admin: SkyhaulApi, rows: Rows) -> None
     assert listed(admin, "commands", drone_id=mine.drone) == [wanted]
 
 
-BAD_QUERIES: list[tuple[str, dict[str, Query]]] = [
+BAD_QUERIES: list[tuple[Which, dict[str, Query]]] = [
     ("commands", {"command_type": "FLY"}),
     ("commands", {"status": "DONE"}),
     ("commands", {"drone_id": "Not A Drone"}),
@@ -242,27 +243,29 @@ BAD_QUERIES: list[tuple[str, dict[str, Query]]] = [
     ("which", "query"), BAD_QUERIES, ids=[f"{w}-{next(iter(q))}" for w, q in BAD_QUERIES]
 )
 def test_a_bad_query_value_is_a_400_that_does_not_echo_it(
-    admin: SkyhaulApi, which: str, query: dict[str, Query]
+    admin: SkyhaulApi, which: Which, query: dict[str, Query]
 ) -> None:
     with refused(400) as caught:
         listed(admin, which, **query)
 
     assert caught.value.code in {"bad_request", "bad_cursor"}
-    # The answer's detail: the error's text also names the request, query included.
-    assert str(next(iter(query.values()))) not in caught.value.detail
+    # What the client keeps of the answer's body: its code, detail and field names (the error's
+    # text also names the request, query included, so it is not read here).
+    value, error = str(next(iter(query.values()))), caught.value
+    assert value not in " ".join((error.code, error.detail, *error.fields))
 
 
 @pytest.mark.parametrize("limit", [0, 201])
 @pytest.mark.parametrize("which", LISTS)
 def test_a_limit_outside_1_to_200_is_400_as_on_alerts(
-    admin: SkyhaulApi, which: str, limit: int
+    admin: SkyhaulApi, which: Which, limit: int
 ) -> None:
     with refused(400, "bad_request"):
         listed(admin, which, limit=limit)
 
 
 @pytest.mark.parametrize("which", LISTS)
-def test_since_after_until_is_an_empty_page(admin: SkyhaulApi, rows: Rows, which: str) -> None:
+def test_since_after_until_is_an_empty_page(admin: SkyhaulApi, rows: Rows, which: Which) -> None:
     seeded = rows.drone()
     rows.command(seeded, at(1))
     rows.event(rows.mission(seeded), at(1))
@@ -280,11 +283,11 @@ def test_since_after_until_is_an_empty_page(admin: SkyhaulApi, rows: Rows, which
     assert (page.items, page.next_cursor) == ((), None)
 
 
-OTHER = {"commands": "mission_events", "mission_events": "commands"}
+OTHER: dict[Which, Which] = {"commands": "mission_events", "mission_events": "commands"}
 
 
 @pytest.mark.parametrize("which", LISTS)
-def test_a_cursor_of_the_other_log_is_400(admin: SkyhaulApi, rows: Rows, which: str) -> None:
+def test_a_cursor_of_the_other_log_is_400(admin: SkyhaulApi, rows: Rows, which: Which) -> None:
     seeded = rows.drone()
     mission = rows.mission(seeded)
     for second in (0, 1):
