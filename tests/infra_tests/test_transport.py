@@ -198,6 +198,21 @@ def test_a_probe_sends_a_raw_body_with_its_type_and_names_the_cookies_set(
     assert "Canary" not in repr(answer)
 
 
+def test_a_probe_names_the_watched_strings_and_invalid_fields_but_keeps_no_body(
+    log: FrameworkLog,
+) -> None:
+    def server(_: httpx.Request) -> httpx.Response:
+        body = {"error": "validation_failed", "detail": "sb1a-d002", "fields": {"id": "taken"}}
+        return httpx.Response(422, json=body)
+
+    with _client(server) as client:
+        answer = HttpTransport(client, log).probe("POST", "/drones", watch=("sb1a", "sb2b"))
+
+    assert answer.mentioned == frozenset({"sb1a"})
+    assert answer.fields == ("id",)
+    assert "taken" not in repr(answer)
+
+
 def test_a_refusal_without_fields_names_none(log: FrameworkLog) -> None:
     def server(_: httpx.Request) -> httpx.Response:
         return httpx.Response(404, json={"error": "not_found", "detail": "No such drone."})

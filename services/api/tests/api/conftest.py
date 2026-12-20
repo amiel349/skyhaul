@@ -39,9 +39,20 @@ from skyhaul_fleet_core.clock import FakeClock
 from skyhaul_fleet_core.keys import EVENTS_CHANNEL, drone_state_key, sandbox_limit_pattern
 from skyhaul_fleet_core.models import (
     LIVE_SANDBOX_STATES,
+    Alert,
+    AlertCode,
+    AlertSeverity,
+    AlertSource,
+    Command,
+    CommandStatus,
+    Drone,
+    Mission,
+    MissionEvent,
+    MissionState,
     Role,
     Sandbox,
     SandboxState,
+    Telemetry,
     User,
 )
 from sqlalchemy import Engine, create_engine, func, update
@@ -132,6 +143,22 @@ def serving_sandboxes(stack: Stack, config: Config) -> Iterator[Served]:
     control.close()
 
 
+@dataclass(frozen=True)
+class SandboxRows:
+    """A RUNNING sandbox with one of each row its owner can reach: a drone, a mission with an
+    event, a live alert and a removed one, a command and a telemetry row."""
+
+    namespace: str
+    drone: str
+    mission: str
+    alert: str
+    removed_alert: str
+    command: str
+
+    def ids(self) -> set[str]:
+        return {self.drone, self.mission, self.alert, self.removed_alert, self.command}
+
+
 @dataclass
 class Skyhaul:
     """What an API-layer test uses: staff who sign in over HTTP, a way to read or write the
@@ -192,6 +219,64 @@ class Skyhaul:
             db.add(sandbox)
             db.commit()
         return sandbox
+
+    def add_sandbox_rows(self, owner_id: str) -> SandboxRows:
+        """A RUNNING sandbox of ``owner_id`` with one of each namespaced row, written as the
+        simulator, the ingestor and earlier requests would have left them (none of them runs
+        in this layer). The namespace column of each row is generated from its drone."""
+        namespace = self.add_sandbox(owner_id, SandboxState.RUNNING).namespace
+        now = datetime.now(UTC)
+        drone = f"{namespace}-d001"
+        owner = uuid.UUID(owner_id)
+        with self.database() as db:
+            db.add(Drone(id=drone, name="Sandbox drone", home_lat=32.0, home_lon=34.8))
+            db.flush()
+            mission = Mission(
+                drone_id=drone,
+                state=MissionState.PLANNED,
+                waypoints=[{"lat": 32.0, "lon": 34.8, "altitude_m": 30.0}],
+                correlation_id=uuid.uuid4(),
+                created_by=owner,
+            )
+            alerts = [
+                Alert(
+                    drone_id=drone,
+                    code=AlertCode.LOW_BATTERY,
+                    severity=AlertSeverity.WARNING,
+                    message="Battery low",
+                    source=AlertSource.DRONE,
+                    raised_at=now,
+                    deleted_at=deleted_at,
+                    deleted_by=owner if deleted_at else None,
+                )
+                for deleted_at in (None, now)
+            ]
+            command = Command(
+                id=uuid.uuid4(),
+                drone_id=drone,
+                type="LAND",
+                payload={},
+                correlation_id=uuid.uuid4(),
+                status=CommandStatus.SENT,
+                requested_by=owner,
+            )
+            db.add_all([mission, *alerts, command])
+            db.flush()
+            db.add(MissionEvent(mission_id=mission.id, ts=now, kind="created", data={}))
+            db.add(
+                Telemetry(
+                    msg_id=uuid.uuid4(), drone_id=drone, type="BATTERY", ts=now, payload={"pct": 50}
+                )
+            )
+            db.commit()
+            return SandboxRows(
+                namespace,
+                drone,
+                str(mission.id),
+                str(alerts[0].id),
+                str(alerts[1].id),
+                str(command.id),
+            )
 
     def idle_for(self, namespace: str, idle: timedelta) -> None:
         """The sandbox's last activity moves ``idle`` into the past, by the database's clock."""

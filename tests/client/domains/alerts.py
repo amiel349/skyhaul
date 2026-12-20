@@ -4,9 +4,10 @@ from tests.client.routes import ACK_ALERT, LIST_ALERTS, REMOVE_ALERT, REMOVE_ALE
 
 
 class AlertsApi(ApiBase):
-    """Every listing is filtered to one drone: the tests that run beside this one raise alerts
-    of their own. A bulk removal takes the same filters, or ``everything=True`` for the
-    contract's ``all: true`` (every alert the caller can see)."""
+    """Every listing is filtered to one drone, as the tests that run beside this one raise
+    alerts of their own; only ``page`` lists every drone's, for the isolation walk. A bulk
+    removal takes the same filters, or ``everything=True`` for the contract's ``all: true``
+    (every alert the caller can see)."""
 
     def list(
         self, *, drone_id: str, severity: str | None = None, open: bool | None = None
@@ -17,14 +18,14 @@ class AlertsApi(ApiBase):
     def page(
         self,
         *,
-        drone_id: str,
+        drone_id: str | None = None,
         severity: str | None = None,
         open: bool | None = None,
         limit: int | None = None,
         cursor: str | None = None,
     ) -> AlertPage:
-        """One page of the drone's alerts, newest first. ``severity`` is sent as given, so a
-        test can send one the API does not know."""
+        """One page of the drone's alerts (every drone's without ``drone_id``), newest first.
+        ``severity`` is sent as given, so a test can send one the API does not know."""
         query = _query(
             drone_id=drone_id,
             severity=severity,

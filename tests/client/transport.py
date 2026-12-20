@@ -85,7 +85,9 @@ class StaticToken:
 @dataclass(frozen=True)
 class ProbeAnswer:
     """What a probe may know of a response: no cookies or body are kept, and of the headers
-    only the request id and the Content-Security-Policy (neither is a secret)."""
+    only the request id and the Content-Security-Policy (neither is a secret). Of the body, only
+    the error code, the names of the invalid fields and which of the strings the probe watched
+    for it contained."""
 
     status: int
     media_type: str
@@ -102,6 +104,10 @@ class ProbeAnswer:
     """The ``Content-Security-Policy`` the server returned, empty without one."""
     issued_cookies: frozenset[str] = frozenset()
     """The names of the cookies the answer set with a value: names only, never a value."""
+    fields: tuple[str, ...] = ()
+    """The names of the invalid fields of a validation refusal, as ``ApiError.fields``."""
+    mentioned: frozenset[str] = frozenset()
+    """Which of the strings the probe watched for appear anywhere in the body."""
 
 
 def _new_correlation_id() -> str:
@@ -234,11 +240,13 @@ class HttpTransport:
         content: bytes | None = None,
         content_type: str = "application/json",
         secret_headers: Mapping[str, Secret] | None = None,
+        watch: Collection[str] = (),
     ) -> ProbeAnswer:
         """One request whose answer is the point, whatever its status. Never raises for a
         status. Logs method, URL (no query), status and correlation id only. ``content`` goes
         as it is, with ``content_type``; without content no type is sent. ``secret_headers``
-        stay wrapped until the moment of sending, and are never logged."""
+        stay wrapped until the moment of sending, and are never logged. ``watch`` are strings
+        the answer must be searched for (``mentioned``), as the body itself is not kept."""
         correlation_id = self._new_correlation_id()
         headers = {CORRELATION_HEADER: correlation_id}
         if content is not None:
@@ -273,6 +281,8 @@ class HttpTransport:
             sent_request_id=correlation_id,
             security_policy=response.headers.get("content-security-policy", ""),
             issued_cookies=_issued(response),
+            fields=_field_names(fields.get("fields"), self._log),
+            mentioned=frozenset(value for value in watch if value in response.text),
         )
 
     def _safe_headers(self, response: httpx.Response) -> dict[str, str]:
