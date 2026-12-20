@@ -1,6 +1,6 @@
 """Mission state from telemetry, the dispatch timeout and the derived LINK_LOST, on real
 Postgres, Redis and RabbitMQ as the least-privilege ingestor role (#28). The flight with the
-simulator and the API is in services/api/tests/integration/test_mission_flights.py.
+simulator and the API is E2E's (tests/ui/test_missions.py).
 """
 
 from __future__ import annotations
@@ -109,6 +109,7 @@ def test_mission_status_moves_the_mission_forward_only_and_strangers_are_ignored
     other = f"it{secrets.token_hex(4)}-d002"
     register(other)
     mission_id = add_mission(engine, drone_id, MissionState.DISPATCHING)
+    aborted_id = add_mission(engine, other, MissionState.ACTIVE)  # an abort the drone finished
     running = start_ingestor()
 
     # ACTIVE telemetry before any START_MISSION ACK still makes it ACTIVE, with progress.
@@ -134,6 +135,9 @@ def test_mission_status_moves_the_mission_forward_only_and_strangers_are_ignored
             select(MissionEvent.data).where(MissionEvent.mission_id == mission_id)
         ).all()
     assert [d["state"] for d in kinds] == ["ACTIVE", "COMPLETED"]
+    publish(status(other, aborted_id, "ABORTED", 50.0), "")
+    wait_until(lambda: mission(engine, aborted_id).state is MissionState.ABORTED, what="ABORTED")
+    assert mission(engine, aborted_id).ended_at is not None
 
 
 def test_a_mission_without_active_for_60_s_fails_with_the_reason(
@@ -195,6 +199,7 @@ def test_silence_raises_one_link_lost_and_the_next_heartbeat_clears_it(
     redis_client: redis.Redis,
 ) -> None:
     register(drone_id)
+    flying = add_mission(engine, drone_id, MissionState.ACTIVE)
     quiet = f"it{secrets.token_hex(4)}-d009"  # registered, never sends a heartbeat
     register(quiet)
     # The watchdog compares the drone's last heartbeat (the message's ts) with the clock, so
@@ -236,6 +241,8 @@ def test_silence_raises_one_link_lost_and_the_next_heartbeat_clears_it(
         (AlertCode.LINK_LOST, "WARNING", "DERIVED")
     ]
     wait_until(lambda: link() == "LOST", what="link LOST")
+    # The outage is an alert, not a verdict: the mission is still the drone's own business.
+    assert mission(engine, flying).state is MissionState.ACTIVE
     # A second watchdog (or a restart) cannot raise a second open one.
     sessions = make_session_factory(make_engine(stack.ingestor_url, pool_size=1))
     with sessions.begin() as session:

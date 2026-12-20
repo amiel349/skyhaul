@@ -3,8 +3,7 @@
 (``database_url``).
 
 Tests isolate by unique emails and drone ids; Redis (rate-limit counters) is flushed before
-each test. The flying mission tests also start the ingestor (a thread) and the simulator (a
-subprocess); see ``test_mission_flights.py``.
+each test. No test here sends a request: that is the API layer's (services/api/tests/api).
 """
 
 from __future__ import annotations
@@ -16,7 +15,6 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 import pytest
-from api_support.skyhaul_client import Actor, SkyhaulClient
 from flask import Flask
 from seam_fakes.fake_control import FakeControl
 from skyhaul_api import create_app
@@ -163,12 +161,6 @@ def db_session(stack: Stack) -> Iterator[Session]:
 
 
 @pytest.fixture
-def password() -> str:
-    """The password of every staff user made by ``make_user``."""
-    return PASSWORD
-
-
-@pytest.fixture
 def make_user(db_session: Session) -> Callable[[Role], User]:
     """A staff user with ``PASSWORD``, or a visitor as ``POST /auth/visitor`` makes one: a
     synthetic address and no password."""
@@ -187,31 +179,3 @@ def make_user(db_session: Session) -> Callable[[Role], User]:
         return user
 
     return make
-
-
-@pytest.fixture
-def actor_for(api_app: Flask) -> Callable[[User], Actor]:
-    """A staff user signed in with their password, for the flying tests that still drive the
-    app in process (``test_mission_flights.py``) until they move to the served app."""
-
-    def authenticate(user: User) -> Actor:
-        client = SkyhaulClient(api_app)
-        client.sign_in(user.email, PASSWORD)
-        return Actor(user, client)
-
-    return authenticate
-
-
-@pytest.fixture
-def make_actor(
-    make_user: Callable[[Role], User], actor_for: Callable[[User], Actor]
-) -> Callable[[Role], Actor]:
-    def make(role: Role) -> Actor:
-        return actor_for(make_user(role))
-
-    return make
-
-
-@pytest.fixture
-def dispatcher(make_actor: Callable[[Role], Actor]) -> Actor:
-    return make_actor(Role.DISPATCHER)

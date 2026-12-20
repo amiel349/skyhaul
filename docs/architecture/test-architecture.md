@@ -44,7 +44,7 @@ The **command loop** is split across three layers:
 
 ## The shared test code: `tests/client`, and `tests/infra` for E2E
 
-[ADR 0028](../adr/0028-shared-test-client.md). The one client is its own package, `tests/client`. It imports nothing from `tests/infra`, `tests/ui`, Playwright or a service package, so the API layer can use it without reaching the E2E framework. `tests/infra` stays the E2E framework core (stack, fake drones, simulator, waits, artifacts) and builds on `tests/client`; the browser layer stays in `tests/ui/infra`. `services/api/tests/api_support` is deleted when the last domain moves. `test_layers.py` checks the directions: `tests/client` imports no other test package, and `services/*/tests/api/` imports nothing from `tests/infra` or `tests/ui`.
+[ADR 0028](../adr/0028-shared-test-client.md). The one client is its own package, `tests/client`. It imports nothing from `tests/infra`, `tests/ui`, Playwright or a service package, so the API layer can use it without reaching the E2E framework. `tests/infra` stays the E2E framework core (stack, fake drones, simulator, waits, artifacts) and builds on `tests/client`; the browser layer stays in `tests/ui/infra`. `services/api/tests/api_support` was deleted when the last domain moved. `test_layers.py` checks the directions: `tests/client` imports no other test package, and `services/*/tests/api/` imports nothing from `tests/infra` or `tests/ui`.
 
 **The API layer has its own `skyhaul` fixture**, from `services/<svc>/tests/api/conftest.py`: actors and `api` built from `tests/client`, the app served from `create_app` on `127.0.0.1:0`, its own database access and the broker listener. It has no drones, simulator or browser. The E2E and UI `skyhaul` fixtures stay where they are. A test reads the same in every layer; the folder and the annotation say which.
 
@@ -127,7 +127,20 @@ ADR 0028 is written with this plan.
 
 Create `services/api/tests/api/<domain>/`. For each domain, move the HTTP tests onto the shared client and the served app, and delete their `api_support` versions in the same PR. Auth goes through the API, and expected answers come from the test or the spec. The permission matrix moves first.
 
-Order: permissions and auth, fleet, commands, missions, alerts, realtime, sandboxes, logbook, feedback, health and edge. The function-level tests that remain in `integration/` are checked against the list in "The layers". After the last domain, delete `api_support`. The flying tests from phase 1 are by then covered by E2E API and ingestor integration; delete them only when the coverage map shows nothing is lost.
+Order: permissions and auth, fleet, commands, missions, alerts, realtime, sandboxes, logbook, feedback, health and edge. The function-level tests that remain in `integration/` are checked against the list in "The layers". **Done:** every domain moved, and `api_support` is deleted. **Done:** the flying tests from phase 1 are deleted; the coverage map below shows where each part is proven now.
+
+Coverage map of the flying tests (`integration/test_mission_flights.py`, deleted):
+
+| What it flew | Where it is proven now |
+|---|---|
+| Launch of a landed drone: ARM, START_MISSION, one correlation id, the events | API layer `missions/test_missions.py` (broker listener), `missions/test_conditional_launch.py` |
+| START_MISSION ACK makes it ACTIVE; a NACK makes it FAILED with the reason and a MISSION_FAILED alert | ingestor integration `test_commands.py` |
+| MISSION_STATUS moves it to COMPLETED or ABORTED; the telemetry is stored | ingestor integration `test_missions_alerts.py`, `test_ingestor.py` |
+| A NACKed ARM leaves the drone LANDED, so TAKEOFF, GOTO and START_MISSION are INVALID_STATE | simulator unit `test_handler_*.py` |
+| Abort sends LAND, RETURN_HOME or a GOTO marked to end the mission; GOTO needs a target | API layer `missions/test_missions.py` |
+| Fly-to sends ARM, TAKEOFF and GOTO under one request; a drone off the ground is 409 | API layer `commands/test_commands.py` |
+| A mission stays ACTIVE through a link loss | ingestor integration `test_missions_alerts.py` |
+| The whole flight, abort and fly-to with the simulator | E2E UI `tests/ui/test_missions.py`, `tests/ui/test_commands.py` |
 
 Then the same for `copilot` and the simulator's control API.
 

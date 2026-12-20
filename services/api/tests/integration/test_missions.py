@@ -1,6 +1,6 @@
 """A start or cancel that lost to a removal, against real Postgres: the service functions are
 called directly on a stale object, which a request cannot do. The missions that fly, with both
-services running, are in ``test_mission_flights.py``; the transition table and the link-loss
+services running, are E2E's (tests/ui/test_missions.py); the transition table and the link-loss
 detector are unit tests. Everything else of missions over HTTP, the pushes included, is in
 services/api/tests/api/missions (phase 4 of docs/architecture/test-architecture.md).
 
@@ -25,9 +25,14 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from stack_support import Stack
 
-from .mission_support import HOME, waypoint
-
 pytestmark = [pytest.mark.integration, pytest.mark.timeout(180)]
+
+HOME = (32.0, 34.8)
+
+
+def waypoint(north_m: float, altitude_m: float = 10.0) -> dict[str, float]:
+    return {"lat": HOME[0] + north_m / 111_000, "lon": HOME[1], "altitude_m": altitude_m}
+
 
 NAMESPACE = f"m{secrets.token_hex(3)}"
 REMOVER = f"{NAMESPACE}-d007"  # its missions are removed under a stale start or cancel

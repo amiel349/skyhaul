@@ -40,7 +40,7 @@ Applies to `tests/**`, `**/tests/**`, `web/**/*.spec.ts` and `web/**/*.test.ts`.
 - An endpoint's rules (status, permission, validation, isolation) asserted here belong to the API layer: should-fix.
 
 ## API-layer tests (`services/*/tests/api/`, and new HTTP-only files in `services/api/tests/integration/` until that folder exists)
-- Requests and events only, through the `tests/client` client and the layer's own `skyhaul` fixture. A service import other than `create_app` and `Config`, or any import from `tests/infra` or `tests/ui`, is blocking. Interim exception, until phase 4 moves the domain: a new HTTP-only file in `services/api/tests/integration/` uses today's `api_support` actors and client and may import `Role` as data.
+- Requests and events only, through the `tests/client` client and the layer's own `skyhaul` fixture. A service import other than `create_app` and `Config`, or any import from `tests/infra` or `tests/ui`, is blocking.
 - No path, URL or HTTP verb in a test: it calls domain methods. A literal path in a test or a domain method is blocking: the method uses the `tests/client/routes.py` constant. A new endpoint without a domain method is should-fix.
 - A fault comes from a product seam (`create_app` argument, `Config` value). A `monkeypatch` of production code, the Flask test client or `app.extensions` in a new test is blocking. A missing seam is added to the product in the same PR.
 - Auth through `/auth/login` or `/auth/visitor`. A minted token is blocking.

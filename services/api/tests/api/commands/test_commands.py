@@ -1,6 +1,7 @@
 """The commands domain over HTTP (#26): a sent command is stored, audited and put on the
-broker; refusals store nothing; the per-user limit; idempotency; a broker that cannot take a
-command. Moved from the integration folder in phase 4 of docs/architecture/test-architecture.md.
+broker; a fly-to's three commands, and the 409 for a drone off the ground; refusals store
+nothing; the per-user limit; idempotency; a broker that cannot take a command. Moved from the
+integration folder in phase 4 of docs/architecture/test-architecture.md.
 
 No drone and no ingestor run here: what is published is read with the broker listener, and
 the drone's answer (ACK, NACK, timeout) is proven by the ingestor's integration tests (the
@@ -91,6 +92,43 @@ def test_a_fly_to_out_of_range_is_422_naming_the_field_and_stores_nothing(
             drone_id, GeoPoint(lat=32.0, lon=34.8), altitude_m=500
         )
     assert refusal.value.fields == ("altitude_m",)
+    assert _stored(skyhaul, drone_id) == []
+
+
+def test_a_fly_to_sends_arm_takeoff_and_goto_for_a_landed_drone_under_one_request(
+    skyhaul: Skyhaul, broker: BrokerListener
+) -> None:
+    drone_id = _drone(skyhaul)
+    skyhaul.set_live_state(drone_id, {"flight_state": "LANDED"})
+    broker.listen(drone_id)
+    target = GeoPoint(lat=32.002, lon=34.8)
+
+    commands = skyhaul.actor(Role.DISPATCHER).api.drones.fly_to(drone_id, target, altitude_m=20)
+
+    assert [c.type for c in commands] == ["ARM", "TAKEOFF", "GOTO"]
+    assert len({c.correlation_id for c in commands}) == 1
+    published = [broker.next() for _ in commands]
+    assert [p.envelope["msg_id"] for p in published] == [c.id for c in commands]
+    takeoff, goto = (p.envelope["payload"] for p in published[1:])
+    assert isinstance(takeoff, dict)
+    assert isinstance(goto, dict)
+    assert takeoff["altitude_m"] == 20
+    assert {**target.model_dump(), "altitude_m": 20}.items() <= goto.items()
+
+
+@pytest.mark.parametrize("flight_state", ["HOVERING", None], ids=["off the ground", "no state"])
+def test_a_fly_to_for_a_drone_that_is_not_landed_is_409_and_stores_nothing(
+    skyhaul: Skyhaul, flight_state: str | None
+) -> None:
+    drone_id = _drone(skyhaul)
+    if flight_state is not None:
+        skyhaul.set_live_state(drone_id, {"flight_state": flight_state})
+
+    with refused(409, "drone_not_landed"):
+        skyhaul.actor(Role.DISPATCHER).api.drones.fly_to(
+            drone_id, GeoPoint(lat=32.002, lon=34.8), altitude_m=20
+        )
+
     assert _stored(skyhaul, drone_id) == []
 
 

@@ -25,7 +25,7 @@ The client itself needs very little from the rest of `tests/infra`: `artifacts/r
 ## Consequences
 
 - An endpoint change is one domain method and one generated route, for the API layer and for E2E.
-- `api_support` is deleted when the last API domain has moved (phase 4).
+- `api_support` is deleted when the last API domain has moved (phase 4). Done: the flying mission tests were its last users.
 - The client's dependencies (httpx, pydantic, the Socket.IO client) must install in the integration CI job without the Playwright part of the `e2e` group. The PR that adds the API layer's first fixture (phase 2, step 4) splits the dependency group, because nothing needs it before then.
 - Moving the client changes 93 import lines in 52 files outside the package, and 9 mentions in Markdown. It is mechanical, and its own PR.
 - A write method can put E2E in a state the product cannot reach. Each method states why it is needed, and a reviewer checks that the state is one the product could produce.

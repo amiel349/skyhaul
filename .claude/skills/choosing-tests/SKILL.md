@@ -67,7 +67,7 @@ The move is in progress (`docs/architecture/test-architecture.md`, phases 2 to 6
 | Layer | Target | Today, until it exists |
 |---|---|---|
 | Unit | `services/<svc>/tests/unit/` | `services/{api,copilot,fleet_core}/tests/test_*.py` where `unit/` is missing |
-| API | `services/<svc>/tests/api/<domain>/`, served app, `tests/client` client, its own `skyhaul` fixture | a new **HTTP-only** file under `services/api/tests/integration/`, using today's actors and `api_support` client (`dispatcher`, `make_actor(Role.VIEWER)`); `Role` may be imported as data. It adds no patch, no minted token, no service call, and writes to the database only through the existing fixtures (`make_user`) or for data no endpoint can create. Never add a test to a file that also calls service functions, patches or runs the simulator |
+| API | `services/<svc>/tests/api/<domain>/`, served app, `tests/client` client, its own `skyhaul` fixture | the fleet API has it (`services/api/tests/api/<domain>/`). Copilot and the simulator's control API get theirs in phase 4; until then their HTTP tests stay where they are |
 | API E2E / UI E2E | `tests/e2e/api/`, `tests/e2e/ui/` | `tests/api/`, `tests/ui/` |
 | Clock | an injected `Clock` | a short `Config` timeout plus a fence (phase 3 adds the clock) |
 
