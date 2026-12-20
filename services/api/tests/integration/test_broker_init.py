@@ -11,8 +11,8 @@ from typing import Any
 
 import pika
 import pytest
-from api_support.broker_management import whoami_status
 from pika.exceptions import ChannelClosedByBroker
+from seam_fakes.broker_management import whoami_status
 from skyhaul_api import broker_init
 from skyhaul_api.broker_init import API_USER, INGESTOR_USER, BrokerInitConfig
 from skyhaul_contracts.topology import (

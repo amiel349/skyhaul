@@ -5,9 +5,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 import pytest
-from api_support.fake_publisher import ScriptedPublisher
 from api_support.skyhaul_client import SkyhaulClient
 from flask import Flask
+from seam_fakes.fake_publisher import ScriptedPublisher
 from skyhaul_api.commands.publisher import Outcome
 from skyhaul_api.missions import service
 from skyhaul_fleet_core.models import Drone, Mission, Role, User

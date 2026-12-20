@@ -11,9 +11,9 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from api_support.fake_control import FakeControl
 from api_support.skyhaul_client import SkyhaulClient
 from flask import Flask
+from seam_fakes.fake_control import FakeControl
 from skyhaul_fleet_core.models import (
     AuditEntry,
     Command,
