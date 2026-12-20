@@ -21,6 +21,7 @@ from sqlalchemy import func, select
 
 from tests.client.actor import Actor
 from tests.client.models import GeoPoint, StaffRole
+from tests.client.redaction import PLACEHOLDER
 from tests.client.refusal import refused
 from tests.client.transport import ApiError, StaticToken
 
@@ -59,7 +60,8 @@ def _audit_since(skyhaul: Skyhaul, first_id: int, action: str) -> list[AuditEntr
 
 def _error_text(error: ApiError) -> str:
     """Everything of a refusal that the client keeps: the body's code and detail, and the
-    headers."""
+    headers. The client has already masked every registered secret and anything shaped like a
+    token in them, so a secret the server echoed shows here as the placeholder, not as itself."""
     return f"{error} {error.code} {error.detail} {dict(error.headers)}"
 
 
@@ -137,9 +139,10 @@ def test_login_answers_429_after_20_tries_from_one_address_across_emails(
     for _ in range(PER_ADDRESS):
         with refused(401, "invalid_credentials"):
             auth.login(_new_email(), wrong)
-    with refused(429, "rate_limited"):
+    with refused(429, "rate_limited") as limited:
         auth.login(_new_email(), wrong)
 
+    assert int(limited.value.headers["retry-after"]) > 0
     entries = _audit_since(skyhaul, first_id, "auth.login")
     assert [entry.outcome for entry in entries] == ["failure"] * PER_ADDRESS + ["denied"]
     assert wrong.reveal() not in repr([entry.data for entry in entries])
@@ -234,6 +237,7 @@ def test_no_token_or_password_reaches_the_logs_or_an_error_body(
     viewer.api.drones.list()
 
     bodies = [_error_text(caught.value) for caught in (login, audit, tampered, register)]
+    assert not [body for body in bodies if PLACEHOLDER in body]
     logged = caplog.text + "".join(r.getMessage() + repr(r.__dict__) for r in caplog.records)
     for text in (logged, *bodies):
         assert token not in text
