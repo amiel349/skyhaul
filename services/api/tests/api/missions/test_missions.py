@@ -34,7 +34,7 @@ from tests.client.transport import ServerError
 if TYPE_CHECKING:  # the fixtures' types; pytest finds the fixtures by name
     from stack_support import Stack
 
-    from ..conftest import BrokerListener, Skyhaul
+    from ..conftest import BrokerListener, Published, Skyhaul
 
 pytestmark = pytest.mark.integration
 
@@ -130,14 +130,12 @@ def test_a_launch_of_a_landed_drone_sends_arm_then_start_mission_under_the_missi
 ELSEWHERE = waypoint(-30, altitude_m=20)
 
 
-@pytest.mark.parametrize(
-    ("action", "target"),
-    [("LAND", None), ("RETURN_HOME", None), ("GOTO", ELSEWHERE)],
-    ids=["land", "return home", "go elsewhere"],
-)
-def test_an_abort_sends_its_command_for_the_mission_which_runs_on_until_the_drone_says(
+def _abort(
     skyhaul: Skyhaul, broker: BrokerListener, action: str, target: Waypoint | None
-) -> None:
+) -> Published:
+    """A live mission aborted with ``action``: the abort command as the broker got it, after
+    the mission's START_MISSION, under the same correlation id and linked to the mission, which
+    is still DISPATCHING (ABORTED comes with the drone's final status, the ingestor's tests)."""
     dispatcher = skyhaul.actor(Role.DISPATCHER)
     drone_id = _drone(skyhaul)
     broker.listen(drone_id)
@@ -149,16 +147,30 @@ def test_an_abort_sends_its_command_for_the_mission_which_runs_on_until_the_dron
     start, abort = broker.until(fence.id)[:-1]
     assert abort.routing_key == f"drone.{drone_id}.{action}"
     assert abort.envelope["correlation_id"] == start.envelope["correlation_id"]
-    if target is not None:  # #272: the GOTO says it ends the mission
-        payload = abort.envelope["payload"]
-        assert isinstance(payload, dict)
-        assert {**target.model_dump(), "abort_mission": True}.items() <= payload.items()
     with skyhaul.database() as db:
         sent = db.get(Command, uuid.UUID(str(abort.envelope["msg_id"])))
         assert sent is not None
         assert str(sent.mission_id) == mission.id
-    # ABORTED comes with the drone's final status (the ingestor's integration tests).
     assert dispatcher.api.missions.get(mission.id).state is MissionState.DISPATCHING
+    return abort
+
+
+@pytest.mark.parametrize("action", ["LAND", "RETURN_HOME"])
+def test_an_abort_sends_its_command_for_the_mission_which_runs_on_until_the_drone_says(
+    skyhaul: Skyhaul, broker: BrokerListener, action: str
+) -> None:
+    abort = _abort(skyhaul, broker, action, None)
+
+    assert abort.envelope["payload"] == {}
+
+
+def test_an_abort_with_go_to_sends_the_drone_elsewhere_with_a_goto_that_ends_the_mission(
+    skyhaul: Skyhaul, broker: BrokerListener
+) -> None:
+    abort = _abort(skyhaul, broker, "GOTO", ELSEWHERE)
+
+    # #272: only a mission's abort may send a GOTO that ends the mission.
+    assert abort.envelope["payload"] == {**ELSEWHERE.model_dump(), "abort_mission": True}
 
 
 @pytest.mark.parametrize(

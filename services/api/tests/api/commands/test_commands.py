@@ -113,7 +113,7 @@ def test_a_fly_to_sends_arm_takeoff_and_goto_for_a_landed_drone_under_one_reques
     assert isinstance(takeoff, dict)
     assert isinstance(goto, dict)
     assert takeoff["altitude_m"] == 20
-    assert {**target.model_dump(), "altitude_m": 20}.items() <= goto.items()
+    assert goto == {**target.model_dump(), "altitude_m": 20}
 
 
 @pytest.mark.parametrize("flight_state", ["HOVERING", None], ids=["off the ground", "no state"])

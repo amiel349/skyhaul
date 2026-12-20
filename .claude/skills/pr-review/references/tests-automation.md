@@ -36,10 +36,10 @@ Applies to `tests/**`, `**/tests/**`, `web/**/*.spec.ts` and `web/**/*.test.ts`.
 ## Integration tests
 - Real dependencies through Testcontainers (Postgres, RabbitMQ, Redis), not mocks, for code whose correctness depends on them.
 - Containers are started once per session and isolated per test by namespace or transaction.
-- They call the production function or class directly, for what a request cannot show (migrations, constraints, DB roles, indexes, confirms, redelivery, expiry, races). One that builds or serves the Flask app, or sends any request, is in the wrong layer: blocking for a new test, should-fix for a moved one. The one exception is an interim HTTP-only API-layer file (next section), which calls no service function.
+- They call the production function or class directly, for what a request cannot show (migrations, constraints, DB roles, indexes, confirms, redelivery, expiry, races). One that builds or serves the Flask app, or sends any request, is in the wrong layer: blocking for a new test, should-fix for a moved one.
 - An endpoint's rules (status, permission, validation, isolation) asserted here belong to the API layer: should-fix.
 
-## API-layer tests (`services/*/tests/api/`, and new HTTP-only files in `services/api/tests/integration/` until that folder exists)
+## API-layer tests (`services/*/tests/api/`)
 - Requests and events only, through the `tests/client` client and the layer's own `skyhaul` fixture. A service import other than `create_app` and `Config`, or any import from `tests/infra` or `tests/ui`, is blocking.
 - No path, URL or HTTP verb in a test: it calls domain methods. A literal path in a test or a domain method is blocking: the method uses the `tests/client/routes.py` constant. A new endpoint without a domain method is should-fix.
 - A fault comes from a product seam (`create_app` argument, `Config` value). A `monkeypatch` of production code, the Flask test client or `app.extensions` in a new test is blocking. A missing seam is added to the product in the same PR.
