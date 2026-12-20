@@ -13,6 +13,8 @@ from tests.client.routes import (
     SEND_COMMAND,
 )
 
+AUTOMATIC_HEADER = "X-Skyhaul-Automatic"
+
 
 class DronesApi(ApiBase):
     def register(
@@ -28,9 +30,14 @@ class DronesApi(ApiBase):
         sent = {"id": drone_id, "name": name, "home": home.model_dump(), **(body or {})}
         return Drone.model_validate(self._post(CREATE_DRONE, sent, expect=201))
 
-    def list(self, *, limit: int | None = None, cursor: str | None = None) -> DronePage:
+    def list(
+        self, *, limit: int | None = None, cursor: str | None = None, automatic: bool = False
+    ) -> DronePage:
+        """``automatic`` marks the read as the app's own (a resync after a reconnect), which
+        does not count as the caller's activity."""
         query = _query(limit=limit, cursor=cursor)
-        return DronePage.model_validate(self._get(LIST_DRONES, query=query))
+        headers = {AUTOMATIC_HEADER: "1"} if automatic else None
+        return DronePage.model_validate(self._get(LIST_DRONES, query=query, headers=headers))
 
     def telemetry(
         self,

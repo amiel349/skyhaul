@@ -1,7 +1,7 @@
 """The sandbox manager's pure parts (#85, ADR 0019): namespaces, start points and patrols in
 the demo area, the start body, the ``Sandbox`` shape, the settings, the control client's
-handling of the token, and the fixed fault bodies (#86). The flows run against Postgres and Redis in
-``integration/test_sandboxes.py``."""
+handling of the token, and the fixed fault bodies (#86). The flows run over HTTP in
+``api/sandboxes/test_sandboxes.py``, and the reaper in ``integration/test_sandbox_reaper.py``."""
 
 from __future__ import annotations
 

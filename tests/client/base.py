@@ -39,9 +39,10 @@ class ApiBase:
         *,
         expect: int = 200,
         query: Mapping[str, str | int] | None = None,
+        headers: Mapping[str, str] | None = None,
         **params: str,
     ) -> Any:
-        return self._send("GET", route, None, expect, query, params)
+        return self._send("GET", route, None, expect, query, params, headers)
 
     def _post(
         self,
