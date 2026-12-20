@@ -348,10 +348,12 @@ def entry(
 
 
 def quiet(route: Route) -> Check:
-    """A path without namespaced data: whatever it answers, nothing of B."""
+    """A path without namespaced data: whatever it answers, nothing of B. Readiness may be 503
+    while the publisher reconnects, which says nothing about isolation."""
 
     def check(w: World) -> None:
-        probe(w, route)
+        answer = w.me.api.call(route, watch=w.watched())
+        assert not answer.mentioned, f"{route.operation_id} mentions B: {sorted(answer.mentioned)}"
 
     return check
 

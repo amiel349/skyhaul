@@ -213,6 +213,16 @@ def test_a_probe_names_the_watched_strings_and_invalid_fields_but_keeps_no_body(
     assert "taken" not in repr(answer)
 
 
+def test_a_probe_reads_no_error_code_from_a_null_error_field(log: FrameworkLog) -> None:
+    def server(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"state": "RUNNING", "error": None})
+
+    with _client(server) as client:
+        answer = HttpTransport(client, log).probe("GET", "/sandbox")
+
+    assert (answer.status, answer.error) == (200, "")
+
+
 def test_a_refusal_without_fields_names_none(log: FrameworkLog) -> None:
     def server(_: httpx.Request) -> httpx.Response:
         return httpx.Response(404, json={"error": "not_found", "detail": "No such drone."})

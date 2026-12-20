@@ -267,7 +267,10 @@ class HttpTransport:
             self._client.cookies.clear()
         answer = _decode(response)
         fields = answer if isinstance(answer, dict) else {}
-        error = str(fields.get("error", fields.get("code", "")))
+        code = fields.get("error", fields.get("code"))
+        # A resource may carry an ``error`` field of its own that is null (a sandbox that never
+        # failed): that is no error code.
+        error = "" if code is None else str(code)
         self._record(
             method, path, correlation_id, started, status=response.status_code, error=error or None
         )
