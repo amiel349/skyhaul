@@ -20,6 +20,7 @@ pytestmark = pytest.mark.timeout(150)
 
 GENERATE = Path(__file__).resolve().parents[2] / "scripts" / "generate.py"
 ROUTES = Path("tests") / "client" / "routes.py"
+SIMULATOR_SPEC = Path("services") / "drone_sim" / "openapi.yaml"
 
 
 def _check(root: Path) -> subprocess.CompletedProcess[str]:
@@ -41,6 +42,9 @@ def _copy_contracts(paths: Any, tmp_path: Path) -> Path:
     routes = tmp_path / ROUTES
     routes.parent.mkdir(parents=True)
     shutil.copy(paths.contracts.parent / ROUTES, routes)
+    simulator = tmp_path / SIMULATOR_SPEC
+    simulator.parent.mkdir(parents=True)
+    shutil.copy(paths.contracts.parent / SIMULATOR_SPEC, simulator)
     return tmp_path
 
 
@@ -94,6 +98,26 @@ def test_a_new_operation_without_regeneration_fails_the_check(paths: Any, tmp_pa
     document = json.loads(spec.read_text())
     document["paths"]["/ping"] = {"get": {"operationId": "ping", "responses": {"200": {}}}}
     spec.write_text(json.dumps(document, indent=2))
+
+    result = _check(root)
+
+    assert result.returncode == 1
+    assert "tests/client/routes.py (changed)" in result.stderr
+
+
+def test_a_new_simulator_operation_without_regeneration_fails_the_check(
+    paths: Any, tmp_path: Path
+) -> None:
+    root = _copy_contracts(paths, tmp_path)
+    spec = root / SIMULATOR_SPEC
+    spec.write_text(
+        spec.read_text().replace(
+            "\npaths:\n",
+            "\npaths:\n  /ping:\n    get:\n      operationId: simulatorPing\n"
+            "      responses:\n        '200': {description: OK}\n",
+            1,
+        )
+    )
 
     result = _check(root)
 

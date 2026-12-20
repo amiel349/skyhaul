@@ -1,39 +1,27 @@
-"""The simulator's test-only control API (services/drone_sim/openapi.yaml)."""
+"""The simulator's test-only control API (services/drone_sim/openapi.yaml), as E2E uses it: on
+the shared client's ``SimulatorApi``, with a reset that asks again until it is confirmed."""
 
 from __future__ import annotations
 
-from typing import Final
-
-from tests.client.models import ApiModel, GeoPoint
+from tests.client.domains.simulator import RESET_UNCONFIRMED, SimulatorApi
+from tests.client.models import GeoPoint
 from tests.client.transport import ApiError, HttpTransport
 from tests.infra.waiting import Waiter
-
-UNCONFIRMED: Final = "reset_unconfirmed"
-
-
-class _SpawnedDrone(ApiModel):
-    drone_id: str
-
-
-class _Spawned(ApiModel):
-    drones: tuple[_SpawnedDrone, ...]
 
 
 class SimulatorControl:
     def __init__(self, transport: HttpTransport, waiter: Waiter) -> None:
-        self._transport = transport
+        self._api = SimulatorApi(transport)
         self._waiter = waiter
 
     def spawn(self, namespace: str, home: GeoPoint) -> str:
         """One landed drone at ``home``; returns its id."""
-        body = {"namespace": namespace, "count": 1, "home": home.model_dump()}
-        answer = self._transport.request("POST", "/drones", expect=201, body=body)
-        return _Spawned.model_validate(answer).drones[0].drone_id
+        (drone_id,) = self._api.spawn(namespace, home=home)
+        return drone_id
 
     def lose_link(self, drone_id: str, duration_s: float) -> None:
         """The drone publishes nothing and drops commands for ``duration_s``."""
-        body = {"kind": "LINK_LOSS", "duration_s": duration_s}
-        self._transport.request("POST", f"/drones/{drone_id}/faults", expect=201, body=body)
+        self._api.add_fault(drone_id, "LINK_LOSS", duration_s=duration_s)
 
     def reset(self, namespace: str) -> None:
         """Remove the namespace's drones, jobs and faults, and fence its queued messages."""
@@ -45,9 +33,9 @@ class SimulatorControl:
 
     def _try_reset(self, namespace: str) -> bool:
         try:
-            self._transport.request("POST", "/reset", expect=200, body={"namespace": namespace})
+            self._api.reset(namespace)
         except ApiError as exc:
-            if exc.code != UNCONFIRMED:  # that one means: reset done, ask again (ADR 0009)
+            if exc.code != RESET_UNCONFIRMED:  # that one means: reset done, ask again (ADR 0009)
                 raise
             return False
         return True

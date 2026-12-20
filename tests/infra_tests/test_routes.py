@@ -9,8 +9,10 @@ import ast
 import json
 import re
 from typing import Any, cast
+from urllib.parse import urlsplit
 
 import pytest
+import yaml
 
 from tests.client import routes
 from tests.client.route import Route
@@ -18,13 +20,19 @@ from tests.infra_tests.conftest import REPOSITORY
 
 METHODS = ("get", "put", "post", "delete", "patch")
 SPECS = sorted((REPOSITORY / "contracts" / "openapi").glob("*-api.v*.json"))
+SIMULATOR_SPEC = REPOSITORY / "services" / "drone_sim" / "openapi.yaml"
+
+
+def _documents() -> list[dict[str, Any]]:
+    contracts = [json.loads(spec.read_text()) for spec in SPECS]
+    return [*contracts, yaml.safe_load(SIMULATOR_SPEC.read_text())]
 
 
 def operations() -> list[tuple[str, str, str, str]]:
     found: list[tuple[str, str, str, str]] = []
-    for spec in SPECS:
-        document: dict[str, Any] = json.loads(spec.read_text())
-        base = document["servers"][0]["url"]
+    for document in _documents():
+        # The simulator's server URL has a host (127.0.0.1:8100); a route holds only the path.
+        base = urlsplit(document["servers"][0]["url"]).path.rstrip("/")
         for path, item in document["paths"].items():
             for method in METHODS:
                 if method in item:
@@ -70,6 +78,13 @@ def test_a_route_refuses_missing_or_unknown_parameters(params: dict[str, str]) -
 
 def test_a_route_without_parameters_is_its_base_and_path() -> None:
     assert routes.LOGIN.target() == "/api/v1/auth/login"
+
+
+def test_a_simulator_route_is_only_its_path_since_the_client_carries_the_host() -> None:
+    assert routes.SIMULATOR_GET_DRONE.target(drone_id="sim1-d001") == "/drones/sim1-d001"
+    assert all(
+        route.base == "" for route in routes.ROUTES if route.operation_id.startswith("simulator")
+    )
 
 
 CLIENT = REPOSITORY / "tests" / "client"
