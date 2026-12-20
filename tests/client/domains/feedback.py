@@ -16,7 +16,7 @@ class FeedbackApi(ApiBase):
     ) -> Feedback:
         """A rating, a message or both, with where the app was. Only what is given is sent;
         ``body`` is merged over it: a validation test's invalid field (``{"rating": 6}``)."""
-        given = {"rating": rating, "message": message, "context": context}
+        given: dict[str, object] = {"rating": rating, "message": message, "context": context}
         sent = {name: value for name, value in given.items() if value is not None}
         sent.update(body or {})
         return Feedback.model_validate(self._post(SEND_FEEDBACK, sent, expect=201))
