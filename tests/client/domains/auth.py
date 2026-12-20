@@ -3,9 +3,10 @@ from dataclasses import dataclass, field
 from typing import Final
 
 from tests.client.base import ApiBase
-from tests.client.models import LoginResult, RefreshResult
+from tests.client.models import LoginResult, RefreshResult, SessionResult
 from tests.client.redaction import Secret
 from tests.client.routes import LOGIN, LOGOUT, REFRESH_SESSION, START_VISITOR_SESSION
+from tests.client.transport import CookieAnswer
 
 REFRESH_COOKIE: Final = "skyhaul_refresh"
 CSRF_COOKIE: Final = "skyhaul_csrf"
@@ -20,6 +21,16 @@ class KeptSession:
     csrf_token: Secret = field(repr=False)
 
 
+@dataclass(frozen=True)
+class CookieSession:
+    """A sign-in or refresh answer with the session it set: the user's access token in
+    ``result``, the refresh credentials in ``kept``, and the attributes of each cookie."""
+
+    result: SessionResult
+    kept: KeptSession
+    attributes: Mapping[str, frozenset[str]]
+
+
 class MissingSessionCookieError(Exception):
     """The sign-in answered without one of the session cookies."""
 
@@ -32,19 +43,33 @@ class AuthApi(ApiBase):
     def login_keeping_session(self, email: str, password: Secret) -> KeptSession:
         """Sign in as the login form does, and keep the two cookies the server sets: what a
         browser would hold. The access token of the answer is not kept."""
-        _, cookies = self._transport.request_keeping_cookies(
+        return self.sign_in_with_cookies(email, password).kept
+
+    def sign_in_with_cookies(self, email: str, password: Secret) -> CookieSession:
+        """Sign in as the login form does, and keep the answer and what it set: the two
+        cookies and their attributes."""
+        done = self._transport.request_keeping_cookies(
             LOGIN.method,
             LOGIN.target(),
             expect=200,
             body={"email": email, "password": password},
             cookie_names=(REFRESH_COOKIE, CSRF_COOKIE),
         )
-        if REFRESH_COOKIE not in cookies or CSRF_COOKIE not in cookies:
-            raise MissingSessionCookieError("the sign-in did not set both session cookies")
-        return KeptSession(cookies[REFRESH_COOKIE], cookies[CSRF_COOKIE])
+        return _session(SessionResult.model_validate(done.answer), done)
 
     def start_visitor(self) -> LoginResult:
         return LoginResult.model_validate(self._post(START_VISITOR_SESSION, {}, expect=201))
+
+    def refresh_keeping_session(self, kept: KeptSession) -> CookieSession:
+        """``refresh``, and keep the session it rotates to: the new cookies and the answer."""
+        done = self._transport.request_keeping_cookies(
+            REFRESH_SESSION.method,
+            REFRESH_SESSION.target(),
+            expect=200,
+            secret_headers=_session_headers(kept),
+            cookie_names=(REFRESH_COOKIE, CSRF_COOKIE),
+        )
+        return _session(SessionResult.model_validate(done.answer), done)
 
     def refresh(self, kept: KeptSession) -> RefreshResult:
         """As the browser asks: the refresh cookie, and the CSRF token in its header. It
@@ -58,19 +83,35 @@ class AuthApi(ApiBase):
         )
         return RefreshResult.model_validate(answer)
 
-    def logout(self, kept: KeptSession) -> None:
+    def logout(self, kept: KeptSession) -> frozenset[str]:
         """As the browser's sign-out asks: the server ends the session the cookie belongs to
-        (204, also for one it has already forgotten)."""
-        self._transport.request(
+        (204, also for one it has already forgotten). Returns the names of the cookies the
+        answer cleared."""
+        done = self._transport.request_keeping_cookies(
             LOGOUT.method,
             LOGOUT.target(),
             expect=204,
             secret_headers=_session_headers(kept),
+            cookie_names=(),
         )
+        return done.cleared
+
+
+def _session(result: SessionResult, done: CookieAnswer) -> CookieSession:
+    cookies = done.cookies
+    if REFRESH_COOKIE not in cookies or CSRF_COOKIE not in cookies:
+        raise MissingSessionCookieError("the answer did not set both session cookies")
+    return CookieSession(
+        result, KeptSession(cookies[REFRESH_COOKIE], cookies[CSRF_COOKIE]), done.attributes
+    )
 
 
 def _session_headers(kept: KeptSession) -> Mapping[str, Secret]:
-    return {
-        "Cookie": Secret(f"{REFRESH_COOKIE}={kept.refresh_token.reveal()}"),
-        "X-CSRF-Token": kept.csrf_token,
-    }
+    """The refresh cookie, and the CSRF token in its header; an empty secret is left out, as a
+    browser without that cookie or header would send it."""
+    headers: dict[str, Secret] = {}
+    if kept.refresh_token.reveal():
+        headers["Cookie"] = Secret(f"{REFRESH_COOKIE}={kept.refresh_token.reveal()}")
+    if kept.csrf_token.reveal():
+        headers["X-CSRF-Token"] = kept.csrf_token
+    return headers
