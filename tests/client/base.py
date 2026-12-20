@@ -37,7 +37,7 @@ class ApiBase:
         self,
         route: Route,
         *,
-        expect: int = 200,
+        expect: int | tuple[int, ...] = 200,
         query: Mapping[str, str | int] | None = None,
         headers: Mapping[str, str] | None = None,
         **params: str,

@@ -55,6 +55,31 @@ class ApiModel(BaseModel):
     model_config = ConfigDict(frozen=True, extra="ignore", hide_input_in_errors=True)
 
 
+class Health(ApiModel):
+    """``/healthz``: nothing but its status (the contract allows no other field)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+
+    status: str
+
+
+class ReadinessChecks(ApiModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+
+    db: bool
+    redis: bool
+    publisher: bool
+
+
+class Readiness(ApiModel):
+    """``/readyz``: ``ready`` or ``not_ready``, and which dependency answered."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+
+    status: str
+    checks: ReadinessChecks
+
+
 class User(ApiModel):
     id: str
     email: str

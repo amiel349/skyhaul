@@ -1,21 +1,19 @@
-"""Every error has the contract's shape and the request id; 413 above 64 KiB (#24)."""
+"""A fault has the contract's error shape and the request id, and the access log names the
+request id (#24). The other errors are proved over HTTP in ``tests/api/edge/test_errors.py``."""
 
 from __future__ import annotations
 
 import json
 import logging
 import uuid
-from collections.abc import Callable
 
 import pytest
 from api_support.skyhaul_client import SkyhaulClient
 from flask import Flask
 from jsonschema import Draft202012Validator
 from skyhaul_api.logs import JsonFormatter
-from werkzeug.test import TestResponse
 
 SENSITIVE_HEADER = "Bearer header-value-that-must-not-leak"
-SENSITIVE_INPUT = "input-value-that-must-not-leak"
 
 
 def _access_line(caplog: pytest.LogCaptureFixture) -> dict[str, object]:
@@ -24,94 +22,43 @@ def _access_line(caplog: pytest.LogCaptureFixture) -> dict[str, object]:
     return line
 
 
-@pytest.mark.parametrize(
-    ("probe", "status", "error"),
-    [
-        (lambda client, headers: client.test_endpoints.missing(headers=headers), 404, "not_found"),
-        (
-            lambda client, headers: client.test_endpoints.reject_health_delete(headers=headers),
-            405,
-            "method_not_allowed",
-        ),
-        (
-            lambda client, headers: client.test_endpoints.echo(
-                '{"x": "' + SENSITIVE_INPUT, headers=headers
-            ),
-            400,
-            "bad_request",
-        ),
-        (
-            lambda client, headers: client.test_endpoints.echo(
-                SENSITIVE_INPUT, content_type="text/plain", headers=headers
-            ),
-            415,
-            "unsupported_media_type",
-        ),
-        (
-            lambda client, headers: client.test_endpoints.fault(headers=headers),
-            500,
-            "internal_error",
-        ),
-    ],
-    ids=["missing", "wrong-method", "malformed-json", "wrong-content-type", "fault"],
-)
-def test_errors_have_the_contract_shape_and_carry_the_request_id(
+def test_a_fault_has_the_contract_shape_and_the_request_id_and_is_logged_without_secrets(
     client: SkyhaulClient,
     error_validator: Draft202012Validator,
     caplog: pytest.LogCaptureFixture,
     fault_secret: str,
-    probe: Callable[[SkyhaulClient, dict[str, str]], TestResponse],
-    status: int,
-    error: str,
 ) -> None:
+    """A route that fails (only the test app has one): the other errors' answers are proved
+    over HTTP in ``tests/api/edge/test_errors.py``; this is the 500 and the access log."""
     caplog.set_level(logging.INFO)
     request_id = str(uuid.uuid4())
     headers = {"X-Request-ID": request_id, "Authorization": SENSITIVE_HEADER}
 
-    response = probe(client, headers)
+    response = client.test_endpoints.fault(headers=headers)
 
     body = response.get_json()
-    assert response.status_code == status
-    assert response.mimetype == "application/json"
+    assert response.status_code == 500
     error_validator.validate(body)
-    assert body["error"] == error
+    assert body["error"] == "internal_error"
     assert body["request_id"] == request_id == response.headers["X-Request-ID"]
     raw = response.get_data(as_text=True)
-    for leak in (SENSITIVE_HEADER, "header-value", SENSITIVE_INPUT, fault_secret, "Traceback"):
+    for leak in (SENSITIVE_HEADER, "header-value", fault_secret, "Traceback"):
         assert leak not in raw
     line = _access_line(caplog)
-    assert line["request_id"] == request_id
-    assert line["status"] == status
+    assert (line["request_id"], line["status"]) == (request_id, 500)
     assert "header-value" not in json.dumps(line)
 
 
-@pytest.mark.parametrize("sent", [None, "not-a-uuid", "x" * 200])
-def test_a_missing_or_invalid_request_id_is_replaced_not_echoed(
-    client: SkyhaulClient, caplog: pytest.LogCaptureFixture, sent: str | None
+def test_the_access_line_has_the_request_id_the_api_made_in_place_of_an_invalid_one(
+    client: SkyhaulClient, caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.INFO)
-    headers = {"X-Request-ID": sent} if sent else {}
 
-    response = client.test_endpoints.missing(headers=headers)
+    response = client.test_endpoints.missing(headers={"X-Request-ID": "not-a-uuid"})
 
-    generated = response.headers["X-Request-ID"]
-    assert generated != sent
-    assert str(uuid.UUID(generated)) == generated
-    assert response.get_json()["request_id"] == generated
-    assert _access_line(caplog)["request_id"] == generated
-
-
-def test_a_body_over_64_kib_gets_413_with_the_error_shape(
-    client: SkyhaulClient, error_validator: Draft202012Validator
-) -> None:
-    body = json.dumps({"pad": "x" * (64 * 1024)})
-
-    response = client.test_endpoints.echo(body)
-
-    assert response.status_code == 413
-    error_validator.validate(response.get_json())
-    assert response.get_json()["error"] == "payload_too_large"
-    assert "X-Request-ID" in response.headers
+    line = _access_line(caplog)
+    assert line["request_id"] == response.headers["X-Request-ID"] != "not-a-uuid"
+    assert line["status"] == 404
 
 
 def test_a_log_records_own_correlation_id_is_kept_during_a_request(app: Flask) -> None:

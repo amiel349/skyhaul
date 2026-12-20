@@ -62,6 +62,7 @@ from werkzeug.serving import BaseWSGIServer, make_server
 
 from tests.client.actor import Actor
 from tests.client.client import ApiSessions, Credentials, VisitorSession
+from tests.client.edge import EdgeProbes
 from tests.client.events.listener import EventListener, new_socket_client, refusal
 from tests.client.framework_log import FrameworkLog
 from tests.client.redaction import Redactor
@@ -169,6 +170,9 @@ class Skyhaul:
     sessions: ApiSessions
     redactor: Redactor
     log: FrameworkLog
+    edge: EdgeProbes
+    """Probes of what no route names (an unknown path, a wrong method, a request id the API
+    must replace), at the served app: here the API origin and the web origin are the same."""
     _engine: Engine = field(repr=False)
     _redis_url: str = field(repr=False)
     clock: FakeClock | None = None
@@ -465,6 +469,7 @@ def _skyhaul(served: Served, stack: Stack, clock: FakeClock | None = None) -> It
             sessions,
             redactor,
             log,
+            EdgeProbes(client, client, log),
             engine,
             stack.redis_url,
             clock,
@@ -476,6 +481,24 @@ def _skyhaul(served: Served, stack: Stack, clock: FakeClock | None = None) -> It
         if served.simulator is not None:  # the module's fake is shared: back to its default
             served.simulator.heartbeats = True
     engine.dispose()
+
+
+@pytest.fixture(name="sessions_on")
+def sessions_on_fixture() -> Callable[[Config], AbstractContextManager[ApiSessions]]:
+    """``sessions_on``: ``with sessions_on(config) as sessions:``."""
+    return sessions_on
+
+
+@contextmanager
+def sessions_on(config: Config) -> Iterator[ApiSessions]:
+    """An app of its own on ``config``, served, and the clients of it: for a test that brings
+    the dependencies itself, because it stops them."""
+    redactor = Redactor()
+    with (
+        serving(create_app(config)) as running,
+        httpx.Client(base_url=running.url, timeout=REQUEST_TIMEOUT_S) as client,
+    ):
+        yield ApiSessions(client, FrameworkLog(redactor), redactor)
 
 
 @dataclass(frozen=True)
