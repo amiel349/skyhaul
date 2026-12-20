@@ -293,10 +293,27 @@ class MissionEventLogPage(ApiModel):
     next_cursor: str | None
 
 
+class FeedbackContext(ApiModel):
+    """Where the app was when the feedback was sent. Nothing else is accepted (the contract
+    allows no other field), so a field that identified the sender would fail the parse."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+
+    route: str | None
+    app_version: str | None
+    copilot_mode: str | None
+    sandbox_state: str | None
+
+
 class Feedback(ApiModel):
-    """One stored feedback (issue 230): what the sender gave and their role, nothing more."""
+    """One stored feedback (issue 230): what the sender gave and their role, nothing more. As
+    in the contract, any other field (a user id, an email) fails the parse."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
 
     id: str
+    created_at: datetime
     rating: int | None
     message: str | None
     role: str
+    context: FeedbackContext
