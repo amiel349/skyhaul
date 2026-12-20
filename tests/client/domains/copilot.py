@@ -2,14 +2,18 @@
 API layer asserts on whatever the status."""
 
 import json
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import Any, Final, Literal, cast
 
 from tests.client.base import ApiBase
 from tests.client.models import ApiModel
 from tests.client.redaction import Secret
 from tests.client.route import Route
-from tests.client.routes import CONFIRM_COPILOT_PROPOSAL, SEND_COPILOT_MESSAGE
+from tests.client.routes import (
+    CLEAR_COPILOT_CONVERSATION,
+    CONFIRM_COPILOT_PROPOSAL,
+    SEND_COPILOT_MESSAGE,
+)
 from tests.client.transport import ProbeAnswer
 
 COPILOT_READYZ: Final = Route("GET", "", "/readyz", "copilotReadyz")
@@ -71,17 +75,38 @@ class CopilotApi(ApiBase):
         body = _message(message, adult_notice_accepted, None)
         return self.send_raw(json.dumps(body).encode(), headers=headers)
 
-    def send_raw(self, content: bytes, *, headers: Mapping[str, str] | None = None) -> ProbeAnswer:
-        """A message body as it is, valid JSON or not."""
+    def send_raw(
+        self,
+        content: bytes,
+        *,
+        headers: Mapping[str, str] | None = None,
+        watch: Collection[str] = (),
+    ) -> ProbeAnswer:
+        """A message body as it is, valid JSON or not. ``watch``: strings to look for in the
+        answer (``ProbeAnswer.mentioned``)."""
         return self._transport.probe(
             SEND_COPILOT_MESSAGE.method,
             SEND_COPILOT_MESSAGE.target(),
             content=content,
             secret_headers={name: Secret(value) for name, value in (headers or {}).items()},
+            watch=watch,
         )
+
+    def confirm_answer(self, proposal_id: str) -> dict[str, Any]:
+        """The whole answer to a confirm (200): every accepted step with its card, and the
+        failed one."""
+        answer = self._post(CONFIRM_COPILOT_PROPOSAL, expect=200, id=proposal_id)
+        return cast(dict[str, Any], answer)
 
     def ask_to_confirm(self, proposal_id: str) -> ProbeAnswer:
         return self._probe(CONFIRM_COPILOT_PROPOSAL, None, id=proposal_id)
+
+    def new_chat(self) -> None:
+        """Forget the conversation (204)."""
+        self._delete(CLEAR_COPILOT_CONVERSATION)
+
+    def ask_for_new_chat(self) -> ProbeAnswer:
+        return self._probe(CLEAR_COPILOT_CONVERSATION, None)
 
     def readiness(self) -> ProbeAnswer:
         return self._probe(COPILOT_READYZ, None)
