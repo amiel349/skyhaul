@@ -86,8 +86,8 @@ class StaticToken:
 class ProbeAnswer:
     """What a probe may know of a response: no cookies or body are kept, and of the headers
     only the request id and the Content-Security-Policy (neither is a secret). Of the body, only
-    the error code, the names of the invalid fields and which of the strings the probe watched
-    for it contained."""
+    the error code, the names of its top-level fields and of the invalid fields, and which of
+    the strings the probe watched for it contained."""
 
     status: int
     media_type: str
@@ -108,6 +108,8 @@ class ProbeAnswer:
     """The names of the invalid fields of a validation refusal, as ``ApiError.fields``."""
     mentioned: frozenset[str] = frozenset()
     """Which of the strings the probe watched for appear anywhere in the body."""
+    keys: frozenset[str] = frozenset()
+    """The names of the JSON body's top-level fields (its shape, not its values)."""
 
 
 def _new_correlation_id() -> str:
@@ -289,6 +291,7 @@ class HttpTransport:
             issued_cookies=_issued(response),
             fields=_field_names(fields.get("fields"), self._log),
             mentioned=frozenset(value for value in watch if value in response.text),
+            keys=frozenset(str(name) for name in fields),
         )
 
     def _safe_headers(self, response: httpx.Response) -> dict[str, str]:

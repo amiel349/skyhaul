@@ -210,6 +210,7 @@ def test_a_probe_names_the_watched_strings_and_invalid_fields_but_keeps_no_body(
 
     assert answer.mentioned == frozenset({"sb1a"})
     assert answer.fields == ("id",)
+    assert answer.keys == frozenset({"error", "detail", "fields"})
     assert "taken" not in repr(answer)
 
 

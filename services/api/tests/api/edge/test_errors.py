@@ -24,6 +24,9 @@ pytestmark = pytest.mark.integration
 
 INPUT = "input-value-that-must-not-leak"
 HEADER = "header-value-that-must-not-leak"
+# The contract's Error: these fields are required, and no other is allowed.
+REQUIRED = frozenset({"error", "detail", "request_id"})
+ALLOWED = REQUIRED | {"fields"}
 
 
 def sent_to_login(
@@ -66,6 +69,7 @@ def test_an_error_has_its_code_and_the_request_id_and_quotes_nothing_it_was_sent
     assert (answer.status, answer.media_type, answer.error) == (status, "application/json", error)
     assert answer.body_request_id == answer.header_request_id == answer.sent_request_id
     assert answer.mentioned == frozenset()
+    assert REQUIRED <= answer.keys <= ALLOWED, f"not the contract's Error shape: {answer.keys}"
 
 
 @pytest.mark.parametrize(

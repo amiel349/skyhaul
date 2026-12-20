@@ -62,7 +62,6 @@ from werkzeug.serving import BaseWSGIServer, make_server
 
 from tests.client.actor import Actor
 from tests.client.client import ApiSessions, Credentials, VisitorSession
-from tests.client.domains.health import HealthApi
 from tests.client.edge import EdgeProbes
 from tests.client.events.listener import EventListener, new_socket_client, refusal
 from tests.client.framework_log import FrameworkLog
@@ -484,22 +483,22 @@ def _skyhaul(served: Served, stack: Stack, clock: FakeClock | None = None) -> It
     engine.dispose()
 
 
-@pytest.fixture(name="health_client")
-def health_client_fixture() -> Callable[[Config], AbstractContextManager[HealthApi]]:
-    """``health_client``: ``with health_client(config) as health:``."""
-    return health_client
+@pytest.fixture(name="sessions_on")
+def sessions_on_fixture() -> Callable[[Config], AbstractContextManager[ApiSessions]]:
+    """``sessions_on``: ``with sessions_on(config) as sessions:``."""
+    return sessions_on
 
 
 @contextmanager
-def health_client(config: Config) -> Iterator[HealthApi]:
-    """An app of its own on ``config``, served, and its health checks asked with no session:
-    for a test that brings the dependencies itself, because it stops them."""
+def sessions_on(config: Config) -> Iterator[ApiSessions]:
+    """An app of its own on ``config``, served, and the clients of it: for a test that brings
+    the dependencies itself, because it stops them."""
     redactor = Redactor()
     with (
         serving(create_app(config)) as running,
         httpx.Client(base_url=running.url, timeout=REQUEST_TIMEOUT_S) as client,
     ):
-        yield ApiSessions(client, FrameworkLog(redactor), redactor).health()
+        yield ApiSessions(client, FrameworkLog(redactor), redactor)
 
 
 @dataclass(frozen=True)

@@ -19,6 +19,8 @@ from testcontainers.community.postgres import PostgresContainer
 from testcontainers.community.rabbitmq import RabbitMqContainer
 from testcontainers.community.redis import RedisContainer
 
+from tests.client import routes
+from tests.client.client import ApiSessions
 from tests.client.domains.health import HealthApi
 from tests.client.models import Readiness, ReadinessChecks
 
@@ -52,7 +54,7 @@ def test_liveness_is_ok_without_a_session_at_both_paths(skyhaul: Skyhaul) -> Non
     """The unversioned path is what the container's health check and nginx ask."""
     assert skyhaul.sessions.health().liveness().status == "ok"
     unversioned = skyhaul.edge.public_liveness()
-    assert (unversioned.status, unversioned.state) == (200, "ok")
+    assert (unversioned.status, unversioned.state, unversioned.keys) == (200, "ok", {"status"})
 
 
 def test_readiness_is_ready_without_a_session_when_every_dependency_answers(
@@ -68,7 +70,7 @@ def test_readiness_is_ready_without_a_session_when_every_dependency_answers(
 class Dependencies:
     """What the app depends on, which the test stops one by one, and the app on them."""
 
-    health: HealthApi
+    sessions: ApiSessions
     postgres: PostgresContainer
     redis: RedisContainer
     rabbit: RabbitMqContainer
@@ -76,7 +78,7 @@ class Dependencies:
 
 @pytest.fixture
 def dependencies(
-    health_client: Callable[[Config], AbstractContextManager[HealthApi]],
+    sessions_on: Callable[[Config], AbstractContextManager[ApiSessions]],
 ) -> Iterator[Dependencies]:
     redis_password, amqp_password = secrets.token_hex(16), secrets.token_hex(16)
     postgres = PostgresContainer(POSTGRES_IMAGE, password=secrets.token_hex(16), driver="psycopg")
@@ -94,26 +96,31 @@ def dependencies(
             rabbitmq_user=AMQP_USER,
             rabbitmq_password=amqp_password,
         )
-        with health_client(config) as health:
-            yield Dependencies(health, postgres, redis, rabbit)
+        with sessions_on(config) as sessions:
+            yield Dependencies(sessions, postgres, redis, rabbit)
+
+
+def unready(sessions: ApiSessions, checks: ReadinessChecks) -> None:
+    """503 with ``not_ready``, what an orchestrator reads, and the checks that failed."""
+    answer = sessions.anonymous().call(routes.READYZ)
+    assert (answer.status, answer.state) == (503, "not_ready")
+    assert sessions.health().readiness().checks == checks
 
 
 @pytest.mark.timeout(180)
 def test_readiness_is_503_naming_each_dependency_that_stops_answering(
     dependencies: Dependencies,
 ) -> None:
-    health = dependencies.health
-    readiness_becomes(health, ALL_UP)
+    sessions = dependencies.sessions
+    readiness_becomes(sessions.health(), ALL_UP)
 
     # The broker goes away: the publisher's connection drops and the API is unready.
     dependencies.rabbit.get_wrapped_container().stop()
-    gone = readiness_becomes(health, ReadinessChecks(db=True, redis=True, publisher=False))
-    assert gone.status == "not_ready"
+    readiness_becomes(sessions.health(), ReadinessChecks(db=True, redis=True, publisher=False))
+    unready(sessions, ReadinessChecks(db=True, redis=True, publisher=False))
 
     dependencies.redis.get_wrapped_container().stop()
-    assert health.readiness() == Readiness(
-        status="not_ready", checks=ReadinessChecks(db=True, redis=False, publisher=False)
-    )
+    unready(sessions, ReadinessChecks(db=True, redis=False, publisher=False))
 
     dependencies.postgres.get_wrapped_container().stop()
-    assert health.readiness().checks == ReadinessChecks(db=False, redis=False, publisher=False)
+    unready(sessions, ReadinessChecks(db=False, redis=False, publisher=False))
