@@ -42,14 +42,19 @@ def test_a_model_failure_uses_the_rules_and_says_chat_is_busy(copilot: Copilot, 
     assert reply["text"] == f"{BUSY}\n{COUNTED}"
 
 
-def test_an_unreachable_model_uses_the_rules_and_says_chat_is_busy(
-    copilot_with: Callable[[Options], Copilot],
+def test_an_unreachable_model_is_retried_once_then_the_rules_say_chat_is_busy(
+    copilot_with: Callable[[Options], Copilot], caplog: pytest.LogCaptureFixture
 ) -> None:
     copilot = copilot_with(Options(model_url=f"http://127.0.0.1:{closed_port()}/v1"))
 
-    reply = copilot.as_(copilot.visitor()).say(COUNT, adult_notice_accepted=True)
+    with caplog.at_level(logging.INFO, logger="skyhaul_copilot"):
+        reply = copilot.as_(copilot.visitor()).say(COUNT, adult_notice_accepted=True)
 
     assert reply["text"] == f"{BUSY}\n{COUNTED}"
+    # A closed port cannot answer the retry, so the log shows it: two attempts, no third.
+    assert "attempt=1 code=unavailable" in caplog.text
+    assert "attempt=2 code=unavailable" in caplog.text
+    assert "attempt=3" not in caplog.text
 
 
 @pytest.mark.parametrize("first", [HANG, failure(503)], ids=["timeout", "http_5xx"])
