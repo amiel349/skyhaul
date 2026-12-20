@@ -2,10 +2,12 @@
 API layer asserts on whatever the status."""
 
 import json
-from typing import Final, Literal
+from collections.abc import Mapping
+from typing import Any, Final, Literal, cast
 
 from tests.client.base import ApiBase
 from tests.client.models import ApiModel
+from tests.client.redaction import Secret
 from tests.client.route import Route
 from tests.client.routes import CONFIRM_COPILOT_PROPOSAL, SEND_COPILOT_MESSAGE
 from tests.client.transport import ProbeAnswer
@@ -44,11 +46,40 @@ class CopilotApi(ApiBase):
             self._post(CONFIRM_COPILOT_PROPOSAL, expect=200, id=proposal_id)
         )
 
-    def ask(self, message: str, *, adult_notice_accepted: bool = False) -> ProbeAnswer:
+    def say(
+        self,
+        message: str,
+        *,
+        adult_notice_accepted: bool = False,
+        map_point: Mapping[str, float] | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> dict[str, Any]:
+        """The reply (200), a text or a proposal, as the contract's ``MessageReply``.
+        ``headers`` are what the trusted edge adds (its country and secret)."""
+        body = _message(message, adult_notice_accepted, map_point)
+        reply = self._post(SEND_COPILOT_MESSAGE, body, expect=200, headers=headers)
+        return cast(dict[str, Any], reply)
+
+    def ask(
+        self,
+        message: str,
+        *,
+        adult_notice_accepted: bool = False,
+        headers: Mapping[str, str] | None = None,
+    ) -> ProbeAnswer:
         """Send a message and keep the answer whatever its status: a refusal, an outage (503)
         or a reply."""
-        body = {"text": message, "adult_notice_accepted": adult_notice_accepted}
-        return self._probe(SEND_COPILOT_MESSAGE, json.dumps(body).encode())
+        body = _message(message, adult_notice_accepted, None)
+        return self.send_raw(json.dumps(body).encode(), headers=headers)
+
+    def send_raw(self, content: bytes, *, headers: Mapping[str, str] | None = None) -> ProbeAnswer:
+        """A message body as it is, valid JSON or not."""
+        return self._transport.probe(
+            SEND_COPILOT_MESSAGE.method,
+            SEND_COPILOT_MESSAGE.target(),
+            content=content,
+            secret_headers={name: Secret(value) for name, value in (headers or {}).items()},
+        )
 
     def ask_to_confirm(self, proposal_id: str) -> ProbeAnswer:
         return self._probe(CONFIRM_COPILOT_PROPOSAL, None, id=proposal_id)
@@ -58,3 +89,12 @@ class CopilotApi(ApiBase):
 
     def _probe(self, route: Route, content: bytes | None, **params: str) -> ProbeAnswer:
         return self._transport.probe(route.method, route.target(**params), content=content)
+
+
+def _message(
+    text: str, adult_notice_accepted: bool, map_point: Mapping[str, float] | None
+) -> dict[str, object]:
+    body: dict[str, object] = {"text": text, "adult_notice_accepted": adult_notice_accepted}
+    if map_point is not None:
+        body["map_point"] = dict(map_point)
+    return body
