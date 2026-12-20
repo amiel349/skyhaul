@@ -11,8 +11,9 @@ from tests.client.routes import CONFIRM_COPILOT_PROPOSAL, SEND_COPILOT_MESSAGE
 from tests.client.transport import ProbeAnswer
 
 COPILOT_READYZ: Final = Route("GET", "", "/readyz", "copilotReadyz")
-"""The copilot's readiness check. Not in its contract, which is the chat API only; compose
-probes it."""
+"""The copilot's readiness check, which Compose probes. The one route written here and not in
+``routes.py``: that file is generated from the contracts, and copilot's contract is its chat
+API only. The fleet's ``READYZ`` there is ``/api/v1/readyz``, another service's route."""
 
 
 class CopilotProposal(ApiModel):

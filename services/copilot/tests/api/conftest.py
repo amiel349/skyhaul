@@ -36,7 +36,7 @@ from tools.fake_llm.server import create_app as create_fake_llm
 
 REQUEST_TIMEOUT_S = 10.0
 MODEL_TIMEOUT_S = 2.0
-"""Short, so a test of a model that never answers waits seconds, not the production 20."""
+"""Short, so a test of a model that never answers waits seconds, not the production 8."""
 MODEL_KEY = "e2e-fake-llm"
 """The one model key the scripted model takes (not a secret: it reaches no real model)."""
 
