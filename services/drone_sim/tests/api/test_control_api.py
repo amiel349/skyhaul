@@ -21,12 +21,13 @@ from tests.client.routes import (
     SIMULATOR_DELETE_DRONE,
     SIMULATOR_GET_DRONE,
     SIMULATOR_GET_STATS,
+    SIMULATOR_HEALTHZ,
     SIMULATOR_LIST_DRONES,
     SIMULATOR_RESET_NAMESPACE,
     SIMULATOR_SPAWN_DRONES,
 )
 
-from .conftest import SEEDED, Served
+from .conftest import SEEDED, Served, production_log
 
 pytestmark = pytest.mark.integration
 
@@ -92,22 +93,27 @@ def test_no_or_wrong_token_gets_401_changes_nothing_and_never_logs_the_token(
     assert answer.mentioned == {UNAUTHORIZED["detail"]}  # and never the token
     assert [drone.drone_id for drone in simulator.api().drones(ns)] == [f"{ns}-d001"]
     assert simulator.api().reset(ns).epoch == 1  # no reset happened before this one
-    logged = [repr(vars(r)) for r in caplog.records if r.name.startswith("skyhaul_drone_sim")]
-    assert logged  # the request was logged
-    assert not any(token in line or "authorization" in line.lower() for line in logged)
+    logged = production_log(caplog.records)
+    assert "skyhaul_drone_sim" in logged  # the request was logged
+    assert token not in logged
+    assert "authorization" not in logged.lower()
 
 
 # --- health and stats ------------------------------------------------------------------
 
 
-def test_healthz_is_200_without_a_token_while_every_part_runs(simulator: Served) -> None:
-    assert simulator.api(None).healthy() is True
+def test_healthz_is_200_ok_without_a_token_while_every_part_runs(simulator: Served) -> None:
+    answer = simulator.api(None).attempt(SIMULATOR_HEALTHZ)
+
+    assert (answer.status, answer.state, answer.keys) == (200, "ok", {"status"})
 
 
 def test_healthz_is_503_degraded_while_the_broker_cannot_be_reached(
     simulator_without_a_broker: Served,
 ) -> None:
-    assert simulator_without_a_broker.api(None).healthy() is False
+    answer = simulator_without_a_broker.api(None).attempt(SIMULATOR_HEALTHZ)
+
+    assert (answer.status, answer.state, answer.keys) == (503, "degraded", {"status"})
 
 
 def test_stats_count_commands_for_unknown_drones_and_have_every_counter(
@@ -160,13 +166,12 @@ def test_existing_ids_get_409_and_out_of_range_values_get_400(
 ) -> None:
     api = simulator.api()
 
-    with refused(409) as conflict:
+    with refused(409, "conflict"):
         api.spawn(SEEDED_NAMESPACE, count=2)  # its d001 was seeded at startup
     invalid = simulator.api(None).attempt(
         SIMULATOR_SPAWN_DRONES, body, authorization=f"Bearer {simulator.config.control_token}"
     )
 
-    assert conflict.value.code != ""
     assert (invalid.status, invalid.keys) == (400, {"error", "detail"})
     assert [drone.drone_id for drone in api.drones(SEEDED_NAMESPACE)] == [SEEDED]
 
@@ -222,11 +227,12 @@ def test_deleting_a_drone_removes_it_and_stops_its_telemetry_and_an_unknown_id_i
     first, second = api.spawn(ns, count=2)
     listener.watch(first)
     listener.watch(second)
+    listener.pump(0.2)  # what the broker delivered before the delete counts as before it
+    deleted = len(listener.received)
 
     api.remove(first)
     with refused(404):
         api.remove(first)
-    deleted = len(listener.received)
 
     assert [drone.drone_id for drone in api.drones(ns)] == [second]
     # The publisher sends in order, so a message of the removed drone that was queued before

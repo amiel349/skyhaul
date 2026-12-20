@@ -8,6 +8,7 @@ nothing from ``tests/infra``; ``tests/infra_tests/test_layers.py`` enforces that
 
 from __future__ import annotations
 
+import logging
 import secrets
 import socket
 import threading
@@ -24,6 +25,7 @@ from sim_support.config import sim_config
 from skyhaul_drone_sim.clock import Clock, FakeClock
 from skyhaul_drone_sim.config import SimConfig
 from skyhaul_drone_sim.handlers import registry
+from skyhaul_drone_sim.logs import JsonFormatter
 from skyhaul_drone_sim.simulator import Simulator
 
 from tests.client.domains.simulator import SimulatorApi
@@ -35,6 +37,11 @@ REQUEST_TIMEOUT_S = 10.0
 START_TIMEOUT_S = 30.0
 SEEDED = "seeded-d001"
 """A drone that exists from startup (``SIM_DRONES``): spawning over it is a 409."""
+
+
+def production_log(records: list[logging.LogRecord]) -> str:
+    """The records as the simulator's own log handler writes them (``JsonFormatter``)."""
+    return "\n".join(JsonFormatter().format(record) for record in records)
 
 
 def new_namespace(prefix: str = "t") -> str:
@@ -133,13 +140,14 @@ def simulator_on_a_fake_clock(broker: Broker) -> Iterator[Served]:
 @pytest.fixture
 def simulator_without_a_broker() -> Iterator[Served]:
     """A simulator of the test's own whose broker address answers nothing: its control API is
-    up, its connections never open."""
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = int(probe.getsockname()[1])
-    config = sim_config(rabbitmq_host="127.0.0.1", rabbitmq_port=port, connect_timeout_s=60.0)
-    with serving(config) as served:
-        yield served
+    up, its connections never open. The port stays bound, never listening, until the test ends,
+    so a connection is refused and no other process can take the port meanwhile."""
+    with socket.socket() as held:
+        held.bind(("127.0.0.1", 0))
+        port = int(held.getsockname()[1])
+        config = sim_config(rabbitmq_host="127.0.0.1", rabbitmq_port=port, connect_timeout_s=60.0)
+        with serving(config) as served:
+            yield served
 
 
 @pytest.fixture
