@@ -193,10 +193,10 @@ def test_an_event_of_the_drones_namespace_is_heard_and_one_of_another_namespace_
 def test_what_arrived_is_counted_in_order_and_a_broken_listener_cannot_count() -> None:
     socket = FakeSocket()
     listener = _listener(socket)
-    for name in ("first", "second", "first"):
-        socket.push("mission.updated", MINE, name=name)
+    for label in ("first", "second", "first"):
+        socket.push("mission.updated", MINE, label=label)
 
-    firsts = listener.arrived("mission.updated", MINE, lambda d: d["name"] == "first")
+    firsts = listener.arrived("mission.updated", MINE, lambda d: d["label"] == "first")
 
     assert len(firsts) == 2
     with pytest.raises(ValueError, match="does not listen"):
