@@ -91,7 +91,13 @@ def test_each_layer_imports_only_what_it_builds_on(path: Path, place: str) -> No
 
 
 API_LAYER_TESTS_MAY_IMPORT = frozenset(
-    {"skyhaul_api", "skyhaul_api.config", "skyhaul_fleet_core.models"}
+    {
+        "skyhaul_api",
+        "skyhaul_api.config",
+        "skyhaul_fleet_core.models",
+        "skyhaul_copilot",
+        "skyhaul_copilot.config",
+    }
 )
 """From a service, an API-layer test file takes the app and its config, and the models as data:
 exactly these modules, not what is below them. The ``skyhaul`` fixture in ``conftest.py`` may
@@ -124,11 +130,15 @@ def test_the_api_layer_service_rule_refuses_what_it_should() -> None:
         "from skyhaul_fleet_core.models import Role\n"
         "from skyhaul_api.auth.passwords import hash_password\n"
         "from skyhaul_fleet_core.migrate import alembic_config\n"
+        "from skyhaul_copilot import create_app\n"
+        "from skyhaul_copilot.config import CopilotConfig\n"
+        "from skyhaul_copilot.access import Owner\n"
     )
 
     assert service_imports_beyond_the_app(source) == {
         "skyhaul_api.auth.passwords",
         "skyhaul_fleet_core.migrate",
+        "skyhaul_copilot.access",
     }
 
 
