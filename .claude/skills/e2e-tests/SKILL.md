@@ -283,7 +283,7 @@ visitor.wait_until_patrolling(first.drone_ids[0])
 | A flight: a mission reaching a state, a drone far from home or landed on it | `skyhaul.missions.wait_for(id, state)`, `skyhaul.drones.wait_until_away_from_home(drone, metres)`, `wait_until_landed_at_home(drone)`. They allow `slow_operation`, because the simulator flies in real time. Keep routes short and low |
 | Screen geometry that `expect` cannot say | A page object method that measures, polled with `skyhaul.waiter` |
 | Anything else a flight has to bring about, such as a marker moving on the map | `skyhaul.drones.wait_for_flight(probe, condition, description=...)`: a flight takes real time, so never the plain `Waiter` limit |
-| A pushed event with no UI | `skyhaul.events.listen(actor, drone)`, then `wait_for_command_end` or `wait_for`. It blocks until notified |
+| A pushed event with no UI | `skyhaul.events.listen(actor, drone)` (in the API layer `skyhaul.listen(actor, drone_id)`), then `wait_for_command_end` or `wait_for`. It blocks until notified. To show an event came once or never, cause a later one, `wait_for` it, then count with `arrived` |
 | A command reaching a fake drone | `fake.wait_for_command(type)`. It blocks until notified |
 
 ```python
@@ -314,7 +314,7 @@ Never CSS classes, tags, structure or XPath. A hook that is missing is the front
 
 ## The API client and the API layer
 
-`tests/client` is the one client for every test that sends a request: the API layer (`services/*/tests/api/`) and both E2E suites (ADR 0028). It imports nothing from `tests/infra`, `tests/ui`, Playwright or a service. The API layer builds its own `skyhaul` fixture in `services/<svc>/tests/api/conftest.py` (served app on `127.0.0.1:0`, actors, its database access, the `broker` listener that reads the commands the app publishes, and `skyhaul_on(config)` for an app with its own config) and never imports `tests/infra`; E2E points the same client at the stack through its own `skyhaul`. The tests read the same way in both.
+`tests/client` is the one client for every test that sends a request: the API layer (`services/*/tests/api/`) and both E2E suites (ADR 0028). It imports nothing from `tests/infra`, `tests/ui`, Playwright or a service. The API layer builds its own `skyhaul` fixture in `services/<svc>/tests/api/conftest.py` (served app on `127.0.0.1:0`, actors, its database access, the `broker` listener that reads the commands the app publishes, `skyhaul.listen(actor, drone_id)` for what the app pushes on Socket.IO, and `skyhaul_on(config)` for an app with its own config) and never imports `tests/infra`; E2E points the same client at the stack through its own `skyhaul`. The tests read the same way in both.
 
 1. **No endpoint is written in a test.** A test calls domain methods (`dispatcher.api.missions.create(...)`) and never holds a path, a URL or an HTTP verb. The only path literals outside the route table are the probes in `tests/client/edge.py` (an unknown route, a trailing slash, an oversized body).
 2. **One domain method per route.** Routes and Socket.IO event names are generated from the OpenAPI spec (`operationId`, `x-socketio`) by `make contracts`; a domain method uses the route constant, never a string (`test_routes.py` fails on a path literal, a wrong keyword or a wrong verb). A new endpoint gets its method in the same PR.

@@ -16,13 +16,11 @@ import time
 from collections.abc import Callable
 from typing import Final
 
+from tests.client.waits import WaitTimeout as WaitTimeout  # the framework's name for it
+
 FIRST_INTERVAL_S: Final = 0.1
 MAX_INTERVAL_S: Final = 1.0
 BACKOFF: Final = 2.0
-
-
-class WaitTimeout(AssertionError):
-    """The state never arrived. An assertion error: the system did not do what was expected."""
 
 
 def _interruptible_pause(seconds: float) -> None:

@@ -2452,6 +2452,7 @@ dependencies = [
 [package.dev-dependencies]
 client = [
     { name = "httpx" },
+    { name = "python-socketio", extra = ["client"] },
 ]
 dev = [
     { name = "datamodel-code-generator" },
@@ -2499,7 +2500,10 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
-client = [{ name = "httpx", specifier = ">=0.28" }]
+client = [
+    { name = "httpx", specifier = ">=0.28" },
+    { name = "python-socketio", extras = ["client"], specifier = ">=5.14" },
+]
 dev = [
     { name = "datamodel-code-generator", specifier = "==0.109.0" },
     { name = "httpx", specifier = ">=0.28" },

@@ -16,7 +16,7 @@ import time
 from collections.abc import Callable
 from typing import Final
 
-from tests.infra.waiting import WaitTimeout
+from tests.client.waits import WaitTimeout
 
 SHOWN_IN_FAILURES: Final = 20
 """How many of the newest items a failure message lists."""
@@ -85,6 +85,17 @@ class Mailbox[T]:
                         self._message(f"timed out waiting for {description} after {timeout:g}s")
                     )
                 self._changed.wait(remaining)
+
+    def arrived(self, match: Callable[[T], bool], *, description: str) -> list[T]:
+        """Every item that ``match`` accepts that has arrived so far, in order of arrival: for
+        a test that has already waited for a later item and counts the earlier ones. Raises
+        if the source broke or the buffer overflowed, because the list could be short."""
+        with self._changed:
+            if self._problem is not None:
+                raise MailboxBrokenError(
+                    self._message(f"cannot count {description}: {self._problem}")
+                )
+            return [item for item in self._items if match(item)]
 
     def _set_problem(self, problem: str) -> None:
         if self._problem is None:
