@@ -16,7 +16,7 @@ from flask.testing import FlaskClient
 from skyhaul_copilot import create_app
 from skyhaul_copilot.gemini import ProviderError
 from skyhaul_copilot.memory import Turn
-from skyhaul_copilot.messages import BUSY, MessageConfig
+from skyhaul_copilot.messages import BUSY
 from skyhaul_copilot.places import PLACES
 
 PATH = "/api/v1/copilot/messages"
@@ -353,15 +353,6 @@ def test_a_country_list_keeps_gemini_to_those_countries(
     assert chat.model.parse.called is uses_model
 
 
-def test_a_country_list_may_not_name_a_country_gemini_cannot_serve(
-    chat_factory: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("COPILOT_GEMINI_COUNTRIES", "IL,DE")
-
-    with pytest.raises(ValueError, match="COPILOT_GEMINI_COUNTRIES"):
-        chat_factory(edge_token=EDGE_TOKEN)
-
-
 def test_a_country_sent_without_nginxs_secret_gets_rules(chat_factory: Any) -> None:
     chat = chat_factory(edge_token=EDGE_TOKEN)
 
@@ -630,13 +621,6 @@ def test_invalid_messages_are_refused(chat: Chat, data: bytes) -> None:
     )
 
     assert response.status_code == 422
-
-
-def test_config_cannot_raise_verified_global_cap(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("COPILOT_GEMINI_RPM", "10")
-
-    with pytest.raises(ValueError, match="verified budget"):
-        MessageConfig.from_env()
 
 
 def test_failing_model_call_was_charged_before_dispatch(chat: Chat) -> None:

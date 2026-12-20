@@ -134,19 +134,23 @@ class MessageConfig:
     # visitors elsewhere get the rules parser (the owner limited the demo to IL, 2026-12-14).
     gemini_countries: frozenset[str] | None = None
 
+    def __post_init__(self) -> None:
+        # Checked here, not only in from_env, so a config passed to create_app is held to it too.
+        if any(
+            not 0 <= limit <= maximum
+            for limit, maximum in zip(self.gemini_limits, GEMINI_LIMITS, strict=True)
+        ):
+            raise ValueError("Copilot Gemini limits must be within the verified budget")
+        if not all(gemini_allowed(code) for code in self.gemini_countries or ()):
+            raise ValueError("COPILOT_GEMINI_COUNTRIES may list only countries Gemini may serve")
+
     @classmethod
     def from_env(cls) -> "MessageConfig":
         limits = (
             int(os.getenv("COPILOT_GEMINI_RPM", str(GEMINI_LIMITS[0]))),
             int(os.getenv("COPILOT_GEMINI_RPD", str(GEMINI_LIMITS[1]))),
         )
-        if any(
-            not 0 <= limit <= maximum for limit, maximum in zip(limits, GEMINI_LIMITS, strict=True)
-        ):
-            raise ValueError("Copilot Gemini limits must be within the verified budget")
         listed = os.getenv("COPILOT_GEMINI_COUNTRIES", "").replace(",", " ").split()
-        if not all(gemini_allowed(code) for code in listed):
-            raise ValueError("COPILOT_GEMINI_COUNTRIES may list only countries Gemini may serve")
         return cls(
             allow_unknown_country=os.getenv("COPILOT_ALLOW_UNKNOWN_COUNTRY", "").strip().lower()
             == "true",

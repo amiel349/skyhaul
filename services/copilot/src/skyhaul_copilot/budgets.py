@@ -45,12 +45,14 @@ class ChatBudgets:
         cache: redis.Redis,
         *,
         gemini_limits: tuple[int, int] = GEMINI_LIMITS,
+        visitor_limits: tuple[int, int] = VISITOR_LIMITS,
     ) -> None:
         self._cache = cache
         self._gemini_limits = gemini_limits
+        self._visitor_limits = visitor_limits
 
     def visitor(self, user_id: UUID) -> int:
-        return self._reserve(f"visitor:{user_id}", VISITOR_LIMITS)
+        return self._reserve(f"visitor:{user_id}", self._visitor_limits)
 
     def gemini(self) -> bool:
         return not self._reserve("gemini", self._gemini_limits)

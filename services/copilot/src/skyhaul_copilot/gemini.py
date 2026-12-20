@@ -63,6 +63,7 @@ class GeminiConfig:
     api_key: str = field(repr=False)
     url: str = DEFAULT_URL
     model: str = DEFAULT_MODEL
+    timeout_s: float = TIMEOUT_S
 
     @classmethod
     def from_env(cls) -> "GeminiConfig | None":
@@ -160,7 +161,7 @@ class GeminiProvider:
             self._parse(input_steps(message, context, history), request_id), self._loop
         )
         try:
-            return call.result(timeout=TIMEOUT_S)
+            return call.result(timeout=self._config.timeout_s)
         except TimeoutError:
             call.cancel()
             raise ProviderError("timeout") from None
@@ -170,11 +171,11 @@ class GeminiProvider:
     ) -> dict[str, Any]:
         try:
             async with (
-                asyncio.timeout(TIMEOUT_S),
+                asyncio.timeout(self._config.timeout_s),
                 httpx.AsyncClient(
                     transport=self._transport,
                     trust_env=False,
-                    timeout=TIMEOUT_S,
+                    timeout=self._config.timeout_s,
                     follow_redirects=False,
                     headers={"x-goog-api-key": self._config.api_key, "Api-Revision": "2026-05-20"},
                 ) as client,

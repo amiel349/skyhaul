@@ -199,7 +199,7 @@ Its own tests (`test_gemini.py` and the E2E stack's use) keep passing.
 | Seam | Exists | Use |
 |---|---|---|
 | `create_app(transport=)` for the fleet client | yes | stays for unit tests; the API layer uses the fake fleet over HTTP instead |
-| `create_app(config=)`, one `CopilotConfig` with `from_env()` | **no** | the fleet URL; the Redis host, **port** (fixed at 6379 today) and password; the model key, URL, name and **timeout** (8 s, a constant today); the message limits, **visitor limits** (constants today) and countries; the edge. The API layer passes a config; nothing sets the environment |
+| `create_app(config=)`, one `CopilotConfig` with `from_env()` | **yes** (PR 1) | the fleet URL; the Redis host, **port** (fixed at 6379 today) and password; the model key, URL, name and **timeout** (8 s, a constant today); the message limits, **visitor limits** (constants today) and countries; the edge. The API layer passes a config; nothing sets the environment |
 | A model provider passed in | not needed | the model URL in the config points at `tools/fake_llm` |
 | A clock | not needed | the windows are Redis `TIME` and the Pacific day; their edges stay integration (`test_redis_acl.py`) and unit (`test_budgets.py`) |
 
@@ -216,7 +216,7 @@ Today `unit/test_control_api.py` has 11 tests. Most call the control API through
 
 #### Order, one PR each, docs updated with each
 
-1. **Copilot seams:** `CopilotConfig` (with the Redis port, the model timeout and the visitor limits), `create_app(config=)`. No behavior change. Unit tests for `from_env`, including the two refusals that move from `test_messages.py`.
+1. **Done.** **Copilot seams:** `CopilotConfig` (with the Redis port, the model timeout and the visitor limits), `create_app(config=)`. No behavior change. Unit tests for `from_env` (`test_config.py`), including the two refusals that moved from `test_messages.py`; a config passed in is held to the same checks.
 2. **Copilot API harness and access:** `copilot_stack.py`, the fake fleet with its contract self-test, the `tools/fake_llm` changes, the conftest, a `test_layers.py` rule for `services/copilot/tests/api/` (from copilot only `create_app` and `CopilotConfig`); `test_access.py` moves.
 3. **Copilot messages, part 1:** eligibility, the model's context, resolution, the fallback, retries and limits.
 4. **Copilot messages, part 2:** proposals and confirm, memory, new chat and the map point; `test_messages.py` is deleted.

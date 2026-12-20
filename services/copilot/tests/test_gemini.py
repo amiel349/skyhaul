@@ -219,8 +219,7 @@ def blocked_dns(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[GeminiProvide
         return []
 
     monkeypatch.setattr(socket, "getaddrinfo", resolve)
-    monkeypatch.setattr("skyhaul_copilot.gemini.TIMEOUT_S", 0.2)
-    provider = GeminiProvider(GeminiConfig("e2e-fake-llm", "http://blocked.invalid"))
+    provider = GeminiProvider(GeminiConfig("e2e-fake-llm", "http://blocked.invalid", timeout_s=0.2))
     yield provider, started
     release.set()
     provider.close()
