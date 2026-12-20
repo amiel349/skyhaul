@@ -90,6 +90,53 @@ def alert(
     }
 
 
+def mission(
+    drone_id: str,
+    state: str = "PLANNED",
+    *,
+    name: str | None = "Harbor loop",
+    waypoints: list[dict[str, float]] | None = None,
+    mission_id: str | None = None,
+) -> dict[str, object]:
+    """A mission as the fleet serves it."""
+    started = state not in ("PLANNED", "DISPATCHING")
+    return {
+        "id": mission_id or str(uuid.uuid4()),
+        "drone_id": drone_id,
+        "name": name,
+        "state": state,
+        "waypoints": waypoints or [{"lat": 32.074, "lon": 34.7912, "altitude_m": 40.0}],
+        "correlation_id": str(uuid.uuid4()),
+        "created_by": str(uuid.uuid4()),
+        "created_at": NOW,
+        "started_at": NOW if started else None,
+        "ended_at": None,
+        "failure_reason": None,
+        "waypoint_index": 0 if state == "ACTIVE" else None,
+        "progress_pct": 0 if state == "ACTIVE" else None,
+    }
+
+
+def command(drone_id: str, kind: str, mission_id: object = None) -> dict[str, object]:
+    """A command the fleet sent and the broker confirmed (SENT)."""
+    return {
+        "id": str(uuid.uuid4()),
+        "drone_id": drone_id,
+        "mission_id": None if mission_id is None else str(mission_id),
+        "type": kind,
+        "payload": {},
+        "correlation_id": str(uuid.uuid4()),
+        "status": "SENT",
+        "nack_reason": None,
+        "nack_detail": None,
+        "late": False,
+        "requested_by": str(uuid.uuid4()),
+        "created_at": NOW,
+        "sent_at": NOW,
+        "replied_at": None,
+    }
+
+
 @dataclass(frozen=True)
 class Recorded:
     """One request the fake received: what copilot sent, and with which credentials."""
@@ -100,6 +147,8 @@ class Recorded:
     query: Mapping[str, str]
     authorization: str
     idempotency_key: str | None
+    body: Any = None
+    """A write's JSON body."""
 
 
 @dataclass(frozen=True)
@@ -123,7 +172,7 @@ class Visitor:
     drones: list[dict[str, object]] = field(default_factory=list)
     missions: list[dict[str, object]] = field(default_factory=list)
     alerts: list[dict[str, object]] = field(default_factory=list)
-    overrides: dict[str, Override] = field(default_factory=dict)
+    overrides: dict[tuple[str, str], Override] = field(default_factory=dict)
     requests: list[Recorded] = field(default_factory=list)
 
     def __post_init__(self) -> None:
@@ -149,13 +198,25 @@ class Visitor:
         status: int,
         body: Mapping[str, object] | None = None,
         headers: Mapping[str, str] | None = None,
+        *,
+        method: str = "GET",
     ) -> None:
-        """Answer GET ``path`` (below ``/api/v1/``) with this instead of the visitor's state."""
-        self.overrides[path] = Override(status, body, dict(headers or {}))
+        """Answer ``method path`` (below ``/api/v1/``) with this instead of the visitor's
+        state."""
+        self.overrides[(method, path)] = Override(status, body, dict(headers or {}))
 
     def paths(self) -> list[str]:
         """The paths copilot asked for, in order."""
         return [r.path for r in self.requests]
+
+    def writes(self) -> list[Recorded]:
+        """The requests that change the fleet (POST), in order."""
+        return [r for r in self.requests if r.method == "POST"]
+
+    def state(self, drone_id: str) -> dict[str, object]:
+        """The drone's live state, to change it between two requests."""
+        (row,) = [row for row in self.drones if row["id"] == drone_id]
+        return row["state"]  # type: ignore[return-value]
 
 
 class FakeFleet:
@@ -229,24 +290,76 @@ def answer(visitor: Visitor, path: str, query: Mapping[str, str]) -> tuple[int, 
     return 404, _error("not_found", "The fake fleet has no such route.")
 
 
+def answer_write(visitor: Visitor, path: str, body: Any) -> tuple[int, Any]:
+    """The fake's own answer to POST ``path``: a write the fleet accepts, or its refusal."""
+    if path == "missions":
+        return _create_mission(visitor, body)
+    parts = path.split("/")
+    if len(parts) == 3 and parts[0] == "drones" and parts[2] == "commands":
+        if parts[1] not in visitor.drone_ids:
+            return 404, _error("not_found", "No drone.")
+        return 202, command(parts[1], str(body["type"]))
+    if len(parts) == 3 and parts[0] == "missions" and parts[2] in ("start", "abort"):
+        found = [row for row in visitor.missions if row["id"] == parts[1]]
+        if not found:
+            return 404, _error("not_found", "No mission.")
+        row = found[0]
+        drone_id = str(row["drone_id"])
+        if parts[2] == "start":
+            if row["state"] != "PLANNED":
+                return 409, _error("mission_not_planned", "Only a planned mission starts.")
+            launch = ["ARM"] if visitor.state(drone_id)["flight_state"] == "LANDED" else []
+            kinds = [*launch, "START_MISSION"]
+        else:
+            if row["state"] not in ("DISPATCHING", "ACTIVE"):
+                return 409, _error("mission_not_live", "Only a live mission aborts.")
+            kinds = ["RETURN_HOME"]
+        commands = [command(drone_id, kind, row["id"]) for kind in kinds]
+        return 202, {"mission": row, "commands": commands}
+    return 404, _error("not_found", "The fake fleet has no such route.")
+
+
+def _create_mission(visitor: Visitor, body: Any) -> tuple[int, Any]:
+    drone_id = str(body["drone_id"])
+    if drone_id not in visitor.drone_ids:
+        return 404, _error("not_found", "No drone.")
+    live = visitor.state(drone_id)["flight_state"]
+    expected = body.get("expected_flight_state")
+    if body.get("start") and expected is not None and expected != live:
+        return 409, _error("flight_state_changed", "The drone's flight state changed.")
+    row = mission(
+        drone_id,
+        "DISPATCHING" if body.get("start") else "PLANNED",
+        name=body.get("name"),
+        waypoints=body["waypoints"],
+    )
+    kinds: list[str] = []
+    if body.get("start"):
+        kinds = ["ARM", "START_MISSION"] if live == "LANDED" else ["START_MISSION"]
+    return 201, {"mission": row, "commands": [command(drone_id, k, row["id"]) for k in kinds]}
+
+
 def _create_app(fleet: FakeFleet) -> Flask:
     app = Flask(__name__, static_folder=None)
 
-    @app.get(f"{API}/<path:path>")
-    def read(path: str) -> tuple[Response, int]:
+    @app.route(f"{API}/<path:path>", methods=["GET", "POST"])
+    def serve(path: str) -> tuple[Response, int]:
         authorization = request.headers.get("Authorization", "")
         visitor = fleet.visitor(authorization)
         if visitor is None:
             return jsonify(_error("unauthorized", "Unknown token.")), 401
         query = dict(request.args)
-        visitor.requests.append(
-            Recorded("GET", path, query, authorization, request.headers.get("Idempotency-Key"))
-        )
-        if (override := visitor.overrides.get(path)) is not None:
+        sent = request.get_json(silent=True) if request.method == "POST" else None
+        key = request.headers.get("Idempotency-Key")
+        visitor.requests.append(Recorded(request.method, path, query, authorization, key, sent))
+        if (override := visitor.overrides.get((request.method, path))) is not None:
             response = jsonify(override.body) if override.body is not None else Response()
             response.headers.update(override.headers)
             return response, override.status
-        status, body = answer(visitor, path, query)
+        if request.method == "POST":
+            status, body = answer_write(visitor, path, sent or {})
+        else:
+            status, body = answer(visitor, path, query)
         return jsonify(body), status
 
     return app
