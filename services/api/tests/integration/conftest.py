@@ -21,8 +21,6 @@ from flask import Flask
 from seam_fakes.fake_control import FakeControl
 from skyhaul_api import create_app
 from skyhaul_api.auth.passwords import hash_password
-from skyhaul_api.auth.sessions import access_claims
-from skyhaul_api.auth.tokens import issue_for
 from skyhaul_api.auth.visitors import visitor_email
 from skyhaul_api.commands.routes import PUBLISHER_KEY
 from skyhaul_api.config import Config
@@ -73,11 +71,6 @@ def make_app() -> Iterator[Callable[..., Flask]]:
         app.extensions[PUBLISHER_KEY].stop()
         stop_realtime(app)
         stop_sandboxes(app)
-
-
-@pytest.fixture
-def api(api_app: Flask) -> SkyhaulClient:
-    return SkyhaulClient(api_app)
 
 
 @dataclass(frozen=True)
@@ -197,27 +190,11 @@ def make_user(db_session: Session) -> Callable[[Role], User]:
 
 
 @pytest.fixture
-def token_for(api: SkyhaulClient) -> Callable[[User], str]:
-    def login(user: User) -> str:
-        response = api.auth.login(user.email, PASSWORD)
-        assert response.status_code == 200, response.get_json()
-        token: str = response.get_json()["access_token"]
-        return token
-
-    return login
-
-
-@pytest.fixture
 def actor_for(api_app: Flask) -> Callable[[User], Actor]:
-    """Staff sign in with their password. A visitor cannot, so their access token is minted
-    with the claims a visitor session carries."""
+    """A staff user signed in with their password, for the flying tests that still drive the
+    app in process (``test_mission_flights.py``) until they move to the served app."""
 
     def authenticate(user: User) -> Actor:
-        if user.role is Role.VISITOR:
-            secret = api_app.extensions["skyhaul.config"].jwt_secret
-            with api_app.app_context():  # the ns claim is read from the database
-                claims = access_claims(user)
-            return Actor(user, SkyhaulClient(api_app, token=issue_for(claims, secret)))
         client = SkyhaulClient(api_app)
         client.sign_in(user.email, PASSWORD)
         return Actor(user, client)
@@ -236,15 +213,5 @@ def make_actor(
 
 
 @pytest.fixture
-def admin(make_actor: Callable[[Role], Actor]) -> Actor:
-    return make_actor(Role.ADMIN)
-
-
-@pytest.fixture
 def dispatcher(make_actor: Callable[[Role], Actor]) -> Actor:
     return make_actor(Role.DISPATCHER)
-
-
-@pytest.fixture
-def viewer(make_actor: Callable[[Role], Actor]) -> Actor:
-    return make_actor(Role.VIEWER)
