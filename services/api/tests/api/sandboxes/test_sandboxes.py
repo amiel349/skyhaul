@@ -7,7 +7,7 @@ The simulator is the fake of its control API (the ``sandbox_control`` seam): it 
 it was asked and plays each drone's first heartbeat. Nothing sleeps: starts and stops are
 awaited with ``skyhaul.settle()``. The reaper is a background job no request reaches, so its
 sweeps stay in integration (``test_sandbox_reaper.py``); the races are in
-``test_sandbox_races.py``, the fault actions in ``test_sandbox_faults.py``."""
+``test_sandbox_races.py``, the fault actions in ``test_faults.py``."""
 
 from __future__ import annotations
 
