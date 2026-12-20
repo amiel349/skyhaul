@@ -233,6 +233,11 @@ class Sandbox(ApiModel):
     state: SandboxState
     drone_count: int
     drone_ids: tuple[str, ...]
+    patrols: bool = False
+    idle_expires_at: datetime | None = None
+    """RUNNING only: when the run stops unless its owner makes a request first."""
+    error: str | None = None
+    """Why the run ended when its owner did not end it (``heartbeat_timeout``)."""
 
 
 class Feedback(ApiModel):

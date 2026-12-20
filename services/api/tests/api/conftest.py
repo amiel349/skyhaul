@@ -17,8 +17,8 @@ import time
 import uuid
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager
-from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
 from functools import partial
 
 import httpx
@@ -33,11 +33,18 @@ from skyhaul_api.commands.routes import PUBLISHER_KEY
 from skyhaul_api.config import Config
 from skyhaul_api.realtime import FANOUT_KEY, stop_realtime
 from skyhaul_api.sandbox import SANDBOX_KEY, stop_sandboxes
+from skyhaul_api.sandbox import area as geo
 from skyhaul_contracts.topology import COMMAND_EXCHANGE
 from skyhaul_fleet_core.clock import FakeClock
-from skyhaul_fleet_core.keys import drone_state_key
-from skyhaul_fleet_core.models import Role, User
-from sqlalchemy import Engine, create_engine
+from skyhaul_fleet_core.keys import drone_state_key, sandbox_limit_pattern
+from skyhaul_fleet_core.models import (
+    LIVE_SANDBOX_STATES,
+    Role,
+    Sandbox,
+    SandboxState,
+    User,
+)
+from sqlalchemy import Engine, create_engine, func, update
 from sqlalchemy.orm import Session
 from stack_support import AMQP_USER, PASSWORD, Stack
 from werkzeug.serving import BaseWSGIServer, make_server
@@ -60,6 +67,8 @@ PUBLISHED_S = 10.0
 class Served:
     app: Flask
     url: str
+    simulator: FakeControl | None = None
+    """The fake of the simulator's control API, when sandboxes are on."""
 
 
 @contextmanager
@@ -99,13 +108,14 @@ def sandbox_config_fixture(stack: Stack) -> Callable[..., Config]:
 
 
 def sandbox_config(stack: Stack, **settings: object) -> Config:
-    """The stack's config with sandboxes on; the reaper thread waits an hour."""
-    return stack.config(
-        sandbox_enabled=True,
-        sandbox_reaper_s=3600,
-        sandbox_heartbeat_timeout_s=HEARTBEAT_TIMEOUT_S,
-        **settings,
-    )
+    """The stack's config with sandboxes on; the reaper thread waits an hour. ``settings``
+    override any of it (``sandbox_heartbeat_timeout_s=0.5``)."""
+    defaults: dict[str, object] = {
+        "sandbox_enabled": True,
+        "sandbox_reaper_s": 3600,
+        "sandbox_heartbeat_timeout_s": HEARTBEAT_TIMEOUT_S,
+    }
+    return stack.config(**{**defaults, **settings})
 
 
 @contextmanager
@@ -115,7 +125,7 @@ def serving_sandboxes(stack: Stack, config: Config) -> Iterator[Served]:
     control = FakeControl(stack.redis_url)
     app = create_app(config, sandbox_control=control)
     with serving(app) as running:
-        yield running
+        yield replace(running, simulator=control)
         control.release()
         app.extensions[SANDBOX_KEY].worker.drain(WORKER_DRAIN_S)
         stop_sandboxes(app)
@@ -126,7 +136,7 @@ def serving_sandboxes(stack: Stack, config: Config) -> Iterator[Served]:
 class Skyhaul:
     """What an API-layer test uses: staff who sign in over HTTP, a way to read or write the
     database as the owner, and the drones' latest state in Redis. Visitors start only on
-    ``skyhaul_with_sandboxes``."""
+    ``skyhaul_with_sandboxes``, which also has ``simulator`` and ``settle``."""
 
     url: str
     sessions: ApiSessions
@@ -136,7 +146,89 @@ class Skyhaul:
     _redis_url: str = field(repr=False)
     clock: FakeClock | None = None
     """The app's clock, on ``skyhaul_with_clock`` only: ``clock.advance(seconds)``."""
+    _simulator: FakeControl | None = field(default=None, repr=False)
+    _app: Flask | None = field(default=None, repr=False)
     _listeners: list[EventListener] = field(default_factory=list, repr=False)
+
+    @property
+    def simulator(self) -> FakeControl:
+        """The fake of the simulator's control API (the ``sandbox_control`` seam), when
+        sandboxes are on: what it was asked (``spawns``, ``resets``, ``faults``), and the
+        drones' first heartbeats (``heartbeats = False``: the test plays them with
+        ``heartbeat(drone_id)``)."""
+        assert self._simulator is not None, "sandboxes are off"
+        return self._simulator
+
+    def settle(self) -> None:
+        """Wait until every sandbox start and stop begun so far has finished: the app's queue
+        of sandbox jobs is drained (nothing sleeps)."""
+        assert self._app is not None, "no app"
+        assert self._simulator is not None, "sandboxes are off"
+        drained = self._app.extensions[SANDBOX_KEY].worker.drain(WORKER_DRAIN_S)
+        assert drained, "sandbox jobs did not finish"
+
+    def add_sandbox(
+        self,
+        owner_id: str,
+        state: SandboxState,
+        *,
+        drone_count: int = 1,
+        age: timedelta = timedelta(0),
+    ) -> Sandbox:
+        """A sandbox row as the manager leaves it, ``age`` old (its last activity and state
+        change), with no drone in the simulator: other owners' load, an earlier run, or a run
+        idle for minutes, which no request reaches without waiting."""
+        when = datetime.now(UTC) - age
+        sandbox = Sandbox(
+            user_id=uuid.UUID(owner_id),
+            namespace=geo.new_namespace(),
+            state=state,
+            drone_count=drone_count,
+            options={"positions": [], "patrols": False},
+            last_activity_at=when,
+            state_changed_at=when,
+        )
+        with self.database() as db:
+            db.add(sandbox)
+            db.commit()
+        return sandbox
+
+    def idle_for(self, namespace: str, idle: timedelta) -> None:
+        """The sandbox's last activity moves ``idle`` into the past, by the database's clock."""
+        with self.database() as db:
+            db.execute(
+                update(Sandbox)
+                .where(Sandbox.namespace == namespace)
+                .values(last_activity_at=func.now() - idle)
+            )
+            db.commit()
+
+    def end_live_sandboxes(self) -> None:
+        """Every live sandbox, earlier tests' too, is marked STOPPED, so the capacity sum
+        across all sandboxes starts at 0."""
+        with self.database() as db:
+            db.execute(
+                update(Sandbox)
+                .where(Sandbox.state.in_(LIVE_SANDBOX_STATES))
+                .values(state=SandboxState.STOPPED)
+            )
+            db.commit()
+
+    def sandbox_limits(self, namespace: str) -> list[str]:
+        """The keys of the sandbox's own rate-limit buckets in Redis (``rl:sbx:<ns>:<bucket>``
+        under the limiter's prefix), which a stop deletes."""
+        return self._redis_keys(sandbox_limit_pattern(namespace))
+
+    def live_states(self, namespace: str) -> list[str]:
+        """The keys of the latest state of the namespace's drones in Redis (``drone:<id>``)."""
+        return self._redis_keys(f"drone:{namespace}-*")  # drone_state_key's "drone:<id>"
+
+    def _redis_keys(self, pattern: str) -> list[str]:
+        client = redis.Redis.from_url(self._redis_url)
+        try:
+            return sorted(key.decode() for key in client.scan_iter(match=pattern))
+        finally:
+            client.close()
 
     def listen(self, actor: Actor, *drone_ids: str) -> EventListener:
         """A Socket.IO listener, already in its rooms, that hears what ``actor`` is sent about
@@ -251,9 +343,21 @@ def _skyhaul(served: Served, stack: Stack, clock: FakeClock | None = None) -> It
     engine = create_engine(stack.database_url)
     with httpx.Client(base_url=served.url, timeout=REQUEST_TIMEOUT_S) as client:
         sessions = ApiSessions(client, log, redactor)
-        skyhaul = Skyhaul(served.url, sessions, redactor, log, engine, stack.redis_url, clock)
+        skyhaul = Skyhaul(
+            served.url,
+            sessions,
+            redactor,
+            log,
+            engine,
+            stack.redis_url,
+            clock,
+            _simulator=served.simulator,
+            _app=served.app,
+        )
         yield skyhaul
         skyhaul.close_listeners()
+        if served.simulator is not None:  # the module's fake is shared: back to its default
+            served.simulator.heartbeats = True
     engine.dispose()
 
 
