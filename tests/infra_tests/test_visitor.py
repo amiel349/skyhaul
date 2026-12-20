@@ -98,6 +98,9 @@ def _simulation(namespace: str, state: str = "RUNNING") -> dict[str, Any]:
         "state": state,
         "drone_count": 1,
         "drone_ids": [f"{namespace}-d001"],
+        "patrols": False,
+        "idle_expires_at": None,
+        "error": None,
     }
 
 
@@ -493,13 +496,16 @@ from stack_journal import journal
 
 TOKEN = "Canary" + "Visitor" + "Tk93nQ"
 
-SIMULATION = {"namespace": "sbcanary", "drone_count": 1, "drone_ids": ["sbcanary-d001"]}
+SIMULATION = {
+    "namespace": "sbcanary", "drone_count": 1, "drone_ids": ["sbcanary-d001"],
+    "patrols": False, "idle_expires_at": None, "error": None,
+}
 SHOWN = [dict(SIMULATION, state="RUNNING"), dict(SIMULATION, state="STOPPED")]
 
 def fleet(request):
     if request.method == "DELETE":
         journal("stop " + request.headers["Authorization"].removeprefix("Bearer "))
-        return httpx.Response(202, json={})
+        return httpx.Response(202, json=dict(SIMULATION, state="STOPPING"))
     return httpx.Response(200, json=SHOWN.pop(0) if len(SHOWN) > 1 else SHOWN[0])
 
 @pytest.fixture(scope="session")

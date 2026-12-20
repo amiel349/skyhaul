@@ -22,7 +22,7 @@ from skyhaul_api.sandbox.control import FAULT_BODIES, FaultAction
 from skyhaul_api.sandbox.reaper import Reaper
 from skyhaul_contracts.message import format_ts
 from skyhaul_fleet_core.clock import FakeClock
-from skyhaul_fleet_core.keys import drone_state_key
+from skyhaul_fleet_core.keys import drone_state_key, sandbox_limit_pattern
 from skyhaul_fleet_core.models import (
     RefreshToken,
     Role,
@@ -216,18 +216,26 @@ def test_the_reaper_judges_silence_on_the_apps_clock(
     assert (current.state, current.error) == (S.STOPPED, "simulator_lost")
 
 
-def test_an_admins_idle_sandbox_is_expired_like_a_visitors(
-    sandboxes: Sandboxes, make_user: Callable[[Role], User], db_session: Session
+def test_an_admins_idle_sandbox_is_expired_like_a_visitors_and_its_counters_go_too(
+    sandboxes: Sandboxes, make_user: Callable[[Role], User], db_session: Session, stack: Stack
 ) -> None:
-    """#111: idle expiry is the same for an admin's sandbox; their activity keeping it alive,
-    and the stop clearing its counters, are the API layer's."""
+    """#111: idle expiry is the same for an admin's sandbox, and the reaper's stop deletes the
+    sandbox's limiter keys as the owner's stop does. Their activity keeping it alive is the
+    API layer's."""
     sandbox = add_sandbox(db_session, make_user(Role.ADMIN), S.RUNNING, age=timedelta(minutes=11))
+    client = redis.Redis.from_url(stack.redis_url)
+    pattern = sandbox_limit_pattern(sandbox.namespace)
+    # The fault bucket as the limiter keeps it, under its own prefix.
+    client.set(f"skyhaul:ratelimit/rl:sbx:{sandbox.namespace}:faults/1/minute", 1)
+    assert list(client.scan_iter(match=pattern))
 
     assert sandboxes.reaper.run_once() is True
 
     stopped = row(db_session, sandbox.namespace)
     assert (stopped.state, stopped.error) == (S.STOPPED, "idle_expired")
     assert sandbox.namespace in sandboxes.control.resets
+    assert not list(client.scan_iter(match=pattern))
+    client.close()
 
 
 def test_the_reaper_never_prunes_an_admin_whose_session_and_sandbox_have_ended(

@@ -109,7 +109,7 @@ def test_a_start_answers_starting_and_patrols_wait_for_every_first_heartbeat(
         None,
     )
     for drone_id in run.drone_ids:
-        broker.listen(drone_id)
+        broker.listen(drone_id)  # a bound queue, so the patrol's commands are routable
     simulator.wait_for(lambda fake: len(fake.drones.get(namespace, [])) == 2)
     # Spawned where asked and registered, and no patrol before a heartbeat.
     spawned = [home for spawned_in, home in simulator.spawns if spawned_in == namespace]
@@ -181,7 +181,7 @@ def test_stop_is_idempotent_and_clears_the_simulator_redis_and_the_rows(
     visitor = skyhaul.visitor()
     run = _running(skyhaul, visitor.api, drone_count=2)
     namespace, drone_id = run.namespace, run.drone_ids[0]
-    broker.listen(drone_id)
+    broker.listen(drone_id)  # a bound queue, so the mandatory publish is routable
     visitor.api.drones.send(drone_id, "LAND")  # spends from the sandbox's limiter bucket
     assert len(skyhaul.live_states(namespace)) == 2
     assert skyhaul.sandbox_limits(namespace)
@@ -376,7 +376,7 @@ def test_an_admins_sandbox_runs_like_a_visitors_and_a_stop_clears_its_fault_coun
     admin.api.drones.list()  # any request is activity
     assert _idle(skyhaul, namespace) < timedelta(minutes=1)
 
-    broker.listen(drone_id)
+    broker.listen(drone_id)  # a bound queue, so the mandatory publish is routable
     admin.api.drones.send(drone_id, "LAND")
     admin.api.sandbox.fault(drone_id, "NACK_NEXT")
     # The fault counter is the sandbox's; the command went to the admin's per-user counter.
