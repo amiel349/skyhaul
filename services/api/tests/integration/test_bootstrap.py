@@ -9,9 +9,9 @@ import secrets
 import uuid
 
 import pytest
-from api_support.skyhaul_client import SkyhaulClient
 from flask import Flask
 from skyhaul_api.auth.permissions import PUBLIC, access_of
+from skyhaul_api.openapi import API_PREFIX
 from skyhaul_fleet_core.models import User
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -20,7 +20,7 @@ pytestmark = pytest.mark.integration
 
 
 def test_bootstrap_creates_the_first_admin_once_and_there_is_no_signup(
-    api_app: Flask, api: SkyhaulClient, db_session: Session
+    api_app: Flask, db_session: Session
 ) -> None:
     email = f"boot-{uuid.uuid4().hex[:8]}@example.com"
     boot_password = secrets.token_urlsafe(16)
@@ -30,7 +30,9 @@ def test_bootstrap_creates_the_first_admin_once_and_there_is_no_signup(
     )
     assert result.exit_code == 0, result.output
     assert boot_password not in result.output
-    login = api.auth.login(email, boot_password)
+    login = api_app.test_client().post(
+        f"{API_PREFIX}/auth/login", json={"email": email, "password": boot_password}
+    )
     assert login.status_code == 200
     assert login.get_json()["user"]["role"] == "admin"
 

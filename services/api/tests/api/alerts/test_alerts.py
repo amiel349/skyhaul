@@ -3,13 +3,15 @@ acknowledgement, and the removal of one alert or of every alert matching a filte
 audit each one writes. Moved from the integration folder in phase 4 of
 docs/architecture/test-architecture.md. Which role may call what is the permission matrix
 (test_permissions.py). The ``alert.removed`` pushes are heard as a dispatcher's socket hears
-them. The race of two removals is a lock, and stays in ``integration/test_alert_removal.py``."""
+them, the race of two removals of one alert included."""
 
 from __future__ import annotations
 
 import json
 import secrets
+import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
@@ -23,7 +25,8 @@ from skyhaul_fleet_core.models import (
     Drone,
     Role,
 )
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.orm import Session
 
 from tests.client.actor import Actor
 from tests.client.events.listener import EventListener
@@ -291,4 +294,39 @@ def test_a_capped_removal_pushes_only_the_500_alerts_it_removed(skyhaul: Skyhaul
 
     assert [event.data for event in listener.arrived("alert.removed", drone)] == [
         {"ids": ids[:BULK_CAP], "namespace": namespace}
+    ]
+
+
+def _wait_for_lock_waiters(session: Session, count: int, timeout_s: float = 10.0) -> None:
+    """Until ``count`` lock requests wait (pg_locks is visible to every role)."""
+    deadline = time.monotonic() + timeout_s
+    query = text("SELECT count(*) FROM pg_locks WHERE NOT granted")
+    while (session.scalar(query) or 0) < count:
+        assert time.monotonic() < deadline, f"timed out waiting for {count} lock waiters"
+        time.sleep(0.02)
+
+
+def test_two_removals_of_one_alert_at_once_write_one_audit_entry_and_push_one_event(
+    skyhaul: Skyhaul,
+) -> None:
+    """The row is held, so both requests are inside their UPDATE before either can win."""
+    dispatcher = skyhaul.actor(Role.DISPATCHER)
+    drone = _new_drone(skyhaul)
+    namespace = drone.split("-", 1)[0]
+    neighbour = _new_drone(skyhaul, f"{namespace}-d002")
+    (alert_id,) = _add_alerts(skyhaul, drone, [("WARNING", False)])
+    listener = skyhaul.listen(dispatcher, drone, neighbour)
+
+    with skyhaul.database() as holder, ThreadPoolExecutor(2) as pool:
+        holder.execute(select(Alert.id).where(Alert.id == uuid.UUID(alert_id)).with_for_update())
+        removals = [pool.submit(dispatcher.api.alerts.remove, alert_id) for _ in range(2)]
+        _wait_for_lock_waiters(holder, 2)
+        holder.rollback()
+        for removal in removals:
+            removal.result(timeout=10)  # a 204 each: anything else raises here
+    _fence(skyhaul, dispatcher, listener, neighbour)
+
+    assert len(_audit(skyhaul, dispatcher, "alert.remove")) == 1
+    assert [event.data for event in listener.arrived("alert.removed", drone)] == [
+        {"ids": [alert_id], "namespace": namespace}
     ]
