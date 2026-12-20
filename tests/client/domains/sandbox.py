@@ -58,8 +58,11 @@ class SandboxApi(ApiBase):
         return None if answer is None else Sandbox.model_validate(answer)
 
     def fault(self, drone_id: str, action: str) -> None:
-        """A fault (``NACK_NEXT``) for one drone of the caller's own running simulation."""
-        self._post(INJECT_SANDBOX_FAULT, {"drone_id": drone_id, "action": action}, expect=202)
+        """A fault (``NACK_NEXT``) for one drone of the caller's own running simulation. The
+        202 has no body (the contract defines none)."""
+        body = {"drone_id": drone_id, "action": action}
+        answer = self._post(INJECT_SANDBOX_FAULT, body, expect=202)
+        assert answer is None, "a fault's 202 carried a body"
 
     def challenge(self) -> str:
         """The human check's public site key; 404 when the check is off."""

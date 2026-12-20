@@ -1,9 +1,9 @@
 """The sandbox reaper against real Postgres and Redis with a fake simulator (#85, ADR 0019,
 m3b-sandboxes section 5): its sweeps, the visitors it prunes, and the clock it judges silence
-on. The reaper is a background job no request reaches, so it is called here as a function
-(``run_once``); every rule a request shows (start, stop, limits, activity, the human check) is
-in the API layer (``tests/api/sandboxes/test_sandboxes.py``), the pure parts are in
-``test_sandbox_units.py`` and the races in ``test_sandbox_races.py``.
+on, and two reapers on one database (one acts). The reaper is a background job no request
+reaches, so it is called here as a function (``run_once``); every rule a request shows (start,
+stop, limits, activity, the human check, the start and stop races) is in the API layer
+(``tests/api/sandboxes/``), and the pure parts are in ``test_sandbox_units.py``.
 """
 
 from __future__ import annotations
@@ -11,11 +11,13 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
 import pytest
 import redis
 from flask import Flask
+from skyhaul_api.clock import app_clock
 from skyhaul_api.database import SESSIONS_KEY
 from skyhaul_api.sandbox import area as geo
 from skyhaul_api.sandbox.control import FAULT_BODIES, FaultAction
@@ -265,3 +267,57 @@ def test_the_reaper_never_prunes_an_admin_whose_session_and_sandbox_have_ended(
     db_session.expire_all()
     assert exists(db_session, User, admin.id)
     assert not exists(db_session, User, visitor)
+
+
+def test_two_reapers_one_acts(
+    sandboxes: Sandboxes,
+    api_app: Flask,
+    make_user: Callable[[Role], User],
+    db_session: Session,
+) -> None:
+    """Two API processes: each has a reaper on the same database."""
+    when = datetime.now(UTC) - timedelta(minutes=20)
+    visitor = make_user(Role.VISITOR)
+    # A live session family, so the pass does not prune the visitor (and its row) at the end.
+    db_session.add(
+        RefreshToken(
+            user_id=visitor.id,
+            family_id=uuid.uuid4(),
+            token_hash=uuid.uuid4().bytes,
+            csrf_hash=b"x",
+            issued_at=datetime.now(UTC),
+            expires_at=datetime.now(UTC) + timedelta(hours=2),
+        )
+    )
+    idle = Sandbox(
+        user_id=visitor.id,
+        namespace=geo.new_namespace(),
+        state=S.RUNNING,
+        drone_count=1,
+        options={"positions": [], "patrols": False},
+        last_activity_at=when,
+        state_changed_at=when,
+    )
+    db_session.add(idle)
+    db_session.commit()
+    other = Reaper(
+        sandboxes.manager,
+        api_app.extensions["skyhaul.engine"],
+        api_app.extensions[SESSIONS_KEY],
+        api_app.extensions["skyhaul.redis"],
+        every_s=3600,
+        clock=app_clock(api_app),
+    )
+    sandboxes.control.hold_resets()  # the first reaper waits inside its reset, lock held
+
+    with ThreadPoolExecutor(1) as pool:
+        first = pool.submit(sandboxes.reaper.run_once)
+        sandboxes.control.wait_held()
+        assert other.run_once() is False  # the lock is taken: it does nothing
+        assert sandboxes.control.resets == [idle.namespace]
+        sandboxes.control.release()
+        assert first.result(timeout=20) is True
+
+    db_session.expire_all()
+    assert db_session.get_one(Sandbox, idle.id).state is S.STOPPED
+    assert sandboxes.control.resets.count(idle.namespace) == 2  # the stop, then its repeat
