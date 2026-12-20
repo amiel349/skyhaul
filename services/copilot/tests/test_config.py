@@ -2,6 +2,7 @@
 settings that stop the start, whether they come from the environment or are passed in."""
 
 import secrets
+from unittest.mock import Mock
 
 import pytest
 from skyhaul_copilot import create_app
@@ -140,10 +141,16 @@ def test_a_config_passed_in_is_held_to_the_same_checks(build: object, named: str
         build()  # type: ignore[operator]
 
 
-def test_create_app_with_a_config_reads_no_environment(environment: pytest.MonkeyPatch) -> None:
+def test_create_app_with_a_config_reads_no_environment_and_uses_every_setting(
+    environment: pytest.MonkeyPatch,
+) -> None:
     for name in SETTINGS:
         environment.delenv(name, raising=False)
+    clients, budgets = Mock(), Mock()
+    environment.setattr("skyhaul_copilot.redis.Redis", clients)
+    environment.setattr("skyhaul_copilot.ChatBudgets", budgets)
 
-    app = create_app(config(redis_host="cache", redis_port=6380, visitor_limits=(2, 3)))
+    create_app(config(redis_host="cache", redis_port=6380, visitor_limits=(2, 3)))
 
-    assert app.name == "skyhaul_copilot"
+    assert (clients.call_args.kwargs["host"], clients.call_args.kwargs["port"]) == ("cache", 6380)
+    assert budgets.call_args.kwargs["visitor_limits"] == (2, 3)

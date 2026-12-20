@@ -199,7 +199,7 @@ Its own tests (`test_gemini.py` and the E2E stack's use) keep passing.
 | Seam | Exists | Use |
 |---|---|---|
 | `create_app(transport=)` for the fleet client | yes | stays for unit tests; the API layer uses the fake fleet over HTTP instead |
-| `create_app(config=)`, one `CopilotConfig` with `from_env()` | **yes** (PR 1) | the fleet URL; the Redis host, **port** (fixed at 6379 today) and password; the model key, URL, name and **timeout** (8 s, a constant today); the message limits, **visitor limits** (constants today) and countries; the edge. The API layer passes a config; nothing sets the environment |
+| `create_app(config=)`, one `CopilotConfig` with `from_env()` | **yes** (PR 1) | the fleet URL; the Redis host, **port** (6379 by default, `REDIS_PORT`) and password; the model key, URL, name and **timeout** (8 s by default); the message limits, **visitor limits** (5 a minute and 30 a day by default) and countries; the edge. The API layer passes a config; nothing sets the environment |
 | A model provider passed in | not needed | the model URL in the config points at `tools/fake_llm` |
 | A clock | not needed | the windows are Redis `TIME` and the Pacific day; their edges stay integration (`test_redis_acl.py`) and unit (`test_budgets.py`) |
 
