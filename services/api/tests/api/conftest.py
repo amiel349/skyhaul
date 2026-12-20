@@ -18,6 +18,7 @@ import uuid
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 
 import httpx
 import pika
@@ -32,6 +33,7 @@ from skyhaul_api.config import Config
 from skyhaul_api.realtime import FANOUT_KEY, stop_realtime
 from skyhaul_api.sandbox import SANDBOX_KEY, stop_sandboxes
 from skyhaul_contracts.topology import COMMAND_EXCHANGE
+from skyhaul_fleet_core.clock import FakeClock
 from skyhaul_fleet_core.keys import drone_state_key
 from skyhaul_fleet_core.models import Role, User
 from sqlalchemy import Engine, create_engine
@@ -108,6 +110,8 @@ class Skyhaul:
     log: FrameworkLog
     _engine: Engine = field(repr=False)
     _redis_url: str = field(repr=False)
+    clock: FakeClock | None = None
+    """The app's clock, on ``skyhaul_with_clock`` only: ``clock.advance(seconds)``."""
 
     def actor(self, role: Role) -> Actor:
         """A new staff user with a password, signed in through ``POST /auth/login``."""
@@ -172,13 +176,23 @@ def skyhaul_on(stack: Stack) -> Callable[[Config], AbstractContextManager[Skyhau
     return on
 
 
-def _skyhaul(served: Served, stack: Stack) -> Iterator[Skyhaul]:
+@pytest.fixture
+def skyhaul_with_clock(stack: Stack) -> Iterator[Skyhaul]:
+    """An app of its own on a clock that only the test moves (the ``clock`` seam of
+    ``create_app``): token expiry and the refresh grace window read it. It starts at the real
+    time, because the rows the app writes are compared with it."""
+    clock = FakeClock(wall_start=datetime.now(UTC))
+    with serving(create_app(stack.config(), clock=clock)) as running:
+        yield from _skyhaul(running, stack, clock)
+
+
+def _skyhaul(served: Served, stack: Stack, clock: FakeClock | None = None) -> Iterator[Skyhaul]:
     redactor = Redactor()
     log = FrameworkLog(redactor)
     engine = create_engine(stack.database_url)
     with httpx.Client(base_url=served.url, timeout=REQUEST_TIMEOUT_S) as client:
         sessions = ApiSessions(client, log, redactor)
-        yield Skyhaul(served.url, sessions, redactor, log, engine, stack.redis_url)
+        yield Skyhaul(served.url, sessions, redactor, log, engine, stack.redis_url, clock)
     engine.dispose()
 
 

@@ -93,6 +93,13 @@ class LoginResult(ApiModel):
     user: User
 
 
+class SessionResult(LoginResult):
+    """A sign-in or refresh answer read in full, with the CSRF token it binds to the refresh
+    cookie it sets."""
+
+    csrf_token: SecretStr
+
+
 class RefreshResult(ApiModel):
     access_token: SecretStr
     csrf_token: SecretStr

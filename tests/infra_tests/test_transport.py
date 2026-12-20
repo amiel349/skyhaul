@@ -133,6 +133,51 @@ def test_a_validation_refusal_names_its_invalid_fields_but_not_their_messages(
     assert "Canary" not in str(raised.value)
 
 
+def test_the_cookies_an_answer_sets_come_back_as_secrets_with_their_attributes(
+    log: FrameworkLog,
+) -> None:
+    def server(_: httpx.Request) -> httpx.Response:
+        set_cookie = [
+            ("Set-Cookie", f"skyhaul_refresh={_canary('Refresh')}; HttpOnly; Path=/api/v1/auth"),
+            ("Set-Cookie", "skyhaul_csrf=; Max-Age=0; Path=/"),
+            ("Set-Cookie", f"other={_canary('Other')}; Secure"),
+        ]
+        return httpx.Response(200, json={}, headers=set_cookie)
+
+    with _client(server) as client:
+        done = HttpTransport(client, log).request_keeping_cookies(
+            "POST", "/auth/refresh", expect=200, cookie_names=("skyhaul_refresh", "skyhaul_csrf")
+        )
+
+    assert {name: value.reveal() for name, value in done.cookies.items()} == {
+        "skyhaul_refresh": _canary("Refresh")
+    }
+    assert done.attributes == {
+        "skyhaul_refresh": frozenset({"HttpOnly", "Path=/api/v1/auth"}),
+        "skyhaul_csrf": frozenset({"Max-Age=0", "Path=/"}),
+    }
+    assert done.cleared == frozenset({"skyhaul_csrf"})
+    assert "Canary" not in repr(done)
+
+
+def test_a_refusal_names_the_cookies_it_cleared_and_set_but_no_value(
+    log: FrameworkLog,
+) -> None:
+    def server(_: httpx.Request) -> httpx.Response:
+        set_cookie = [
+            ("Set-Cookie", "skyhaul_refresh=; Max-Age=0; HttpOnly"),
+            ("Set-Cookie", f"skyhaul_csrf={_canary('Csrf')}; Max-Age=0"),
+        ]
+        return httpx.Response(401, json={"error": "session_invalid"}, headers=set_cookie)
+
+    with _client(server) as client, pytest.raises(ApiError) as raised:
+        HttpTransport(client, log).request("POST", "/auth/refresh", expect=200)
+
+    assert raised.value.cleared_cookies == frozenset({"skyhaul_refresh"})
+    assert raised.value.issued_cookies == frozenset({"skyhaul_csrf"})
+    assert "Canary" not in str(raised.value)
+
+
 def test_a_refusal_without_fields_names_none(log: FrameworkLog) -> None:
     def server(_: httpx.Request) -> httpx.Response:
         return httpx.Response(404, json={"error": "not_found", "detail": "No such drone."})
