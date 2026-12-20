@@ -356,6 +356,18 @@ def test_every_sandbox_hears_any_sandbox_namespace_and_nothing_else() -> None:
         listener.arrived("drone.state", MINE)
 
 
+def test_received_is_every_kept_event_of_a_name_in_order_whatever_its_drone() -> None:
+    socket = FakeSocket()
+    listener = _listener(socket, drones=(), every_sandbox=True)
+
+    socket.handlers["*"]("sandbox.updated", {"namespace": "sbaaaaaaaaaa", "state": "STARTING"})
+    socket.push("drone.state", "sbaaaaaaaaaa-d001")
+    socket.handlers["*"]("sandbox.updated", {"namespace": "sbbbbbbbbbbb", "state": "RUNNING"})
+
+    updates = [(e.data["namespace"], e.data["state"]) for e in listener.received("sandbox.updated")]
+    assert updates == [("sbaaaaaaaaaa", "STARTING"), ("sbbbbbbbbbbb", "RUNNING")]
+
+
 def _refusal(socket: FakeSocket) -> str:
     redactor = Redactor()
     redactor.register(TOKEN)

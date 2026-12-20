@@ -309,9 +309,12 @@ def test_an_admins_socket_follows_their_own_start_and_restart_without_a_disconne
     assert listener.connected
     assert _seen(listener, first, late) == []
 
-    def states(namespace: str) -> list[str]:
-        updates = listener.arrived(SANDBOX_UPDATED, _drone(namespace))
-        return [str(event.data["state"]) for event in updates]
-
-    assert states(first) == ["STARTING", "RUNNING", "STOPPING", "STOPPED"]
-    assert states(second) == ["STARTING", "RUNNING"]
+    # Every sandbox.updated it got, of any sandbox, in order: their own two runs only.
+    assert [(e.data["namespace"], e.data["state"]) for e in listener.received(SANDBOX_UPDATED)] == [
+        (first, "STARTING"),
+        (first, "RUNNING"),
+        (first, "STOPPING"),
+        (first, "STOPPED"),
+        (second, "STARTING"),
+        (second, "RUNNING"),
+    ]

@@ -230,6 +230,12 @@ class EventListener:
             )
         )
 
+    def received(self, name: str) -> tuple[Event, ...]:
+        """Every ``name`` event this listener kept so far, whatever its drone, in order of
+        arrival: with ``every_sandbox``, what the server sent of any sandbox. Count after a
+        fence, as with ``arrived``."""
+        return tuple(self._mailbox.arrived(lambda e: e.name == name, description=name))
+
     def wait_for_command_end(self, sent: Command, *, timeout: float | None = None) -> Command:
         """The command as the first ``command.updated`` with a final status pushed it: the
         test asserts which one. (A reply that comes after ``TIMED_OUT`` is a later event.)"""
