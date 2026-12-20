@@ -110,10 +110,14 @@ def test_the_row_keeps_the_context_and_nothing_that_identifies_the_sender(
 ) -> None:
     skyhaul, text = skyhaul_with_sandboxes, _marker()
 
+    visitor = skyhaul.visitor()
+
     # The answer's model allows no field the contract does not name (a user id, an email).
-    sent = skyhaul.visitor().api.feedback.send(message=text, context=CONTEXT)
+    sent = visitor.api.feedback.send(message=text, context=CONTEXT)
 
     assert sent.context.model_dump() == CONTEXT
+    # Nor does any allowed field carry the sender's id.
+    assert visitor.user.id not in sent.model_dump_json()
     (row,) = _stored(skyhaul, text)
     assert (row.route, row.app_version, row.copilot_mode, row.sandbox_state) == tuple(
         CONTEXT.values()
