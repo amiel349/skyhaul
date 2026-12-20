@@ -2,7 +2,6 @@
 
 import json
 import logging
-import os
 import re
 from time import monotonic
 from uuid import UUID, uuid4
@@ -16,10 +15,10 @@ from werkzeug.exceptions import RequestEntityTooLarge
 
 from skyhaul_copilot.access import ChatError, sandbox_owner, unauthorized, unavailable
 from skyhaul_copilot.budgets import ChatBudgets
-from skyhaul_copilot.edge import Edge
-from skyhaul_copilot.gemini import GeminiConfig, GeminiProvider
+from skyhaul_copilot.config import CopilotConfig
+from skyhaul_copilot.gemini import GeminiProvider
 from skyhaul_copilot.memory import Conversations
-from skyhaul_copilot.messages import Message, MessageConfig, reply_to_message
+from skyhaul_copilot.messages import Message, reply_to_message
 from skyhaul_copilot.places import demo_area
 from skyhaul_copilot.proposals import Proposals
 from skyhaul_copilot.wire import unique_members
@@ -27,29 +26,33 @@ from skyhaul_copilot.wire import unique_members
 log = logging.getLogger(__name__)
 
 
-def create_app(*, transport: httpx.BaseTransport | None = None) -> Flask:
+def create_app(
+    config: CopilotConfig | None = None, *, transport: httpx.BaseTransport | None = None
+) -> Flask:
+    """The copilot. Without ``config`` it reads the environment (``CopilotConfig.from_env``).
+    ``transport`` replaces the fleet API client's transport, for unit tests."""
+    settings = config if config is not None else CopilotConfig.from_env()
     app = Flask(__name__, static_folder=None)
     app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
     app.logger.setLevel(logging.INFO)
-    gemini = GeminiConfig.from_env()
-    provider = GeminiProvider(gemini) if gemini else None
-    config = MessageConfig.from_env()
-    edge = Edge.from_env()
+    provider = GeminiProvider(settings.gemini) if settings.gemini else None
+    message_config = settings.messages
+    edge = settings.edge
     demo_area()  # A missing demo area file fails the start, not the first map click.
-    fleet_url = os.environ["FLEET_API_URL"]
-    password = os.environ["COPILOT_REDIS_PASSWORD"]
-    if not password:
-        raise ValueError("COPILOT_REDIS_PASSWORD is required")
+    fleet_url = settings.fleet_url
     cache = redis.Redis(
-        host=os.environ["REDIS_HOST"],
+        host=settings.redis_host,
+        port=settings.redis_port,
         username="copilot",
-        password=password,
+        password=settings.redis_password,
         socket_connect_timeout=2,
         socket_timeout=2,
         retry=Retry(NoBackoff(), 0),
     )
 
-    budgets = ChatBudgets(cache, gemini_limits=config.gemini_limits)
+    budgets = ChatBudgets(
+        cache, gemini_limits=message_config.gemini_limits, visitor_limits=settings.visitor_limits
+    )
     proposals = Proposals(cache)
     conversations = Conversations(cache)
 
@@ -132,7 +135,7 @@ def create_app(*, transport: httpx.BaseTransport | None = None) -> Flask:
             budgets=budgets,
             proposals=proposals,
             conversations=conversations,
-            config=config,
+            config=message_config,
             gemini=provider,
             request_id=g.request_id,
             country=edge.country(request.headers),
