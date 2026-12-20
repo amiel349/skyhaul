@@ -10,13 +10,13 @@ from unittest.mock import Mock
 
 import pytest
 
+from tests.client.events.listener import EventListener, EventListenerError
+from tests.client.events.mailbox import Mailbox, MailboxBrokenError
 from tests.client.framework_log import FrameworkLog
 from tests.client.models import Command, CommandStatus, Drone, GeoPoint
 from tests.client.redaction import PLACEHOLDER, Redactor, Secret
 from tests.client.transport import StaticToken
 from tests.infra.events.hub import Events
-from tests.infra.events.listener import EventListener, EventListenerError
-from tests.infra.events.mailbox import Mailbox, MailboxBrokenError
 from tests.infra.timeouts import Timeouts
 from tests.infra.waiting import WaitTimeout
 
@@ -176,6 +176,34 @@ def test_other_drones_events_are_dropped_before_they_are_buffered() -> None:
 
     assert listener.wait_for("alert.raised", MINE, _any, description="mine").data["id"] == "mine"
     listener.close()  # no overflow: nothing of theirs took a place
+
+
+def test_an_event_of_the_drones_namespace_is_heard_and_one_of_another_namespace_is_not() -> None:
+    socket = FakeSocket()
+    listener = _listener(socket)
+
+    socket.handlers["*"]("alert.removed", {"ids": ["theirs"], "namespace": "e2"})
+    socket.handlers["*"]("alert.removed", {"ids": ["mine"], "namespace": "e1"})
+
+    removed = listener.wait_for("alert.removed", MINE, _any, description="mine")
+    assert removed.data["ids"] == ["mine"]
+    assert [e.data["ids"] for e in listener.arrived("alert.removed", MINE)] == [["mine"]]
+
+
+def test_what_arrived_is_counted_in_order_and_a_broken_listener_cannot_count() -> None:
+    socket = FakeSocket()
+    listener = _listener(socket)
+    for name in ("first", "second", "first"):
+        socket.push("mission.updated", MINE, name=name)
+
+    firsts = listener.arrived("mission.updated", MINE, lambda d: d["name"] == "first")
+
+    assert len(firsts) == 2
+    with pytest.raises(ValueError, match="does not listen"):
+        listener.arrived("mission.updated", THEIRS)
+    socket.handlers["disconnect"]("transport close")
+    with pytest.raises(MailboxBrokenError, match="disconnected"):
+        listener.arrived("mission.updated", MINE)
 
 
 def test_another_drones_event_matches_no_wait() -> None:

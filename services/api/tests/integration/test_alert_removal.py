@@ -1,9 +1,9 @@
-"""The ``alert.removed`` pushes of alert removal, and two removals of one alert at once, with
-real PostgreSQL and Redis. A recorder captures the pushed events.
+"""Two removals of one alert at once, with real PostgreSQL and Redis: one audit entry and one
+``alert.removed``. A recorder captures the pushed events.
 
-The list, the acknowledgement, the removals' answers, audit and rate limit moved to
-services/api/tests/api/alerts in phase 4 of docs/architecture/test-architecture.md; the pushes
-follow with the realtime domain, and the race stays here (a lock, not a request rule).
+Everything else of alert removal, its pushes included, is in services/api/tests/api/alerts;
+this one stays here because it is about a lock (phase 4 of
+docs/architecture/test-architecture.md).
 """
 
 from __future__ import annotations
@@ -19,7 +19,6 @@ from typing import Any
 import pytest
 from api_support.skyhaul_client import Actor
 from skyhaul_api import events
-from skyhaul_api.alerts.routes import BULK_CAP
 from skyhaul_fleet_core.models import (
     Alert,
     AlertCode,
@@ -87,46 +86,6 @@ def audit(db_session: Session, actor: Actor, action: str) -> list[AuditEntry]:
         AuditEntry.actor_user_id == actor.user.id, AuditEntry.action == action
     )
     return list(db_session.scalars(statement))
-
-
-def test_each_removal_pushes_one_alert_removed_and_a_removal_that_takes_nothing_pushes_nothing(
-    dispatcher: Actor,
-    db_session: Session,
-    make_drone: Callable[[], str],
-    pushed: Pushed,
-) -> None:
-    drone = make_drone()
-    single, newest, older = add_alerts(db_session, drone, [("WARNING", False)] * 3)
-    namespace = namespace_of(drone)
-
-    assert dispatcher.client.alert.remove(single).status_code == 204
-    assert dispatcher.client.alert.remove(single).status_code == 204
-    criteria = {"drone_id": drone}
-    dry_run = dispatcher.client.alert.remove_bulk({"filter": criteria, "dry_run": True})
-    stale = dispatcher.client.alert.remove_bulk({"filter": criteria, "expected": 3})
-    assert (dry_run.status_code, stale.status_code) == (200, 409)
-    removed = dispatcher.client.alert.remove_bulk({"filter": criteria, "expected": 2})
-    assert removed.get_json() == {"removed": 2, "capped": False}
-    assert dispatcher.client.alert.remove_bulk({"filter": criteria}).status_code == 200
-
-    assert pushed == [
-        ("alert.removed", {"ids": [single], "namespace": namespace}),
-        ("alert.removed", {"ids": [newest, older], "namespace": namespace}),
-    ]
-
-
-def test_a_capped_removal_pushes_only_the_500_alerts_it_removed(
-    dispatcher: Actor,
-    db_session: Session,
-    make_drone: Callable[[], str],
-    pushed: Pushed,
-) -> None:
-    drone = make_drone()
-    ids = add_alerts(db_session, drone, [("WARNING", False)] * (BULK_CAP + 1))
-
-    body = {"filter": {"drone_id": drone}, "expected": BULK_CAP}
-    assert dispatcher.client.alert.remove_bulk(body).status_code == 200
-    assert pushed == [("alert.removed", {"ids": ids[:BULK_CAP], "namespace": namespace_of(drone)})]
 
 
 def wait_for_lock_waiters(session: Session, count: int, timeout_s: float = 10.0) -> None:

@@ -43,10 +43,12 @@ from werkzeug.serving import BaseWSGIServer, make_server
 
 from tests.client.actor import Actor
 from tests.client.client import ApiSessions, Credentials, VisitorSession
+from tests.client.events.listener import EventListener, new_socket_client
 from tests.client.framework_log import FrameworkLog
 from tests.client.redaction import Redactor
 
 REQUEST_TIMEOUT_S = 10.0
+EVENT_TIMEOUT_S = 10.0
 SUBSCRIBE_TIMEOUT_S = 10.0
 WORKER_DRAIN_S = 20.0
 HEARTBEAT_TIMEOUT_S = 5.0
@@ -112,6 +114,36 @@ class Skyhaul:
     _redis_url: str = field(repr=False)
     clock: FakeClock | None = None
     """The app's clock, on ``skyhaul_with_clock`` only: ``clock.advance(seconds)``."""
+    _listeners: list[EventListener] = field(default_factory=list, repr=False)
+
+    def listen(self, actor: Actor, *drone_ids: str) -> EventListener:
+        """A Socket.IO listener, already in its rooms, that hears what ``actor`` is sent about
+        ``drone_ids`` (and their namespaces). Open it before the action. It is closed after
+        the test, which fails if it lost an event."""
+        listener = EventListener(
+            new_socket_client(),
+            self.url,
+            actor.token,
+            drone_ids,
+            log=self.log,
+            redact=self.redactor.redact,
+            timeout=EVENT_TIMEOUT_S,
+            connect_timeout=REQUEST_TIMEOUT_S,
+        )
+        listener.connect()
+        self._listeners.append(listener)
+        return listener
+
+    def close_listeners(self) -> None:
+        listeners, self._listeners = self._listeners, []
+        failures: list[Exception] = []
+        for listener in listeners:
+            try:
+                listener.close()
+            except Exception as exc:
+                failures.append(exc)
+        if failures:
+            raise ExceptionGroup("live events were lost", failures)
 
     def actor(self, role: Role) -> Actor:
         """A new staff user with a password, signed in through ``POST /auth/login``."""
@@ -192,7 +224,9 @@ def _skyhaul(served: Served, stack: Stack, clock: FakeClock | None = None) -> It
     engine = create_engine(stack.database_url)
     with httpx.Client(base_url=served.url, timeout=REQUEST_TIMEOUT_S) as client:
         sessions = ApiSessions(client, log, redactor)
-        yield Skyhaul(served.url, sessions, redactor, log, engine, stack.redis_url, clock)
+        skyhaul = Skyhaul(served.url, sessions, redactor, log, engine, stack.redis_url, clock)
+        yield skyhaul
+        skyhaul.close_listeners()
     engine.dispose()
 
 

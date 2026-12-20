@@ -4,28 +4,34 @@ the integration folder in phase 4 of docs/architecture/test-architecture.md.
 
 The drones are rows only: nothing answers START_MISSION, so a started mission stays DISPATCHING
 (live), and a test that starts one takes a drone of its own. Which role may call what is the
-permission matrix's (test_permissions.py). The pushes, the failed dispatch with its alert and
-the function-level race against a removal stay in services/api/tests/integration for now."""
+permission matrix's (test_permissions.py). The pushes are heard as a dispatcher's socket hears
+them. The function-level race against a removal stays in services/api/tests/integration."""
 
 from __future__ import annotations
 
 import secrets
 import threading
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from contextlib import AbstractContextManager
 from typing import TYPE_CHECKING
 
 import pytest
+from skyhaul_api.config import Config
 from skyhaul_fleet_core.models import AuditEntry, Command, Drone, Role
 from sqlalchemy import select
 
 from tests.client import routes
 from tests.client.actor import Actor
+from tests.client.events.listener import EventListener
 from tests.client.models import Mission, MissionState, Waypoint
 from tests.client.refusal import refused
 from tests.client.route import Route
+from tests.client.transport import ServerError
 
-if TYPE_CHECKING:  # the fixture's type; pytest finds the fixture by name
+if TYPE_CHECKING:  # the fixtures' types; pytest finds the fixtures by name
+    from stack_support import Stack
+
     from ..conftest import Skyhaul
 
 pytestmark = pytest.mark.integration
@@ -270,3 +276,82 @@ def test_an_idempotency_key_of_a_removed_mission_is_409_key_reused(skyhaul: Skyh
 
     with refused(409, "idempotency_key_reused"):
         missions.create(drone_id, [waypoint(30)], start=False, idempotency_key=key)
+
+
+def _fence(listener: EventListener, actor: Actor, drone_id: str) -> None:
+    """Rename a new mission of ``drone_id`` and wait for its ``mission.updated``: every event
+    pushed before it has then arrived, or never will (the API pushes in order, and the socket
+    delivers in order)."""
+    fence = _plan(actor, drone_id)
+    actor.api.missions.rename(fence.id, "Fence")
+    listener.wait_for(
+        "mission.updated", drone_id, lambda data: data["id"] == fence.id, description="the fence"
+    )
+
+
+def _about(mission_id: str) -> Callable[[Mapping[str, object]], bool]:
+    return lambda data: data["id"] == mission_id
+
+
+def test_a_rename_pushes_mission_updated_once_and_the_same_name_pushes_nothing(
+    skyhaul: Skyhaul,
+) -> None:
+    dispatcher = skyhaul.actor(Role.DISPATCHER)
+    drone_id = _drone(skyhaul)
+    mission = _plan(dispatcher, drone_id)
+    listener = skyhaul.listen(dispatcher, drone_id)
+
+    dispatcher.api.missions.rename(mission.id, "Pier 4")
+    dispatcher.api.missions.rename(mission.id, "Pier 4")
+    _fence(listener, dispatcher, drone_id)
+
+    updated = listener.arrived("mission.updated", drone_id, _about(mission.id))
+    assert [event.data["name"] for event in updated] == ["Pier 4"]
+    assert listener.arrived("mission.removed", drone_id, _about(mission.id)) == ()
+
+
+def test_a_removal_pushes_mission_removed_exactly_once(skyhaul: Skyhaul) -> None:
+    dispatcher = skyhaul.actor(Role.DISPATCHER)
+    drone_id = _drone(skyhaul)
+    mission = _plan(dispatcher, drone_id)
+    listener = skyhaul.listen(dispatcher, drone_id)
+
+    dispatcher.api.missions.remove(mission.id)
+    dispatcher.api.missions.remove(mission.id)
+    _fence(listener, dispatcher, drone_id)
+
+    removed = listener.arrived("mission.removed", drone_id, _about(mission.id))
+    assert [event.data for event in removed] == [{"id": mission.id, "drone_id": drone_id}]
+    assert listener.arrived("mission.updated", drone_id, _about(mission.id)) == ()
+
+
+def test_a_start_that_never_reached_the_broker_fails_the_mission_with_a_pushed_alert(
+    skyhaul_on: Callable[[Config], AbstractContextManager[Skyhaul]],
+    stack: Stack,
+    vhost_without_queues: str,
+) -> None:
+    # The vhost has the command exchange and no queue: the broker returns START_MISSION.
+    with skyhaul_on(stack.config(rabbitmq_vhost=vhost_without_queues)) as skyhaul:
+        dispatcher = skyhaul.actor(Role.DISPATCHER)
+        drone_id = _drone(skyhaul)
+        listener = skyhaul.listen(dispatcher, drone_id)
+
+        # The one 5xx a test expects: ``refused`` never accepts one, so the error is read here.
+        with pytest.raises(ServerError) as failed:
+            dispatcher.api.missions.create(drone_id, [waypoint(30)], start=True, name="Pier 9")
+
+        assert (failed.value.status, failed.value.code) == (503, "command_not_sent")
+        (mission,) = dispatcher.api.missions.list(drone_id=drone_id)
+        assert (mission.state, mission.failure_reason) == (MissionState.FAILED, "command_not_sent")
+        (alert,) = dispatcher.api.alerts.list(drone_id=drone_id)
+        assert (alert.code, alert.severity, alert.message) == (
+            "MISSION_FAILED",
+            "WARNING",
+            "Mission Pier 9 failed: command_not_sent",
+        )
+        dispatcher.api.alerts.acknowledge(alert.id)
+        listener.wait_for(
+            "alert.updated", drone_id, _about(alert.id), description="the acknowledgement"
+        )
+        raised = listener.arrived("alert.raised", drone_id)
+        assert [event.data["id"] for event in raised] == [alert.id]

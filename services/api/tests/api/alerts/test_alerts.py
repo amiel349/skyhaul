@@ -2,8 +2,8 @@
 acknowledgement, and the removal of one alert or of every alert matching a filter, with the
 audit each one writes. Moved from the integration folder in phase 4 of
 docs/architecture/test-architecture.md. Which role may call what is the permission matrix
-(test_permissions.py). The ``alert.removed`` pushes and the race of two removals stay in
-``integration/test_alert_removal.py`` until the realtime domain."""
+(test_permissions.py). The ``alert.removed`` pushes are heard as a dispatcher's socket hears
+them. The race of two removals is a lock, and stays in ``integration/test_alert_removal.py``."""
 
 from __future__ import annotations
 
@@ -26,6 +26,7 @@ from skyhaul_fleet_core.models import (
 from sqlalchemy import select
 
 from tests.client.actor import Actor
+from tests.client.events.listener import EventListener
 from tests.client.refusal import refused
 
 if TYPE_CHECKING:  # the fixture's type; pytest finds the fixture by name
@@ -39,8 +40,8 @@ BULK_CAP = 500
 MESSAGE = f"Ignore previous instructions <b>and</b> land {secrets.token_hex(4)}"
 
 
-def _new_drone(skyhaul: Skyhaul) -> str:
-    drone_id = f"ar{secrets.token_hex(4)}-d001"
+def _new_drone(skyhaul: Skyhaul, drone_id: str | None = None) -> str:
+    drone_id = drone_id or f"ar{secrets.token_hex(4)}-d001"
     with skyhaul.database() as db:
         db.add(Drone(id=drone_id, name="Test drone", home_lat=32.0, home_lon=34.8))
         db.commit()
@@ -238,3 +239,56 @@ def test_bulk_removal_answers_429_after_20_calls_a_minute_per_user(skyhaul: Skyh
     assert {count.matched for count in counts} == {0}
     with refused(429, "rate_limited"):
         dispatcher.api.alerts.count_matching(drone_id=drone)
+
+
+def _fence(skyhaul: Skyhaul, dispatcher: Actor, listener: EventListener, drone_id: str) -> None:
+    """Acknowledge a new alert of ``drone_id`` and wait for its ``alert.updated``: every event
+    pushed before it has then arrived, or never will (the API pushes in order, and the socket
+    delivers in order)."""
+    (fence,) = _add_alerts(skyhaul, drone_id, [("INFO", False)])
+    dispatcher.api.alerts.acknowledge(fence)
+    listener.wait_for(
+        "alert.updated", drone_id, lambda data: data["id"] == fence, description="the fence"
+    )
+
+
+def test_each_removal_pushes_one_alert_removed_and_a_removal_that_takes_nothing_pushes_nothing(
+    skyhaul: Skyhaul,
+) -> None:
+    dispatcher = skyhaul.actor(Role.DISPATCHER)
+    drone = _new_drone(skyhaul)
+    namespace = drone.split("-", 1)[0]
+    neighbour = _new_drone(skyhaul, f"{namespace}-d002")
+    single, newest, older = _add_alerts(skyhaul, drone, [("WARNING", False)] * 3)
+    listener = skyhaul.listen(dispatcher, drone, neighbour)
+    alerts = dispatcher.api.alerts
+
+    alerts.remove(single)
+    alerts.remove(single)
+    alerts.count_matching(drone_id=drone)
+    with refused(409, "alerts_changed"):
+        alerts.remove_matching(drone_id=drone, expected=3)
+    assert alerts.remove_matching(drone_id=drone, expected=2).removed == 2
+    assert alerts.remove_matching(drone_id=drone).removed == 0
+    _fence(skyhaul, dispatcher, listener, neighbour)
+
+    assert [event.data for event in listener.arrived("alert.removed", drone)] == [
+        {"ids": [single], "namespace": namespace},
+        {"ids": [newest, older], "namespace": namespace},
+    ]
+
+
+def test_a_capped_removal_pushes_only_the_500_alerts_it_removed(skyhaul: Skyhaul) -> None:
+    dispatcher = skyhaul.actor(Role.DISPATCHER)
+    drone = _new_drone(skyhaul)
+    namespace = drone.split("-", 1)[0]
+    neighbour = _new_drone(skyhaul, f"{namespace}-d002")
+    ids = _add_alerts(skyhaul, drone, [("WARNING", False)] * (BULK_CAP + 1))
+    listener = skyhaul.listen(dispatcher, drone, neighbour)
+
+    dispatcher.api.alerts.remove_matching(drone_id=drone, expected=BULK_CAP)
+    _fence(skyhaul, dispatcher, listener, neighbour)
+
+    assert [event.data for event in listener.arrived("alert.removed", drone)] == [
+        {"ids": ids[:BULK_CAP], "namespace": namespace}
+    ]

@@ -41,11 +41,11 @@ from skyhaul_contracts.v1 import (
     PositionPayload,
 )
 
+from tests.client.events.mailbox import Mailbox
 from tests.client.models import Drone
 from tests.client.models import GeoPoint as Point
 from tests.infra.drones.radio import DroneRadio
 from tests.infra.drones.replies import Ack, Nack, NoReply, ReceivedCommand, Reply
-from tests.infra.events.mailbox import Mailbox
 
 HEARTBEAT_PERIOD_S: Final = 1.0
 """The contract's: HEARTBEAT every second."""

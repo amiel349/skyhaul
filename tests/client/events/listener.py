@@ -18,16 +18,24 @@ from typing import Any, Final, Protocol
 
 import socketio
 
+from tests.client.events.mailbox import Mailbox
 from tests.client.framework_log import FrameworkLog
 from tests.client.models import FINAL_COMMAND_STATUSES, Command
 from tests.client.transport import TokenSource
-from tests.infra.events.mailbox import Mailbox
 
 NAMESPACE: Final = "/fleet"
 COMMAND_UPDATED: Final = "command.updated"
 CAPACITY: Final = 2000
 """A drone pushes its state about once a second, so this is many minutes of a few drones."""
-_SUMMARY_KEYS: Final = ("id", "status", "state", "code", "nack_reason", "correlation_id")
+_SUMMARY_KEYS: Final = (
+    "id",
+    "status",
+    "state",
+    "code",
+    "nack_reason",
+    "correlation_id",
+    "namespace",
+)
 
 
 class EventListenerError(AssertionError):
@@ -38,7 +46,14 @@ class EventListenerError(AssertionError):
 class Event:
     name: str
     drone_id: str
+    """Empty for an event that names its namespace instead of a drone (``alert.removed``)."""
     data: Mapping[str, Any]
+
+    def is_about(self, drone_id: str) -> bool:
+        """Of this drone, or of its namespace when the event names no drone."""
+        if self.drone_id:
+            return self.drone_id == drone_id
+        return self.data.get("namespace") == namespace_of(drone_id)
 
     def summary(self) -> str:
         """Which event it was: ids and states only, never the whole payload."""
@@ -48,6 +63,11 @@ class Event:
             if isinstance(self.data.get(key), str)
         ]
         return " ".join([self.name, self.drone_id, *facts])
+
+
+def namespace_of(drone_id: str) -> str:
+    """The part of a drone id before its first ``-`` (``ab12-d001`` is ``ab12``)."""
+    return drone_id.split("-", 1)[0]
 
 
 class SocketClient(Protocol):
@@ -94,6 +114,7 @@ class EventListener:
         self._drone_ids = frozenset(drone_ids)
         if not self._drone_ids:
             raise ValueError("name the drones to listen for: a listener hears only its own")
+        self._namespaces = frozenset(namespace_of(drone_id) for drone_id in self._drone_ids)
         self._log = log
         self._redact = redact
         self._timeout = timeout
@@ -136,7 +157,7 @@ class EventListener:
         if drone_id not in self._drone_ids:
             raise ValueError(f"this listener does not listen for {drone_id}")
         event = self._mailbox.wait_for(
-            lambda e: e.name == name and e.drone_id == drone_id and where(e.data),
+            lambda e: e.name == name and e.is_about(drone_id) and where(e.data),
             description=description,
             timeout=self._timeout if timeout is None else timeout,
         )
@@ -147,6 +168,25 @@ class EventListener:
             correlation_id=event.data.get("correlation_id"),
         )
         return event
+
+    def arrived(
+        self,
+        name: str,
+        drone_id: str,
+        where: Callable[[Mapping[str, Any]], bool] = lambda _: True,
+    ) -> tuple[Event, ...]:
+        """Every ``name`` event of ``drone_id`` that ``where`` accepts and that has arrived
+        so far. To show that something was pushed once, or not at all, cause a later event
+        and ``wait_for`` it first: the server pushes in order and the socket delivers in
+        order, so what has not arrived before it never will."""
+        if drone_id not in self._drone_ids:
+            raise ValueError(f"this listener does not listen for {drone_id}")
+        return tuple(
+            self._mailbox.arrived(
+                lambda e: e.name == name and e.is_about(drone_id) and where(e.data),
+                description=f"{name} of {drone_id}",
+            )
+        )
 
     def wait_for_command_end(self, sent: Command, *, timeout: float | None = None) -> Command:
         """The command as the first ``command.updated`` with a final status pushed it: the
@@ -180,6 +220,8 @@ class EventListener:
             drone_id = data.get("drone_id")
             if drone_id in self._drone_ids:
                 self._mailbox.put(Event(name, str(drone_id), data))
+            elif drone_id is None and data.get("namespace") in self._namespaces:
+                self._mailbox.put(Event(name, "", data))
         except Exception as exc:
             self._mailbox.fail(f"handling {name} failed: {type(exc).__name__}")
 
