@@ -12,8 +12,8 @@ from typing import Any
 
 import pytest
 import redis
-from api_support.skyhaul_client import SkyhaulClient
 from flask import Flask, jsonify, request
+from flask.testing import FlaskClient
 from jsonschema import Draft202012Validator
 from skyhaul_api import create_app
 from skyhaul_api.auth.permissions import public
@@ -137,5 +137,6 @@ def app() -> Iterator[Flask]:
 
 
 @pytest.fixture
-def client(app: Flask) -> SkyhaulClient:
-    return SkyhaulClient(app)
+def client(app: Flask) -> FlaskClient:
+    """The unit app's own test client: no server, no token."""
+    return app.test_client()

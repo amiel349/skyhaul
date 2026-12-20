@@ -25,8 +25,8 @@ import httpx
 import pika
 import pytest
 import redis
-from api_support.fake_control import FakeControl
 from flask import Flask
+from seam_fakes.fake_control import FakeControl
 from skyhaul_api import create_app
 from skyhaul_api.auth.passwords import hash_password
 from skyhaul_api.commands.routes import PUBLISHER_KEY

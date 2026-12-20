@@ -16,9 +16,9 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 import pytest
-from api_support.fake_control import FakeControl
 from api_support.skyhaul_client import Actor, SkyhaulClient
 from flask import Flask
+from seam_fakes.fake_control import FakeControl
 from skyhaul_api import create_app
 from skyhaul_api.auth.passwords import hash_password
 from skyhaul_api.auth.sessions import access_claims

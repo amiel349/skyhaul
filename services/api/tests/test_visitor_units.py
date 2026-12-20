@@ -7,15 +7,16 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from api_support.skyhaul_client import SkyhaulClient
+from flask.testing import FlaskClient
 from skyhaul_api import tenancy
 from skyhaul_api.auth.sessions import access_claims
 from skyhaul_api.config import load_config
+from skyhaul_api.openapi import API_PREFIX
 from skyhaul_fleet_core.models import Role, User
 
 
 def test_sandboxes_are_off_by_default_and_then_the_visitor_route_is_an_unknown_path(
-    client: SkyhaulClient, monkeypatch: pytest.MonkeyPatch
+    client: FlaskClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for name, value in {
         "DATABASE_URL": "postgresql+psycopg://u@db/x",
@@ -30,8 +31,8 @@ def test_sandboxes_are_off_by_default_and_then_the_visitor_route_is_an_unknown_p
     assert load_config().sandbox_enabled is False
 
     # The app has no reachable Redis or Postgres: the off route touches neither.
-    visitor = client.auth.start_visitor()
-    unknown = client.probe_route("POST", "/api/v1/auth/no-such-route", json={})
+    visitor = client.post(f"{API_PREFIX}/auth/visitor", json={})
+    unknown = client.post(f"{API_PREFIX}/auth/no-such-route", json={})
     assert visitor.status_code == unknown.status_code == 404
     strip = lambda body: {k: v for k, v in body.items() if k != "request_id"}  # noqa: E731
     assert strip(visitor.get_json()) == strip(unknown.get_json())
