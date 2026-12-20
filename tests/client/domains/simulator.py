@@ -22,6 +22,7 @@ from tests.client.routes import (
     SIMULATOR_RESET_NAMESPACE,
     SIMULATOR_SPAWN_DRONES,
 )
+from tests.client.transport import ServerError
 
 RESET_UNCONFIRMED: Final = "reset_unconfirmed"
 """The 503 code of a reset that is done but could not fence a message already being sent
@@ -139,7 +140,7 @@ class SimulatorApi(ApiBase):
     def remove(self, drone_id: str) -> None:
         self._delete(SIMULATOR_DELETE_DRONE, drone_id=drone_id)
 
-    def add_fault(self, drone_id: str, kind: str, **parameters: float) -> Fault:
+    def add_fault(self, drone_id: str, kind: str, **parameters: int | float) -> Fault:
         """``kind`` with its parameters, as ``FaultRequest`` names them (``duration_s=``,
         ``count=``, ``delay_s=``, ``factor=``, ``drift_m=``)."""
         body = {"kind": kind, **parameters}
@@ -159,6 +160,14 @@ class SimulatorApi(ApiBase):
 
     def healthy(self) -> bool:
         """``/healthz``: True when every thread and both broker connections run (200), False
-        when one is down (503)."""
-        answer = self._get(SIMULATOR_HEALTHZ, expect=(200, 503))
-        return bool(answer == {"status": "ok"})
+        when one is down (503). A 200 whose body is not ``{"status": "ok"}`` raises, so the
+        status and the body cannot disagree unseen."""
+        try:
+            answer = self._get(SIMULATOR_HEALTHZ)
+        except ServerError as refused:
+            if refused.status == 503:
+                return False
+            raise
+        if answer != {"status": "ok"}:
+            raise AssertionError(f"/healthz answered 200 with {answer!r}, not status ok")
+        return True

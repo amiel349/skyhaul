@@ -82,7 +82,9 @@ def test_a_route_without_parameters_is_its_base_and_path() -> None:
 
 def test_a_simulator_route_is_only_its_path_since_the_client_carries_the_host() -> None:
     assert routes.SIMULATOR_GET_DRONE.target(drone_id="sim1-d001") == "/drones/sim1-d001"
-    assert all(route.base == "" for route in routes.ROUTES if route.operation_id.startswith("sim"))
+    assert all(
+        route.base == "" for route in routes.ROUTES if route.operation_id.startswith("simulator")
+    )
 
 
 CLIENT = REPOSITORY / "tests" / "client"
