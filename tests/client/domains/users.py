@@ -11,8 +11,9 @@ class UsersApi(ApiBase):
         """The signed-in user, as the server sees them now."""
         return User.model_validate(self._get(GET_ME))
 
-    def list(self, *, limit: int | None = None) -> UserPage:
-        query = {"limit": limit} if limit is not None else None
+    def list(self, *, limit: int | None = None, cursor: str | None = None) -> UserPage:
+        given = {"limit": limit, "cursor": cursor}
+        query = {name: value for name, value in given.items() if value is not None}
         return UserPage.model_validate(self._get(LIST_USERS, query=query))
 
     def create(

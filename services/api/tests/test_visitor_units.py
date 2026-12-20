@@ -1,6 +1,6 @@
 """Visitor sessions without a database (#84): the off switch and the ``ns`` claim. The session
-itself, the body rule, the limits and pruning are integration tests
-(``integration/test_visitor_sessions.py``)."""
+itself, the body rule and the limits are API-layer tests (``api/sandboxes/test_visitors.py``);
+pruning is an integration test (``integration/test_visitor_prune.py``)."""
 
 from __future__ import annotations
 

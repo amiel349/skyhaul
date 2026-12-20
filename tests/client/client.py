@@ -91,12 +91,24 @@ class SkyhaulApi:
         self.feedback = FeedbackApi(transport)
 
     def call(
-        self, route: Route, *, body: Mapping[str, object] | None = None, **params: str
+        self,
+        route: Route,
+        *,
+        body: Mapping[str, object] | None = None,
+        raw: bytes | None = None,
+        content_type: str = "application/json",
+        **params: str,
     ) -> ProbeAnswer:
         """One request to any route as this user, whatever the answer (never raises for a
-        status): what the permission matrix asks of every route. Path parameters are keywords."""
-        content = None if body is None else json.dumps(body).encode()
-        return self._transport.probe(route.method, route.target(**params), content=content)
+        status): what the permission matrix asks of every route. Path parameters are keywords.
+        ``raw`` is a body sent as it is, with ``content_type``, for a test of what the API
+        does with a body it cannot read; ``body`` is JSON."""
+        if body is not None and raw is not None:
+            raise ValueError("give body or raw, not both")
+        content = raw if body is None else json.dumps(body).encode()
+        return self._transport.probe(
+            route.method, route.target(**params), content=content, content_type=content_type
+        )
 
 
 @dataclass(frozen=True)
