@@ -240,6 +240,59 @@ class Sandbox(ApiModel):
     """Why the run ended when its owner did not end it (``heartbeat_timeout``)."""
 
 
+class CommandLogEntry(ApiModel):
+    """One command in the command log (ADR 0024): no payload. Any field the contract does not
+    name fails the parse, as the contract allows none."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+
+    id: str
+    drone_id: str
+    namespace: str
+    mission_id: str | None
+    type: str
+    status: CommandStatus
+    correlation_id: str
+    nack_reason: str | None
+    nack_detail: str | None
+    late: bool
+    requested_by: str
+    created_at: datetime
+    sent_at: datetime | None
+    replied_at: datetime | None
+    duration_ms: int | None
+
+
+class CommandLogPage(ApiModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+
+    items: tuple[CommandLogEntry, ...]
+    next_cursor: str | None
+
+
+class MissionEventLogEntry(ApiModel):
+    """One mission event in the mission event log (ADR 0024), with its mission's name, drone
+    and namespace. Any field the contract does not name fails the parse."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+
+    id: int
+    mission_id: str
+    mission_name: str | None
+    drone_id: str
+    namespace: str
+    ts: datetime
+    kind: str
+    data: dict[str, object]
+
+
+class MissionEventLogPage(ApiModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+
+    items: tuple[MissionEventLogEntry, ...]
+    next_cursor: str | None
+
+
 class Feedback(ApiModel):
     """One stored feedback (issue 230): what the sender gave and their role, nothing more."""
 

@@ -1,6 +1,6 @@
 """Unit tests of the Logs reads (ADR 0024): the command log entry against the contract, the
 duration, the filter choices against the contract's enums and the mission event scoping. The
-routes themselves run on real Postgres in ``integration/test_logbook.py``."""
+routes themselves run over HTTP in ``api/logbook/test_logbook.py``."""
 
 from __future__ import annotations
 

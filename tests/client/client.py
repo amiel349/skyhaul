@@ -18,6 +18,7 @@ from tests.client.domains.copilot import CopilotApi
 from tests.client.domains.drones import DronesApi
 from tests.client.domains.feedback import FeedbackApi
 from tests.client.domains.health import HealthApi
+from tests.client.domains.logs import LogsApi
 from tests.client.domains.missions import MissionsApi
 from tests.client.domains.sandbox import SandboxApi
 from tests.client.domains.users import UsersApi
@@ -89,6 +90,7 @@ class SkyhaulApi:
         self.missions = MissionsApi(transport)
         self.sandbox = SandboxApi(transport)
         self.feedback = FeedbackApi(transport)
+        self.logs = LogsApi(transport)
 
     def call(
         self,
