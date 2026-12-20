@@ -135,8 +135,8 @@ testpaths = ["services", "contracts", "scripts"]
 # `pytester` runs the E2E framework's pytest plugins in throwaway projects (tests/infra_tests).
 addopts = "--import-mode=importlib -ra --strict-markers -p pytester"
 # The repository root, for the E2E framework (`tests.infra`) and `tools`.
-# Shared test helpers: `api_support` (fleet API client, being deleted), `seam_fakes` (fakes of
-# the API's seams, and a probe of the broker's management API),
+# Shared test helpers: `seam_fakes` (fakes of the API's seams, and a probe of the broker's
+# management API),
 # `sim_support` (simulator fakes, builders, the command client),
 # `mcp_support` (MCP server harness with a mocked control API and a fake broker) and
 # `pg_support` (Postgres with the real initdb.d roles).

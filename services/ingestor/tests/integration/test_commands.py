@@ -1,5 +1,5 @@
 """The reply CAS and the command sweeper on a real Postgres, as the least-privilege ingestor
-role (#26). The full flow (API, broker, simulator) is in services/api/tests/integration.
+role (#26). The full flow (API, broker, simulator) is E2E's (tests/api, tests/ui).
 """
 
 from __future__ import annotations
@@ -19,14 +19,23 @@ from skyhaul_contracts.v1 import AckPayload, NackPayload
 from skyhaul_fleet_core.clock import FakeClock
 from skyhaul_fleet_core.db import make_engine, make_session_factory
 from skyhaul_fleet_core.live_state import read_live_state
-from skyhaul_fleet_core.models import Command, CommandStatus, Role, User
+from skyhaul_fleet_core.models import (
+    Alert,
+    AlertCode,
+    Command,
+    CommandStatus,
+    Mission,
+    MissionState,
+    Role,
+    User,
+)
 from skyhaul_ingestor import store
 from skyhaul_ingestor.batch import Batch, Flusher, Pending
 from skyhaul_ingestor.handlers import Reply, handle
 from skyhaul_ingestor.registry import RegistryCache
 from skyhaul_ingestor.state import StateWriter
 from skyhaul_ingestor.watchdog import CommandSweeper
-from sqlalchemy import Engine
+from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
 from .conftest import Stack
@@ -188,3 +197,118 @@ def test_a_nack_is_stored_with_its_reason_and_detail_and_every_reply_with_its_ti
         assert acked.status is CommandStatus.ACKED
         assert nacked.replied_at is not None
         assert acked.replied_at is not None
+
+
+class RecordingWriter(StateWriter):
+    """The real state writer, which also keeps the events it published."""
+
+    def __init__(self, client: redis.Redis) -> None:
+        super().__init__(client)
+        self.published: list[dict[str, Any]] = []
+
+    def publish(self, events: Any) -> None:
+        self.published.extend(events)
+        super().publish(events)
+
+
+def add_launch(engine: Engine, drone_id: str) -> tuple[uuid.UUID, uuid.UUID]:
+    """A DISPATCHING mission of one stop and its sent START_MISSION, as a launch leaves them."""
+    with Session(engine) as session, session.begin():
+        # Never logs in: the hash is a random placeholder, not a credential.
+        user = User(
+            email=f"u-{uuid.uuid4().hex[:8]}@example.com",
+            password_hash=secrets.token_hex(16),
+            role=Role.DISPATCHER,
+        )
+        session.add(user)
+        session.flush()
+        mission = Mission(
+            drone_id=drone_id,
+            state=MissionState.DISPATCHING,
+            waypoints=[{"lat": 32.0, "lon": 34.8, "altitude_m": 10}],
+            correlation_id=uuid.uuid4(),
+            created_by=user.id,
+            started_at=NOW,
+        )
+        session.add(mission)
+        session.flush()
+        command = Command(
+            id=uuid.uuid4(),
+            drone_id=drone_id,
+            type="START_MISSION",
+            payload={"mission_id": str(mission.id), "waypoints": mission.waypoints},
+            correlation_id=mission.correlation_id,
+            status=CommandStatus.SENT,
+            requested_by=user.id,
+            mission_id=mission.id,
+            created_at=NOW,
+            sent_at=NOW,
+        )
+        session.add(command)
+        return mission.id, command.id
+
+
+@pytest.mark.parametrize("reply", ["ACK", "NACK"])
+def test_the_start_mission_reply_makes_the_mission_active_or_failed_with_its_alert(
+    stack: Stack, engine: Engine, drone_id: str, register: Callable[[str], None], reply: str
+) -> None:
+    """The START_MISSION reply is the drone's word on its mission: an ACK makes it ACTIVE, and
+    a NACK (an ARM the drone refused leaves it LANDED, so START_MISSION is INVALID_STATE) makes
+    it FAILED with the drone's reason and raises its MISSION_FAILED alert, both pushed."""
+    register(drone_id)
+    mission_id, command_id = add_launch(engine, drone_id)
+    sessions = make_session_factory(make_engine(stack.ingestor_url, pool_size=1))
+    writer = RecordingWriter(redis.Redis.from_url(stack.redis_url))
+    flusher = Flusher(sessions, RegistryCache(), writer, Counter())
+    codec = Codec()
+    answer = (
+        codec.new(
+            MessageType.ACK,
+            drone_id,
+            AckPayload(command_msg_id=str(command_id), command_type="START_MISSION"),
+            None,
+        )
+        if reply == "ACK"
+        else codec.new(
+            MessageType.NACK,
+            drone_id,
+            NackPayload(
+                command_msg_id=str(command_id),
+                command_type="START_MISSION",
+                reason="INVALID_STATE",
+                detail="Not armed.",
+            ),
+            None,
+        )
+    )
+    batch = Batch()
+    batch.add(Pending(1, drone_id, handle(answer, NOW)), 0)
+
+    flusher.flush(batch, lambda _tag: None)
+
+    with Session(engine) as session:
+        mission = session.get(Mission, mission_id)
+        assert mission is not None
+        alerts = session.scalars(
+            select(Alert).where(Alert.drone_id == drone_id, Alert.code == AlertCode.MISSION_FAILED)
+        ).all()
+    pushed = [(e["event"], e["data"].get("state")) for e in writer.published]
+    if reply == "ACK":
+        assert (mission.state, mission.failure_reason) == (MissionState.ACTIVE, None)
+        assert alerts == []
+        assert ("mission.updated", "ACTIVE") in pushed
+        return
+    assert (mission.state, mission.failure_reason) == (
+        MissionState.FAILED,
+        "INVALID_STATE: Not armed.",
+    )
+    assert mission.ended_at is not None
+    (alert,) = alerts
+    assert (alert.severity.value, alert.source.value, alert.message) == (
+        "WARNING",
+        "DERIVED",
+        "Mission of 1 stop failed: INVALID_STATE: Not armed.",
+    )
+    assert ("mission.updated", "FAILED") in pushed
+    raised = [e["data"]["id"] for e in writer.published if e["event"] == "alert.raised"]
+    assert raised == [str(alert.id)]

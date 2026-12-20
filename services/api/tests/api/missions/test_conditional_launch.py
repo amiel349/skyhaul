@@ -159,8 +159,9 @@ def test_a_replay_of_a_partial_launch_answers_the_same_503_and_sends_nothing_aga
             answers.append(failed.value)
 
         original, replay = answers
-        assert (replay.status, replay.code) == (503, "command_not_sent")
-        mission_id, confirmed, _ = _partial(original.headers)
+        assert [(a.status, a.code) for a in answers] == [(503, "command_not_sent")] * 2
+        mission_id, confirmed, uncertain = _partial(original.headers)
+        assert uncertain == "false"  # the broker returned START_MISSION: it was never sent
         # The replay cannot know what the broker did with what it never confirmed.
         assert _partial(replay.headers) == (mission_id, confirmed, "true")
         assert _launch_commands(skyhaul, mission_id) == 2  # ARM and START_MISSION, once
@@ -182,3 +183,4 @@ def test_a_start_mission_whose_deadline_passed_is_503_and_marked_uncertain(
         (mission,) = dispatcher.api.missions.list(drone_id=drone_id)
         assert [kind for kind, _ in scripted.sent] == ["ARM", "START_MISSION"]
         assert _partial(failed.value.headers) == (mission.id, scripted.sent[0][1], "true")
+        assert (mission.state, mission.failure_reason) == (MissionState.FAILED, "command_not_sent")

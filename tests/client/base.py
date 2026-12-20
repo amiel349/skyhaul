@@ -1,6 +1,6 @@
-"""The base of every API domain client: the same shape as the in-process Flask helpers
-(services/api/tests/api_support), over a real HTTP transport. A call names a ``Route`` of
-``tests/client/routes.py``, never a path."""
+"""The base of every API domain client, over a real HTTP transport: the API layer, E2E API and
+the UI suite's setup share it (ADR 0028). A call names a ``Route`` of ``tests/client/routes.py``,
+never a path."""
 
 from __future__ import annotations
 

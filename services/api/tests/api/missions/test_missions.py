@@ -1,6 +1,7 @@
 """The missions domain over HTTP, part 1 (#28, #305): plan, start and cancel, the transitions
-that are refused, concurrent launches, validation, idempotency, names and removal. Moved from
-the integration folder in phase 4 of docs/architecture/test-architecture.md.
+that are refused, the commands of a launch and of an abort, concurrent launches, validation,
+idempotency, names and removal. Moved from the integration folder in phase 4 of
+docs/architecture/test-architecture.md.
 
 The drones are rows only: nothing answers START_MISSION, so a started mission stays DISPATCHING
 (live), and a test that starts one takes a drone of its own. Which role may call what is the
@@ -19,6 +20,7 @@ from typing import TYPE_CHECKING
 import pytest
 from skyhaul_api.config import Config
 from skyhaul_fleet_core.models import AuditEntry, Command, Drone, Role
+from skyhaul_fleet_core.models import Mission as MissionRow
 from sqlalchemy import select
 
 from tests.client import routes
@@ -32,7 +34,7 @@ from tests.client.transport import ServerError
 if TYPE_CHECKING:  # the fixtures' types; pytest finds the fixtures by name
     from stack_support import Stack
 
-    from ..conftest import Skyhaul
+    from ..conftest import BrokerListener, Published, Skyhaul
 
 pytestmark = pytest.mark.integration
 
@@ -87,6 +89,107 @@ def test_plan_start_and_cancel_and_the_refused_moves_are_409_with_no_command(
     with refused(409, "illegal_transition"):
         missions.start(second.id)
     assert _command_types(skyhaul, drone_id) == sent
+
+
+def test_a_launch_of_a_landed_drone_sends_arm_then_start_mission_under_the_mission(
+    skyhaul: Skyhaul, broker: BrokerListener
+) -> None:
+    dispatcher = skyhaul.actor(Role.DISPATCHER)
+    drone_id = _drone(skyhaul)
+    skyhaul.set_live_state(drone_id, {"flight_state": "LANDED"})
+    broker.listen(drone_id)
+
+    mission = dispatcher.api.missions.create(drone_id, [waypoint(40), waypoint(60)], start=True)
+    fence = dispatcher.api.drones.send(drone_id, "LAND")
+
+    arm, start = broker.until(fence.id)[:-1]
+    assert [arm.routing_key, start.routing_key] == [
+        f"drone.{drone_id}.ARM",
+        f"drone.{drone_id}.START_MISSION",
+    ]
+    payload = start.envelope["payload"]
+    assert isinstance(payload, dict)
+    assert payload["mission_id"] == mission.id
+    with skyhaul.database() as db:
+        row = db.get(MissionRow, uuid.UUID(mission.id))
+        assert row is not None
+        stored = db.scalars(select(Command).where(Command.mission_id == row.id)).all()
+    # One request, one id: the mission's correlation id is on both commands.
+    assert {arm.envelope["correlation_id"], start.envelope["correlation_id"]} == {
+        str(row.correlation_id)
+    }
+    assert {str(c.id) for c in stored} == {arm.envelope["msg_id"], start.envelope["msg_id"]}
+    events = dispatcher.api.missions.events(mission.id)
+    assert (events[0].kind, events[0].data.get("state")) == ("created", "DISPATCHING")
+    assert [e.data["command_id"] for e in events if e.kind == "command"] == [
+        arm.envelope["msg_id"],
+        start.envelope["msg_id"],
+    ]
+
+
+ELSEWHERE = waypoint(-30, altitude_m=20)
+
+
+def _abort(
+    skyhaul: Skyhaul, broker: BrokerListener, action: str, target: Waypoint | None
+) -> Published:
+    """A live mission aborted with ``action``: the abort command as the broker got it, after
+    the mission's START_MISSION, under the same correlation id and linked to the mission, which
+    is still DISPATCHING (ABORTED comes with the drone's final status, the ingestor's tests)."""
+    dispatcher = skyhaul.actor(Role.DISPATCHER)
+    drone_id = _drone(skyhaul)
+    broker.listen(drone_id)
+    mission = dispatcher.api.missions.create(drone_id, [waypoint(3000, 50)], start=True)
+
+    dispatcher.api.missions.abort(mission.id, action, target=target)
+    fence = dispatcher.api.drones.send(drone_id, "LAND")
+
+    start, abort = broker.until(fence.id)[:-1]
+    assert abort.routing_key == f"drone.{drone_id}.{action}"
+    assert abort.envelope["correlation_id"] == start.envelope["correlation_id"]
+    with skyhaul.database() as db:
+        sent = db.get(Command, uuid.UUID(str(abort.envelope["msg_id"])))
+        assert sent is not None
+        assert str(sent.mission_id) == mission.id
+    assert dispatcher.api.missions.get(mission.id).state is MissionState.DISPATCHING
+    return abort
+
+
+@pytest.mark.parametrize("action", ["LAND", "RETURN_HOME"])
+def test_an_abort_sends_its_command_for_the_mission_which_runs_on_until_the_drone_says(
+    skyhaul: Skyhaul, broker: BrokerListener, action: str
+) -> None:
+    abort = _abort(skyhaul, broker, action, None)
+
+    assert abort.envelope["payload"] == {}
+
+
+def test_an_abort_with_go_to_sends_the_drone_elsewhere_with_a_goto_that_ends_the_mission(
+    skyhaul: Skyhaul, broker: BrokerListener
+) -> None:
+    abort = _abort(skyhaul, broker, "GOTO", ELSEWHERE)
+
+    # #272: only a mission's abort may send a GOTO that ends the mission.
+    assert abort.envelope["payload"] == {**ELSEWHERE.model_dump(), "abort_mission": True}
+
+
+@pytest.mark.parametrize(
+    ("action", "target"),
+    [("GOTO", None), ("LAND", ELSEWHERE)],
+    ids=["go to without a target", "land with a target"],
+)
+def test_an_abort_go_to_needs_a_target_and_the_other_actions_refuse_one(
+    skyhaul: Skyhaul, action: str, target: Waypoint | None
+) -> None:
+    missions = skyhaul.actor(Role.DISPATCHER).api.missions
+    drone_id = _drone(skyhaul)
+    mission = missions.create(drone_id, [waypoint(3000, 50)], start=True)
+
+    with refused(422, "validation_failed"):
+        missions.abort(mission.id, action, target=target)
+
+    assert missions.get(mission.id).state is MissionState.DISPATCHING
+    assert _command_types(skyhaul, drone_id) == ["START_MISSION"]
 
 
 def test_concurrent_launches_for_one_drone_give_one_201_and_the_rest_409(
