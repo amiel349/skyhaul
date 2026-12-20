@@ -4,13 +4,16 @@ and so does the simulator's API layer. The transport carries the control token."
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import json
+from collections.abc import Collection, Mapping
 from typing import Final
 
 from pydantic import Field
 
 from tests.client.base import ApiBase
 from tests.client.models import ApiModel, GeoPoint
+from tests.client.redaction import Secret
+from tests.client.route import Route
 from tests.client.routes import (
     SIMULATOR_ADD_FAULT,
     SIMULATOR_CLEAR_FAULTS,
@@ -22,8 +25,10 @@ from tests.client.routes import (
     SIMULATOR_RESET_NAMESPACE,
     SIMULATOR_SPAWN_DRONES,
 )
-from tests.client.transport import ServerError
+from tests.client.transport import ProbeAnswer, ServerError
 
+NO_SUCH_ROUTE: Final = Route("GET", "", "/no-such-route", "noSuchRoute")
+"""A path the control API does not have: a wrong token must still get 401, before routing."""
 RESET_UNCONFIRMED: Final = "reset_unconfirmed"
 """The 503 code of a reset that is done but could not fence a message already being sent
 (ADR 0009): ask again."""
@@ -171,3 +176,21 @@ class SimulatorApi(ApiBase):
         if answer != {"status": "ok"}:
             raise AssertionError(f"/healthz answered 200 with {answer!r}, not status ok")
         return True
+
+    def attempt(
+        self,
+        route: Route,
+        body: Mapping[str, object] | None = None,
+        *,
+        authorization: str | None = None,
+        watch: Collection[str] = (),
+        **params: str,
+    ) -> ProbeAnswer:
+        """One call whose answer is the point, whatever its status, with ``authorization`` as
+        the whole header (``None``: no header). For a client built without a token."""
+        headers = {} if authorization is None else {"Authorization": Secret(authorization)}
+        target = route.target(**params)
+        content = None if body is None else json.dumps(body).encode()
+        return self._transport.probe(
+            route.method, target, content=content, secret_headers=headers, watch=watch
+        )
