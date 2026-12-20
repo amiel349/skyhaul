@@ -62,6 +62,31 @@ class User(ApiModel):
     is_active: bool
 
 
+class UserPage(ApiModel):
+    items: tuple[User, ...]
+    next_cursor: str | None
+
+
+class AuditRecord(ApiModel):
+    """One audit log entry. ``data`` never holds a secret (the contract says so; the tests
+    check it)."""
+
+    id: int
+    actor_user_id: str | None
+    action: str
+    target_type: str | None
+    target_id: str | None
+    outcome: str
+    data: dict[str, object]
+
+
+class AuditPage(ApiModel):
+    """One page of the audit log, newest first."""
+
+    items: tuple[AuditRecord, ...]
+    next_cursor: str | None
+
+
 class LoginResult(ApiModel):
     access_token: SecretStr
     expires_in: int

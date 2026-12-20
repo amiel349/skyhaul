@@ -26,4 +26,4 @@
 
 ## Replay and authorization
 
-Refresh-cookie reuse with matching CSRF yields 409 within the grace window and 401 plus family revocation after it. Cover the clock boundary and simultaneous refreshes in service integration. Viewer command and alert-removal denials belong at the guard. The sender’s successful delivery already has a deployed command test. [Refresh integration](../../../services/api/tests/integration/test_session_refresh.py) · [Permission matrix](../../../services/api/tests/integration/test_auth_and_registry.py)
+Refresh-cookie reuse with matching CSRF yields 409 within the grace window and 401 plus family revocation after it. Cover the clock boundary and simultaneous refreshes in service integration. Viewer command and alert-removal denials belong at the guard. The sender’s successful delivery already has a deployed command test. [Refresh integration](../../../services/api/tests/integration/test_session_refresh.py) · [Permission matrix](../../../services/api/tests/api/test_permissions.py)

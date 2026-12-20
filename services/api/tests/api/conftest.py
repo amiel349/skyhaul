@@ -111,11 +111,16 @@ class Skyhaul:
 
     def actor(self, role: Role) -> Actor:
         """A new staff user with a password, signed in through ``POST /auth/login``."""
+        return Actor(self.sessions.sign_in(self.credentials(self.add_user(role))))
+
+    def add_user(self, role: Role) -> str:
+        """A new staff user with the password ``PASSWORD``, not signed in: its email. For the
+        sign-in tests, whose every login counts toward the address's limit."""
         email = f"{role.value}-{uuid.uuid4().hex[:8]}@example.com"
         with self.database() as db:
             db.add(User(email=email, password_hash=hash_password(PASSWORD), role=role))
             db.commit()
-        return Actor(self.sessions.sign_in(self.credentials(email)))
+        return email
 
     def visitor(self) -> VisitorSession:
         """A passwordless visit, started through ``POST /auth/visitor``."""

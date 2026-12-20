@@ -15,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from stack_support import Stack
 
-from .test_auth_and_registry import MakeUser
+MakeUser = Callable[[Role], User]
 
 pytestmark = pytest.mark.integration
 

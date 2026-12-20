@@ -70,7 +70,7 @@ Three of today's patches have no cheap product seam. They become tests of the fu
 
 | Patch today | Becomes |
 |---|---|
-| `Session.flush` fails (`test_auth_and_registry.py:412`) | integration: the repository function on a failing session |
+| `Session.flush` fails (the drone registry's insert, in the deleted `test_auth_and_registry.py`) | integration: the repository function on a failing session |
 | `verify_password` and `verify_dummy` (`:84`, `:98`) | unit: the timing-safe login path |
 | a restart in the middle of a socket connect (`test_realtime.py:458`) | integration: `SessionRegistry` directly |
 
