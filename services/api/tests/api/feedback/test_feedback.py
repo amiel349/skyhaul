@@ -1,0 +1,166 @@
+"""Feedback over HTTP (issue 230): any role sends it, nothing identifying is stored or answered,
+the limits hold, and only the admin reads and deletes it. Moved from the integration folder in
+phase 4 of docs/architecture/test-architecture.md; the 90-day purge is a reaper pass, which no
+request reaches, and stays in integration (``test_sandbox_reaper.py``).
+
+The app with sandboxes on is used throughout, because a visitor is one of the senders. The
+database is shared by the whole session, so each test finds its own rows by a unique marker in
+the message."""
+
+from __future__ import annotations
+
+import uuid
+from typing import TYPE_CHECKING
+
+import pytest
+from skyhaul_fleet_core.models import Feedback, Role
+from sqlalchemy import inspect, select
+
+from tests.client.client import SkyhaulApi
+from tests.client.refusal import refused
+
+if TYPE_CHECKING:  # the fixtures' types; pytest finds the fixtures by name
+    from ..conftest import Skyhaul
+
+pytestmark = pytest.mark.integration
+
+CONTEXT = {
+    "route": "fleet",
+    "app_version": "1.4.0",
+    "copilot_mode": "simple",
+    "sandbox_state": "RUNNING",
+}
+PER_USER_AN_HOUR = 3
+PER_ADDRESS_A_DAY = 10
+# What the table may hold: no user id, email, address or token.
+COLUMNS = {
+    "id",
+    "created_at",
+    "rating",
+    "message",
+    "role",
+    "route",
+    "app_version",
+    "copilot_mode",
+    "sandbox_state",
+}
+
+
+def _marker() -> str:
+    return f"feedback-{uuid.uuid4().hex[:12]}"
+
+
+def _sender(skyhaul: Skyhaul, role: Role) -> SkyhaulApi:
+    """A new user of ``role``: a visit for a visitor, a sign-in for staff."""
+    return skyhaul.visitor().api if role is Role.VISITOR else skyhaul.actor(role).api
+
+
+def _stored(skyhaul: Skyhaul, text: str) -> list[Feedback]:
+    with skyhaul.database() as db:
+        return list(db.scalars(select(Feedback).where(Feedback.message.contains(text))))
+
+
+def _newest(skyhaul: Skyhaul) -> uuid.UUID | None:
+    with skyhaul.database() as db:
+        return db.scalar(select(Feedback.id).order_by(Feedback.created_at.desc()).limit(1))
+
+
+@pytest.mark.parametrize("role", list(Role))
+def test_any_role_stores_a_rating_and_a_message(
+    skyhaul_with_sandboxes: Skyhaul, role: Role
+) -> None:
+    skyhaul, text = skyhaul_with_sandboxes, _marker()
+
+    sent = _sender(skyhaul, role).feedback.send(rating=4, message=f"  {text}\nnice  ")
+
+    assert (sent.rating, sent.message, sent.role) == (4, f"{text}\nnice", role.value)
+    (row,) = _stored(skyhaul, text)
+    assert (row.rating, row.message, row.role) == (4, f"{text}\nnice", role.value)
+
+
+@pytest.mark.parametrize(
+    ("body", "field"),
+    [
+        ({"message": "   "}, "message"),
+        ({"rating": None, "message": None}, "message"),
+        ({"message": "x" * 1001}, "message"),
+        ({"rating": 6}, "rating"),
+        ({"rating": 3, "context": {"copilot_mode": "gpt"}}, "context.copilot_mode"),
+        ({"rating": 3, "user_id": "someone"}, "user_id"),
+        ({"message": "a\x00b"}, "message"),
+        ({"rating": 3, "context": {"route": "fleet\x00"}}, "context.route"),
+    ],
+)
+def test_an_empty_or_invalid_feedback_is_refused_and_not_stored(
+    skyhaul_with_sandboxes: Skyhaul, body: dict[str, object], field: str
+) -> None:
+    skyhaul = skyhaul_with_sandboxes
+    dispatcher = skyhaul.actor(Role.DISPATCHER)
+    before = _newest(skyhaul)
+
+    with refused(422, "validation_failed") as caught:
+        dispatcher.api.feedback.send(body=body)
+
+    assert field in caught.value.fields
+    assert _newest(skyhaul) == before
+
+
+def test_the_row_keeps_the_context_and_nothing_that_identifies_the_sender(
+    skyhaul_with_sandboxes: Skyhaul,
+) -> None:
+    skyhaul, text = skyhaul_with_sandboxes, _marker()
+
+    # The answer's model allows no field the contract does not name (a user id, an email).
+    sent = skyhaul.visitor().api.feedback.send(message=text, context=CONTEXT)
+
+    assert sent.context.model_dump() == CONTEXT
+    (row,) = _stored(skyhaul, text)
+    assert (row.route, row.app_version, row.copilot_mode, row.sandbox_state) == tuple(
+        CONTEXT.values()
+    )
+    with skyhaul.database() as db:
+        columns = {column["name"] for column in inspect(db.get_bind()).get_columns("feedback")}
+    assert columns == COLUMNS
+
+
+def test_a_user_sends_at_most_three_an_hour(skyhaul_with_sandboxes: Skyhaul) -> None:
+    sender = skyhaul_with_sandboxes.visitor().api
+    for _ in range(PER_USER_AN_HOUR):
+        sender.feedback.send(rating=5)
+
+    with refused(429, "rate_limited") as limited:
+        sender.feedback.send(rating=5)
+
+    assert "retry-after" in limited.value.headers
+
+
+def test_an_address_sends_at_most_ten_a_day_whoever_sends(skyhaul: Skyhaul) -> None:
+    # Every user here is on 127.0.0.1. Each stays under their own three an hour, so the
+    # eleventh is refused by the address's limit alone.
+    senders = [skyhaul.actor(Role.VIEWER).api for _ in range(4)]
+    for n in range(PER_ADDRESS_A_DAY):
+        senders[n // PER_USER_AN_HOUR].feedback.send(rating=5)
+
+    with refused(429, "rate_limited") as limited:
+        senders[-1].feedback.send(rating=5)  # their second
+
+    assert "retry-after" in limited.value.headers
+
+
+@pytest.mark.parametrize("role", [Role.VIEWER, Role.DISPATCHER, Role.VISITOR])
+def test_only_the_admin_lists_and_deletes_feedback(
+    skyhaul_with_sandboxes: Skyhaul, role: Role
+) -> None:
+    skyhaul, text = skyhaul_with_sandboxes, _marker()
+    other, admin = _sender(skyhaul, role), skyhaul.actor(Role.ADMIN).api
+    sent = other.feedback.send(message=text)
+
+    with refused(403, "forbidden"):
+        other.feedback.matching(text)
+    with refused(403, "forbidden"):
+        other.feedback.delete(sent.id)
+    assert [item.id for item in admin.feedback.matching(text)] == [sent.id]
+    admin.feedback.delete(sent.id)
+    with refused(404, "not_found"):
+        admin.feedback.delete(sent.id)
+    assert _stored(skyhaul, text) == []

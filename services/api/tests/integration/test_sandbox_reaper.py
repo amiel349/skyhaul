@@ -1,9 +1,9 @@
 """The sandbox reaper against real Postgres and Redis with a fake simulator (#85, ADR 0019,
-m3b-sandboxes section 5): its sweeps, the visitors it prunes, and the clock it judges silence
-on, and two reapers on one database (one acts). The reaper is a background job no request
-reaches, so it is called here as a function (``run_once``); every rule a request shows (start,
-stop, limits, activity, the human check, the start and stop races) is in the API layer
-(``tests/api/sandboxes/``), and the pure parts are in ``test_sandbox_units.py``.
+m3b-sandboxes section 5): its sweeps, the visitors it prunes, the clock it judges silence on,
+two reapers on one database (one acts), and the feedback older than 90 days it purges (issue
+230). The reaper is a background job no request reaches, so it is called here as a function
+(``run_once``); every rule a request shows is in the API layer (``tests/api/sandboxes/``,
+``tests/api/feedback/``), and the pure parts are in ``test_sandbox_units.py``.
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ from skyhaul_contracts.message import format_ts
 from skyhaul_fleet_core.clock import FakeClock
 from skyhaul_fleet_core.keys import drone_state_key, sandbox_limit_pattern
 from skyhaul_fleet_core.models import (
+    Feedback,
     RefreshToken,
     Role,
     Sandbox,
@@ -321,3 +322,24 @@ def test_two_reapers_one_acts(
     db_session.expire_all()
     assert db_session.get_one(Sandbox, idle.id).state is S.STOPPED
     assert sandboxes.control.resets.count(idle.namespace) == 2  # the stop, then its repeat
+
+
+def test_a_reaper_pass_deletes_feedback_older_than_ninety_days(
+    sandboxes: Sandboxes, db_session: Session
+) -> None:
+    """Issue 230: feedback is kept 90 days."""
+    now = datetime.now(UTC)
+    old, recent = (f"feedback-{uuid.uuid4().hex[:12]}" for _ in range(2))
+    db_session.add_all(
+        [
+            Feedback(message=old, role="visitor", created_at=now - timedelta(days=91)),
+            Feedback(message=recent, role="visitor", created_at=now - timedelta(days=89)),
+        ]
+    )
+    db_session.commit()
+
+    assert sandboxes.reaper.run_once() is True
+
+    db_session.expire_all()
+    kept = db_session.scalars(select(Feedback.message).where(Feedback.message.in_([old, recent])))
+    assert list(kept) == [recent]
