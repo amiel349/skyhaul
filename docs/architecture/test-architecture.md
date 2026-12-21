@@ -227,7 +227,7 @@ The real model is not called by any of these. The Copilot evals against Gemini (
 
 ### Phase 5 · E2E (M)
 
-1. Move server proofs from Playwright to E2E API: mission abort to home, visitor-to-visitor 404, refused refresh after sign-out.
+1. **Done.** Move server proofs from Playwright to E2E API: mission abort to home and flown to COMPLETED (`tests/api/test_missions.py`), visitor-to-visitor 404 (`tests/api/test_visitors.py`), refused refresh after sign-out (`tests/api/test_sessions.py`, moved earlier). The UI mission tests keep the page's part, on fake drones. The abort with a go-to stays a real flight in the UI: its map marker follows the target a flying drone reports, which a fake does not send.
 2. Cut the UI suite toward 10 to 15 journeys. Drop the component-level checks the review names.
 3. Make the "newest first" Logs tests independent of the API's own order.
 
