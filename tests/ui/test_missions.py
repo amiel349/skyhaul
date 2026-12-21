@@ -1,4 +1,5 @@
-"""Missions: planned and launched from the page, and flown by the real simulator."""
+"""Missions on the page: planned, launched, followed and aborted. That a real flight completes,
+and that an aborted one brings the drone home, is ``tests/api/test_missions.py``."""
 
 from __future__ import annotations
 
@@ -8,22 +9,20 @@ import pytest
 from playwright.sync_api import expect
 
 from tests.client.models import (
-    FINAL_COMMAND_STATUSES,
-    CommandStatus,
     Drone,
     GeoPoint,
+    Mission,
     MissionState,
     Waypoint,
 )
-from tests.infra.drones.factory import DroneFactory, DroneReserve
+from tests.infra.drones.fake import FakeDrone
+from tests.infra.drones.replies import ReceivedCommand
 from tests.infra.utils.geo import distance_m
 from tests.ui.infra.facade import UiSkyhaul
 
 NORTH_DEGREES = 0.004
 """About 450 m: inside the geofence, and far enough that a real mission is still flying while
 the test looks at it."""
-HOP_DEGREES = 0.0004
-"""About 45 m: a few seconds of flight, so a mission that ends there is quick to watch."""
 LOW_ALTITUDE_M = 8
 """Low, so the climb and the landing take seconds."""
 REDIRECT_SOUTH_DEGREES = 0.0012
@@ -32,6 +31,12 @@ ARRIVAL_RADIUS_M = 3
 """Tolerance for the reported position at the end of the redirect."""
 ABORT_BEYOND_M = 40
 """Far enough from home that being back there can only come from flying back."""
+
+
+class Flying(NamedTuple):
+    drone: FakeDrone
+    start: ReceivedCommand
+    mission: Mission
 
 
 class RedirectFlight(NamedTuple):
@@ -78,72 +83,55 @@ class TestMissions:
             (target.lat, target.lon)
         ]
 
-    @pytest.fixture(scope="class")
-    @classmethod
-    def reserve(cls, suite_drones: DroneFactory) -> DroneReserve:
-        return suite_drones.reserve(3)
-
-    @pytest.mark.real_sim
-    def test_launched_mission_flown_to_its_last_waypoint_is_shown_completed(
-        self, skyhaul: UiSkyhaul, reserve: DroneReserve
-    ) -> None:
-        courier = reserve.take()
-        dispatcher = skyhaul.dispatcher
-        end = Waypoint(
-            lat=courier.home.lat + HOP_DEGREES, lon=courier.home.lon, altitude_m=LOW_ALTITUDE_M
+    @pytest.fixture
+    def flying(self, skyhaul: UiSkyhaul) -> Flying:
+        """An ACTIVE mission, reported by its fake drone from the air."""
+        courier = skyhaul.drones.fake()
+        courier.fly_to(courier.home)
+        away = Waypoint(
+            lat=courier.home.lat + NORTH_DEGREES, lon=courier.home.lon, altitude_m=LOW_ALTITUDE_M
         )
-        fleet_page = dispatcher.ui.fleet.open()
+        mission = skyhaul.dispatcher.api.missions.create(courier.id, [away], start=True)
+        start = courier.wait_for_command("START_MISSION")
+        courier.report_mission(start, "ACTIVE")
+        return Flying(courier, start, skyhaul.missions.wait_for(mission.id, MissionState.ACTIVE))
+
+    def test_mission_the_drone_completes_is_shown_completed_on_the_open_page(
+        self, skyhaul: UiSkyhaul, flying: Flying
+    ) -> None:
+        courier, start, mission = flying
+        fleet_page = skyhaul.dispatcher.ui.fleet.open()
         fleet_page.show_missions()
-        mission = dispatcher.api.missions.create(courier.id, [end], start=True)
         fleet_page.missions.row(mission.id).open()
-
-        completed = skyhaul.missions.wait_for(mission.id, MissionState.COMPLETED)
-
-        assert completed.progress_pct == 100
         detail = fleet_page.missions.detail
+        expect(detail.state.locators.text).to_have_attribute("data-state", "ACTIVE")
+
+        courier.report_mission(start, "COMPLETED", waypoints_reached=1)
+
         expect(detail.state.locators.text).to_have_attribute("data-state", "COMPLETED")
         expect(detail.locators.progress).to_have_text("100%")
 
-    @pytest.mark.real_sim
-    def test_mission_aborted_with_return_home_ends_aborted_and_the_drone_lands_at_home(
-        self, skyhaul: UiSkyhaul, reserve: DroneReserve
+    def test_mission_aborted_from_the_page_sends_the_drone_home_and_is_shown_aborted(
+        self, skyhaul: UiSkyhaul, flying: Flying
     ) -> None:
-        courier = reserve.take()
+        courier, start, mission = flying
         dispatcher = skyhaul.dispatcher
-        away = Waypoint(
-            lat=courier.home.lat + NORTH_DEGREES,
-            lon=courier.home.lon,
-            altitude_m=LOW_ALTITUDE_M,
-        )
-        mission = dispatcher.api.missions.create(courier.id, [away], start=True)
-        skyhaul.missions.wait_for(mission.id, MissionState.ACTIVE)
         fleet_page = dispatcher.ui.fleet.open()
         fleet_page.show_missions()
         fleet_page.missions.row(mission.id).open()
-        skyhaul.drones.wait_until_away_from_home(courier, ABORT_BEYOND_M)
+        detail = fleet_page.missions.detail
 
-        fleet_page.missions.detail.abort_and_return_home()
+        detail.abort_and_return_home()
+        courier.wait_for_command("RETURN_HOME")
+        courier.report_mission(start, "ABORTED")
 
-        expect(fleet_page.missions.detail.state.locators.text).to_have_attribute(
-            "data-state", "ABORTED"
-        )
+        expect(detail.state.locators.text).to_have_attribute("data-state", "ABORTED")
         assert dispatcher.api.missions.get(mission.id).state is MissionState.ABORTED
-        # The drone's reply to the abort command can arrive after its final mission status.
-        returned = skyhaul.waiter.wait_until(
-            lambda: dispatcher.api.drones.commands(courier.id)[0],
-            lambda command: command.status in FINAL_COMMAND_STATUSES,
-            description=f"the drone's reply to the abort of mission {mission.id}",
-        )
-        assert (returned.type, returned.status) == ("RETURN_HOME", CommandStatus.ACKED)
-        skyhaul.drones.wait_until_landed_at_home(courier)
-        expect(fleet_page.fleet_list.row(courier.id).locators.flight_state).to_have_attribute(
-            "data-state", "LANDED"
-        )
 
     @pytest.fixture
     @classmethod
-    def redirect_flight(cls, skyhaul: UiSkyhaul, reserve: DroneReserve) -> RedirectFlight:
-        courier = reserve.take()
+    def redirect_flight(cls, skyhaul: UiSkyhaul) -> RedirectFlight:
+        courier = skyhaul.drones.launch()
         away = Waypoint(
             lat=courier.home.lat + NORTH_DEGREES,
             lon=courier.home.lon,

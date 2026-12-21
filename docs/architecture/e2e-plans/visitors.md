@@ -23,10 +23,13 @@ One behaviour per test, so a failure at the start does not hide what comes after
 
 ## Two visitors see only their own live fleet (5b)
 
-Two tests, **UI · two real sandbox fleets**, each with its own fixture of two visitors (two independent unrecorded contexts, both pages open, both simulations RUNNING and patrolling). This catches browser sessions or socket rooms crossing tenants. The route-by-route authorization matrix and synchronized start/stop races already have integration tests.
+Two tests are **UI · two real sandbox fleets**, each with its own fixture of two visitors (two independent unrecorded contexts, both pages open, both simulations RUNNING and patrolling). This catches browser sessions or socket rooms crossing tenants. The route-by-route authorization matrix and synchronized start/stop races already have integration tests.
 
-**Each visitor sees only their own drones on the open page.** Each page shows live sightings of its own five drones (a row with a flight state), so that the absence below is not vacuous. Then the other visitor's ids give zero rows on both pages, and visitor A's API cannot read visitor B's drone: 404, never 403, so the server does not confirm the drone exists.
+**Each visitor sees only their own drones on the open page.** Each page shows live sightings of its own five drones (a row with a flight state), so that the absence below is not vacuous. Then the other visitor's ids give zero rows on both pages.
 [test_each_visitor_sees_only_their_own_drones_on_the_open_page](../../../tests/ui/test_visitor_isolation.py)
+
+**API · two one-drone sandboxes.** Visitor A asks for visitor B's running drone and is answered 404 `not_found`, never 403, so the server does not confirm the drone exists. B is served the same drone first, so the refusal is about who asks. One route is enough here: the isolation walk below covers them all in the API layer. No browser and no patrol, so each visit costs one simulator slot.
+[test_visitor_is_told_another_visitors_drone_does_not_exist](../../../tests/api/test_visitors.py)
 
 **A restart of one visitor's simulation leaves the other's live updates and fleet untouched.** A restarts with one drone and sees it live. B, selected on its own drone, still gets a new heartbeat time without a reload, which only a socket event can bring (see the restart entry above); its five rows remain, and neither page shows a row of the other's. Not ARM, as in the restart test: B's drone is patrolling, so it is armed already and the form refuses ARM. The heartbeat is a live value that changes every second on any drone.
 [test_restart_of_one_visitors_simulation_leaves_the_others_live_updates_and_fleet_untouched](../../../tests/ui/test_visitor_isolation.py)
