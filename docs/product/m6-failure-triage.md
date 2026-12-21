@@ -4,6 +4,8 @@ A maintainer opening a failed API or UI E2E run on main should see which test fa
 
 This planning PR precedes five implementation PRs. The owner approves the plan and merges each PR separately. The proposed rollout uses Gemini and an advisory Actions job summary. The [threat model](../security/threat-model.md) currently anticipates Claude and PR comments. Approval of this plan selects the summary and Gemini for M6. Update the threat model as each new surface lands. The existing quarantine bot retains responsibility for quarantine decisions.
 
+A follow-up plan adds retrieval of owner-confirmed past failures as extra evidence, after this milestone ships: [`m6b-triage-retrieval.md`](m6b-triage-retrieval.md).
+
 ## Implementation order
 
 | PR | Deliverable | Acceptance and lowest test layer |

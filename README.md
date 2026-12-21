@@ -129,6 +129,7 @@ A team of Claude Code subagents in [`.claude/agents/`](.claude/agents) (product,
 | M5 | SkyhaulAI: Gemini with a rules fallback, confirmation, memory, evals | Done |
 | M5b | Console v2: mission names and removal, fleet, alerts and logs pages | Done |
 | M6 | AI failure triage | Plan only ([`docs/product/m6-failure-triage.md`](docs/product/m6-failure-triage.md)) |
+| M6b | Retrieval of past failures for triage | Plan only ([`docs/product/m6b-triage-retrieval.md`](docs/product/m6b-triage-retrieval.md)) |
 | M7 | Public demo deployment | Live at [skyhaul.dev](https://skyhaul.dev) |
 
 M5's evals score fake model replies on every pull request and Gemini on a schedule ([`.github/workflows/copilot-evals.yml`](.github/workflows/copilot-evals.yml)). M7 runs from [`deploy/compose.prod.yaml`](deploy/compose.prod.yaml) with `make prod-up TAG=<sha>` ([runbook](docs/operations/deploy.md)).
