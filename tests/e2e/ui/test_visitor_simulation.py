@@ -99,7 +99,7 @@ class TestVisitorSimulation:
         expect(courier.locators.flight_state).to_have_attribute("data-state", FLIGHT_STATE)
 
     def test_restart_replaces_the_fleet_and_delivers_live_updates_for_the_new_drone(
-        self, visit: Visit
+        self, skyhaul: UiSkyhaul, visit: Visit
     ) -> None:
         visitor, fleet_page, first = visit
 
@@ -116,6 +116,7 @@ class TestVisitorSimulation:
         expect(row.locators.flight_state).to_have_attribute("data-state", FLIGHT_STATE)
         for old_id in first.drone_ids:
             expect(fleet_page.fleet_list.row(old_id).locators.root).to_have_count(0)
+        assert drone_state_keys_of(skyhaul.db, first.namespace) == 0  # issue #149
         row.select()
         fleet_page.drone_panel.show_details()
         expect(fleet_page.locators.live_connection).to_be_visible()
@@ -157,12 +158,10 @@ class TestVisitorSimulation:
         )
         expect(fleet_page.fleet_list.locators.start_again).to_be_visible()
         expect(fleet_page.locators.fleet_map).to_be_visible()
-        # The rows are gone. The Redis keys are not asserted here: telemetry that was queued
-        # before the reset can still be written once the stop has deleted them (issue #149),
-        # so a check right after STOPPED would race the ingestor. That the stop deletes them is
-        # proven where nothing else writes: the API integration test of the stop
-        # (`test_stop_is_idempotent_and_clears_the_simulator_redis_and_the_rows`).
+        # The rows are gone, and so is the live state: what was still queued does not bring it
+        # back (issue #149).
         assert row_counts_of(skyhaul.db, first.namespace) == NO_ROWS
+        assert drone_state_keys_of(skyhaul.db, first.namespace) == 0
         ended = skyhaul.db.postgres.sandbox(first.namespace)
         assert ended is not None
         assert (ended.state, ended.drone_count) == ("STOPPED", FIRST_FLEET_SIZE)

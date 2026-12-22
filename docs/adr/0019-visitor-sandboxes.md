@@ -41,7 +41,7 @@ The public demo must let a stranger try the dispatcher UI in one click, without 
 
 **Telemetry**: sandbox drones keep state in Redis only (`drone:<id>`, already namespaced by the id). The ingestor skips the `telemetry` insert for drone ids whose namespace starts with `sb`; ACK/NACK still update `commands`, alerts still land in `alerts`.
 
-**Redis keys**: drone state keeps `drone:<id>`. New keys carry the namespace right after a fixed prefix so one `SCAN` per namespace finds them: `rl:sbx:<ns>:<bucket>` for limits. All names are built in `skyhaul_fleet_core.keys`.
+**Redis keys**: drone state keeps `drone:<id>`. New keys carry the namespace right after a fixed prefix so one `SCAN` per namespace finds them: `rl:sbx:<ns>:<bucket>` for limits. All names are built in `skyhaul_fleet_core.keys`. A stop first sets `stopped:<ns>` for 10 minutes, and the script with which the ingestor writes drone state does nothing while it exists: telemetry still queued at the stop brings no `drone:` key back (amended 2026-12-22, issue 149). A namespace is never reused, so the mark cannot hold a new run back.
 
 **Rate limits per sandbox**: commands 30/min, mission writes 20/min, faults 6/min, New simulation 5/hour per user, keyed by namespace (or user), not IP, so visitors behind one NAT do not starve each other. 429 with `Retry-After`.
 

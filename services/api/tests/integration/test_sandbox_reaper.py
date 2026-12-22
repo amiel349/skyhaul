@@ -23,7 +23,7 @@ from skyhaul_api.sandbox.control import FAULT_BODIES, FaultAction
 from skyhaul_api.sandbox.reaper import Reaper
 from skyhaul_contracts.message import format_ts
 from skyhaul_fleet_core.clock import FakeClock
-from skyhaul_fleet_core.keys import drone_state_key, sandbox_limit_pattern
+from skyhaul_fleet_core.keys import drone_state_key, sandbox_limit_pattern, stopped_namespace_key
 from skyhaul_fleet_core.models import (
     Feedback,
     RefreshToken,
@@ -236,6 +236,8 @@ def test_an_admins_idle_sandbox_is_expired_like_a_visitors_and_its_counters_go_t
     assert (stopped.state, stopped.error) == (S.STOPPED, "idle_expired")
     assert sandbox.namespace in sandboxes.control.resets
     assert not list(client.scan_iter(match=pattern))
+    # The ingestor writes no state of this namespace from here on (#149).
+    assert client.ttl(stopped_namespace_key(sandbox.namespace)) > 0
     client.close()
 
 

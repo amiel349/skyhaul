@@ -33,8 +33,9 @@ from skyhaul_contracts.v1 import (
     PositionPayload,
 )
 from skyhaul_fleet_core.db import make_engine, make_session_factory
-from skyhaul_fleet_core.keys import EVENTS_CHANNEL
+from skyhaul_fleet_core.keys import EVENTS_CHANNEL, stopped_namespace_key
 from skyhaul_fleet_core.models import Alert, Telemetry
+from skyhaul_fleet_core.namespaces import namespace_of
 from skyhaul_ingestor.consumer import EXIT_NO_QUEUE, Ingestor, build
 from skyhaul_ingestor.handlers import StateUpdate, handle
 from skyhaul_ingestor.state import StateWriter
@@ -207,6 +208,29 @@ def test_older_ts_never_overwrites_newer_state_and_one_event_per_drone_per_flush
     assert json.loads(message["data"])["data"]["state"]["position"]["lat"] == 1.0
     assert events.get_message(timeout=0.5) is None
     assert writer.write([pos(0.5, now - timedelta(seconds=5))], now) == 0
+
+
+def test_state_still_queued_when_a_sandbox_stops_does_not_come_back(
+    redis_client: redis.Redis, drone_id: str, stack: Stack
+) -> None:
+    """#149: the registry cache may take the stopped run's drones for registered for 30 s."""
+    writer = StateWriter(redis.Redis.from_url(stack.redis_url))
+    other = f"x{drone_id}"
+    now = datetime.now(UTC)
+
+    def pos(drone: str, after_s: float) -> tuple[str, StateUpdate]:
+        msg = position(drone, 1.0, now + timedelta(seconds=after_s))
+        return drone, StateUpdate("pos", msg.ts, msg.payload.model_dump(mode="json"))
+
+    assert writer.write([pos(drone_id, 0)], now) == 1
+    # What a stop does (SandboxManager._clear_redis).
+    redis_client.set(stopped_namespace_key(namespace_of(drone_id)), 1, ex=60)
+    redis_client.delete(f"drone:{drone_id}")
+
+    assert writer.write([pos(drone_id, 1), pos(other, 1)], now) == 1  # the other one's
+
+    assert not redis_client.exists(f"drone:{drone_id}")
+    assert redis_client.exists(f"drone:{other}")
 
 
 def test_live_mission_id_is_cleared_by_a_final_status_and_late_statuses_change_nothing(

@@ -37,8 +37,10 @@ from flask import Flask
 from psycopg.errors import UniqueViolation
 from skyhaul_fleet_core.keys import (
     EVENTS_CHANNEL,
+    STOPPED_NAMESPACE_TTL_S,
     namespace_drone_state_pattern,
     sandbox_limit_pattern,
+    stopped_namespace_key,
 )
 from skyhaul_fleet_core.models import (
     FAILED_SANDBOX_ERRORS,
@@ -485,7 +487,9 @@ class SandboxManager:
             session.commit()
 
     def _clear_redis(self, namespace: str) -> None:
-        """The namespace's ``drone:`` hashes and limiter keys (one SCAN each)."""
+        """The namespace's ``drone:`` hashes and limiter keys (one SCAN each).
+        The mark comes first: from then on the ingestor writes no state of the namespace."""
+        self._redis.set(stopped_namespace_key(namespace), 1, ex=STOPPED_NAMESPACE_TTL_S)
         for pattern in (namespace_drone_state_pattern(namespace), sandbox_limit_pattern(namespace)):
             batch: list[Any] = []
             for key in self._redis.scan_iter(match=pattern, count=REDIS_DELETE_BATCH):
