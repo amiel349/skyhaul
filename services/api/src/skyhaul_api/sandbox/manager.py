@@ -482,9 +482,7 @@ class SandboxManager:
                 raise
             log.warning("sandbox reset failed (%s); deleting the rows anyway", exc)
         self._clear_redis(namespace)
-        with self._sessions() as session:
-            tenancy.purge_namespace(session, namespace)
-            session.commit()
+        tenancy.purge_sandbox(self._sessions, namespace)
 
     def _clear_redis(self, namespace: str) -> None:
         """The namespace's ``drone:`` hashes and limiter keys (one SCAN each).
