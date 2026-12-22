@@ -9,6 +9,7 @@ test registers.
 
 from __future__ import annotations
 
+import json
 import secrets
 import threading
 import time
@@ -33,6 +34,7 @@ from skyhaul_contracts.topology import (
     declare_topology,
 )
 from skyhaul_fleet_core.clock import Clock
+from skyhaul_fleet_core.keys import EVENTS_CHANNEL
 from skyhaul_fleet_core.migrate import alembic_config
 from skyhaul_fleet_core.models import Drone
 from skyhaul_ingestor.config import IngestorConfig
@@ -42,6 +44,8 @@ from sqlalchemy.orm import Session
 from testcontainers.community.postgres import PostgresContainer
 from testcontainers.community.rabbitmq import RabbitMqContainer
 from testcontainers.community.redis import RedisContainer
+
+from tests.client.contract import api_contract
 
 REDIS_IMAGE = "redis:7.4-alpine"
 RABBITMQ_IMAGE = "rabbitmq:3.13-management-alpine"
@@ -140,6 +144,22 @@ class RunningIngestor:
         self.thread.join(timeout_s)
         assert not self.thread.is_alive(), "the ingestor did not stop"
         return self.result[0] if self.result else None
+
+
+@pytest.fixture(autouse=True)
+def published_events_match_the_contract(redis_client: redis.Redis) -> Iterator[None]:
+    """Every event the ingestor publishes in a test is one of the OpenAPI contract's server
+    events: the API passes them on to the browsers as they are."""
+    fence = secrets.token_hex(8)
+    with redis_client.pubsub() as channel:
+        channel.subscribe(EVENTS_CHANNEL)
+        assert channel.get_message(timeout=10), "Redis never confirmed the subscription"
+        yield
+        redis_client.publish(EVENTS_CHANNEL, fence)  # the channel delivers in order
+        while (message := channel.get_message(timeout=10)) and message["data"] != fence:
+            event = json.loads(message["data"])
+            api_contract().check_event(event["event"], event["data"])
+        assert message, "the fence never came: some events were not checked"
 
 
 type StartIngestor = Callable[..., RunningIngestor]

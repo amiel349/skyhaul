@@ -22,6 +22,7 @@ import redis
 from skyhaul_api.sandbox.control import FAULT_BODIES, ControlError, FaultAction
 from skyhaul_contracts.message import format_ts
 from skyhaul_fleet_core.keys import EVENTS_CHANNEL, drone_state_key
+from skyhaul_fleet_core.live_state import read_live_state
 
 WAIT_S: Final = 10.0
 
@@ -89,7 +90,7 @@ class FakeControl:
             drone_state_key(drone_id),
             mapping={"flight_state": '"LANDED"', "armed": "false", "last_heartbeat_at": now},
         )
-        state = {"flight_state": "LANDED", "armed": False, "last_heartbeat_at": json.loads(now)}
+        state = read_live_state(self._redis.hgetall(drone_state_key(drone_id)))
         event = {"event": "drone.state", "data": {"drone_id": drone_id, "state": state}}
         self._redis.publish(EVENTS_CHANNEL, json.dumps(event))
 

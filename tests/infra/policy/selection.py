@@ -22,6 +22,7 @@ from typing import Final
 
 import pytest
 
+from tests.client.contract import ContractError
 from tests.client.transport import ServerError
 from tests.infra.policy.quarantine import ISSUE_LINK_RE, QuarantineEntry, QuarantineState
 
@@ -33,7 +34,9 @@ TEST_ID_PROPERTY: Final = "skyhaul_test_id"
 """The node id as written: ``--dist loadgroup`` later appends ``@group`` to it."""
 SUITE_FIXTURES: Final = frozenset({"suite_namespace", "suite_actors"})
 RERUNS: Final = 2
-SERVER_ERROR: Final = rf"^{ServerError.__name__}: "
+DEFECTS: Final = (ServerError, ContractError)
+"""Failures of the system itself, which a passing rerun would hide."""
+NEVER_RETRIED: Final = rf"^({'|'.join(defect.__name__ for defect in DEFECTS)}): "
 """What pytest-rerunfailures matches against ``"<type>: <message>"``. A pattern, not the
 class: only 16.7 takes a class, and every version takes a pattern."""
 UNIT_TESTS: Final = "tests/infra_tests/"
@@ -69,6 +72,15 @@ class SelectionPlugin:
         self._retries = retries
         self._test_timeout = test_timeout
         self._canary = canary
+
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_runtest_makereport(self, call: pytest.CallInfo[None]) -> None:
+        """Failures raised together (at a close, or by several fixtures) arrive as a group,
+        and pytest-rerunfailures looks at a failure and its cause, never inside a group. So a
+        group with a defect names it as its cause."""
+        failure = call.excinfo.value if call.excinfo else None
+        if isinstance(failure, BaseExceptionGroup) and (defect := _first_defect(failure)):
+            failure.__cause__ = defect
 
     # tryfirst: all collected items are still here, before -k and -m deselect any.
     @pytest.hookimpl(tryfirst=True)
@@ -122,7 +134,7 @@ class SelectionPlugin:
             # pytest-rerunfailures' marker. A pass after a rerun is reported as flaky. An
             # unexpected 5xx is a server bug, not a flake: it fails at once (run 49495716496
             # hid one behind a passing rerun, issue #319).
-            item.add_marker(pytest.mark.flaky(reruns=RERUNS, rerun_except=SERVER_ERROR))
+            item.add_marker(pytest.mark.flaky(reruns=RERUNS, rerun_except=NEVER_RETRIED))
 
 
 def _leave_out_canaries(config: pytest.Config, items: list[pytest.Item]) -> None:
@@ -185,3 +197,13 @@ def _leave_out(item: pytest.Item, state: QuarantineState, why: str) -> None:
 
 def default_quarantine_file(root: Path) -> Path:
     return root / "tests" / "quarantine.yaml"
+
+
+def _first_defect(group: BaseExceptionGroup[BaseException]) -> BaseException | None:
+    for failure in group.exceptions:
+        if isinstance(failure, BaseExceptionGroup):
+            if defect := _first_defect(failure):
+                return defect
+        elif isinstance(failure, DEFECTS):
+            return failure
+    return None

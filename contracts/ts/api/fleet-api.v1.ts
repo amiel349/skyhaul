@@ -799,7 +799,7 @@ export interface components {
             mission_id: components["schemas"]["Uuid"] | null;
             link: components["schemas"]["LinkState"];
             /** @description Cruise speed in m/s for the time to destination (contracts/eta/README.md): the speed of the drone's last accepted SET_SPEED, else the simulator default 10. Not the instant ground speed. */
-            cruise_mps?: number;
+            cruise_mps: number;
             last_heartbeat_at: string | null;
             last_seen_at: string | null;
             ts: components["schemas"]["Timestamp"] | null;
@@ -830,7 +830,8 @@ export interface components {
             ts: components["schemas"]["Timestamp"];
             /** Format: date-time */
             received_at: string;
-            correlation_id: components["schemas"]["Uuid"];
+            /** @description The id of the command that caused the message. Null when the drone sent it by itself: always for BATTERY and ALERT. */
+            correlation_id: components["schemas"]["Uuid"] | null;
             /** @description The message payload as defined in contracts/schemas/v1/telemetry (TS types in @skyhaul/contracts). */
             payload: Record<string, never>;
         };

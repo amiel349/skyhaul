@@ -9,19 +9,24 @@ match a wait nor fill the buffer.
 before an action misses nothing the action causes. It never reconnects: what was pushed while
 it was away would be lost, so a disconnect fails the waits, and the test at teardown, unless
 the test said the server may end it (``allow_disconnect``: the expiry sweep, a restart).
+
+Each event it hears is checked against the contract; one that breaks it fails the waits and the
+close with a ``ContractError``.
 """
 
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Final, Protocol
 
 import socketio
 import websocket
 
-from tests.client.events.mailbox import Mailbox
+from tests.client.contract import ApiContract, ContractError, api_contract
+from tests.client.events.mailbox import Mailbox, MailboxBrokenError
 from tests.client.framework_log import FrameworkLog
 from tests.client.models import FINAL_COMMAND_STATUSES, Command
 from tests.client.transport import TokenSource
@@ -162,6 +167,7 @@ class EventListener:
         connect_timeout: float,
         capacity: int = CAPACITY,
         every_sandbox: bool = False,
+        contract: ApiContract | None = None,
     ) -> None:
         """``every_sandbox`` also hears every drone and event of a sandbox namespace: for an
         owner whose sandbox does not exist yet, and the server must route only their own."""
@@ -180,6 +186,8 @@ class EventListener:
         self._mailbox: Mailbox[Event] = Mailbox(
             capacity=capacity, redact=redact, summarize=Event.summary
         )
+        self._contract = contract or api_contract()
+        self._broke_contract: ContractError | None = None
         self._closing = False
         self._may_disconnect = False
         self._ended = threading.Event()
@@ -216,11 +224,12 @@ class EventListener:
         before this call or arrives within the event timeout."""
         if not self._hears(drone_id):
             raise ValueError(f"this listener does not listen for {drone_id}")
-        event = self._mailbox.wait_for(
-            lambda e: e.name == name and e.is_about(drone_id) and where(e.data),
-            description=description,
-            timeout=self._timeout if timeout is None else timeout,
-        )
+        with self._contract_first():
+            event = self._mailbox.wait_for(
+                lambda e: e.name == name and e.is_about(drone_id) and where(e.data),
+                description=description,
+                timeout=self._timeout if timeout is None else timeout,
+            )
         self._log.record(
             "event_awaited",
             name=name,
@@ -241,18 +250,20 @@ class EventListener:
         order, so what has not arrived before it never will."""
         if not self._hears(drone_id):
             raise ValueError(f"this listener does not listen for {drone_id}")
-        return tuple(
-            self._mailbox.arrived(
-                lambda e: e.name == name and e.is_about(drone_id) and where(e.data),
-                description=f"{name} of {drone_id}",
+        with self._contract_first():
+            return tuple(
+                self._mailbox.arrived(
+                    lambda e: e.name == name and e.is_about(drone_id) and where(e.data),
+                    description=f"{name} of {drone_id}",
+                )
             )
-        )
 
     def received(self, name: str) -> tuple[Event, ...]:
         """Every ``name`` event this listener kept so far, whatever its drone, in order of
         arrival: with ``every_sandbox``, what the server sent of any sandbox. Count after a
         fence, as with ``arrived``."""
-        return tuple(self._mailbox.arrived(lambda e: e.name == name, description=name))
+        with self._contract_first():
+            return tuple(self._mailbox.arrived(lambda e: e.name == name, description=name))
 
     def wait_for_command_end(self, sent: Command, *, timeout: float | None = None) -> Command:
         """The command as the first ``command.updated`` with a final status pushed it: the
@@ -293,8 +304,20 @@ class EventListener:
         """Disconnect. Raises if events were lost, even when no wait noticed."""
         self._closing = True
         self._client.disconnect()
+        if self._broke_contract:
+            raise self._broke_contract
         if problem := self._mailbox.problem:
             raise EventListenerError(self._redact(f"the event listener lost events: {problem}"))
+
+    @contextmanager
+    def _contract_first(self) -> Iterator[None]:
+        """An event that broke the contract is the failure, not the mailbox it broke."""
+        try:
+            yield
+        except MailboxBrokenError:
+            if self._broke_contract:
+                raise self._broke_contract from None
+            raise
 
     def _hears(self, drone_id: str) -> bool:
         if drone_id in self._drone_ids:
@@ -318,9 +341,16 @@ class EventListener:
                 return
             drone_id = data.get("drone_id")
             if isinstance(drone_id, str) and self._hears(drone_id):
-                self._mailbox.put(Event(name, drone_id, data))
+                event = Event(name, drone_id, data)
             elif drone_id is None and self._hears_namespace(data.get("namespace")):
-                self._mailbox.put(Event(name, "", data))
+                event = Event(name, "", data)
+            else:
+                return
+            self._contract.check_event(name, data)
+            self._mailbox.put(event)
+        except ContractError as broken:
+            self._broke_contract = self._broke_contract or broken
+            self._mailbox.fail(str(broken))
         except Exception as exc:
             self._mailbox.fail(f"handling {name} failed: {type(exc).__name__}")
 

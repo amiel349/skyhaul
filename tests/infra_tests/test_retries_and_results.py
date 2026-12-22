@@ -99,11 +99,39 @@ def test_a_flaky_fixture_makes_the_test_flaky(project: Project, workers: list[st
 SERVER_ERRORS = (
     FIRST_TIME
     + """
+from tests.client.contract import ContractError
 from tests.client.transport import ApiError, ServerError
+import pytest
+
+def test_contract_error_once():
+    if first_time("contract"):
+        raise ContractError("GET /api/v1/alerts -> 200: items.0: no raised_at")
 
 def test_server_error_once():
     if first_time("server"):
         raise ServerError("POST", "/api/v1/sandbox", 500, "internal_error", "boom", "c-1")
+
+@pytest.fixture
+def events():
+    yield
+    if first_time("events"):
+        raise ExceptionGroup("live events were lost", [ValueError(), ContractError("no id")])
+
+@pytest.fixture
+def actors():
+    yield
+    if first_time("actors"):
+        raise ServerError("DELETE", "/api/v1/users/1", 500, "internal_error", "boom", "c-3")
+
+def test_contract_error_in_a_group_once(events):
+    pass
+
+def test_two_fixtures_fail_once(actors, events):
+    pass
+
+def test_harmless_group_once():
+    if first_time("harmless"):
+        raise ExceptionGroup("closing failed", [ValueError()])
 
 def test_refusal_once():
     if first_time("refusal"):
@@ -112,7 +140,9 @@ def test_refusal_once():
 )
 
 
-def test_a_server_error_fails_at_once_while_a_refusal_is_retried(project: Project) -> None:
+def test_a_server_or_contract_error_fails_at_once_while_a_refusal_is_retried(
+    project: Project,
+) -> None:
     """A rerun hid a 500 from POST /sandbox (run 49495716496, issue #319)."""
     project.write("tests/e2e/api/test_server.py", SERVER_ERRORS)
 
@@ -120,7 +150,11 @@ def test_a_server_error_fails_at_once_while_a_refusal_is_retried(project: Projec
 
     found = {name: (r.outcome, r.attempts) for name, r in _results(project).items()}
     assert found == {
+        "test_contract_error_once": (Outcome.FAILED, 1),
         "test_server_error_once": (Outcome.FAILED, 1),
+        "test_contract_error_in_a_group_once": (Outcome.FAILED, 1),
+        "test_two_fixtures_fail_once": (Outcome.FAILED, 1),
+        "test_harmless_group_once": (Outcome.FLAKY, 2),
         "test_refusal_once": (Outcome.FLAKY, 2),
     }
 
