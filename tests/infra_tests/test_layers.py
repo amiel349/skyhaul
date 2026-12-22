@@ -189,9 +189,9 @@ def test_loading_the_client_loads_nothing_from_the_e2e_framework_or_a_service() 
 
 
 def test_the_check_reads_every_kind_of_import() -> None:
-    source = "import playwright.sync_api\nfrom tests.e2e.ui.infra.scope import BrowserScope\n"
+    source = "from tests.e2e.ui.infra.scope import BrowserScope\nimport playwright.sync_api\n"
 
-    assert imports_of(source) == {"playwright.sync_api", "tests.e2e.ui.infra.scope"}
+    assert imports_of(source) == {"tests.e2e.ui.infra.scope", "playwright.sync_api"}
 
 
 def test_the_check_refuses_a_browser_import_and_not_a_name_that_only_starts_alike() -> None:
