@@ -6,7 +6,7 @@ const io = vi.hoisted(() =>
 vi.mock("socket.io-client", () => ({ io }));
 
 import contract from "../../../contracts/openapi/fleet-api.v1.json";
-import { PUSH_HANDLERS } from "../../tests/fake-socket";
+import { closeFleetSocket as closeFake, fakeSocket, openFleetSocket as openFake, PUSH_HANDLERS, PUSH_SCHEMAS } from "../../tests/fake-socket";
 import { openFleetSocket, type FleetSocketHandlers } from "./socket";
 
 describe("fleet socket", () => {
@@ -180,12 +180,25 @@ describe("fleet socket", () => {
     openFleetSocket(() => "tok-1", handlers);
     const socketIoOwn = ["connect", "disconnect", "connect_error"];
     const listened = on.mock.calls.filter(([name]) => !socketIoOwn.includes(name as string));
-    const specEvents = Object.keys(contract["x-socketio"].server_events).sort();
+    const serverEvents = contract["x-socketio"].server_events;
+    const specEvents = Object.keys(serverEvents).sort();
 
     expect(listened.map(([name]) => name as string).sort()).toEqual(specEvents);
     expect(Object.keys(PUSH_HANDLERS).sort()).toEqual(specEvents);
     for (const [event, handler] of Object.entries(PUSH_HANDLERS)) {
       expect(on).toHaveBeenCalledWith(event, handlers[handler]);
     }
+    const payloads = Object.entries(PUSH_SCHEMAS).map(([event, name]) => [event, { $ref: `#/components/schemas/${name}` }]);
+    expect(Object.fromEntries(payloads)).toEqual(serverEvents);
+  });
+
+  it("the tests' fake socket delivers nothing after it is closed, like the real one", () => {
+    const onConnect = vi.fn();
+    openFake(() => "tok-1", { onConnect } as unknown as FleetSocketHandlers);
+    fakeSocket.connect();
+    closeFake();
+
+    expect(() => fakeSocket.connect()).toThrow("the socket is not open");
+    expect(onConnect).toHaveBeenCalledTimes(1);
   });
 });
