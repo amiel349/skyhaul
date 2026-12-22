@@ -4,12 +4,14 @@ quarantined as flaky, the Allure tool, and printing logs that may hold a secret.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 import yaml
+from coverage import CoverageData
 
 from tests.infra_tests.conftest import REPOSITORY, Project
 from tools import allure_report, safe_output
@@ -184,6 +186,74 @@ def test_the_merged_coverage_names_every_job_whose_data_is_missing(tmp_path: Pat
     }
     assert done.returncode == 1
     assert missing == {"unit", *(part["part"] for part in parts)}
+
+
+def test_the_merged_gate_runs_whenever_both_kinds_of_tests_passed() -> None:
+    workflow = yaml.safe_load((REPOSITORY / ".github/workflows/ci.yml").read_text())
+    steps = workflow["jobs"]["integration"]["steps"]
+    (gate,) = [step for step in steps if "ci-merged-coverage.sh" in step.get("run", "")]
+    (skipped,) = [step for step in steps if "No merged floors" in step.get("name", "")]
+    needed = "needs.changes.outputs.integration == 'true' && needs.python.result"
+
+    assert gate["if"] == f"{needed} == 'success'"
+    assert skipped["if"] == f"{needed} != 'success'"
+    assert gate["run"].splitlines()[-1] == ('scripts/ci-merged-coverage.sh "$RUNNER_TEMP/coverage"')
+
+
+PARTS = ("unit", "api", "drone_sim", "the rest")
+
+
+def _merged_gate(root: Path, lines: dict[str, list[int]], broken: str = "") -> int:
+    """The real scripts on a package of 10 statements, with the ``lines`` each part covered.
+    Its floors: 20% for the unit tests, 80% merged."""
+    package = root / "services/a/src/pkg_a/one.py"
+    package.parent.mkdir(parents=True)
+    package.write_text("".join(f"x{number} = {number}\n" for number in range(10)))
+    scripts = root / "scripts"
+    scripts.mkdir()
+    for name in ("ci-merged-coverage.sh", "check_coverage.py"):
+        shutil.copy(REPOSITORY / "scripts" / name, scripts)
+    (scripts / "coverage_floors.toml").write_text("[floors]\npkg_a = 20\n[merged]\npkg_a = 80\n")
+    for part in PARTS:
+        file = root / f"data/coverage-{part}/.coverage"
+        file.parent.mkdir(parents=True)
+        data = CoverageData(basename=str(file))
+        data.add_lines({str(package): lines[part]})
+        data.write()
+        data.close()
+        if part == broken:
+            file.write_bytes(file.read_bytes()[:100])
+    uv = root / "bin/uv"  # `uv run X` is X of this environment: the project here has no lock
+    uv.parent.mkdir()
+    uv.write_text('#!/bin/sh\nshift\nexec "$@"\n')
+    uv.chmod(0o755)
+    path = os.pathsep.join([str(uv.parent), str(Path(sys.executable).parent), os.environ["PATH"]])
+    return subprocess.run(
+        ["bash", "scripts/ci-merged-coverage.sh", "data"],  # noqa: S607
+        cwd=root,
+        env={"PATH": path},
+        capture_output=True,
+        check=False,
+    ).returncode
+
+
+ENOUGH = {"unit": [1, 2, 3], "api": [4, 5, 6], "drone_sim": [7, 8], "the rest": [9]}
+
+
+def test_the_merged_gate_adds_up_what_each_part_covered(tmp_path: Path) -> None:
+    assert _merged_gate(tmp_path, ENOUGH) == 0
+
+
+def test_the_merged_gate_fails_below_the_merged_floor_even_above_the_unit_floor(
+    tmp_path: Path,
+) -> None:
+    assert _merged_gate(tmp_path, {**ENOUGH, "api": []}) == 1
+
+
+def test_the_merged_gate_fails_on_data_it_cannot_read(tmp_path: Path) -> None:
+    everything = {part: list(range(1, 11)) for part in PARTS}
+
+    assert _merged_gate(tmp_path, everything, broken="drone_sim") != 0
 
 
 # --- is anything quarantined as flaky ------------------------------------------------------

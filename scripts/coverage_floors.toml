@@ -7,7 +7,9 @@
 #
 # Ratchet policy:
 # - Raise a floor in the same PR that raises a package's coverage: about 2 points below the new
-#   measured value, rounded down.
+#   measured value, rounded down. A [merged] floor also stays above what the unit tests reach
+#   alone, or it would not notice lost integration coverage: skyhaul_drone_sim (93.7 alone, 95.1
+#   merged) and skyhaul_mcp_sim (82.9, 84.0) get 1 point. skyhaul_contracts has no such gap.
 # - Never lower a floor without saying why in the PR description.
 # - A new package under services/ or contracts/ needs an entry in both tables and a path in
 #   [tool.coverage.run] source (pyproject.toml); the check fails without either.
@@ -26,10 +28,10 @@ skyhaul_ingestor = 61
 skyhaul_mcp_sim = 80
 
 [merged]
-skyhaul_api = 58
+skyhaul_api = 92
 skyhaul_contracts = 97
-skyhaul_copilot = 77
-skyhaul_drone_sim = 92
-skyhaul_fleet_core = 85
-skyhaul_ingestor = 61
-skyhaul_mcp_sim = 80
+skyhaul_copilot = 93
+skyhaul_drone_sim = 94
+skyhaul_fleet_core = 95
+skyhaul_ingestor = 91
+skyhaul_mcp_sim = 83
