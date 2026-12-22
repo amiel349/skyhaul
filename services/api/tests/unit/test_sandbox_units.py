@@ -33,7 +33,7 @@ from skyhaul_fleet_core.models import Sandbox, SandboxError, SandboxState
 from skyhaul_fleet_core.namespaces import is_reserved
 from skyhaul_fleet_core.settings import SettingsError
 
-AREA_FILE = Path(__file__).resolve().parents[3] / "contracts" / "geo" / "demo-area.v1.json"
+AREA_FILE = Path(__file__).resolve().parents[4] / "contracts" / "geo" / "demo-area.v1.json"
 AREA = geo.load_area(AREA_FILE)
 BASE_ENV = {
     "DATABASE_URL": "postgresql+psycopg://u@db/x",
@@ -278,7 +278,7 @@ def test_an_access_token_never_outlives_its_session_family() -> None:
     assert verify_claims(token, secret).expires_at <= family_end
 
 
-SIM_OPENAPI = Path(__file__).resolve().parents[2] / "drone_sim" / "openapi.yaml"
+SIM_OPENAPI = Path(__file__).resolve().parents[3] / "drone_sim" / "openapi.yaml"
 FAULT_EXAMPLES = AREA_FILE.parents[1] / "examples" / "api" / "SandboxFault"
 
 

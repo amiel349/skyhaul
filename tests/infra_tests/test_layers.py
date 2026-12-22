@@ -241,3 +241,13 @@ def test_the_rules_cover_every_layer() -> None:
         "tests/client/transport.py",
         "services/api/tests/api/conftest.py",
     } <= covered
+
+
+def test_every_test_below_e2e_sits_in_the_folder_of_its_layer() -> None:
+    loose = [
+        path.relative_to(REPOSITORY).as_posix()
+        for pattern in ("services/*/tests/test_*.py", "contracts/tests/test_*.py")
+        for path in REPOSITORY.glob(pattern)
+    ]
+
+    assert loose == []

@@ -24,7 +24,7 @@ from skyhaul_fleet_core.missions import live_alerts
 from sqlalchemy import Select
 from sqlalchemy.dialects import postgresql
 
-EXAMPLES = Path(__file__).resolve().parents[3] / "contracts" / "examples" / "api"
+EXAMPLES = Path(__file__).resolve().parents[4] / "contracts" / "examples" / "api"
 REQUESTS = EXAMPLES / "AlertRemoveRequest"
 
 

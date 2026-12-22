@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parents[3] / "deploy/redis/start.sh"
+SCRIPT = Path(__file__).resolve().parents[4] / "deploy/redis/start.sh"
 
 
 @pytest.fixture

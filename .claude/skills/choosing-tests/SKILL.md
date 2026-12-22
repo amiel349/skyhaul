@@ -15,9 +15,9 @@ The design and the move plan: `docs/architecture/test-architecture.md`.
 |---|---|---|---|
 | **Python unit** | one function, class or handler: rules, state machines, the role table, codec | `services/*/tests/unit/`, `contracts/tests/unit/` | `make test` (`pytest -m "not integration"`) |
 | **Concurrency** | thread-safety of shared state (jobs board, outbox, shutdown) | `services/drone_sim/tests/concurrency/` | `make test`; run 3 times, not 10 |
-| **Contract** | the shape agreed between parts: JSON Schemas and their golden examples, the OpenAPI spec equals the app, generated types and routes, no drift | `contracts/tests/`, `test_openapi_spec.py` | `make contracts-check`, `make openapi-check` |
+| **Contract** | the shape agreed between parts: JSON Schemas and their golden examples, the OpenAPI spec equals the app, generated types and routes, no drift | `contracts/tests/contract/`, `services/api/tests/contract/` (the spec equals the app) | `make contracts-check`, `make openapi-check` |
 | **Integration** | **production functions and classes, called directly**, against real Postgres, RabbitMQ or Redis (Testcontainers). Only what a request cannot show | `services/*/tests/integration/`, marker `integration` | `make test-integration` (needs Docker) |
-| **API** | **one service's HTTP and Socket.IO interface, through requests only**: every rule of every endpoint | `services/*/tests/api/` (see "Where a test goes today"), marker `integration` | `make test-integration` |
+| **API** | **one service's HTTP and Socket.IO interface, through requests only**: every rule of every endpoint | `services/*/tests/api/` (a folder per domain), marker `integration` | `make test-integration` |
 | **API E2E** | a flow across deployed services with no browser, and the edge (nginx, CSP, body limit) | `tests/api/` | `make e2e` |
 | **UI E2E** | a critical journey through the real browser and the real stack | `tests/ui/`, Playwright | `make e2e` |
 | **Web unit** | a Pinia store, composable or pure function (merge rules, filters, validation) | next to the source, `*.test.ts` (jsdom) | `pnpm test` in `web/` |
@@ -62,12 +62,10 @@ If a behaviour seems to need layer 8, first ask whether layers 3, 5 and 7 alread
 
 ## Where a test goes today
 
-The move is in progress (`docs/architecture/test-architecture.md`, phases 2 to 6). Until a target folder exists, use the interim home. The boundaries above apply now, wherever the file sits.
+Every layer below E2E has its folder; no test file sits directly in `services/<svc>/tests/` (`tests/infra_tests/test_layers.py`). What is left of the move (`docs/architecture/test-architecture.md`, phase 6):
 
 | Layer | Target | Today, until it exists |
 |---|---|---|
-| Unit | `services/<svc>/tests/unit/` | `services/{api,copilot,fleet_core}/tests/test_*.py` where `unit/` is missing |
-| API | `services/<svc>/tests/api/<domain>/`, served app, `tests/client` client, its own `skyhaul` fixture | the fleet API has it (`services/api/tests/api/<domain>/`). Copilot and the simulator's control API get theirs in phase 4; until then their HTTP tests stay where they are |
 | API E2E / UI E2E | `tests/e2e/api/`, `tests/e2e/ui/` | `tests/api/`, `tests/ui/` |
 | Clock | an injected `Clock` | a short `Config` timeout plus a fence (phase 3 adds the clock) |
 
