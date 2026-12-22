@@ -102,7 +102,10 @@ def test_messages_queued_before_a_reset_are_never_published_after_it_returns() -
 
     resetting = threading.Thread(target=lambda: sim.reset("w1"))
     resetting.start()  # the publisher is stuck on its first message, checked before the reset
-    time.sleep(0.05)
+    deadline = time.monotonic() + 5
+    while sim.board.drones("w1"):  # the board is reset first, then the publisher is waited for
+        assert time.monotonic() < deadline, "the reset never reached the board"
+        time.sleep(0.001)
     gate.set()
     resetting.join(5)
     (connection,) = publishers.connections

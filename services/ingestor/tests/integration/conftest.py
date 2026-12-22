@@ -9,11 +9,7 @@ test registers.
 
 from __future__ import annotations
 
-import os
 import secrets
-import socket
-import subprocess
-import sys
 import threading
 import time
 from collections import Counter
@@ -30,7 +26,12 @@ from pg_support import roles_postgres
 from pydantic import BaseModel
 from skyhaul_contracts.codec import Codec
 from skyhaul_contracts.message import Message
-from skyhaul_contracts.topology import TELEMETRY_EXCHANGE, declare_ingestor_queue, declare_topology
+from skyhaul_contracts.topology import (
+    INGESTOR_QUEUE,
+    TELEMETRY_EXCHANGE,
+    declare_ingestor_queue,
+    declare_topology,
+)
 from skyhaul_fleet_core.clock import Clock
 from skyhaul_fleet_core.migrate import alembic_config
 from skyhaul_fleet_core.models import Drone
@@ -149,7 +150,10 @@ def start_ingestor(stack: Stack, tmp_path: Path) -> Iterator[StartIngestor]:
     started: list[RunningIngestor] = []
 
     def start(
-        ingestor: Ingestor | None = None, clock: Clock | None = None, **changes: Any
+        ingestor: Ingestor | None = None,
+        clock: Clock | None = None,
+        queue: str = INGESTOR_QUEUE,
+        **changes: Any,
     ) -> RunningIngestor:
         """A running ingestor. With a ``FakeClock`` no job is due until the test advances it,
         so the test decides when a batch flushes and a watchdog looks."""
@@ -159,7 +163,7 @@ def start_ingestor(stack: Stack, tmp_path: Path) -> Iterator[StartIngestor]:
 
         def target() -> None:
             try:
-                result.append(run(config, stop, ingestor, clock))
+                result.append(run(config, stop, ingestor, clock, queue))
             except Exception as exc:  # a test's injected crash
                 errors.append(exc)
 
@@ -194,35 +198,6 @@ def publish(stack: Stack) -> Iterator[Callable[[Message[BaseModel] | bytes, str]
     connection.close()
 
 
-@pytest.fixture
-def start_sim(stack: Stack, tmp_path: Path) -> Iterator[Callable[[list[str]], None]]:
-    """The real simulator as a subprocess, seeded with the given drones."""
-    processes: list[subprocess.Popen[bytes]] = []
-
-    def start(drones: list[str]) -> None:
-        env = {
-            "PATH": os.environ.get("PATH", ""),
-            "RABBITMQ_HOST": stack.amqp.host,
-            "RABBITMQ_PORT": str(stack.amqp.port),
-            "RABBITMQ_USER": stack.amqp_user,
-            "RABBITMQ_PASSWORD": stack.amqp_password,
-            "SIM_DRONES": ",".join(drones),
-            "SIM_CONTROL_TOKEN": secrets.token_hex(32),
-            "SIM_CONTROL_PORT": str(_free_port()),
-        }
-        log = (tmp_path / "sim.log").open("wb")
-        processes.append(
-            subprocess.Popen(
-                [sys.executable, "-m", "skyhaul_drone_sim"], env=env, stderr=log, stdout=log
-            )
-        )
-
-    yield start
-    for process in processes:
-        process.terminate()
-        process.wait(15)
-
-
 def wait_until[T](probe: Callable[[], T], timeout_s: float = 20.0, what: str = "condition") -> T:
     deadline = time.monotonic() + timeout_s
     while True:
@@ -231,10 +206,3 @@ def wait_until[T](probe: Callable[[], T], timeout_s: float = 20.0, what: str = "
             return value
         assert time.monotonic() < deadline, f"timed out waiting for {what}"
         time.sleep(0.1)
-
-
-def _free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port: int = sock.getsockname()[1]
-        return port

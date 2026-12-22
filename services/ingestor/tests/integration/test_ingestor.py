@@ -1,11 +1,10 @@
-"""The ingestor against real Postgres, Redis and RabbitMQ (#27), the simulator as a source.
+"""The ingestor against real Postgres, Redis and RabbitMQ (#27). The test publishes what
+a drone would, through the Codec; that the simulator's own telemetry arrives is the E2E suite's.
 
 Deferred tests (light test mode; #19 owns the load ones):
 - Throughput at 200 drones, prefetch tuning, poison-message flood, restart mid-batch under
   load, Redis down while Postgres is up (#19).
 - A real SIGTERM to a subprocess ingestor (last flush, exit 0) and the broker-loss exit 1.
-- MISSION_STATUS and ALERT emitted by the simulator itself (here they are published by the
-  test through the Codec); the API E2E suite covers the simulator flow end to end.
 - The registry cache seeing a soft delete only after its 30 s TTL.
 """
 
@@ -16,31 +15,27 @@ import threading
 import uuid
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pika
 import pytest
 import redis
 from pydantic import BaseModel
-from sim_support.command_client import CommandClient
 from skyhaul_contracts.codec import Codec
 from skyhaul_contracts.message import Message
 from skyhaul_contracts.topology import DEAD_LETTER_QUEUE
 from skyhaul_contracts.types import MessageType
 from skyhaul_contracts.v1 import (
     AlertPayload,
-    ArmPayload,
     BatteryPayload,
     MissionStatusPayload,
     PositionPayload,
-    TakeoffPayload,
 )
 from skyhaul_fleet_core.db import make_engine, make_session_factory
 from skyhaul_fleet_core.keys import EVENTS_CHANNEL
 from skyhaul_fleet_core.models import Alert, Telemetry
-from skyhaul_ingestor import consumer
-from skyhaul_ingestor.batch import Flusher
-from skyhaul_ingestor.consumer import EXIT_NO_QUEUE
+from skyhaul_ingestor.consumer import EXIT_NO_QUEUE, Ingestor, build
 from skyhaul_ingestor.handlers import StateUpdate, handle
 from skyhaul_ingestor.state import StateWriter
 from skyhaul_ingestor.watchdog import Retention
@@ -52,6 +47,7 @@ from .conftest import Stack, StartIngestor, wait_until
 pytestmark = pytest.mark.integration
 
 codec = Codec()
+EXAMPLES = Path(__file__).resolve().parents[4] / "contracts/examples/v1"
 type Publish = Callable[[Message[BaseModel] | bytes, str], None]
 
 
@@ -78,11 +74,9 @@ def position(drone_id: str, lat: float, ts: datetime) -> Message[BaseModel]:
 def test_missing_queue_makes_the_ingestor_exit_with_a_clear_error_and_declare_nothing(
     stack: Stack,
     start_ingestor: StartIngestor,
-    monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    monkeypatch.setattr(consumer, "INGESTOR_QUEUE", "ingestor.missing")
-    assert start_ingestor().close() == EXIT_NO_QUEUE
+    assert start_ingestor(queue="ingestor.missing").close() == EXIT_NO_QUEUE
     assert "ingestor.missing does not exist" in caplog.text
     connection = pika.BlockingConnection(stack.amqp)
     with pytest.raises(pika.exceptions.ChannelClosedByBroker):
@@ -90,14 +84,19 @@ def test_missing_queue_makes_the_ingestor_exit_with_a_clear_error_and_declare_no
     connection.close()
 
 
-def test_simulated_drone_telemetry_lands_in_postgres_and_redis_on_one_thread(
-    stack: Stack,
+def example(type: MessageType, drone_id: str) -> Message[BaseModel]:
+    """The contract's example of what a drone sends, as ``drone_id`` sends it now."""
+    payload = codec.decode((EXAMPLES / type.value / "valid/minimal.json").read_bytes()).payload
+    return codec.new(type, drone_id, payload, None, ts=datetime.now(UTC))
+
+
+def test_a_drones_telemetry_lands_in_postgres_and_redis_on_one_thread(
     engine: Engine,
     redis_client: redis.Redis,
     register: Callable[[str], None],
     drone_id: str,
     start_ingestor: StartIngestor,
-    start_sim: Callable[[list[str]], None],
+    publish: Publish,
 ) -> None:
     stranger = drone_id.replace("-d001", "-d002")
     register(drone_id)
@@ -105,24 +104,21 @@ def test_simulated_drone_telemetry_lands_in_postgres_and_redis_on_one_thread(
     events.subscribe(EVENTS_CHANNEL)
     baseline = threading.active_count()
     running = start_ingestor()
-    start_sim([drone_id, stranger])
-    with CommandClient(stack.amqp) as client:
-        client.watch(drone_id)
-        client.wait_reply(client.send(MessageType.ARM, drone_id, ArmPayload()).msg_id, 30)
-        takeoff = client.send(MessageType.TAKEOFF, drone_id, TakeoffPayload(altitude_m=20.0))
-        client.wait_reply(takeoff.msg_id)
+    for type in (MessageType.HEARTBEAT, MessageType.POSITION, MessageType.BATTERY):
+        publish(example(type, stranger), "")
+        publish(example(type, drone_id), "")
 
-    stored = wait_until(lambda: rows(engine, drone_id, "POSITION"), what="POSITION rows")
-    wait_until(lambda: rows(engine, drone_id, "BATTERY"), timeout_s=15, what="BATTERY rows")
+    # The queue is in order: once the last message is stored, every one before it was handled.
+    wait_until(lambda: rows(engine, drone_id, "BATTERY"), what="BATTERY rows")
     state = wait_until(
         lambda: (s := redis_client.hgetall(f"drone:{drone_id}")) and "battery_pct" in s and s,
         what="latest state",
     )
     assert threading.active_count() == baseline + 1  # the ingestor thread, nothing else
-    row = stored[0]
+    (row,) = rows(engine, drone_id, "POSITION")
     assert row.received_at >= row.ts - timedelta(seconds=5)
     assert set(row.payload) >= {"lat", "lon", "altitude_m"}
-    assert {r.type for r in rows(engine, drone_id)} <= {"POSITION", "BATTERY"}  # no HEARTBEAT
+    assert {r.type for r in rows(engine, drone_id)} == {"POSITION", "BATTERY"}  # no HEARTBEAT
     assert {"flight_state", "lat", "last_heartbeat_at", "link"} <= set(state)
     assert json.loads(state["link"]) == "UP"
     assert rows(engine, stranger) == []
@@ -265,6 +261,28 @@ class Crash(Exception):
     """Stands in for the process dying after the commit, before the ack."""
 
 
+class _DeadChannel:
+    def basic_ack(self, *_: Any, **__: Any) -> None:
+        raise Crash
+
+
+class DiesBeforeItsAck(Ingestor):
+    """A real ingestor whose process dies at its first ack: the flush before it is done."""
+
+    def __init__(self, real: Ingestor) -> None:
+        self._real = real
+        self.batch, self.counters = real.batch, real.counters
+
+    def on_message(self, channel: Any, method: Any, properties: Any, body: bytes) -> None:
+        self._real.on_message(channel, method, properties, body)
+
+    def tick(self, _channel: Any) -> None:
+        self._real.tick(_DeadChannel())
+
+    def flush(self, _channel: Any) -> bool:
+        return self._real.flush(_DeadChannel())
+
+
 def test_crash_between_commit_and_ack_redelivers_without_a_duplicate_row(
     stack: Stack,
     engine: Engine,
@@ -272,24 +290,14 @@ def test_crash_between_commit_and_ack_redelivers_without_a_duplicate_row(
     drone_id: str,
     start_ingestor: StartIngestor,
     publish: Publish,
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     register(drone_id)
-    real_flush = Flusher.flush
-
-    def crash(_tag: int) -> None:
-        raise Crash
-
-    def flush_then_crash(self: Flusher, batch: Any, _ack: Callable[[int], None]) -> None:
-        real_flush(self, batch, crash)
-
-    monkeypatch.setattr(Flusher, "flush", flush_then_crash)
-    first = start_ingestor()
+    first = start_ingestor(DiesBeforeItsAck(build(stack.config(tmp_path))))
     for pct in (90.0, 80.0, 70.0):
         publish(battery(drone_id, pct), "")
     wait_until(lambda: first.errors, what="the injected crash")
     first.thread.join(5)
-    monkeypatch.undo()
     assert len(rows(engine, drone_id)) == 3  # committed, never acked
 
     second = start_ingestor()

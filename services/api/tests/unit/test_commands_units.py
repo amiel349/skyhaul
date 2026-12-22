@@ -267,10 +267,12 @@ def test_a_broker_that_never_confirms_resolves_expired_within_the_deadline_and_s
     started = time.monotonic()
     outcome = publisher.submit(*takeoff()).result(timeout=publisher.deadline_s + 1)
     elapsed = time.monotonic() - started
-    time.sleep(0.6)  # past the deadline: no retry, no reconnect-and-resend
-    publisher.stop()
+    # A fence: one thread publishes in order, so a retry of the first would come before this.
+    after = publisher.submit(*takeoff()).result(timeout=publisher.deadline_s + 1)
 
     assert outcome is Outcome.EXPIRED  # the service maps it to FAILED and 503
     assert elapsed < publisher.deadline_s + 0.5
-    assert len(channel.published) == 1
+    assert after is Outcome.CONFIRMED
+    assert len(channel.published) == 2  # no retry, no reconnect-and-resend
+    assert len(connections) == 2
     assert not connections[0].is_open  # aborted: no confirm can arrive afterwards

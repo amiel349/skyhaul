@@ -10,8 +10,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Any
 
 import pytest
@@ -22,9 +21,8 @@ from skyhaul_api.auth.passwords import hash_password
 from skyhaul_api.auth.visitors import visitor_email
 from skyhaul_api.commands.routes import PUBLISHER_KEY
 from skyhaul_api.config import Config
-from skyhaul_api.database import SESSIONS_KEY
 from skyhaul_api.realtime import stop_realtime
-from skyhaul_api.sandbox import REAPER_KEY, SANDBOX_KEY, init_sandboxes, stop_sandboxes
+from skyhaul_api.sandbox import REAPER_KEY, SANDBOX_KEY, stop_sandboxes
 from skyhaul_api.sandbox.manager import SandboxManager
 from skyhaul_api.sandbox.reaper import Reaper
 from skyhaul_fleet_core.clock import Clock
@@ -73,72 +71,34 @@ def make_app() -> Iterator[Callable[..., Flask]]:
 
 @dataclass(frozen=True)
 class Sandboxes:
-    """Sandboxes switched on in an app for one test, with a fake simulator."""
+    """An app of the test's own with sandboxes on, and a fake simulator."""
 
+    app: Flask
     manager: SandboxManager
     control: FakeControl
     reaper: Reaper
 
-    def settle(self) -> None:
-        """Wait until every start and stop the test began has finished (no sleeping)."""
-        assert self.manager.worker.drain(WORKER_DRAIN_S), "sandbox jobs did not finish"
 
-
-@contextmanager
-def switch_on_sandboxes(
-    app: Flask, stack: Stack, monkeypatch: pytest.MonkeyPatch, **settings: object
-) -> Iterator[Sandboxes]:
-    """``SANDBOX_ENABLED`` for ``app`` with a ``FakeControl``. The reaper thread waits an hour
-    (tests call ``run_once``). Every sandbox left live by an earlier test is ended first, so
-    the capacity sum starts at 0."""
+@pytest.fixture
+def sandboxes(stack: Stack, make_app: Callable[..., Flask]) -> Iterator[Sandboxes]:
+    """``SANDBOX_ENABLED``, with a ``FakeControl``. The reaper thread waits an hour (tests call
+    ``run_once``). Every sandbox left live by an earlier test is ended first, so the capacity
+    sum starts at 0."""
     _end_live_sandboxes(stack)
-    config = replace(
-        app.extensions["skyhaul.config"],
-        **{
-            "sandbox_enabled": True,
-            "sandbox_reaper_s": 3600,
-            "sandbox_heartbeat_timeout_s": HEARTBEAT_TIMEOUT_S,
-            **settings,
-        },
-    )
-    monkeypatch.setitem(app.extensions, "skyhaul.config", config)
     control = FakeControl(stack.redis_url)
-    manager = init_sandboxes(
-        app,
-        config,
-        app.extensions["skyhaul.engine"],
-        app.extensions[SESSIONS_KEY],
-        app.extensions["skyhaul.redis"],
-        control,
+    config = stack.config(
+        sandbox_enabled=True,
+        sandbox_reaper_s=3600,
+        sandbox_heartbeat_timeout_s=HEARTBEAT_TIMEOUT_S,
     )
-    try:
-        yield Sandboxes(manager, control, app.extensions[REAPER_KEY])
-    finally:
-        control.release()
-        manager.worker.drain(WORKER_DRAIN_S)
-        stop_sandboxes(app)
-        app.extensions.pop(SANDBOX_KEY, None)
-        app.extensions.pop(REAPER_KEY, None)
-        control.close()
-        _end_live_sandboxes(stack)
-
-
-@pytest.fixture
-def sandbox_settings(request: pytest.FixtureRequest) -> dict[str, object]:
-    """Config values for ``sandboxes``; a test sets them with
-    ``@pytest.mark.parametrize("sandbox_settings", [{...}], indirect=True)``."""
-    return dict(getattr(request, "param", {}))
-
-
-@pytest.fixture
-def sandboxes(
-    api_app: Flask,
-    stack: Stack,
-    monkeypatch: pytest.MonkeyPatch,
-    sandbox_settings: dict[str, object],
-) -> Iterator[Sandboxes]:
-    with switch_on_sandboxes(api_app, stack, monkeypatch, **sandbox_settings) as on:
-        yield on
+    app = make_app(config, sandbox_control=control)
+    manager = app.extensions[SANDBOX_KEY]
+    yield Sandboxes(app, manager, control, app.extensions[REAPER_KEY])
+    control.release()
+    manager.worker.drain(WORKER_DRAIN_S)
+    stop_sandboxes(app)  # before its fake simulator closes; ``make_app`` may stop it again
+    control.close()
+    _end_live_sandboxes(stack)
 
 
 def _end_live_sandboxes(stack: Stack) -> None:

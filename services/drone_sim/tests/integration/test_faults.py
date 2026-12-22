@@ -35,13 +35,11 @@ def test_link_loss_silences_the_drone_then_link_restored_and_heartbeats_resume(
     start_sim: StartSim, client: CommandClient, broker: Broker
 ) -> None:
     sim = start_sim([])
-    (drone,) = sim.control.spawn(f"f{secrets.token_hex(4)}", 1)
+    (drone,) = sim.control.spawn(f"f{secrets.token_hex(4)}")
     client.watch(drone)
     client.wait_for(from_drone(drone, MessageType.HEARTBEAT), timeout_s=10)
 
-    fault = sim.control.call(
-        "POST", f"/drones/{drone}/faults", {"kind": "LINK_LOSS", "duration_s": 3}
-    )
+    sim.control.add_fault(drone, "LINK_LOSS", duration_s=3)
     client.pump(0.3)  # a heartbeat already on its way when the fault landed
     start = len(client.received)
     arm = client.send(MessageType.ARM, drone, ArmPayload())
@@ -53,7 +51,6 @@ def test_link_loss_silences_the_drone_then_link_restored_and_heartbeats_resume(
     beat = len(client.received)
     client.pump(1.5)
 
-    assert fault.status == 201
     assert during == []  # no telemetry and no reply to the ARM
     assert restored.payload.code == "LINK_RESTORED"
     assert restored.payload.severity == "INFO"
@@ -72,12 +69,10 @@ def test_reply_delay_holds_one_drones_reply_and_not_the_others(
     start_sim: StartSim, client: CommandClient
 ) -> None:
     sim = start_sim([])
-    slow, fast = sim.control.spawn(f"f{secrets.token_hex(4)}", 2)
+    slow, fast = sim.control.spawn(f"f{secrets.token_hex(4)}", count=2)
     client.watch(slow)
     client.watch(fast)
-    fault = sim.control.call(
-        "POST", f"/drones/{slow}/faults", {"kind": "REPLY_DELAY", "delay_s": 1.5}
-    )
+    sim.control.add_fault(slow, "REPLY_DELAY", delay_s=1.5)
 
     sent_at = time.monotonic()
     slow_arm = client.send(MessageType.ARM, slow, ArmPayload())
@@ -87,6 +82,5 @@ def test_reply_delay_holds_one_drones_reply_and_not_the_others(
     client.wait_reply(slow_arm.msg_id)
     slow_at = time.monotonic()
 
-    assert fault.status == 201
     assert fast_at - sent_at < 1.0
     assert slow_at - sent_at >= 1.5

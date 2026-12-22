@@ -10,14 +10,19 @@ import socket
 import subprocess
 import sys
 import time
-import urllib.request
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import httpx
 import pika
 import pytest
 from testcontainers.community.rabbitmq import RabbitMqContainer
+
+from tests.client.domains.simulator import SimulatorApi
+from tests.client.framework_log import FrameworkLog
+from tests.client.redaction import Redactor
+from tests.client.transport import HttpTransport, TransportError
 
 # Same tag as deploy/compose.yaml.
 RABBITMQ_IMAGE = "rabbitmq:3.13-management-alpine"
@@ -92,16 +97,19 @@ def sim(broker: Broker, tmp_path: Path) -> Iterator[Sim]:
 
 def _wait_healthy(process: subprocess.Popen[bytes], url: str, log: Path) -> None:
     deadline = time.monotonic() + READY_TIMEOUT_S
-    while True:
-        assert process.poll() is None, log.read_text()
-        try:
-            with urllib.request.urlopen(f"{url}/healthz", timeout=1) as response:  # noqa: S310
-                if response.status == 200:
-                    return
-        except OSError:
-            pass
-        assert time.monotonic() < deadline, "the simulator never became healthy"
-        time.sleep(0.1)
+    with httpx.Client(base_url=url, timeout=1) as client:
+        control = SimulatorApi(HttpTransport(client, FrameworkLog(Redactor())))
+        while not _healthy(control):
+            assert process.poll() is None, log.read_text()
+            assert time.monotonic() < deadline, "the simulator never became healthy"
+            time.sleep(0.1)
+
+
+def _healthy(control: SimulatorApi) -> bool:
+    try:
+        return control.healthy()
+    except TransportError:  # not listening yet
+        return False
 
 
 def _free_port() -> int:

@@ -394,6 +394,14 @@ class Skyhaul:
         return Credentials(email, self.redactor.secret(password))
 
     @contextmanager
+    def sessions_sending(self, headers: Mapping[str, str]) -> Iterator[ApiSessions]:
+        """Sessions whose every request also carries ``headers``: what nginx adds in front."""
+        with httpx.Client(
+            base_url=self.url, timeout=REQUEST_TIMEOUT_S, headers=dict(headers)
+        ) as client:
+            yield ApiSessions(client, self.log, self.redactor)
+
+    @contextmanager
     def database(self) -> Iterator[Session]:
         """A session as the owner, for fixtures and for what only the database shows."""
         with Session(self._engine, expire_on_commit=False) as session:

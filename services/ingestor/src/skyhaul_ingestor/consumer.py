@@ -140,8 +140,9 @@ def run(
     stop: threading.Event,
     ingestor: Ingestor | None = None,
     clock: Clock | None = None,
+    queue: str = INGESTOR_QUEUE,
 ) -> int:
-    """Consume until ``stop`` is set. Exits 2 if the queue is missing, 1 if the broker is
+    """Consume ``queue`` until ``stop`` is set. Exits 2 if the queue is missing, 1 if the broker is
     lost (unacked messages go back to the queue; the restart policy brings us back).
     ``clock`` times the loop and, when ``ingestor`` is not given, every periodic job."""
     clock = clock or SystemClock()
@@ -159,11 +160,11 @@ def run(
         return EXIT_BROKER
     try:
         channel = connection.channel()
-        if not _queue_exists(channel):
+        if not _queue_exists(channel, queue):
             return EXIT_NO_QUEUE
         channel.basic_qos(prefetch_count=PREFETCH)
-        channel.basic_consume(INGESTOR_QUEUE, ingestor.on_message, auto_ack=False)
-        log.info("consuming telemetry", extra={"queue": INGESTOR_QUEUE})
+        channel.basic_consume(queue, ingestor.on_message, auto_ack=False)
+        log.info("consuming telemetry", extra={"queue": queue})
         _loop(connection, channel, ingestor, stop, Path(config.alive_file), clock)
         ingestor.flush(channel)
         return EXIT_OK
@@ -175,15 +176,15 @@ def run(
             connection.close()
 
 
-def _queue_exists(channel: Any) -> bool:
+def _queue_exists(channel: Any, queue: str) -> bool:
     try:
-        channel.queue_declare(INGESTOR_QUEUE, passive=True)
+        channel.queue_declare(queue, passive=True)
     except pika.exceptions.ChannelClosedByBroker as exc:
         if exc.reply_code != 404:
             raise
         log.error(
             "queue %s does not exist; broker-init must declare it (the ingestor declares nothing)",
-            INGESTOR_QUEUE,
+            queue,
         )
         return False
     return True
