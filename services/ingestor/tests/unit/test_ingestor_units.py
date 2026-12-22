@@ -297,6 +297,10 @@ def test_only_an_active_mission_the_api_issued_is_the_live_mission_id() -> None:
     active = handle(status("ACTIVE"), NOW).state
     assert active is not None
     assert (active.group, active.fields) == ("mis", {"mission_id": issued})
+    # The message contract allows a UUID without hyphens, the API contract does not.
+    bare = handle(status("ACTIVE", uuid.UUID(issued).hex), NOW).state
+    assert bare is not None
+    assert bare.fields == {"mission_id": issued}
     # A final status, or an id that is not a UUID (the message contract allows it, the API
     # contract does not): the drone flies no mission.
     for msg in (status("COMPLETED"), status("ABORTED"), status("ACTIVE", "m-1")):
