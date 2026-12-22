@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain Node script without types
-import { missingTests, templateOf, testFileFor, timestampInTemplate } from "./check-component-tests.mjs";
+import { handlersInTests, missingTests, templateOf, testFileFor, timestampInTemplate } from "./check-component-tests.mjs";
 
 describe("check-component-tests", () => {
   it("names every .vue file that has no sibling test file", () => {
@@ -24,5 +24,14 @@ describe("check-component-tests", () => {
 
     expect(found).toEqual(["src/views/Bad.vue"]);
     expect(templateOf(sources["src/views/Script.vue"] ?? "")).not.toContain("formatTimestamp");
+  });
+
+  it("finds a component test that reads the socket fake's handlers, not one that pushes", () => {
+    const sources: Record<string, string> = {
+      "src/views/Bad.test.ts": "fake.handlers?.onDroneState(event);",
+      "src/views/Good.test.ts": 'fakeSocket.push("drone.state", event);',
+    };
+
+    expect(handlersInTests(Object.keys(sources), (file: string) => sources[file] ?? "")).toEqual(["src/views/Bad.test.ts"]);
   });
 });
