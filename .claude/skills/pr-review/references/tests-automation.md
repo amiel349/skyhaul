@@ -17,7 +17,7 @@ Applies to `tests/**`, `**/tests/**`, `web/**/*.spec.ts` and `web/**/*.test.ts`.
 
 ## Waiting and time
 - No `time.sleep`, `page.wait_for_timeout` or fixed delays. Wait on a condition with a timeout: UI state, a telemetry message, an event. A sleep that stands for "nothing else happened" is replaced by a fence. A new sleep in a test is blocking.
-- Periodic and timeout behavior is proven on a controlled clock: unit tests, and the API layer and integration once the injected `Clock` lands.
+- Periodic and timeout behavior is proven on a controlled clock: `FakeClock` (`skyhaul_fleet_core.clock`), at every layer below E2E.
 - Timeouts are explicit and justified, not inflated to hide slowness.
 
 ## Isolation and parallelism

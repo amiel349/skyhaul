@@ -67,7 +67,6 @@ Every layer below E2E has its folder; no test file sits directly in `services/<s
 | Layer | Target | Today, until it exists |
 |---|---|---|
 | API E2E / UI E2E | `tests/e2e/api/`, `tests/e2e/ui/` | `tests/api/`, `tests/ui/` |
-| Clock | an injected `Clock` | a short `Config` timeout plus a fence (phase 3 adds the clock) |
 
 ## Worked examples from this project
 
