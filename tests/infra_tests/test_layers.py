@@ -1,15 +1,15 @@
 """The layers of the E2E framework, read from the source and proved in a fresh interpreter:
 
 - tests/infra, the core, and the root conftest import neither the browser layer nor Playwright;
-- tests/api imports neither: no module of the browser layer and no browser fixture reaches
+- tests/e2e/api imports neither: no module of the browser layer and no browser fixture reaches
   an API test (the pytest-playwright plugin still loads with pytest, as any installed plugin);
-- tests/ui/infra, the browser layer, builds on the core and on itself, never on a suite;
+- tests/e2e/ui/infra, the browser layer, builds on the core and on itself, never on a suite;
 - tests/client, the one HTTP client (ADR 0028), imports no other test package, no browser and no
   service, so the API layer can use it without reaching the E2E framework;
 - the API layer (services/*/tests/api) imports nothing from tests/infra or the browser layer.
 
 A browser in an API test is a type error: there ``skyhaul`` is the core ``Skyhaul``, with no
-``ui`` (tests/ui/infra/facade.py)."""
+``ui`` (tests/e2e/ui/infra/facade.py)."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ import pytest
 
 from tests.infra_tests.conftest import REPOSITORY
 
-BROWSER = ("tests.ui", "playwright", "pytest_playwright")
+BROWSER = ("tests.e2e.ui", "playwright", "pytest_playwright")
 SERVICES = (
     "skyhaul_api",
     "skyhaul_ingestor",
@@ -31,18 +31,18 @@ SERVICES = (
     "skyhaul_mcp_sim",
     "skyhaul_fleet_core",
 )
-E2E = ("tests.infra", "tests.api", "tests.canary", "tests.conftest", "tests.ui")
+E2E = ("tests.infra", "tests.e2e", "tests.canary", "tests.conftest")
 RULES: dict[str, tuple[str, ...]] = {
     "tests/infra": BROWSER,
     "tests/conftest.py": BROWSER,
-    "tests/api": BROWSER,
-    "tests/ui/infra": ("tests.api", "tests.canary", "tests.ui"),
+    "tests/e2e/api": BROWSER,
+    "tests/e2e/ui/infra": ("tests.e2e.api", "tests.canary", "tests.e2e.ui"),
     "tests/client": (*E2E, *BROWSER, *SERVICES),
     "services/api/tests/api": (*E2E, *BROWSER),
     "services/copilot/tests/api": (*E2E, *BROWSER),
     "services/drone_sim/tests/api": (*E2E, *BROWSER),
 }
-ALLOWED: dict[str, tuple[str, ...]] = {"tests/ui/infra": ("tests.ui.infra",)}
+ALLOWED: dict[str, tuple[str, ...]] = {"tests/e2e/ui/infra": ("tests.e2e.ui.infra",)}
 """Inside a refused name, what a layer may still import: the browser layer, itself."""
 
 
@@ -148,7 +148,7 @@ def test_loading_the_api_suites_loads_no_browser_code() -> None:
     load."""
     modules = sorted(
         ".".join(path.relative_to(REPOSITORY).with_suffix("").parts)
-        for path in (REPOSITORY / "tests/api").glob("*.py")
+        for path in (REPOSITORY / "tests/e2e/api").glob("*.py")
     )
     probe = (
         "import importlib, sys\n"
@@ -189,26 +189,33 @@ def test_loading_the_client_loads_nothing_from_the_e2e_framework_or_a_service() 
 
 
 def test_the_check_reads_every_kind_of_import() -> None:
-    source = "import playwright.sync_api\nfrom tests.ui.infra.scope import BrowserScope\n"
+    source = "from tests.e2e.ui.infra.scope import BrowserScope\nimport playwright.sync_api\n"
 
-    assert imports_of(source) == {"playwright.sync_api", "tests.ui.infra.scope"}
+    assert imports_of(source) == {"tests.e2e.ui.infra.scope", "playwright.sync_api"}
 
 
 def test_the_check_refuses_a_browser_import_and_not_a_name_that_only_starts_alike() -> None:
-    source = "from tests.ui.infra.facade import UiSkyhaul\nimport playwrightish\nimport tests.uix\n"
+    source = (
+        "from tests.e2e.ui.infra.facade import UiSkyhaul\n"
+        "import playwrightish\n"
+        "import tests.e2e.uix\n"
+    )
 
-    assert refused_imports(source, BROWSER) == {"tests.ui.infra.facade"}
+    assert refused_imports(source, BROWSER) == {"tests.e2e.ui.infra.facade"}
 
 
 def test_the_browser_layer_may_import_itself_and_not_a_ui_suite() -> None:
-    rule, allowed = RULES["tests/ui/infra"], ALLOWED["tests/ui/infra"]
+    rule, allowed = RULES["tests/e2e/ui/infra"], ALLOWED["tests/e2e/ui/infra"]
     source = (
-        "from tests.ui.infra.scope import BrowserScope\n"
-        "from tests.ui.test_alerts import TestAlerts\n"
-        "import tests.ui.conftest\n"
+        "from tests.e2e.ui.infra.scope import BrowserScope\n"
+        "from tests.e2e.ui.test_alerts import TestAlerts\n"
+        "import tests.e2e.ui.conftest\n"
     )
 
-    assert refused_imports(source, rule, allowed) == {"tests.ui.test_alerts", "tests.ui.conftest"}
+    assert refused_imports(source, rule, allowed) == {
+        "tests.e2e.ui.test_alerts",
+        "tests.e2e.ui.conftest",
+    }
 
 
 def test_the_client_imports_no_other_test_package_and_the_api_layer_no_e2e_framework() -> None:
@@ -236,8 +243,8 @@ def test_the_rules_cover_every_layer() -> None:
     assert {
         "tests/conftest.py",
         "tests/infra/skyhaul.py",
-        "tests/api/test_drones.py",
-        "tests/ui/infra/facade.py",
+        "tests/e2e/api/test_drones.py",
+        "tests/e2e/ui/infra/facade.py",
         "tests/client/transport.py",
         "services/api/tests/api/conftest.py",
     } <= covered
@@ -363,23 +370,33 @@ def test_no_test_below_e2e_runs_two_services() -> None:
 
 
 LAYER_FOLDERS = frozenset({"unit", "concurrency", "contract", "integration", "api"})
+# The folders of tests/ that a make target or a CI job runs; a test elsewhere would never run.
+RUN_FOLDERS = ("tests/e2e/api", "tests/e2e/ui", "tests/canary", "tests/infra_tests")
+
+
+def _is_test_file(path: Path) -> bool:
+    return path.name.startswith("test_") or path.name.endswith("_test.py")
 
 
 def misplaced_tests(root: Path) -> list[str]:
-    """Files pytest collects in a package that are not in ``<package>/tests/<a layer>/``."""
+    """Test files of a package that are not in ``<package>/tests/<a layer>/``, and test files of
+    ``tests/`` that are in none of ``RUN_FOLDERS``."""
     misplaced = []
     for place, depth in (("services", 2), ("contracts", 1)):
         for path in (root / place).rglob("*.py"):
             parts = path.relative_to(root).parts
-            if not (path.name.startswith("test_") or path.name.endswith("_test.py")):
+            if not _is_test_file(path):
                 continue
             inside = parts[depth:-1]  # the folders between the package and the file
             if inside[:1] != ("tests",) or not LAYER_FOLDERS.intersection(inside[1:2]):
                 misplaced.append("/".join(parts))
+    for path in filter(_is_test_file, (root / "tests").rglob("*.py")):
+        if not any(path.is_relative_to(root / folder) for folder in RUN_FOLDERS):
+            misplaced.append(path.relative_to(root).as_posix())
     return sorted(misplaced)
 
 
-def test_every_test_below_e2e_sits_in_the_folder_of_its_layer() -> None:
+def test_every_test_sits_in_a_folder_that_is_run() -> None:
     assert misplaced_tests(REPOSITORY) == []
 
 
@@ -390,12 +407,21 @@ def test_the_folder_check_finds_every_way_to_misplace_a_test(tmp_path: Path) -> 
         "services/api/tests/loose_test.py",
         "services/api/tests/test_loose.py",
         "services/api/tests/uint/test_loose.py",
+        "tests/e2e/copilot/test_loose.py",
+        "tests/e2e/test_loose.py",
+        "tests/infra/test_loose.py",
+        "tests/test_loose.py",
     ]
     placed = [
         "contracts/tests/contract/test_codec.py",
         "services/api/tests/api/fleet/test_drones.py",
         "services/api/tests/seam_fakes/fake_control.py",
         "services/api/tests/unit/conftest.py",
+        "tests/canary/test_canary.py",
+        "tests/e2e/api/test_drones.py",
+        "tests/e2e/ui/infra/facade.py",
+        "tests/e2e/ui/test_alerts.py",
+        "tests/infra_tests/test_layers.py",
     ]
     for name in misplaced + placed:
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)

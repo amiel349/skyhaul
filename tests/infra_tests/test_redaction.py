@@ -123,7 +123,7 @@ _CANARIES = ("Registered", "Header", "Logged", "Url", "Teardown")
 def test_a_failing_test_leaks_no_secret_into_any_output(
     project: Project, workers: list[str]
 ) -> None:
-    project.write("tests/api/test_leaks.py", _LEAKY_TEST)
+    project.write("tests/e2e/api/test_leaks.py", _LEAKY_TEST)
 
     result = project.run(
         *workers,
@@ -141,7 +141,7 @@ def test_a_failing_test_leaks_no_secret_into_any_output(
 
 
 def test_the_framework_log_is_attached_to_a_failed_test(project: Project) -> None:
-    project.write("tests/api/test_leaks.py", _LEAKY_TEST)
+    project.write("tests/e2e/api/test_leaks.py", _LEAKY_TEST)
 
     result = project.run("--alluredir=allure-results")
 
@@ -155,7 +155,7 @@ def test_the_framework_log_is_attached_to_a_failed_test(project: Project) -> Non
 
 def test_an_attachment_with_no_scrubber_is_withheld(project: Project) -> None:
     project.write(
-        "tests/api/test_binary.py",
+        "tests/e2e/api/test_binary.py",
         "import allure\n"
         "def test_attaches():\n"
         "    body = b'\\xff\\xfe' + ''.join(['Canary', 'Binary']).encode()\n"

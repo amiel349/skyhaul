@@ -64,7 +64,7 @@ def _results(project: Project) -> dict[str, ResultEntry]:
 
 @XDIST
 def test_a_pass_after_a_rerun_is_reported_as_flaky(project: Project, workers: list[str]) -> None:
-    project.write("tests/api/test_sample.py", TESTS)
+    project.write("tests/e2e/api/test_sample.py", TESTS)
 
     result = project.run(*workers, "--skyhaul-retries", "--skyhaul-results=out/results.json")
 
@@ -80,14 +80,14 @@ def test_a_pass_after_a_rerun_is_reported_as_flaky(project: Project, workers: li
     }
     assert "only the first time" in str(_results(project)["test_fails_once"].first_error)
     document = read_json(project.root / "out" / "results.json", RunResults)
-    assert document.flaky == ["tests/api/test_sample.py::test_fails_once"]
+    assert document.flaky == ["tests/e2e/api/test_sample.py::test_fails_once"]
     assert document.summary == {"passed": 1, "failed": 1, "skipped": 0, "flaky": 1}
     assert (document.retries_enabled, document.exit_status) == (True, 1)
 
 
 @XDIST
 def test_a_flaky_fixture_makes_the_test_flaky(project: Project, workers: list[str]) -> None:
-    project.write("tests/api/test_fixtures.py", SETUP_AND_TEARDOWN)
+    project.write("tests/e2e/api/test_fixtures.py", SETUP_AND_TEARDOWN)
 
     result = project.run(*workers, "--skyhaul-retries", "--skyhaul-results=out/results.json")
 
@@ -114,7 +114,7 @@ def test_refusal_once():
 
 def test_a_server_error_fails_at_once_while_a_refusal_is_retried(project: Project) -> None:
     """A rerun hid a 500 from POST /sandbox (run 49495716496, issue #319)."""
-    project.write("tests/api/test_server.py", SERVER_ERRORS)
+    project.write("tests/e2e/api/test_server.py", SERVER_ERRORS)
 
     project.run("--skyhaul-retries", "--skyhaul-results=out/results.json")
 
@@ -126,7 +126,7 @@ def test_a_server_error_fails_at_once_while_a_refusal_is_retried(project: Projec
 
 
 def test_retries_are_off_unless_asked_for(project: Project) -> None:
-    project.write("tests/api/test_sample.py", TESTS)
+    project.write("tests/e2e/api/test_sample.py", TESTS)
 
     project.run("--skyhaul-results=out/results.json").assert_outcomes(passed=1, failed=2)
 
@@ -136,7 +136,7 @@ def test_retries_are_off_unless_asked_for(project: Project) -> None:
 def test_the_environment_variable_turns_retries_on(
     project: Project, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    project.write("tests/api/test_sample.py", TESTS)
+    project.write("tests/e2e/api/test_sample.py", TESTS)
     monkeypatch.setenv("E2E_RETRIES", "1")
 
     project.run("--skyhaul-results=out/results.json")
@@ -161,7 +161,7 @@ def test_timeout(request):
 
 @pytest.mark.parametrize(
     ("folder", "multiplier", "expected"),
-    [("api", "", "(90.0,)"), ("api", "2", "(180.0,)"), ("infra_tests", "2", "None")],
+    [("e2e/api", "", "(90.0,)"), ("e2e/api", "2", "(180.0,)"), ("infra_tests", "2", "None")],
 )
 def test_only_e2e_tests_get_the_e2e_timeout(
     project: Project,
@@ -183,7 +183,7 @@ def test_a_main_run_in_which_every_test_is_skipped_does_not_pass(
     project: Project, workers: list[str]
 ) -> None:
     project.write(
-        "tests/api/test_left_out.py",
+        "tests/e2e/api/test_left_out.py",
         """
 import pytest
 

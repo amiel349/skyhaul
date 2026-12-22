@@ -17,7 +17,7 @@ Five rules shape every test and page object. The [`e2e-tests` skill](../../.clau
 
 1. Every page, panel, widget and row holds a `...Locators` class by composition, defined above it; only locators classes build locators, and the others hold only actions and flows. Tests assert on `x.locators.y`.
 2. A panel gets a root `Locator`, never the `Page`; the page injects widgets that lie over it, such as a confirm dialog.
-3. Every test under `tests/api` and `tests/ui` is in a test class, and the class has no base class.
+3. Every test under `tests/e2e/api` and `tests/e2e/ui` is in a test class, and the class has no base class.
 4. A suite's setup is expensive (real drones), so group related tests that share it through class fixtures; a single-test suite is fine when nothing is worth sharing. What tests only observe is shared; a drone a test changes is its own. Each test passes alone and in any order, and none depends on another.
 5. E2E covers happy paths and critical flows only. Enabled or disabled controls, controls hidden per role, labels, validation and formatting are proven by component tests.
 
@@ -50,15 +50,15 @@ The last line checks the server through the API, so a UI that only hides rows ca
 Each layer only knows the one below it. The browser is a layer of its own, on top of the core:
 
 - `tests/infra` is the core: the API, the database, drones, the simulator, events, artifacts, and the facade `Skyhaul` with its `Actor`. It never imports Playwright or the browser layer.
-- `tests/ui/infra` is the browser layer: pages, panels, widgets, the browser and its sessions, the browser fixtures (`fixtures.py`), and `UiSkyhaul` and `UiActor` (`facade.py`, `actor.py`), which extend the core's with a browser tab. It builds on the core and never on a suite.
-- `tests/api` uses only the core. There `skyhaul` is a `Skyhaul`, which has no `ui`, so a browser in an API test is a type error, and no browser module or fixture reaches an API test. `tests/ui/conftest.py` gives a `UiSkyhaul` under the same fixture name.
+- `tests/e2e/ui/infra` is the browser layer: pages, panels, widgets, the browser and its sessions, the browser fixtures (`fixtures.py`), and `UiSkyhaul` and `UiActor` (`facade.py`, `actor.py`), which extend the core's with a browser tab. It builds on the core and never on a suite.
+- `tests/e2e/api` uses only the core. There `skyhaul` is a `Skyhaul`, which has no `ui`, so a browser in an API test is a type error, and no browser module or fixture reaches an API test. `tests/e2e/ui/conftest.py` gives a `UiSkyhaul` under the same fixture name.
 
 `tests/infra_tests/test_layers.py` reads every import against these rules, and loads the API suites in a fresh interpreter to show that their code imports no Playwright module. The pytest-playwright plugin itself still loads with pytest, as every installed plugin does. Every class receives what it needs in its constructor and fixtures do the wiring. Only `Settings` reads the environment, so any piece can be replaced by a fake in the test infrastructure's own unit tests.
 
 | Layer | Contents |
 |---|---|
-| Tests | `tests/ui/test_alerts.py`, `tests/ui/test_missions.py`, `tests/api/test_commands.py`, ... |
-| Facade | `Skyhaul`: actors (`.admin`, `.dispatcher`, `.viewer`, `.new_actor(role)`), `.api`, `.drones`, `.sim`, `.db`, `.waiter`, `.events`. In `tests/ui`, `UiSkyhaul` adds `.ui`, `.signed_out_ui()`, `.new_visitor()` and a `.ui` on every actor |
+| Tests | `tests/e2e/ui/test_alerts.py`, `tests/e2e/ui/test_missions.py`, `tests/e2e/api/test_commands.py`, ... |
+| Facade | `Skyhaul`: actors (`.admin`, `.dispatcher`, `.viewer`, `.new_actor(role)`), `.api`, `.drones`, `.sim`, `.db`, `.waiter`, `.events`. In `tests/e2e/ui`, `UiSkyhaul` adds `.ui`, `.signed_out_ui()`, `.new_visitor()` and a `.ui` on every actor |
 | Services | `ActorUi` and its pages, `Actors`, `SkyhaulApi` (domain clients), `DroneFactory` and `FakeDrone`, `SimulatorControl`, `PostgresDb` and `RedisDb` |
 | Parts | Panels, widgets, browser sessions, `HttpTransport` (httpx, auth, logging), `BrokerChannel` (pika and the Codec), `EventListener` (Socket.IO waits) |
 | Config | `Settings` (with a frozen `Timeouts`) from the environment once per session, injected by fixtures, never imported |
@@ -122,7 +122,7 @@ The browser is started by the framework (`ui/browser.py`), not by pytest-playwri
 
 ## 4. Fixtures and actors
 
-Fixtures build the object graph. Tests never construct infrastructure classes, and never handle settings, URLs, namespaces or timeouts: those are injected into the classes that use them. `tests/infra_tests/test_test_code_boundaries.py` reads the source of `tests/api` and `tests/ui` and fails if a file asks for a wiring fixture or builds a framework class, has a test outside a `Test...` class, or has a suite with a base class.
+Fixtures build the object graph. Tests never construct infrastructure classes, and never handle settings, URLs, namespaces or timeouts: those are injected into the classes that use them. `tests/infra_tests/test_test_code_boundaries.py` reads the source of `tests/e2e/api` and `tests/e2e/ui` and fails if a file asks for a wiring fixture or builds a framework class, has a test outside a `Test...` class, or has a suite with a base class.
 
 Tests and their suites use only these:
 
@@ -134,11 +134,11 @@ Tests and their suites use only these:
 | `suite_drones` | class | A `DroneFactory` bound to the class's own namespace (`suite_namespace`). |
 | `suite_actors` | class | Users the class owns (`new(role)`), retired with the class. |
 
-The rest is wiring: `settings` (fails fast and names every missing variable), `api_sessions` (fails fast if the stack is not ready), `edge_probes`, `waiter`, `actor_factory`, `shared_actors`, `actors`, `simulator`, `namespaces`, `codec`, `drone_factory_for`, `staff_workspace` (`skyhaul.drones` and `skyhaul.sim`: the test's namespace, drones and simulator control, all opened by the first use) and `live_events` (`skyhaul.events`); for the browser, in `tests/ui/infra/fixtures.py` and only in the UI suites and the canary, `browser_host`, `session_factory`, `role_sessions` and `artifacts_workspace` per worker, and `browser_artifacts` and `browser_scope` per test. A test takes no Playwright fixture (`page`, `context`, `browser`) and imports only `expect` from Playwright; the same check refuses both, and any fixed sleep or `networkidle` wait.
+The rest is wiring: `settings` (fails fast and names every missing variable), `api_sessions` (fails fast if the stack is not ready), `edge_probes`, `waiter`, `actor_factory`, `shared_actors`, `actors`, `simulator`, `namespaces`, `codec`, `drone_factory_for`, `staff_workspace` (`skyhaul.drones` and `skyhaul.sim`: the test's namespace, drones and simulator control, all opened by the first use) and `live_events` (`skyhaul.events`); for the browser, in `tests/e2e/ui/infra/fixtures.py` and only in the UI suites and the canary, `browser_host`, `session_factory`, `role_sessions` and `artifacts_workspace` per worker, and `browser_artifacts` and `browser_scope` per test. A test takes no Playwright fixture (`page`, `context`, `browser`) and imports only `expect` from Playwright; the same check refuses both, and any fixed sleep or `networkidle` wait.
 
 ### Actors
 
-An `Account` is one signed-in user (`user`, `api`, `credentials`) and lives as long as the worker or the test that made it. An `Actor` is an account as one test acts through it: `.user` and `.api`. In `tests/ui` it is a `UiActor`, which adds `.ui`, the app in a browser tab of this user's own, opened the first time it is asked for. Two actors can have tabs open at once. Actors are composed, not inherited: `Skyhaul` receives an `Actors` provider and the test's browser tabs in its constructor.
+An `Account` is one signed-in user (`user`, `api`, `credentials`) and lives as long as the worker or the test that made it. An `Actor` is an account as one test acts through it: `.user` and `.api`. In `tests/e2e/ui` it is a `UiActor`, which adds `.ui`, the app in a browser tab of this user's own, opened the first time it is asked for. Two actors can have tabs open at once. Actors are composed, not inherited: `Skyhaul` receives an `Actors` provider and the test's browser tabs in its constructor.
 
 | In a test | Actor | Lives for |
 |---|---|---|
@@ -154,7 +154,7 @@ An `Account` is one signed-in user (`user`, `api`, `credentials`) and lives as l
 - **Switching actors signs nobody out.** Each actor has its own token and transport, and the transport keeps no cookies, so a sign-in never presents another session's refresh cookie (which the API would revoke).
 - A **new actor** is a new user, so nothing done to it can reach a shared one. It is deactivated at test teardown; a failure there is a teardown error beside the test's result.
 - **Long runs.** Access tokens live 15 minutes. The transport asks for the token on every request, and it signs in again 60 s before expiry (it does not use the single-use refresh cookie).
-- **A visitor** (`ui/infra/visitor.py`; the API-only visitor and the clean-up of every visitor are in `infra/visitor.py`) is new for every call and never shared. Its tab is a context of its own with no session; opening `/` makes the app start the session by itself (`POST /auth/visitor`) and, with it, the default five-drone patrol. Its `api` is the same session: `VisitorAccess` (`ui/visitor_access.py`) hears the access token in the answers the context receives (`/auth/visitor`, `/auth/refresh`), registers it with the redactor and hands the newest one to the API client. There is no second login, no copied refresh cookie and no password. It has **no simulator control handle**, and nothing in the framework creates, resets or names an `sb` namespace: the server's sandbox manager allocates them and `visitor.api.sandbox.current()` reports them (`make test-infra` fails on a visitor that gains a simulator or namespace import, and on any `sb...` namespace written in `tests/infra`, `tests/api` or `tests/ui`). Teardown stops the visitor's simulation through the visitor's own API (`DELETE /sandbox`, idempotent), also after a failure, and only then closes the context. The visitor limits (`VISITOR_LIMIT_PER_IP`, `VISITOR_DAILY_LIMIT_PER_IP`, `SANDBOX_DAILY_PER_IP`) are raised by the E2E overlay, which also turns the sandboxes on (below).
+- **A visitor** (`tests/e2e/ui/infra/visitor.py`; the API-only visitor and the clean-up of every visitor are in `tests/infra/visitor.py`) is new for every call and never shared. Its tab is a context of its own with no session; opening `/` makes the app start the session by itself (`POST /auth/visitor`) and, with it, the default five-drone patrol. Its `api` is the same session: `VisitorAccess` (`tests/e2e/ui/infra/visitor_access.py`) hears the access token in the answers the context receives (`/auth/visitor`, `/auth/refresh`), registers it with the redactor and hands the newest one to the API client. There is no second login, no copied refresh cookie and no password. It has **no simulator control handle**, and nothing in the framework creates, resets or names an `sb` namespace: the server's sandbox manager allocates them and `visitor.api.sandbox.current()` reports them (`make test-infra` fails on a visitor that gains a simulator or namespace import, and on any `sb...` namespace written in `tests/infra`, `tests/e2e/api` or `tests/e2e/ui`). Teardown stops the visitor's simulation through the visitor's own API (`DELETE /sandbox`, idempotent), also after a failure, and only then closes the context. The visitor limits (`VISITOR_LIMIT_PER_IP`, `VISITOR_DAILY_LIMIT_PER_IP`, `SANDBOX_DAILY_PER_IP`) are raised by the E2E overlay, which also turns the sandboxes on (below).
 - **Staff setup is lazy.** The test's own namespace, its drones and the simulator control (`skyhaul.drones`, `skyhaul.sim`) are opened by their first use (`infra/workspace.py`). A visitor's test touches none of them, so it resets and cleans no staff namespace and never calls the simulator's control API.
 
 ### Drones
@@ -455,7 +455,7 @@ tests/
     actor.py                # Actor: an account and its api, in one test
     redaction.py            # Secret, Redactor
     framework_log.py        # FrameworkLog: the redacted log
-  infra/                    # the E2E core: never imports Playwright or tests/ui
+  infra/                    # the E2E core: never imports Playwright or tests/e2e/ui
     settings.py             # Settings dataclass from env
     timeouts.py             # every timeout, and the multiplier
     waiting.py              # Waiter
@@ -474,23 +474,24 @@ tests/
     utils/                  # one module per topic, only what is used (json_files)
     events/                 # Mailbox (blocking buffer), Socket.IO EventListener, Events
     flows/                  # (later) multi-step UI journeys built from page objects
-  api/                      # API end-to-end tests: the core only, no browser
-  ui/                       # browser tests
-    conftest.py             #   the browser fixtures, and a skyhaul with a browser
-    infra/                  #   the browser layer: builds on tests/infra, never on a suite
-      facade.py             #     UiSkyhaul: Skyhaul with a browser
-      actor.py              #     UiActor: an Actor with its tab
-      visitor.py            #     Visitor and UiVisitors: the anonymous visitor in a browser
-      fixtures.py           #     browser_host, sessions, browser_scope, the skyhaul fixture
-      browser.py            #     BrowserHost: one lazy browser per worker
-      sessions.py           #     contexts: sign-in, tabs, one per shared role
-      scope.py              #     the tabs of one test
-      session_secrets.py    #     credentials received, passwords typed
-      visitor_access.py     #     the access token a visitor's browser was given, for its API client
-      network.py            #     nothing leaves the web origin
-      browser_artifacts.py  #     the recordings of one test's tabs; browser_log.py, its log
-      actor_ui.py           #     the app in one tab: its pages
-      pages/ panels/ widgets/
+  e2e/
+    api/                    # API end-to-end tests: the core only, no browser
+    ui/                     # browser tests
+      conftest.py           #   the browser fixtures, and a skyhaul with a browser
+      infra/                #   the browser layer: builds on tests/infra, never on a suite
+        facade.py           #     UiSkyhaul: Skyhaul with a browser
+        actor.py            #     UiActor: an Actor with its tab
+        visitor.py          #     Visitor and UiVisitors: the anonymous visitor in a browser
+        fixtures.py         #     browser_host, sessions, browser_scope, the skyhaul fixture
+        browser.py          #     BrowserHost: one lazy browser per worker
+        sessions.py         #     contexts: sign-in, tabs, one per shared role
+        scope.py            #     the tabs of one test
+        session_secrets.py  #     credentials received, passwords typed
+        visitor_access.py   #     the access token a visitor's browser was given, for its API client
+        network.py          #     nothing leaves the web origin
+        browser_artifacts.py  #    the recordings of one test's tabs; browser_log.py, its log
+        actor_ui.py         #     the app in one tab: its pages
+        pages/ panels/ widgets/
   canary/                   # fails on purpose; runs only when asked for (with the browser fixtures)
   infra_tests/              # unit tests of the test infrastructure itself (fakes, no stack)
 tools/e2e_stack.py          # the isolated E2E stack
@@ -502,7 +503,7 @@ tools/safe_output.py        # checked printing into the public job log
 deploy/web/                 # the web UI's image for the E2E stack
 ```
 
-`make e2e-up` starts the isolated stack with the simulator and the web UI, and `make e2e-setup` installs the Chromium that the locked Playwright expects. `make e2e` checks that the stack is ready, passes its settings to pytest and runs `tests/api` and `tests/ui` on 4 workers. The suite stays out of `make test` (the pytest `testpaths` do not include `tests/`), and its dependencies live in the separate `e2e` uv group. `make test-infra` runs `tests/infra_tests`: no stack, no browser and about twenty seconds, so `make check` includes it, and `make typecheck` checks `tests/` and `tools/` with mypy strict. The unit CI job runs both (gitleaks is needed for the gate's tests).
+`make e2e-up` starts the isolated stack with the simulator and the web UI, and `make e2e-setup` installs the Chromium that the locked Playwright expects. `make e2e` checks that the stack is ready, passes its settings to pytest and runs `tests/e2e/api` and `tests/e2e/ui` on 4 workers. The suite stays out of `make test` (the pytest `testpaths` do not include `tests/`), and its dependencies live in the separate `e2e` uv group. `make test-infra` runs `tests/infra_tests`: no stack, no browser and about twenty seconds, so `make check` includes it, and `make typecheck` checks `tests/` and `tools/` with mypy strict. The unit CI job runs both (gitleaks is needed for the gate's tests).
 
 Coverage gates (source only, nothing sent to an outside service): the Python job fails a package below its floor in `scripts/coverage_floors.toml` (`scripts/check_coverage.py`, which also fails on a package with a floor and no data, or data and no floor); the last integration job does the same for the unit and integration tests together, with the `[merged]` floors; the web job runs both Vitest projects with `--coverage` and their thresholds. `make test` and `make web-components` run the same, so `make check` matches CI. Floors only rise; the ratchet policy is in the floors file.
 

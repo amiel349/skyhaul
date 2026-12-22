@@ -6,7 +6,7 @@
 # the bot then counts nothing that was tested before that change. No test run writes this
 # file. Keep `entries:` a block list (or `[]`), so that the bot can add to it.
 #
-#  - test: tests/api/test_commands.py::test_name   # pytest node id; [case] limits it to one case
+#  - test: tests/e2e/api/test_commands.py::test_name   # pytest node id; [case] limits it to one case
 #    state: flaky                                  # flaky: runs only in `make e2e-flaky`
 #    date: 2026-12-01                              # skip: does not run; needs an issue link
 #    reason: What fails, and how often.

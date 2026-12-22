@@ -4,19 +4,19 @@
 
 **UI · fake drone.** Filter the open page to an owned drone, raise GEOFENCE_BREACH and wait for the identified row. Acknowledge it there and check acknowledged_by through REST. This exercises ingest, live delivery and the authenticated write. The helper waits for the new alert ID, avoiding stale rows with the same code.
 
-[test_alert_a_drone_raises_reaches_the_open_page_and_the_dispatcher_acknowledges_it](../../../tests/ui/test_alerts.py)
+[test_alert_a_drone_raises_reaches_the_open_page_and_the_dispatcher_acknowledges_it](../../../tests/e2e/ui/test_alerts.py)
 
 ## Filtered removal reaches a colleague
 
 **UI · fake drone.** Show the owned alert in two independent actors’ pages. Establish a positive sighting on the colleague’s page and the filtered total before removal. Verify both pages empty without reload and REST returns no alerts for that drone. Two sessions are the cost required to catch a change applied only to the initiating client.
 
-[test_removed_alert_leaves_the_server_and_a_colleagues_open_page](../../../tests/ui/test_alerts.py)
+[test_removed_alert_leaves_the_server_and_a_colleagues_open_page](../../../tests/e2e/ui/test_alerts.py)
 
 ## Battery recovery clears an open alert
 
 **API · fake drone.** Raise LOW_BATTERY on a fake drone at 18%, then report 90%. The alert's end and the new battery value are pushed to a dispatcher, and REST has `cleared_at`. A fake makes the recovery immediate and repeatable. `AlertList.test.ts` proves that the pushed end takes the row out of the tray.
 
-[test_low_battery_alert_is_cleared_and_pushed_once_the_battery_recovers](../../../tests/api/test_alerts.py)
+[test_low_battery_alert_is_cleared_and_pushed_once_the_battery_recovers](../../../tests/e2e/api/test_alerts.py)
 
 ## A simulator outage raises an alert
 

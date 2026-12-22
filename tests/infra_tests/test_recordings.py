@@ -11,9 +11,9 @@ from typing import Any
 
 import pytest
 
+from tests.e2e.ui.infra.browser import playwright_with_temp_files_in
 from tests.infra.artifacts.recordings import PREFIX, RunRecordings
 from tests.infra_tests.conftest import Project
-from tests.ui.infra.browser import playwright_with_temp_files_in
 
 _KILLED_WORKER = """
 import os, signal, stat

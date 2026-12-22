@@ -11,7 +11,7 @@ The single source for how E2E tests are written here, and for the API client tha
 
 1. **Locators live in locators classes.** Every page, panel, widget and row has its own `...Locators` class, defined above it in the same file and held by composition (`self.locators = AlertsPanelLocators(root)`). A locators class holds only locators: properties or methods that return `Locator`, row locators included. The page, panel, widget or row holds only actions, flows and accessors for child objects. Tests assert on `x.locators.y` with `expect`. No locator is built anywhere else.
 2. **A panel gets a root `Locator`, never the `Page`**, and never reaches it through `root.page`. A widget that lies over the page (a modal dialog) is created by the page and injected into the panel that opens it.
-3. **At least two tests per class, and one class per UI file.** Every test is in a `Test...` class under `tests/ui` and `tests/api`, with no base class. A file under `tests/ui` holds one such class; an API file may hold several. Helper types its fixtures return (a `NamedTuple`) may sit beside it; one that several files need moves to the framework or becomes a fixture. E2E tests are expensive, so a new test joins the suite of its feature rather than starting one of its own. `make test-infra` enforces both; the few suites allowed one test are listed there with their reason.
+3. **At least two tests per class, and one class per UI file.** Every test is in a `Test...` class under `tests/e2e/ui` and `tests/e2e/api`, with no base class. A file under `tests/e2e/ui` holds one such class; an API file may hold several. Helper types its fixtures return (a `NamedTuple`) may sit beside it; one that several files need moves to the framework or becomes a fixture. E2E tests are expensive, so a new test joins the suite of its feature rather than starting one of its own. `make test-infra` enforces both; the few suites allowed one test are listed there with their reason.
 4. **A suite shares its expensive setup** through class-scoped fixtures. A suite's setup is expensive, so group related tests that share it; Each test passes alone and in any order. Tests are never chained.
    **No `try`/`except`/`finally` in a test body.** Anything that must be undone after the test (a fault injected, a setting changed, a drone started) goes in a fixture that `yield`s, so it is cleaned up when the test fails too and the test reads as what it proves. An expected error is `pytest.raises`. `make test-infra` enforces it for every test in the repository, at every layer, nested functions included: a thread worker that catches exceptions is a module-level helper.
    **A test is one behaviour, and short.** A long journey that fails at its first step loses all the coverage after it. Split it into several tests of the same class, each with its own check. What a test needs before its own step (a page open, a patrol running, a mission launched) comes from a **fixture**, not from the test before it. A test that changes what the fixture made takes a function-scoped fixture of its own; one that only observes can share a class-scoped one. The test that proves the setup step itself does not use the fixture for it, or a broken start would show as an error in the others and not as a failure of its own.
@@ -27,11 +27,11 @@ The single source for how E2E tests are written here, and for the API client tha
 | A go-to sent from the form is ACKED in the log and flies the drone there | UI E2E |
 | A removed alert disappears from a colleague's open page without a reload | UI E2E |
 | A mission planned on the page becomes ACTIVE | UI E2E |
-| A mission is flown to COMPLETED; an aborted one brings the drone home or to a new point | API E2E (`tests/api/test_missions.py`) |
+| A mission is flown to COMPLETED; an aborted one brings the drone home or to a new point | API E2E (`tests/e2e/api/test_missions.py`) |
 | A mission aborted from the page reaches the drone and is shown ABORTED | UI E2E, fake drone |
 | A visitor's simulation starts by itself, is restarted and stopped | UI E2E |
-| A visitor's injected fault refuses the next command; one visitor's restart leaves another alone | API E2E (`tests/api/test_visitors.py`) |
-| A signed-out session is refused by the server, and only that session | API E2E (`tests/api/test_sessions.py`) |
+| A visitor's injected fault refuses the next command; one visitor's restart leaves another alone | API E2E (`tests/e2e/api/test_visitors.py`) |
+| A signed-out session is refused by the server, and only that session | API E2E (`tests/e2e/api/test_sessions.py`) |
 | A signed-out browser is not restored by a new page load | UI E2E |
 | A sent command is stored and audited under its request id | API E2E |
 | A viewer is offered no Acknowledge button | component (`AlertList.test.ts`) |
@@ -54,7 +54,7 @@ from playwright.sync_api import expect  # the only name a test takes from Playwr
 
 from tests.client.models import GeoPoint, MissionState
 from tests.infra.drones.factory import DroneFactory, DroneReserve
-from tests.ui.infra.facade import UiSkyhaul  # a UI test; an API test takes Skyhaul
+from tests.e2e.ui.infra.facade import UiSkyhaul  # a UI test; an API test takes Skyhaul
 
 NORTH_DEGREES = 0.004
 """About 450 m: inside the geofence, and far enough that the mission is still flying while
@@ -100,7 +100,7 @@ class TestMissions:  # no base class
         ...
 ```
 
-The real suites are in `tests/ui/test_missions.py`.
+The real suites are in `tests/e2e/ui/test_missions.py`.
 
 ## Fake drone or real simulator
 
@@ -204,7 +204,7 @@ expect(colleague_alerts.locators.rows).to_have_count(0)
 
 | What | Rule | Example |
 |---|---|---|
-| Test file | `test_<feature>.py` in `tests/ui` or `tests/api` | `ui/test_missions.py` |
+| Test file | `test_<feature>.py` in `tests/e2e/ui` or `tests/e2e/api` | `e2e/ui/test_missions.py` |
 | Suite | `Test<Feature>` | `TestAlerts`, `TestStaffSession` |
 | Test | the behaviour as a sentence, traceable to the acceptance criterion it proves: who or what, the action, the outcome | `test_active_mission_aborted_with_return_home_ends_aborted` |
 | Fixture | a noun, never `get_x` or `create_x` | `reserve`, `clerk`, `sent` |
@@ -219,7 +219,7 @@ Tests and suites ask only for these. Everything else in `tests/conftest.py` is w
 
 | Fixture | Scope | For |
 |---|---|---|
-| `skyhaul` | test | The facade: actors, `api`, `as_user(account)`, `new_api_visitor()`, `drones`, `events`, `missions`, `sessions`, `edge` (fixed probes of the deployed HTTP edge), `sim`, `db`, `waiter`. `drones` and `sim` open the test's namespace on their first use. Annotate it `Skyhaul` in `tests/api`. In `tests/ui` it is a `UiSkyhaul` (`tests/ui/infra/facade.py`): annotate it so, and it adds `ui`, `signed_out_ui()`, `new_visitor()` and a `ui` on every actor |
+| `skyhaul` | test | The facade: actors, `api`, `as_user(account)`, `new_api_visitor()`, `drones`, `events`, `missions`, `sessions`, `edge` (fixed probes of the deployed HTTP edge), `sim`, `db`, `waiter`. `drones` and `sim` open the test's namespace on their first use. Annotate it `Skyhaul` in `tests/e2e/api`. In `tests/e2e/ui` it is a `UiSkyhaul` (`tests/e2e/ui/infra/facade.py`): annotate it so, and it adds `ui`, `signed_out_ui()`, `new_visitor()` and a `ui` on every actor |
 | `skyhaul_api` | session (per worker) | The admin's `SkyhaulApi`, for class and module setup |
 | `skyhaul_db` | session (per worker) | `postgres` and `redis` named queries, for class and module setup or a test that needs only them |
 | `suite_drones` | class | A `DroneFactory` in the class's own namespace: `register()`, `fake()`, `launch()`, `reserve(n)` |
@@ -236,7 +236,7 @@ class TestStaffSession:
         return suite_actors.new(StaffRole.DISPATCHER)
 ```
 
-- **Steps of one journey** are separate tests that start from a fixture. A fixture that opens the page and waits for a state is function-scoped (`@pytest.fixture` in the class, asking for `skyhaul`), and returns what the test needs, for example a `NamedTuple`. See `tests/ui/test_visitor_simulation.py`.
+- **Steps of one journey** are separate tests that start from a fixture. A fixture that opens the page and waits for a state is function-scoped (`@pytest.fixture` in the class, asking for `skyhaul`), and returns what the test needs, for example a `NamedTuple`. See `tests/e2e/ui/test_visitor_simulation.py`.
 - A rerun (`E2E_RETRIES=1`) does **not** set the class up again. So a test must find its suite data as the first attempt did.
 - A class that uses `suite_namespace` (also through `suite_drones`) or `suite_actors` stays on one xdist worker (`--dist loadgroup`).
 
@@ -314,7 +314,7 @@ Never CSS classes, tags, structure or XPath. A hook that is missing is the front
 
 ## The API client and the API layer
 
-`tests/client` is the one client for every test that sends a request: the API layer (`services/*/tests/api/`) and both E2E suites (ADR 0028). It imports nothing from `tests/infra`, `tests/ui`, Playwright or a service. The API layer builds its own `skyhaul` fixture in `services/<svc>/tests/api/conftest.py` (served app on `127.0.0.1:0`, actors, its database access, the `broker` listener that reads the commands the app publishes, `skyhaul.listen(actor, drone_id)` for what the app pushes on Socket.IO, and `skyhaul_on(config)` for an app with its own config) and never imports `tests/infra`; E2E points the same client at the stack through its own `skyhaul`. The tests read the same way in both.
+`tests/client` is the one client for every test that sends a request: the API layer (`services/*/tests/api/`) and both E2E suites (ADR 0028). It imports nothing from `tests/infra`, `tests/e2e/ui`, Playwright or a service. The API layer builds its own `skyhaul` fixture in `services/<svc>/tests/api/conftest.py` (served app on `127.0.0.1:0`, actors, its database access, the `broker` listener that reads the commands the app publishes, `skyhaul.listen(actor, drone_id)` for what the app pushes on Socket.IO, and `skyhaul_on(config)` for an app with its own config) and never imports `tests/infra`; E2E points the same client at the stack through its own `skyhaul`. The tests read the same way in both.
 
 1. **No endpoint is written in a test.** A test calls domain methods (`dispatcher.api.missions.create(...)`) and never holds a path, a URL or an HTTP verb. The only path literals outside the route table are the probes in `tests/client/edge.py` (an unknown route, a trailing slash, an oversized body).
 2. **One domain method per route.** Routes and Socket.IO event names are generated from the OpenAPI spec (`operationId`, `x-socketio`) by `make contracts`; a domain method uses the route constant, never a string (`test_routes.py` fails on a path literal, a wrong keyword or a wrong verb). A new endpoint gets its method in the same PR.
@@ -326,9 +326,9 @@ Never CSS classes, tags, structure or XPath. A hook that is missing is the front
 
 ## Templates
 
-Each is real code from `tests/infra` (the core) or `tests/ui/infra` (the browser layer). Copy the shape, and add only what a test uses.
+Each is real code from `tests/infra` (the core) or `tests/e2e/ui/infra` (the browser layer). Copy the shape, and add only what a test uses.
 
-**Where framework code goes.** Anything that touches Playwright (a page, panel, widget, browser fixture, browser artifact) goes in `tests/ui/infra`. The HTTP client, its models and its redaction helpers go in `tests/client`, which imports no other test package. Everything else goes in `tests/infra`, which never imports Playwright or `tests.ui`, so no browser code reaches an API test, and which the API layer never imports. `tests/ui/infra` builds on `tests/infra` and never on a suite. `make test-infra` checks the imports (`tests/infra_tests/test_layers.py`).
+**Where framework code goes.** Anything that touches Playwright (a page, panel, widget, browser fixture, browser artifact) goes in `tests/e2e/ui/infra`. The HTTP client, its models and its redaction helpers go in `tests/client`, which imports no other test package. Everything else goes in `tests/infra`, which never imports Playwright or `tests.e2e.ui`, so no browser code reaches an API test, and which the API layer never imports. `tests/e2e/ui/infra` builds on `tests/infra` and never on a suite. `make test-infra` checks the imports (`tests/infra_tests/test_layers.py`).
 
 ### Locators class and panel
 
@@ -456,7 +456,7 @@ class FleetListPanel:
 
 ### Page
 
-Only a page sees the `Page`. It builds its panels from its locators, and the dialogs they need. A new page is also added to `ActorUi` (`tests/ui/infra/actor_ui.py`). The whole of `tests/ui/infra/pages/login.py`:
+Only a page sees the `Page`. It builds its panels from its locators, and the dialogs they need. A new page is also added to `ActorUi` (`tests/e2e/ui/infra/actor_ui.py`). The whole of `tests/e2e/ui/infra/pages/login.py`:
 
 ```python
 from __future__ import annotations
@@ -466,7 +466,7 @@ from typing import ClassVar
 from playwright.sync_api import Locator, Page
 
 from tests.client.client import Credentials
-from tests.ui.infra.pages.base import BasePage
+from tests.e2e.ui.infra.pages.base import BasePage
 
 
 class PasswordInRecordingError(Exception):
@@ -571,7 +571,7 @@ class PostgresDb:
 
 ## Proving a session ended
 
-Without a browser, a session is the two cookies it holds: `skyhaul.sessions.start(email, password)` signs in and keeps them, `.end(kept)` signs it out and `.refresh(kept)` asks the server about it (`tests/api/test_sessions.py`). The rest of this section is the same question put to a browser's own session.
+Without a browser, a session is the two cookies it holds: `skyhaul.sessions.start(email, password)` signs in and keeps them, `.end(kept)` signs it out and `.refresh(kept)` asks the server about it (`tests/e2e/api/test_sessions.py`). The rest of this section is the same question put to a browser's own session.
 
 The login form after "Log out" proves only that the browser forgot its cookies. Keep the session's refresh credentials while it works, and ask the server about them afterwards:
 
@@ -630,7 +630,7 @@ To show that a suite's tests are independent, run each alone (`ARGS="-k <test na
 
 - [ ] Each new or changed E2E test has an entry in the [domain test plans](../../../docs/architecture/e2e-plans/README.md) explaining its proof, layer, setup cost and timing risks.
 - [ ] No lower layer can prove this, and it is a happy path or a critical flow.
-- [ ] In a `Test...` class (no base; the only one of its file under `tests/ui`), with at least one other test; the name says the behaviour.
+- [ ] In a `Test...` class (no base; the only one of its file under `tests/e2e/ui`), with at least one other test; the name says the behaviour.
 - [ ] One behaviour and short: a journey is several tests whose setup comes from fixtures, so an early failure hides nothing after it. The test of a setup step does not use the fixture for it.
 - [ ] No `try`, `except` or `finally` in a test: setup and cleanup are a fixture with `yield` (it runs after a failure too), an expected error is `pytest.raises`. `make test-infra` fails on a `try` in any test of the repository.
 - [ ] Passes alone and in any order, and on a rerun: it changes only drones, alerts and missions of its own.

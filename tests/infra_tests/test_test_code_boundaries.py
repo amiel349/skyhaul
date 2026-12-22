@@ -1,4 +1,4 @@
-"""The shape of the tests under tests/api, tests/ui and tests/canary. They stay free of plumbing (no
+"""The shape of the tests under tests/e2e and tests/canary. They stay free of plumbing (no
 wiring fixture, no framework class built), and every test sits in a suite: a ``Test...``
 class with no base class. Read from the source, so nothing has to run."""
 
@@ -188,10 +188,10 @@ def _simulator_calls(node: ast.AST) -> set[str]:
 MIN_TESTS_PER_SUITE = 2
 """E2E tests are expensive: a suite shares its setup across several of them."""
 SINGLE_TEST_SUITES = {
-    "tests/api/test_copilot.py::TestCopilot": "the one API proof that a chat launch reaches the "
-    "simulator; no other API suite shares its visitor setup",
-    "tests/api/test_alerts.py::TestAlerts": "the one alert journey that needs no page; the others "
-    "are in tests/ui/test_alerts.py",
+    "tests/e2e/api/test_copilot.py::TestCopilot": "the one API proof that a chat launch reaches "
+    "the simulator; no other API suite shares its visitor setup",
+    "tests/e2e/api/test_alerts.py::TestAlerts": "the one alert journey that needs no page; the "
+    "others are in tests/e2e/ui/test_alerts.py",
 }
 """Suites allowed one test, each with the reason. Keep it short: merge a suite when it can."""
 
@@ -239,11 +239,11 @@ def _is_test(node: ast.AST) -> bool:
 
 
 def _test_files() -> list[Path]:
-    """The tests and their helpers. Not tests/ui/infra, the browser layer of the framework,
+    """The tests and their helpers. Not tests/e2e/ui/infra, the browser layer of the framework,
     nor a conftest, which is wiring."""
     return sorted(
         path
-        for folder in ("api", "ui", "canary")
+        for folder in ("e2e", "canary")
         for path in (REPOSITORY / "tests" / folder).rglob("*.py")
         if path.name != "conftest.py" and "infra" not in path.relative_to(REPOSITORY).parts
     )
@@ -271,7 +271,7 @@ def test_every_suite_holds_two_tests_or_more_and_a_ui_file_one_suite(path: Path)
         s.partition("::")[2] for s in SINGLE_TEST_SUITES if s.startswith(f"{relative}::")
     )
 
-    one_suite = relative.startswith("tests/ui/")
+    one_suite = relative.startswith("tests/e2e/ui/")
     problems = suite_size_problems_in(path.read_text(), one_suite=one_suite, allowed_single=allowed)
 
     assert problems == []
@@ -396,8 +396,8 @@ def test_the_check_allows_a_suite_with_helpers_beside_it() -> None:
 def test_the_check_finds_the_files() -> None:
     found = {str(p.relative_to(REPOSITORY / "tests")) for p in _test_files()}
 
-    assert {"api/test_commands.py", "api/test_drones.py", "ui/test_alerts.py"} <= found
-    assert not any(name.startswith("ui/infra/") for name in found)
+    assert {"e2e/api/test_commands.py", "e2e/api/test_drones.py", "e2e/ui/test_alerts.py"} <= found
+    assert not any(name.startswith("e2e/ui/infra/") for name in found)
 
 
 @pytest.mark.parametrize(

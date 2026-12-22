@@ -23,20 +23,20 @@ from tests.client.domains.sandbox import SandboxApi
 from tests.client.framework_log import FrameworkLog
 from tests.client.models import Sandbox, SandboxState
 from tests.client.redaction import PLACEHOLDER, Redactor, Secret
+from tests.e2e.ui.infra.browser_artifacts import BrowserArtifacts
+from tests.e2e.ui.infra.facade import UiSkyhaul
+from tests.e2e.ui.infra.pages.login import PasswordInRecordingError
+from tests.e2e.ui.infra.scope import VISITOR_LOG_WITHHELD, BrowserScope, VisitorBrowser
+from tests.e2e.ui.infra.session_secrets import BrowserSecrets
+from tests.e2e.ui.infra.sessions import RoleSessions, SessionFactory
+from tests.e2e.ui.infra.visitor import UiVisitors, Visitor
+from tests.e2e.ui.infra.visitor_access import VisitorAccess, VisitorNotEnteredError
 from tests.infra.actors import Actors
 from tests.infra.settings import REQUIRED
 from tests.infra.timeouts import Timeouts
 from tests.infra.waiting import Waiter
 from tests.infra_tests.conftest import REPOSITORY, Project
 from tests.infra_tests.test_browser_artifacts import FakeTab, Report
-from tests.ui.infra.browser_artifacts import BrowserArtifacts
-from tests.ui.infra.facade import UiSkyhaul
-from tests.ui.infra.pages.login import PasswordInRecordingError
-from tests.ui.infra.scope import VISITOR_LOG_WITHHELD, BrowserScope, VisitorBrowser
-from tests.ui.infra.session_secrets import BrowserSecrets
-from tests.ui.infra.sessions import RoleSessions, SessionFactory
-from tests.ui.infra.visitor import UiVisitors, Visitor
-from tests.ui.infra.visitor_access import VisitorAccess, VisitorNotEnteredError
 
 WEB = "http://web.test:28080"
 VISIT = "/api/v1/auth/visitor"
@@ -487,10 +487,10 @@ from unittest.mock import MagicMock, Mock
 import httpx
 import pytest
 from tests.conftest import framework_log, redactor, settings, waiter
-from tests.ui.infra.fixtures import skyhaul
+from tests.e2e.ui.infra.fixtures import skyhaul
 from tests.client.client import ApiSessions
-from tests.ui.infra.scope import VisitorBrowser
-from tests.ui.infra.visitor_access import VisitorAccess
+from tests.e2e.ui.infra.scope import VisitorBrowser
+from tests.e2e.ui.infra.visitor_access import VisitorAccess
 
 from stack_journal import journal
 
@@ -564,8 +564,8 @@ def test_a_failed_test_still_stops_the_simulation_before_its_context_closes(
     for name in REQUIRED:
         monkeypatch.setenv(name, "http://unused.test")
     project.write("stack_journal.py", _JOURNAL)
-    project.write("tests/ui/conftest.py", _FAKE_STACK)
-    project.write("tests/ui/test_visit.py", _TEST)
+    project.write("tests/e2e/ui/conftest.py", _FAKE_STACK)
+    project.write("tests/e2e/ui/test_visit.py", _TEST)
 
     result = project.run()
 
@@ -605,10 +605,10 @@ def test_the_visitors_api_manages_its_own_simulation_without_a_reset_handle() ->
 
 VISITOR_FILES = (
     "tests/infra/visitor.py",
-    "tests/ui/infra/visitor_access.py",
+    "tests/e2e/ui/infra/visitor_access.py",
     "tests/client/domains/sandbox.py",
-    "tests/ui/infra/panels/simulation.py",
-    "tests/ui/infra/widgets/new_simulation_dialog.py",
+    "tests/e2e/ui/infra/panels/simulation.py",
+    "tests/e2e/ui/infra/widgets/new_simulation_dialog.py",
 )
 CONTROL_MODULES = ("tests.infra.sim", "tests.infra.namespace", "tests.infra.workspace")
 
@@ -647,7 +647,7 @@ def _strings(path: Path) -> list[tuple[int, str]]:
 def test_the_framework_and_the_tests_never_write_a_sandbox_namespace() -> None:
     """The manager allocates ``sb`` namespaces. Only text that names one by its prefix is
     searched for; ``fleet_core`` owns the rule that refuses it."""
-    folders = ("tests/infra", "tests/api", "tests/ui")
+    folders = ("tests/infra", "tests/e2e/api", "tests/e2e/ui")
     named = [
         f"{path.relative_to(REPOSITORY)}:{line}"
         for path in sorted(p for folder in folders for p in (REPOSITORY / folder).rglob("*.py"))

@@ -31,7 +31,8 @@ class Databases:
 class Skyhaul:
     """One test's view of the system. It starts as the admin; the other actors sign in when
     first used, and a visitor is new every time. Every part is injected (design note,
-    section 2). It has no browser: tests/ui get ``UiSkyhaul`` (``tests/ui/infra/facade.py``),
+    section 2). It has no browser: tests/e2e/ui get ``UiSkyhaul``
+    (``tests/e2e/ui/infra/facade.py``),
     which adds one. The staff side (``drones``, ``sim``) is opened by its first use, so a visitor's
     test never resets a staff namespace."""
 

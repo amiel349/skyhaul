@@ -33,7 +33,7 @@ REPOSITORY_ID = 100
 FORK_ID = 200
 NOW = datetime.datetime(2026, 12, 7, 7, 0, tzinfo=datetime.UTC)
 BRANCH = "bot/e2e-quarantine-900-1"
-FILE = "tests/api/test_sample.py"
+FILE = "tests/e2e/api/test_sample.py"
 ONE, TWO = f"{FILE}::TestSample::test_one", f"{FILE}::TestSample::test_two"
 CASE_A, CASE_B = f"{FILE}::TestSample::test_cases[a]", f"{FILE}::TestSample::test_cases[b]"
 KNOWN = frozenset({ONE, TWO, CASE_A, CASE_B})

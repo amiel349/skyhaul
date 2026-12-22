@@ -13,7 +13,7 @@ from tests.client.domains.auth import KeptSession, MissingSessionCookieError
 from tests.client.framework_log import FrameworkLog
 from tests.client.redaction import PLACEHOLDER, Redactor, Secret
 from tests.client.transport import ApiError
-from tests.ui.infra.session_secrets import BrowserSecrets, NoSessionError
+from tests.e2e.ui.infra.session_secrets import BrowserSecrets, NoSessionError
 
 
 def _canary(kind: str) -> str:

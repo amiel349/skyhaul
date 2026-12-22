@@ -40,7 +40,7 @@ Applies to `tests/**`, `**/tests/**`, `web/**/*.spec.ts` and `web/**/*.test.ts`.
 - An endpoint's rules (status, permission, validation, isolation) asserted here belong to the API layer: should-fix.
 
 ## API-layer tests (`services/*/tests/api/`)
-- Requests and events only, through the `tests/client` client and the layer's own `skyhaul` fixture. A service import other than `create_app` and `Config`, or any import from `tests/infra` or `tests/ui`, is blocking.
+- Requests and events only, through the `tests/client` client and the layer's own `skyhaul` fixture. A service import other than `create_app` and `Config`, or any import from `tests/infra` or `tests/e2e/ui`, is blocking.
 - No path, URL or HTTP verb in a test: it calls domain methods. A literal path in a test or a domain method is blocking: the method uses the `tests/client/routes.py` constant. A new endpoint without a domain method is should-fix.
 - A fault comes from a product seam (`create_app` argument, `Config` value). A `monkeypatch` of production code, the Flask test client or `app.extensions` in a new test is blocking. A missing seam is added to the product in the same PR.
 - Auth through `/auth/login` or `/auth/visitor`. A minted token is blocking.
@@ -49,7 +49,7 @@ Applies to `tests/**`, `**/tests/**`, `web/**/*.spec.ts` and `web/**/*.test.ts`.
 - A new test is never added to a file that also calls service functions, patches code or runs another service: should-fix.
 
 ## Below E2E, one service
-- A test outside `tests/api` and `tests/ui` that runs two Skyhaul services together is E2E in disguise: blocking when new, should-fix when it exists. One exception: `services/mcp_sim/tests/integration` runs the simulator, because the MCP server does nothing but drive one. `tests/infra_tests/test_layers.py` checks both.
+- A test outside `tests/e2e/api` and `tests/e2e/ui` that runs two Skyhaul services together is E2E in disguise: blocking when new, should-fix when it exists. One exception: `services/mcp_sim/tests/integration` runs the simulator, because the MCP server does nothing but drive one. `tests/infra_tests/test_layers.py` checks both.
 
 ## Evidence and flakiness
 - On failure: trace, screenshot and logs filtered by `correlation_id` are attached to the report.

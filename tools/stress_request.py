@@ -2,7 +2,7 @@
 issue comments API, one list per page as ``gh api --paginate --slurp`` gives it) from stdin and
 prints TEST and RUNS for $GITHUB_ENV.
 
-    Stress: tests/api/test_drones.py::TestRegisteredDrone
+    Stress: tests/e2e/api/test_drones.py::TestRegisteredDrone
     Stress:20 web/src/stores/selection.test.ts::selection store
 
 The last such line of the last such comment wins. The repository is public, so only comments of

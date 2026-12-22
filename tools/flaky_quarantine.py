@@ -18,7 +18,7 @@ from typing import Final
 
 import pytest
 
-SUITES: Final = ("tests/api", "tests/ui")
+SUITES: Final = ("tests/e2e/api", "tests/e2e/ui")
 
 
 class _Selected:

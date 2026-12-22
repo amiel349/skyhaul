@@ -8,8 +8,8 @@ from tests.client.transport import TokenSource
 
 
 class Actor:
-    """``api`` calls the fleet API as this user. In tests/ui the actor is a ``UiActor``,
-    with a browser tab too (``tests/ui/infra/actor.py``)."""
+    """``api`` calls the fleet API as this user. In tests/e2e/ui the actor is a ``UiActor``,
+    with a browser tab too (``tests/e2e/ui/infra/actor.py``)."""
 
     def __init__(self, account: Account) -> None:
         self._account = account

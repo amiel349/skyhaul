@@ -68,7 +68,7 @@ def test_a_web_test_runs_under_the_config_of_its_project(path: str, browser: boo
 
 
 def test_an_e2e_test_runs_on_the_stack_even_if_quarantined() -> None:
-    argv, _ = command(Target("tests/api/test_drones.py", ""), Path("report"), ROOT)
+    argv, _ = command(Target("tests/e2e/api/test_drones.py", ""), Path("report"), ROOT)
 
     assert "tools/e2e_stack.py" in argv
     assert "--skyhaul-set=all" in argv

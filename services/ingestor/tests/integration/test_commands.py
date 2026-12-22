@@ -1,5 +1,5 @@
 """The reply CAS and the command sweeper on a real Postgres, as the least-privilege ingestor
-role (#26). The full flow (API, broker, simulator) is E2E's (tests/api, tests/ui).
+role (#26). The full flow (API, broker, simulator) is E2E's (tests/e2e/api, tests/e2e/ui).
 """
 
 from __future__ import annotations

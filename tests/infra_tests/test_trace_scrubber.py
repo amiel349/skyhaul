@@ -115,7 +115,7 @@ def _members() -> dict[str, bytes]:
     return {
         "trace.trace": ("\n".join(json.dumps(line) for line in lines) + "\n").encode(),
         "trace.network": (json.dumps(_network_entry()) + "\n").encode(),
-        "trace.stacks": json.dumps({"files": ["tests/ui/test_x.py"], "stacks": []}).encode(),
+        "trace.stacks": json.dumps({"files": ["tests/e2e/ui/test_x.py"], "stacks": []}).encode(),
         "resources/1a.json": json.dumps(body).encode(),
         "resources/2b.jsonl": (json.dumps(frame) + "\n").encode(),
         # A page that echoes a secret as text.
