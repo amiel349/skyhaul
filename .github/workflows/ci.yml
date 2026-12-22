@@ -137,13 +137,24 @@ jobs:
       # The API's exported spec equals the contract for every implemented path.
       - run: make openapi-check
 
-  integration:
+  integration-parts:
     needs: changes
     if: needs.changes.outputs.integration == 'true'
     # Includes the fleet_core migrations: upgrade, downgrade, repeat upgrade, alembic check.
-    name: Integration · Testcontainers RabbitMQ, Postgres, Redis
+    name: Integration part · ${{ matrix.part }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: api
+            select: services/api
+          - part: drone_sim
+            select: services/drone_sim
+          # By exclusion, so the tests of a new service run without a change here.
+          - part: the rest
+            select: --ignore=services/api --ignore=services/drone_sim
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -152,7 +163,26 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --locked
-      - run: uv run pytest -m integration
+      - run: uv run pytest -m integration --durations=25 ${{ matrix.select }}
+
+  integration:
+    # The check that branch protection requires, by this name. A skipped job counts as passed
+    # there, so this one always runs and says itself what counts as a pass.
+    needs: [changes, integration-parts]
+    if: always()
+    name: Integration · Testcontainers RabbitMQ, Postgres, Redis
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Every part passed, or the change needs none
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          NEEDED: ${{ needs.changes.outputs.integration }}
+          PARTS: ${{ needs.integration-parts.result }}
+        run: scripts/ci-integration-result.sh
 
   web:
     needs: changes

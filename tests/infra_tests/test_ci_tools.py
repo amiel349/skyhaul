@@ -3,11 +3,13 @@ quarantined as flaky, the Allure tool, and printing logs that may hold a secret.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 from tests.infra_tests.conftest import REPOSITORY, Project
 from tools import allure_report, safe_output
@@ -48,6 +50,7 @@ def _jobs(*paths: str) -> set[str]:
         "pyproject.toml",
         "Makefile",
         ".github/workflows/e2e.yml",
+        "scripts/ci-integration-result.sh",
     ],
 )
 def test_a_change_to_what_the_stack_or_the_suite_depends_on_runs_e2e(path: str) -> None:
@@ -75,6 +78,65 @@ def test_redis_acl_changes_run_integration() -> None:
 
 def test_a_documentation_change_runs_neither(tmp_path: Path) -> None:
     assert _jobs("README.md", "docs/adr/0021-e2e-framework.md") == set()
+
+
+# --- the required integration check ---------------------------------------------------------
+
+REQUIRED_CHECK = "Integration · Testcontainers RabbitMQ, Postgres, Redis"
+"""The name that branch protection waits for: without it no pull request can be merged."""
+
+
+def _integration_result(changes: str, needed: str, parts: str) -> int:
+    done = subprocess.run(  # noqa: S603 - the repository's own script
+        ["bash", str(REPOSITORY / "scripts/ci-integration-result.sh")],  # noqa: S607
+        env={"CHANGES": changes, "NEEDED": needed, "PARTS": parts, "PATH": os.environ["PATH"]},
+        capture_output=True,
+        check=False,
+    )
+    return done.returncode
+
+
+@pytest.mark.parametrize(
+    "results", [("success", "true", "success"), ("success", "false", "skipped")]
+)
+def test_the_integration_check_passes_when_every_part_did_or_none_was_needed(
+    results: tuple[str, str, str],
+) -> None:
+    assert _integration_result(*results) == 0
+
+
+@pytest.mark.parametrize(
+    "results",
+    [
+        ("success", "true", "failure"),
+        ("success", "true", "cancelled"),
+        ("success", "true", "skipped"),
+        ("failure", "", "skipped"),
+        ("cancelled", "", "skipped"),
+        ("success", "", "skipped"),
+    ],
+)
+def test_the_integration_check_fails_on_anything_else(results: tuple[str, str, str]) -> None:
+    assert _integration_result(*results) != 0
+
+
+def test_the_required_check_always_runs_and_stands_for_the_parts() -> None:
+    workflow = yaml.safe_load((REPOSITORY / ".github/workflows/ci.yml").read_text())
+    (check,) = [job for job in workflow["jobs"].values() if job["name"] == REQUIRED_CHECK]
+
+    assert check["if"] == "always()"
+    assert set(check["needs"]) == {"changes", "integration-parts"}
+
+
+def test_the_integration_parts_leave_no_folder_out() -> None:
+    """What one part ignores, another one selects."""
+    workflow = yaml.safe_load((REPOSITORY / ".github/workflows/ci.yml").read_text())
+    parts = workflow["jobs"]["integration-parts"]["strategy"]["matrix"]["include"]
+    words = [word for part in parts for word in part["select"].split()]
+    ignored = {w.removeprefix("--ignore=") for w in words if w.startswith("--ignore=")}
+
+    assert ignored == {w for w in words if not w.startswith("--")}
+    assert sum("--ignore=" in part["select"] for part in parts) == 1
 
 
 # --- is anything quarantined as flaky ------------------------------------------------------

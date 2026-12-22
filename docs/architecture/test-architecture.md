@@ -249,7 +249,7 @@ The job takes 6.5 to 7 min against a baseline of 5. It is the slowest check of a
 
 #### Order, one PR each unless it says otherwise
 
-1. **Split the integration job in three, not per service.** Seven jobs would end no sooner than three, since `api` sets the time, and five of them would spend longer on setup than on tests.
+1. **Done.** **Split the integration job in three, not per service.** Seven jobs would end no sooner than three, since `api` sets the time, and five of them would spend longer on setup than on tests.
    - The jobs are a matrix without `fail-fast`: `api`, `drone_sim` and the rest. The rest is chosen **by exclusion** (`pytest -m integration --ignore=services/api --ignore=services/drone_sim`), so the tests of a new service run without a change to the workflow.
    - **The required check keeps its name.** Branch protection requires `Integration · Testcontainers RabbitMQ, Postgres, Redis`; without a job of that name every pull request would wait forever. A last job takes the name. It runs with `if: always()` and has two passes: every part succeeded; or "Changed paths" succeeded, its answer is exactly `false`, and the parts were skipped. All else fails: a failed, cancelled or skipped part, a failed "Changed paths" job (which today skips the integration job, and a skipped job counts as passed), an empty answer.
    - Each part prints `--durations=25`, so the next item starts from numbers.
