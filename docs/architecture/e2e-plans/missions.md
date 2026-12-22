@@ -8,19 +8,27 @@
 
 ## A flown mission reaches completion
 
-**UI · real simulator.** Launch a short, low-altitude route through the API and open its detail on the page. Wait for the mission ID to reach COMPLETED, then verify 100% in REST and on screen. Integration covers state transitions. This checks actual flight through to a live detail view. A short hop and a fresh drone from the class reserve limit elapsed time.
+**API · real simulator.** Launch a short, low-altitude route through the API and wait for the mission to reach COMPLETED with 100% progress. Integration covers the state transitions from messages; this checks that an actual flight gets there. A short hop and a fresh drone from the class reserve limit elapsed time.
 
-[test_launched_mission_flown_to_its_last_waypoint_is_shown_completed](../../../tests/ui/test_missions.py)
+[test_launched_mission_flown_to_its_last_waypoint_is_completed](../../../tests/api/test_missions.py)
+
+**UI · fake drone.** Open the detail of an ACTIVE mission, then have the fake drone report COMPLETED with its one waypoint reached. The open page shows COMPLETED and 100% without a reload, so the push reached it. No flight: the API test above has it.
+
+[test_mission_the_drone_completes_is_shown_completed_on_the_open_page](../../../tests/ui/test_missions.py)
 
 ## Abort returns the drone to its home
 
-**UI · real simulator.** Start a long enough route to observe ACTIVE and wait until the drone is at least 40 m from home. Abort from the detail panel. Verify ABORTED on the page and in REST, the RETURN_HOME command ACK, and landing at home. A fake cannot prove the physical return. Use a separate reserve drone and wait independently for final status and command reply.
+**API · real simulator.** Launch a route long enough to observe ACTIVE, wait until the drone is at least 40 m from home and abort with RETURN_HOME. Verify ABORTED, the RETURN_HOME command ACK, and landing at home. A fake cannot prove the physical return. Use a separate reserve drone and wait independently for final status and command reply. This is the slowest API test: the flight out and back runs in real time.
 
-[test_mission_aborted_with_return_home_ends_aborted_and_the_drone_lands_at_home](../../../tests/ui/test_missions.py)
+[test_mission_aborted_with_return_home_ends_aborted_and_the_drone_lands_at_home](../../../tests/api/test_missions.py)
+
+**UI · fake drone.** Abort an ACTIVE mission from its detail panel through the menu and the confirmation. RETURN_HOME arrives at the fake drone, which reports ABORTED, and the page and REST show it. This proves the button's way to the drone and back to the page.
+
+[test_mission_aborted_from_the_page_sends_the_drone_home_and_is_shown_aborted](../../../tests/ui/test_missions.py)
 
 ## Abort redirects the drone to a new point
 
-**UI · real simulator.** Launch a route north through the API, open its detail and wait until the drone has moved away from home. Use Abort and Go to a point to send it south instead. Verify ABORTED in the browser and REST, watch the active Go to marker, and wait for the drone to hover at the new coordinates. A separate reserve drone, a low altitude and a nearby redirect keep the flight short. The component tests cover the map pick, confirmation and refusal reasons.
+**UI · real simulator.** Launch a route north through the API, open its detail and wait until the drone has moved away from home. Use Abort and Go to a point to send it south instead. Verify ABORTED in the browser and REST, watch the active Go to marker, and wait for the drone to hover at the new coordinates. A drone of its own, a low altitude and a nearby redirect keep the flight short. The component tests cover the map pick, confirmation and refusal reasons.
 
 [test_aborting_with_go_to_ends_the_mission_and_redirects_the_drone](../../../tests/ui/test_missions.py)
 
@@ -38,7 +46,7 @@
 
 ## A finished mission is deleted and stays gone
 
-**UI · fake drone.** A fixture launches a mission for a fake drone, aborts it through the API, has the drone report ABORTED and waits for it. Delete it from the Missions page behind the confirmation and watch the row leave. Reload with the drone filter and see an empty table. REST answers 404 and a named database query shows the state ABORTED with `deleted_at` set. This proves the soft delete from the browser to the row. The real abort and return home are proven in the abort test above.
+**UI · fake drone.** A fixture launches a mission for a fake drone, aborts it through the API, has the drone report ABORTED and waits for it. Delete it from the Missions page behind the confirmation and watch the row leave. Reload with the drone filter and see an empty table. REST answers 404 and a named database query shows the state ABORTED with `deleted_at` set. This proves the soft delete from the browser to the row. The real abort and return home are proven in the API abort test above.
 
 [test_finished_mission_deleted_after_confirmation_is_gone_after_a_reload_and_soft_deleted](../../../tests/ui/test_mission_lifecycle.py)
 

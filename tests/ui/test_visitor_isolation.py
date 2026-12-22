@@ -1,5 +1,6 @@
 """Two visitors of the public demo at the same time see only their own drones, on the open
-page and through the API, and one visitor's restart does not reach the other.
+page, and one visitor's restart does not reach the other. That the server refuses one the
+other's drone is ``tests/api/test_visitors.py``.
 
 Each test has two visitors of its own: both pages are open and both simulations are running
 and patrolling. Neither visitor's browser context records anything (see
@@ -15,7 +16,6 @@ import pytest
 from playwright.sync_api import expect
 
 from tests.client.models import Sandbox, SandboxState
-from tests.client.refusal import refused
 from tests.ui.infra.facade import UiSkyhaul
 from tests.ui.infra.pages.fleet import FleetPage
 from tests.ui.infra.visitor import Visitor
@@ -78,8 +78,6 @@ class TestVisitorIsolation:
 
         expect_no_rows_of(a.page, b.run.drone_ids)
         expect_no_rows_of(b.page, a.run.drone_ids)
-        with refused(404):  # not 403: the server does not confirm it exists
-            a.visitor.api.drones.get(b.run.drone_ids[0])
 
     def test_restart_of_one_visitors_simulation_leaves_the_others_live_updates_and_fleet_untouched(
         self, two_visits: TwoVisits

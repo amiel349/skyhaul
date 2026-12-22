@@ -190,6 +190,8 @@ MIN_TESTS_PER_SUITE = 2
 SINGLE_TEST_SUITES = {
     "tests/api/test_copilot.py::TestCopilot": "the one API proof that a chat launch reaches the "
     "simulator; no other API suite shares its visitor setup",
+    "tests/api/test_visitors.py::TestVisitorIsolation": "the one deployed proof that a visitor is "
+    "refused another's drone; the API layer's isolation walk holds the rule for every route",
 }
 """Suites allowed one test, each with the reason. Keep it short: merge a suite when it can."""
 
