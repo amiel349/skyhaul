@@ -267,7 +267,11 @@ def test_a_broker_that_never_confirms_resolves_expired_within_the_deadline_and_s
     started = time.monotonic()
     outcome = publisher.submit(*takeoff()).result(timeout=publisher.deadline_s + 1)
     elapsed = time.monotonic() - started
-    # A fence: one thread publishes in order, so a retry of the first would come before this.
+    # A late resend would go out in the idle pass that reconnects, or before the next command.
+    deadline = time.monotonic() + 5
+    while len(connections) < 2:
+        assert time.monotonic() < deadline, "the publisher never reconnected"
+        time.sleep(0.01)
     after = publisher.submit(*takeoff()).result(timeout=publisher.deadline_s + 1)
 
     assert outcome is Outcome.EXPIRED  # the service maps it to FAILED and 503

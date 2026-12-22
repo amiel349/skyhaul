@@ -245,13 +245,17 @@ def test_the_rules_cover_every_layer() -> None:
 
 # --- integration tests call functions, and patch nothing ------------------------------------
 
-REFUSED_NAMES = frozenset({"test_client", "monkeypatch", "MonkeyPatch"})
+REFUSED_NAMES = frozenset(
+    {"test_client", "monkeypatch", "MonkeyPatch", "patch", "mocker", "setattr"}
+)
 CALLS_WITH_A_PATH = frozenset(
     {"call", "delete", "get", "open", "patch", "post", "probe", "put", "request", "urlopen"}
 )
 
 
 def _starts_a_path(node: ast.expr) -> bool:
+    if isinstance(node, ast.BinOp):  # PREFIX + "/drones"
+        return _starts_a_path(node.left) or _starts_a_path(node.right)
     first = node.values[0] if isinstance(node, ast.JoinedStr) and node.values else node
     if isinstance(node, ast.JoinedStr) and isinstance(first, ast.FormattedValue):
         rest = [part for part in node.values if isinstance(part, ast.Constant)]
@@ -267,10 +271,11 @@ def not_for_integration(source: str) -> set[str]:
             getattr(node, field, None) for field in ("id", "attr", "arg", "name")
         } & REFUSED_NAMES
         found |= {str(name) for name in names}
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+        if isinstance(node, ast.Call):
+            called = getattr(node.func, "attr", None) or getattr(node.func, "id", None)
             sent = [*node.args, *(keyword.value for keyword in node.keywords)]
-            if node.func.attr in CALLS_WITH_A_PATH and any(map(_starts_a_path, sent)):
-                found.add(f"{node.func.attr}(a path)")
+            if called in CALLS_WITH_A_PATH and any(map(_starts_a_path, sent)):
+                found.add(f"{called}(a path)")
     return found
 
 
@@ -288,10 +293,16 @@ def test_an_integration_test_sends_no_request_to_a_path_and_patches_nothing(path
     [
         ("app.test_client().get(route)", {"test_client"}),
         ("def test_it(monkeypatch): pass", {"monkeypatch"}),
-        ("patch = pytest.MonkeyPatch()", {"MonkeyPatch"}),
+        ("patcher = pytest.MonkeyPatch()", {"MonkeyPatch"}),
         ('sim.control.call("GET", f"/drones/{drone}")', {"call(a path)"}),
         ('client.post(f"{PREFIX}/auth/login", json=body)', {"post(a path)"}),
         ('httpx.get(url="http://127.0.0.1/healthz")', {"get(a path)"}),
+        ('urlopen("http://127.0.0.1/healthz")', {"urlopen(a path)"}),
+        ('client.get(PREFIX + "/drones")', {"get(a path)"}),
+        ('with patch("skyhaul_api.x.y"): pass', {"patch"}),
+        ('mock.patch.object(Flusher, "flush")', {"patch"}),
+        ('mocker.patch("skyhaul_api.x")', {"mocker", "patch"}),
+        ('setattr(consumer, "INGESTOR_QUEUE", "x")', {"setattr"}),
         ('client.get("drone:d001")', set()),
         ("sim.control.drones(namespace)", set()),
     ],
@@ -304,15 +315,37 @@ RUNS_A_SIMULATOR = "services/mcp_sim/tests/integration"
 """The one place below E2E with two services: the MCP server does nothing but drive one."""
 
 
+SUPPORT_OF = {"sim_support": "skyhaul_drone_sim", "mcp_support": "skyhaul_mcp_sim"}
+"""Test helpers that any service's tests can import, and the service they start or play."""
+
+
 def other_services(source: str, own: str) -> set[str]:
-    """Services other than ``own`` that a test imports, or runs (a command with ``-m``)."""
+    """Services other than ``own`` that a test imports, takes the helpers of, or runs (a
+    command with ``-m``)."""
     named = imports_of(source)
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.List):
             words = {str(word.value) for word in node.elts if isinstance(word, ast.Constant)}
             named |= words if "-m" in words else set()
+    named |= {SUPPORT_OF[top] for name in named if (top := name.split(".")[0]) in SUPPORT_OF}
     runnable = set(SERVICES) - {own, "skyhaul_fleet_core"}  # a library, not a service
     return {service for service in runnable if any(_within(name, (service,)) for name in named)}
+
+
+@pytest.mark.parametrize(
+    ("source", "found"),
+    [
+        ('run([sys.executable, "-m", "skyhaul_drone_sim"])', {"skyhaul_drone_sim"}),
+        ("from skyhaul_api import create_app", {"skyhaul_api"}),
+        ("from sim_support.command_client import CommandClient", {"skyhaul_drone_sim"}),
+        ("import mcp_support.harness", {"skyhaul_mcp_sim"}),
+        ("from skyhaul_ingestor.consumer import run", set()),
+        ("from skyhaul_fleet_core.models import Drone", set()),
+        ('ROLES = ["skyhaul_api", "skyhaul_ingestor"]', set()),
+    ],
+)
+def test_the_two_services_check_finds_what_it_is_for(source: str, found: set[str]) -> None:
+    assert other_services(source, "skyhaul_ingestor") == found
 
 
 def test_no_test_below_e2e_runs_two_services() -> None:
