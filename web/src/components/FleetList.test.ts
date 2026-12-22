@@ -133,17 +133,19 @@ describe("FleetList", () => {
   });
 
   it("updates a row live and keeps the order", async () => {
-    await renderList(droneFaketory.build({ id: "d1" }), droneFaketory.build({ id: "d2" }));
+    await renderList(droneFaketory.build({ id: "d1", state: liveStateFaketory.build({ battery_pct: 64 }) }), droneFaketory.build({ id: "d2" }));
     await expect.element(row("d1").getByText("Flying", { exact: true })).toBeInTheDocument();
+    await expect.element(row("d1").getByText("64%", { exact: true })).toBeInTheDocument();
 
     fakeSocket.push("drone.state",
       droneStateEventFaketory.build({
         drone_id: "d1",
-        state: liveStateFaketory.build({ flight_state: "LANDING", ts: "2026-01-01T00:00:20.000Z" }),
+        state: liveStateFaketory.build({ flight_state: "LANDING", battery_pct: 90, ts: "2026-01-01T00:00:20.000Z" }),
       }),
     );
 
     await expect.element(row("d1").getByText("Landing", { exact: true })).toBeInTheDocument();
+    await expect.element(row("d1").getByText("90%", { exact: true })).toBeInTheDocument();
     await expect.element(page.getByRole("listitem").nth(0)).toMatchTextContent("ID d1");
     await expect.element(page.getByRole("listitem").nth(1)).toMatchTextContent("ID d2");
   });
