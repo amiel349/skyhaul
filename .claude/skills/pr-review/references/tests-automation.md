@@ -36,7 +36,7 @@ Applies to `tests/**`, `**/tests/**`, `web/**/*.spec.ts` and `web/**/*.test.ts`.
 ## Integration tests
 - Real dependencies through Testcontainers (Postgres, RabbitMQ, Redis), not mocks, for code whose correctness depends on them.
 - Containers are started once per session and isolated per test by namespace or transaction.
-- They call the production function or class directly, for what a request cannot show (migrations, constraints, DB roles, indexes, confirms, redelivery, expiry, races). One that builds or serves the Flask app, or sends any request, is in the wrong layer: blocking for a new test, should-fix for a moved one.
+- They call the production function or class directly, for what a request cannot show (migrations, constraints, DB roles, indexes, confirms, redelivery, expiry, races). One that builds or serves the Flask app, or sends any request, is in the wrong layer: blocking for a new test, should-fix for a moved one. One exception: the simulator's integration tests drive it through its control API, with the shared client (`SimulatorApi`), to read the messages it then sends.
 - An endpoint's rules (status, permission, validation, isolation) asserted here belong to the API layer: should-fix.
 
 ## API-layer tests (`services/*/tests/api/`)
@@ -49,7 +49,7 @@ Applies to `tests/**`, `**/tests/**`, `web/**/*.spec.ts` and `web/**/*.test.ts`.
 - A new test is never added to a file that also calls service functions, patches code or runs another service: should-fix.
 
 ## Below E2E, one service
-- A test outside `tests/api` and `tests/ui` that runs two Skyhaul services together is E2E in disguise: blocking when new, should-fix when it exists.
+- A test outside `tests/api` and `tests/ui` that runs two Skyhaul services together is E2E in disguise: blocking when new, should-fix when it exists. One exception: `services/mcp_sim/tests/integration` runs the simulator, because the MCP server does nothing but drive one. `tests/infra_tests/test_layers.py` checks both.
 
 ## Evidence and flakiness
 - On failure: trace, screenshot and logs filtered by `correlation_id` are attached to the report.

@@ -16,13 +16,19 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from sim_support.broker import Broker, rabbitmq
 from sim_support.command_client import CommandClient
-from sim_support.control_client import ControlClient
+
+from tests.client.domains.simulator import SimulatorApi
+from tests.client.framework_log import FrameworkLog
+from tests.client.redaction import Redactor
+from tests.client.transport import HttpTransport, StaticToken
 
 TESTS_DIR = Path(__file__).resolve().parents[1]
 READY_TIMEOUT_S = 30.0
+REQUEST_TIMEOUT_S = 10.0
 
 
 @pytest.fixture(scope="session")
@@ -35,7 +41,7 @@ def broker() -> Iterator[Broker]:
 class SimProcess:
     process: subprocess.Popen[bytes]
     log_path: Path
-    control: ControlClient
+    control: SimulatorApi
 
     def logs(self) -> list[dict[str, Any]]:
         """The JSON lines the simulator has finished writing. The last line is skipped until
@@ -68,6 +74,7 @@ type StartSim = Callable[..., SimProcess]
 def start_sim(broker: Broker, tmp_path: Path) -> Iterator[StartSim]:
     """Start simulator subprocesses; every one still running is stopped at teardown."""
     started: list[SimProcess] = []
+    clients: list[httpx.Client] = []
 
     def start(
         drones: list[str], *, module: str = "skyhaul_drone_sim", wait_ready: bool = True, **env: str
@@ -92,13 +99,17 @@ def start_sim(broker: Broker, tmp_path: Path) -> Iterator[StartSim]:
         process = subprocess.Popen(  # noqa: S603 - our own interpreter and module
             [sys.executable, "-m", module], env=environ, stderr=log_file, stdout=log_file
         )
-        sim = SimProcess(process, log_path, ControlClient(f"http://127.0.0.1:{port}", token))
+        http = httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=REQUEST_TIMEOUT_S)
+        clients.append(http)
+        sim = SimProcess(process, log_path, _control(http, token))
         started.append(sim)
         if wait_ready:
             sim.wait_logged("consuming commands")
         return sim
 
     yield start
+    for http in clients:
+        http.close()
     for sim in started:
         if sim.process.poll() is None:
             sim.signal(signal.SIGTERM)
@@ -107,6 +118,13 @@ def start_sim(broker: Broker, tmp_path: Path) -> Iterator[StartSim]:
             except subprocess.TimeoutExpired:
                 sim.process.kill()
                 sim.wait(5)
+
+
+def _control(http: httpx.Client, token: str) -> SimulatorApi:
+    """The shared client of the control API, which drives the simulator here."""
+    redactor = Redactor()
+    sent = StaticToken(redactor.secret(token))
+    return SimulatorApi(HttpTransport(http, FrameworkLog(redactor), token=sent))
 
 
 def free_port() -> int:

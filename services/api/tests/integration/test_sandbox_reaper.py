@@ -16,7 +16,6 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 import redis
-from flask import Flask
 from skyhaul_api.clock import app_clock
 from skyhaul_api.database import SESSIONS_KEY
 from skyhaul_api.sandbox import area as geo
@@ -181,7 +180,6 @@ def test_a_one_drone_sandbox_under_the_visitors_link_loss_is_not_stopped_by_the_
 
 def test_the_reaper_judges_silence_on_the_apps_clock(
     sandboxes: Sandboxes,
-    api_app: Flask,
     visitor_session: Callable[[bool], User],
     db_session: Session,
     stack: Stack,
@@ -191,9 +189,9 @@ def test_the_reaper_judges_silence_on_the_apps_clock(
     clock = FakeClock(wall_start=datetime.now(UTC))
     reaper = Reaper(
         sandboxes.manager,
-        api_app.extensions["skyhaul.engine"],
-        api_app.extensions[SESSIONS_KEY],
-        api_app.extensions["skyhaul.redis"],
+        sandboxes.app.extensions["skyhaul.engine"],
+        sandboxes.app.extensions[SESSIONS_KEY],
+        sandboxes.app.extensions["skyhaul.redis"],
         every_s=3600,
         clock=clock,
     )
@@ -272,7 +270,6 @@ def test_the_reaper_never_prunes_an_admin_whose_session_and_sandbox_have_ended(
 
 def test_two_reapers_one_acts(
     sandboxes: Sandboxes,
-    api_app: Flask,
     make_user: Callable[[Role], User],
     db_session: Session,
 ) -> None:
@@ -303,11 +300,11 @@ def test_two_reapers_one_acts(
     db_session.commit()
     other = Reaper(
         sandboxes.manager,
-        api_app.extensions["skyhaul.engine"],
-        api_app.extensions[SESSIONS_KEY],
-        api_app.extensions["skyhaul.redis"],
+        sandboxes.app.extensions["skyhaul.engine"],
+        sandboxes.app.extensions[SESSIONS_KEY],
+        sandboxes.app.extensions["skyhaul.redis"],
         every_s=3600,
-        clock=app_clock(api_app),
+        clock=app_clock(sandboxes.app),
     )
     sandboxes.control.hold_resets()  # the first reaper waits inside its reset, lock held
 

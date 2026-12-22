@@ -104,7 +104,7 @@ Every layer below E2E has its folder; no test file sits directly in `services/<s
 
 - A UI E2E test for something a component test shows (a label, a disabled button).
 - A unit test that mocks so much it only tests the mocks.
-- An integration test that builds the app or sends a request: it is an API-layer test.
+- An integration test that builds the app or sends a request: it is an API-layer test. (The simulator's may drive it through its control API, with the shared client, to read the messages it then sends.)
 - An integration test that asserts an endpoint's rules instead of infrastructure behaviour.
 - An API-layer test that imports a service function, patches production code, mints a token, or asks production code what the answer should be.
 - A module below E2E that runs the ingestor or the simulator beside the API: it is E2E in disguise.

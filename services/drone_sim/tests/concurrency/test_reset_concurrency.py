@@ -3,6 +3,7 @@ still waiting in the outbox (design note invariant 14, ADR 0009)."""
 
 import threading
 import time
+from collections.abc import Callable
 
 from sim_support.config import sim_config
 from sim_support.fakes import FakeBroker
@@ -17,6 +18,13 @@ from skyhaul_drone_sim.simulator import Simulator
 
 HOME = GeoPoint(32.0, 34.8)
 ROUNDS = 20
+
+
+def wait_until(condition: Callable[[], bool]) -> None:
+    deadline = time.monotonic() + 5
+    while not condition():
+        assert time.monotonic() < deadline, "condition not met in time"
+        time.sleep(0.001)
 
 
 def make(now: float) -> MakeDrone:
@@ -100,12 +108,16 @@ def test_messages_queued_before_a_reset_are_never_published_after_it_returns() -
     sim.publisher.start()
     assert sim.publisher.ready.wait(5)
 
+    (connection,) = publishers.connections
+    wait_until(lambda: "basic_publish" in [name for name, _ in connection.calls])
+
     resetting = threading.Thread(target=lambda: sim.reset("w1"))
     resetting.start()  # the publisher is stuck on its first message, checked before the reset
-    time.sleep(0.05)
+    wait_until(lambda: not sim.board.drones("w1"))
+    resetting.join(0.05)
+    assert resetting.is_alive()  # it does not return while that message is in flight
     gate.set()
     resetting.join(5)
-    (connection,) = publishers.connections
     published_by_reset = [p.routing_key for p in connection.channels[0].published]
     sim.outbox.put(SENTINEL)
     sim.stop()

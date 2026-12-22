@@ -274,7 +274,7 @@ def test_full_outbox_blocks_the_consumer_and_nothing_is_lost_once_it_drains(
     # the rest stay in RabbitMQ (1000 in the outbox, one in the publisher, one blocked put).
     # The drone's own heartbeats take places in the outbox too, more of them on a slow machine,
     # so how many commands stay has no exact upper bound: the outbox itself says it is full.
-    poll(lambda: sim.control.stats()["outbox_depth"] == OUTBOX_MAX)
+    poll(lambda: sim.control.stats().outbox_depth == OUTBOX_MAX)
     left = waiting(broker)
     client.pump(2.0)
     # The consumer is blocked, not slowly draining: at most the command it was at is done since.
