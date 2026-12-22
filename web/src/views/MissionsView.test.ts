@@ -2,7 +2,7 @@ import { page, userEvent } from "vitest/browser";
 import { THEMES, axeViolations, useTheme } from "../../tests/axe";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { droneFaketory, liveStateFaketory, missionFaketory } from "../../tests/faketories";
-import { fake } from "../../tests/fake-socket";
+import { fake, fakeSocket } from "../../tests/fake-socket";
 import { fakeDb } from "../../tests/fake-db";
 import { missionEndpoints } from "../../tests/fake-endpoints";
 import { renderComponent } from "../../tests/render";
@@ -210,7 +210,7 @@ describe("MissionsView", () => {
     await expect.element(cell("Dispatching")).toBeInTheDocument();
     expect(fakeDb.missions.requests).toMatchObject([{ action: "start", id: M1 }]);
 
-    fake.handlers!.onMissionUpdated(fakeDb.missions.move(M1, "ACTIVE"));
+    fakeSocket.push("mission.updated", fakeDb.missions.move(M1, "ACTIVE"));
     await expect.element(cell("Active")).toBeInTheDocument();
   });
 
@@ -345,7 +345,7 @@ describe("MissionsView", () => {
     await render();
     await choose("Plan A", "Delete");
 
-    fake.handlers?.onMissionUpdated(live(M1, "Plan A"));
+    fakeSocket.push("mission.updated", live(M1, "Plan A"));
 
     await expect.element(confirm()).toBeDisabled();
     await expect.element(page.getByRole("dialog")).toMatchTextContent("is live");
@@ -356,7 +356,7 @@ describe("MissionsView", () => {
     await render();
     await choose("Plan A", "Delete");
 
-    fake.handlers?.onMissionRemoved({ id: M1, drone_id: "d1" });
+    fakeSocket.push("mission.removed", { id: M1, drone_id: "d1" });
 
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
     await expect.element(page.getByText("This mission was already removed")).toBeInTheDocument();
@@ -390,7 +390,7 @@ describe("MissionsView", () => {
     await render();
     await choose("Plan A", "Delete");
 
-    fake.handlers?.onMissionRemoved({ id: M1, drone_id: "d1" });
+    fakeSocket.push("mission.removed", { id: M1, drone_id: "d1" });
 
     await expect.element(page.getByRole("heading", { name: "Missions" })).toHaveFocus();
   });
@@ -445,11 +445,11 @@ describe("MissionsView", () => {
     fakeDb.missions.add(planned(M1, "Plan A"), live(M2, "Run B"));
     await render();
     await expect.element(cell("Plan A")).toBeInTheDocument();
-    fake.handlers?.onConnect();
+    fakeSocket.connect();
     fakeDb.missions.missions.delete(M1);
     fakeDb.missions.move(M2, "ABORTED");
 
-    fake.handlers?.onConnect();
+    fakeSocket.connect();
 
     await expect.element(cell("Plan A")).not.toBeInTheDocument();
     await expect.element(cell("Aborted")).toBeInTheDocument();
@@ -539,7 +539,7 @@ describe("MissionsView", () => {
     await userEvent.click(checkbox("Select all rows on this page"));
     await userEvent.click(button("Delete selected"));
     await expect.element(page.getByRole("dialog", { name: "Delete 2 missions?" })).toBeInTheDocument();
-    fake.handlers?.onMissionUpdated(live(M2, "Plan B"));
+    fakeSocket.push("mission.updated", live(M2, "Plan B"));
 
     await userEvent.click(confirm());
 
@@ -555,7 +555,7 @@ describe("MissionsView", () => {
     await userEvent.click(checkbox("Select Plan A"));
     await expect.element(page.getByText("1 selected")).toBeInTheDocument();
 
-    fake.handlers?.onMissionUpdated(live(M1, "Plan A"));
+    fakeSocket.push("mission.updated", live(M1, "Plan A"));
 
     await expect.element(page.getByRole("region", { name: "Bulk actions" })).not.toBeInTheDocument();
   });
@@ -618,9 +618,9 @@ describe("MissionsView", () => {
     await render();
     await expect.element(cell("Plan A")).toBeInTheDocument();
 
-    fake.handlers?.onMissionUpdated(planned(M2, "Plan B"));
+    fakeSocket.push("mission.updated", planned(M2, "Plan B"));
     await expect.element(cell("Plan B")).toBeInTheDocument();
-    fake.handlers?.onMissionUpdated(live(M1, "Plan A"));
+    fakeSocket.push("mission.updated", live(M1, "Plan A"));
 
     await expect.element(cell("Active")).toBeInTheDocument();
   });
@@ -630,8 +630,8 @@ describe("MissionsView", () => {
     await render();
     await expect.element(cell("Plan A")).toBeInTheDocument();
 
-    fake.handlers?.onMissionRemoved({ id: M1, drone_id: "d1" });
-    fake.handlers?.onMissionUpdated(planned(M1, "Plan A"));
+    fakeSocket.push("mission.removed", { id: M1, drone_id: "d1" });
+    fakeSocket.push("mission.updated", planned(M1, "Plan A"));
 
     await expect.element(cell("Plan A")).not.toBeInTheDocument();
   });

@@ -58,6 +58,28 @@ export interface PushEvents {
   "sandbox.updated": SandboxUpdatedEvent;
 }
 
+/** Which handler each event goes to. `src/realtime/socket.test.ts` holds it to the spec and to the real socket. */
+export const PUSH_HANDLERS = {
+  "drone.state": "onDroneState",
+  "command.updated": "onCommandUpdated",
+  "mission.updated": "onMissionUpdated",
+  "mission.removed": "onMissionRemoved",
+  "alert.raised": "onAlertRaised",
+  "alert.updated": "onAlertUpdated",
+  "alert.removed": "onAlertRemoved",
+  "sandbox.updated": "onSandboxUpdated",
+} as const satisfies { [E in keyof PushEvents]: HandlerOf<PushEvents[E]> };
+
+/** The handlers that take `Data`: a payload sent to the wrong handler does not compile. */
+type HandlerOf<Data> = {
+  [H in keyof FleetSocketHandlers]: FleetSocketHandlers[H] extends (data: Data) => void ? H : never;
+}[keyof FleetSocketHandlers];
+
+function openHandlers(call: string): FleetSocketHandlers {
+  if (!fake.handlers) throw new Error(`fakeSocket.${call}: the socket is not open; render with { realtime: true } first`);
+  return fake.handlers;
+}
+
 /**
  * What a component test uses to play the server. `renderComponent(..., { realtime: true })` opens the app's
  * socket the way the app does (the fleet store registers its handlers); `push` then delivers one event
@@ -66,19 +88,12 @@ export interface PushEvents {
  */
 export const fakeSocket = {
   push<E extends keyof PushEvents>(event: E, data: PushEvents[E]): void {
-    const handlers = fake.handlers;
-    if (!handlers) throw new Error(`fakeSocket.push("${event}"): the socket is not open; render with { realtime: true } first`);
-    const deliver: { [K in keyof PushEvents]: (data: PushEvents[K]) => void } = {
-      "drone.state": handlers.onDroneState,
-      "command.updated": handlers.onCommandUpdated,
-      "mission.updated": handlers.onMissionUpdated,
-      "mission.removed": handlers.onMissionRemoved,
-      "alert.raised": handlers.onAlertRaised,
-      "alert.updated": handlers.onAlertUpdated,
-      "alert.removed": handlers.onAlertRemoved,
-      "sandbox.updated": handlers.onSandboxUpdated,
-    };
-    deliver[event](data);
+    const deliver = openHandlers(`push("${event}")`)[PUSH_HANDLERS[event]] as (data: PushEvents[E]) => void;
+    deliver(data);
+  },
+  /** The socket connects, or connects again: the app reloads what it may have missed. */
+  connect(): void {
+    openHandlers("connect()").onConnect();
   },
 };
 
