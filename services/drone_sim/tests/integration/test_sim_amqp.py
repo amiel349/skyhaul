@@ -8,6 +8,7 @@ import urllib.parse
 import uuid
 from typing import Any
 
+import pika
 import pytest
 from sim_support.command_client import CommandClient
 from sim_support.messages import minimal_command_payload, raw_command
@@ -247,6 +248,18 @@ def queued(broker: Broker) -> int:
     return int(queue.get("messages_ready", 0)) + int(queue.get("messages_unacknowledged", 0))
 
 
+OUTBOX_MAX, PREFETCH = 1000, 32  # the simulator's defaults
+
+
+def waiting(broker: Broker) -> int:
+    """The commands no consumer holds yet, asked of the queue itself: ``queued`` reads the
+    management API, whose numbers are seconds old."""
+    connection = pika.BlockingConnection(broker.params)
+    answer = connection.channel().queue_declare(SIM_COMMAND_QUEUE, passive=True)
+    connection.close()
+    return int(answer.method.message_count)
+
+
 def test_full_outbox_blocks_the_consumer_and_nothing_is_lost_once_it_drains(
     broker: Broker, start_sim: StartSim, client: CommandClient, drone: str, memory_alarm
 ) -> None:  # type: ignore[no-untyped-def]
@@ -255,15 +268,19 @@ def test_full_outbox_blocks_the_consumer_and_nothing_is_lost_once_it_drains(
     sent = [send(client, drone) for _ in range(total)]  # queued before the simulator starts
     memory_alarm.on()
 
-    sim = start_sim([drone])  # outbox_max is 1000 by default
+    sim = start_sim([drone])
 
     # The publisher is blocked, the outbox fills up, and the consumer stops taking commands:
     # the rest stay in RabbitMQ (1000 in the outbox, one in the publisher, one blocked put).
-    poll(lambda: 0 < queued(broker) <= total - 1000)
-    left = queued(broker)
+    # The drone's own heartbeats take places in the outbox too, more of them on a slow machine,
+    # so how many commands stay has no exact upper bound: the outbox itself says it is full.
+    poll(lambda: sim.control.stats()["outbox_depth"] == OUTBOX_MAX)
+    left = waiting(broker)
     client.pump(2.0)
-    assert queued(broker) == left  # the consumer is blocked, not slowly draining
-    assert left >= total - 1003  # at most one publish got through before the block
+    # The consumer is blocked, not slowly draining: at most the command it was at is done since.
+    assert 0 <= left - waiting(broker) <= 1
+    # At most one publish got through before the block, and the consumer holds a prefetch.
+    assert left >= total - OUTBOX_MAX - 3 - PREFETCH
     assert sim.process.poll() is None
 
     memory_alarm.off()
