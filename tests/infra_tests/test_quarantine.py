@@ -26,7 +26,7 @@ class TestGroup:
     def test_cases(self, case):
         pass
 """
-FILE = "tests/api/test_sample.py"
+FILE = "tests/e2e/api/test_sample.py"
 
 
 def _entry(test: str, state: str, *, link: str = ISSUE, extra: str = "") -> str:
@@ -67,7 +67,7 @@ def test_the_committed_quarantine_file_is_valid() -> None:
         (_entries(*[_entry(f"{FILE}::test_flaky", "flaky")] * 2), "listed twice"),
         (_entries(_entry(f"{FILE}::test_gone", "flaky")), "unknown test"),
         (_entries(_entry(f"{FILE}::TestGroup::test_flaky", "flaky")), "unknown test"),
-        (_entries(_entry("tests/api/test_gone.py::test_flaky", "flaky")), "unknown test"),
+        (_entries(_entry("tests/e2e/api/test_gone.py::test_flaky", "flaky")), "unknown test"),
         (_entries(_entry(FILE, "flaky")), "unknown test"),
     ],
 )

@@ -36,7 +36,7 @@ MAX_ENCODED_LENGTH: Final = 64_000
 FORMAT_VERSION: Final = 1
 # Nothing that could mention someone, break out of a code span or end an HTML comment.
 PLAIN_TEST_ID: Final = re.compile(
-    r"tests/(?:api|ui)/(?:\w+/)*\w+\.py(?:::\w+)+(?:\[[\w.\-]+\])?", re.ASCII
+    r"tests/e2e/(?:api|ui)/(?:\w+/)*\w+\.py(?:::\w+)+(?:\[[\w.\-]+\])?", re.ASCII
 )
 
 

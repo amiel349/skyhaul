@@ -111,8 +111,8 @@ def suite(project: Project, monkeypatch: pytest.MonkeyPatch) -> Project:
         monkeypatch.setenv(name, value)
     monkeypatch.delenv("FAIL_REMOVAL", raising=False)
     project.write("stack_journal.py", _JOURNAL)
-    project.write("tests/api/conftest.py", _FAKE_STACK)
-    project.write("tests/api/test_suite.py", _SUITE)
+    project.write("tests/e2e/api/conftest.py", _FAKE_STACK)
+    project.write("tests/e2e/api/test_suite.py", _SUITE)
     return project
 
 
@@ -153,7 +153,7 @@ def test_a_suite_is_set_up_once_and_cleaned_up_when_a_test_in_it_fails(
 
 
 def test_a_suite_whose_last_test_fails_is_cleaned_up_after_its_retries(suite: Project) -> None:
-    suite.write("tests/api/test_suite.py", _SUITE.split("    def test_two")[0])
+    suite.write("tests/e2e/api/test_suite.py", _SUITE.split("    def test_two")[0])
 
     suite.run("--skyhaul-retries").assert_outcomes(passed=1, failed=1)
 
@@ -182,7 +182,7 @@ def test_a_suite_whose_setup_fails_halfway_is_still_cleaned_up(suite: Project) -
         "        raise RuntimeError('setup broke')\n"
         "        yield\n",
     )
-    suite.write("tests/api/test_suite.py", broken)
+    suite.write("tests/e2e/api/test_suite.py", broken)
 
     suite.run().assert_outcomes(errors=4)
 
@@ -193,7 +193,7 @@ def test_a_suite_whose_setup_fails_halfway_is_still_cleaned_up(suite: Project) -
 def test_a_quarantine_id_still_matches_a_grouped_suite_test(suite: Project) -> None:
     suite.quarantine(
         "entries:\n"
-        "  - test: tests/api/test_suite.py::TestSuite::test_fails\n"
+        "  - test: tests/e2e/api/test_suite.py::TestSuite::test_fails\n"
         "    state: flaky\n    date: 2026-12-01\n    reason: Sometimes.\n"
         "    links: ['https://github.com/example/skyhaul/issues/7']\n"
     )
@@ -227,8 +227,8 @@ def suite_actors():
 
 
 def test_a_suite_with_its_own_users_stays_on_one_worker(suite: Project) -> None:
-    suite.write("tests/api/conftest.py", _FAKE_STACK + _FAKE_USERS)
-    suite.write("tests/api/test_suite.py", _USER_SUITE)
+    suite.write("tests/e2e/api/conftest.py", _FAKE_STACK + _FAKE_USERS)
+    suite.write("tests/e2e/api/test_suite.py", _USER_SUITE)
 
     suite.run("-n", "4", "--dist", "loadgroup").assert_outcomes(passed=4)
 

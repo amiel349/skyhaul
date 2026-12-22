@@ -62,7 +62,7 @@ def test_the_check_scans_every_layer() -> None:
     found = {str(path.relative_to(REPOSITORY)) for path in _python_test_files()}
 
     assert {
-        "tests/api/test_commands.py",
+        "tests/e2e/api/test_commands.py",
         "tests/infra_tests/test_recordings.py",
         "scripts/test_seed.py",
         "services/api/tests/integration/test_sandbox_reaper.py",

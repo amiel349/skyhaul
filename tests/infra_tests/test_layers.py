@@ -1,15 +1,15 @@
 """The layers of the E2E framework, read from the source and proved in a fresh interpreter:
 
 - tests/infra, the core, and the root conftest import neither the browser layer nor Playwright;
-- tests/api imports neither: no module of the browser layer and no browser fixture reaches
+- tests/e2e/api imports neither: no module of the browser layer and no browser fixture reaches
   an API test (the pytest-playwright plugin still loads with pytest, as any installed plugin);
-- tests/ui/infra, the browser layer, builds on the core and on itself, never on a suite;
+- tests/e2e/ui/infra, the browser layer, builds on the core and on itself, never on a suite;
 - tests/client, the one HTTP client (ADR 0028), imports no other test package, no browser and no
   service, so the API layer can use it without reaching the E2E framework;
 - the API layer (services/*/tests/api) imports nothing from tests/infra or the browser layer.
 
 A browser in an API test is a type error: there ``skyhaul`` is the core ``Skyhaul``, with no
-``ui`` (tests/ui/infra/facade.py)."""
+``ui`` (tests/e2e/ui/infra/facade.py)."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ import pytest
 
 from tests.infra_tests.conftest import REPOSITORY
 
-BROWSER = ("tests.ui", "playwright", "pytest_playwright")
+BROWSER = ("tests.e2e.ui", "playwright", "pytest_playwright")
 SERVICES = (
     "skyhaul_api",
     "skyhaul_ingestor",
@@ -31,18 +31,18 @@ SERVICES = (
     "skyhaul_mcp_sim",
     "skyhaul_fleet_core",
 )
-E2E = ("tests.infra", "tests.api", "tests.canary", "tests.conftest", "tests.ui")
+E2E = ("tests.infra", "tests.e2e", "tests.canary", "tests.conftest")
 RULES: dict[str, tuple[str, ...]] = {
     "tests/infra": BROWSER,
     "tests/conftest.py": BROWSER,
-    "tests/api": BROWSER,
-    "tests/ui/infra": ("tests.api", "tests.canary", "tests.ui"),
+    "tests/e2e/api": BROWSER,
+    "tests/e2e/ui/infra": ("tests.e2e.api", "tests.canary", "tests.e2e.ui"),
     "tests/client": (*E2E, *BROWSER, *SERVICES),
     "services/api/tests/api": (*E2E, *BROWSER),
     "services/copilot/tests/api": (*E2E, *BROWSER),
     "services/drone_sim/tests/api": (*E2E, *BROWSER),
 }
-ALLOWED: dict[str, tuple[str, ...]] = {"tests/ui/infra": ("tests.ui.infra",)}
+ALLOWED: dict[str, tuple[str, ...]] = {"tests/e2e/ui/infra": ("tests.e2e.ui.infra",)}
 """Inside a refused name, what a layer may still import: the browser layer, itself."""
 
 
@@ -148,7 +148,7 @@ def test_loading_the_api_suites_loads_no_browser_code() -> None:
     load."""
     modules = sorted(
         ".".join(path.relative_to(REPOSITORY).with_suffix("").parts)
-        for path in (REPOSITORY / "tests/api").glob("*.py")
+        for path in (REPOSITORY / "tests/e2e/api").glob("*.py")
     )
     probe = (
         "import importlib, sys\n"
@@ -189,26 +189,33 @@ def test_loading_the_client_loads_nothing_from_the_e2e_framework_or_a_service() 
 
 
 def test_the_check_reads_every_kind_of_import() -> None:
-    source = "import playwright.sync_api\nfrom tests.ui.infra.scope import BrowserScope\n"
+    source = "import playwright.sync_api\nfrom tests.e2e.ui.infra.scope import BrowserScope\n"
 
-    assert imports_of(source) == {"playwright.sync_api", "tests.ui.infra.scope"}
+    assert imports_of(source) == {"playwright.sync_api", "tests.e2e.ui.infra.scope"}
 
 
 def test_the_check_refuses_a_browser_import_and_not_a_name_that_only_starts_alike() -> None:
-    source = "from tests.ui.infra.facade import UiSkyhaul\nimport playwrightish\nimport tests.uix\n"
+    source = (
+        "from tests.e2e.ui.infra.facade import UiSkyhaul\n"
+        "import playwrightish\n"
+        "import tests.e2e.uix\n"
+    )
 
-    assert refused_imports(source, BROWSER) == {"tests.ui.infra.facade"}
+    assert refused_imports(source, BROWSER) == {"tests.e2e.ui.infra.facade"}
 
 
 def test_the_browser_layer_may_import_itself_and_not_a_ui_suite() -> None:
-    rule, allowed = RULES["tests/ui/infra"], ALLOWED["tests/ui/infra"]
+    rule, allowed = RULES["tests/e2e/ui/infra"], ALLOWED["tests/e2e/ui/infra"]
     source = (
-        "from tests.ui.infra.scope import BrowserScope\n"
-        "from tests.ui.test_alerts import TestAlerts\n"
-        "import tests.ui.conftest\n"
+        "from tests.e2e.ui.infra.scope import BrowserScope\n"
+        "from tests.e2e.ui.test_alerts import TestAlerts\n"
+        "import tests.e2e.ui.conftest\n"
     )
 
-    assert refused_imports(source, rule, allowed) == {"tests.ui.test_alerts", "tests.ui.conftest"}
+    assert refused_imports(source, rule, allowed) == {
+        "tests.e2e.ui.test_alerts",
+        "tests.e2e.ui.conftest",
+    }
 
 
 def test_the_client_imports_no_other_test_package_and_the_api_layer_no_e2e_framework() -> None:
@@ -236,8 +243,8 @@ def test_the_rules_cover_every_layer() -> None:
     assert {
         "tests/conftest.py",
         "tests/infra/skyhaul.py",
-        "tests/api/test_drones.py",
-        "tests/ui/infra/facade.py",
+        "tests/e2e/api/test_drones.py",
+        "tests/e2e/ui/infra/facade.py",
         "tests/client/transport.py",
         "services/api/tests/api/conftest.py",
     } <= covered

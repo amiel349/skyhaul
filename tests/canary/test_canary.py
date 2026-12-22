@@ -11,7 +11,7 @@ from __future__ import annotations
 import pytest
 from playwright.sync_api import expect
 
-from tests.ui.infra.facade import UiSkyhaul
+from tests.e2e.ui.infra.facade import UiSkyhaul
 
 
 class TestCanary:

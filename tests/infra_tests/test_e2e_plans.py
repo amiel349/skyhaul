@@ -10,7 +10,7 @@ from pathlib import Path
 from tests.infra_tests.conftest import REPOSITORY
 
 PLANS = REPOSITORY / "docs/architecture/e2e-plans"
-SUITES = ("api", "ui", "canary")
+SUITES = ("e2e/api", "e2e/ui", "canary")
 TEST_LINK = re.compile(r"^\[(test_\w+)\]\(([^)]+)\)$", re.MULTILINE)
 
 

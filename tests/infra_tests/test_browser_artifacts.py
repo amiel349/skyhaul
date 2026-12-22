@@ -14,12 +14,12 @@ from playwright.sync_api import Error as PlaywrightError
 
 from tests.client.framework_log import FrameworkLog
 from tests.client.redaction import PLACEHOLDER, Redactor
+from tests.e2e.ui.infra.browser_artifacts import BrowserArtifacts
+from tests.e2e.ui.infra.browser_log import BrowserLog
+from tests.e2e.ui.infra.session_secrets import BrowserSecrets, PasswordSentinel
 from tests.infra.artifacts.allure_redaction import WITHHELD, RedactingFileLogger
 from tests.infra.artifacts.publishing import ApprovedBinaries, TestArtifacts, safe_name
 from tests.infra_tests.conftest import Project
-from tests.ui.infra.browser_artifacts import BrowserArtifacts
-from tests.ui.infra.browser_log import BrowserLog
-from tests.ui.infra.session_secrets import BrowserSecrets, PasswordSentinel
 
 PNG = b"\x89PNG\r\n\x1a\n" + bytes(range(256))
 WEBM = b"\x1a\x45\xdf\xa3" + bytes(range(256))
@@ -301,9 +301,9 @@ def test_tokens_and_cookies_the_browser_receives_are_registered() -> None:
 
 
 def test_an_artifact_name_from_a_test_id_is_a_safe_folder_name() -> None:
-    long_id = "tests/ui/test_x.py::TestSuite::test_y[a/../b]" + "x" * 300
+    long_id = "tests/e2e/ui/test_x.py::TestSuite::test_y[a/../b]" + "x" * 300
 
-    assert safe_name("tests/ui/test_x.py::test_y[a b]") == "tests-ui-test_x.py-test_y-a-b"
+    assert safe_name("tests/e2e/ui/test_x.py::test_y[a b]") == "tests-e2e-ui-test_x.py-test_y-a-b"
     assert "/" not in safe_name(long_id)
     assert len(safe_name(long_id)) < 170
     assert safe_name("../..") == "unnamed"
@@ -313,7 +313,7 @@ def test_an_artifact_name_from_a_test_id_is_a_safe_folder_name() -> None:
     "option", ["--tracing=on", "--video=retain-on-failure", "--screenshot=only-on-failure"]
 )
 def test_the_plugins_own_unscrubbed_recordings_are_refused(project: Project, option: str) -> None:
-    project.write("tests/api/test_x.py", "def test_x(): pass\n")
+    project.write("tests/e2e/api/test_x.py", "def test_x(): pass\n")
 
     result = project.run(option)
 

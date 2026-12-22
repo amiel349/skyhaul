@@ -13,21 +13,21 @@ import pytest
 from tests.client.client import Account, Credentials
 from tests.client.models import StaffRole, User
 from tests.client.redaction import Redactor, Secret
-from tests.infra.actors import Actors
-from tests.infra.timeouts import Timeouts
-from tests.ui.infra.browser import BrowserHost
-from tests.ui.infra.browser_artifacts import BrowserArtifacts
-from tests.ui.infra.facade import UiSkyhaul
-from tests.ui.infra.network import other_origins
-from tests.ui.infra.pages.login import PasswordInRecordingError
-from tests.ui.infra.scope import BrowserScope
-from tests.ui.infra.sessions import (
+from tests.e2e.ui.infra.browser import BrowserHost
+from tests.e2e.ui.infra.browser_artifacts import BrowserArtifacts
+from tests.e2e.ui.infra.facade import UiSkyhaul
+from tests.e2e.ui.infra.network import other_origins
+from tests.e2e.ui.infra.pages.login import PasswordInRecordingError
+from tests.e2e.ui.infra.scope import BrowserScope
+from tests.e2e.ui.infra.sessions import (
     FRESH_STORAGE_SCRIPT,
     AuthRequests,
     RoleSessions,
     SessionFactory,
     SignInError,
 )
+from tests.infra.actors import Actors
+from tests.infra.timeouts import Timeouts
 
 WEB = "http://web.test:28080"
 TOKEN = "-".join(["access", "token", "from", "the", "browser"])

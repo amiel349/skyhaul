@@ -25,7 +25,7 @@ from tools.quarantine_bot.bot import QuarantineBot
 from tools.quarantine_bot.errors import BotError
 from tools.quarantine_bot.github import connect
 
-SUITES: Final = ("tests/api", "tests/ui")
+SUITES: Final = ("tests/e2e/api", "tests/e2e/ui")
 
 
 class _Collected:

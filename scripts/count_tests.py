@@ -6,7 +6,7 @@
 - Web unit: ``vitest run`` with web/vite.config.ts; ``numTotalTests`` (``it.each`` expanded)
 - Web components: ``vitest run`` with web/vitest.browser.config.ts; ``numTotalTests``
 - Test infrastructure: ``pytest tests/infra_tests`` (collected, not run)
-- End to end: ``pytest tests/api tests/ui`` (the canary under tests/canary is left out)
+- End to end: ``pytest tests/e2e/api tests/e2e/ui`` (the canary under tests/canary is left out)
 
 ``vitest list`` is not used: it counts an ``it.each`` once, and a run counts every case.
 
@@ -137,8 +137,8 @@ SUITES: tuple[Suite, ...] = (
             "--group",
             "e2e",
             "pytest",
-            "tests/api",
-            "tests/ui",
+            "tests/e2e/api",
+            "tests/e2e/ui",
             "--collect-only",
             "-q",
         ),

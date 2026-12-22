@@ -237,6 +237,6 @@ def test_every_real_e2e_test_id_is_one_the_bot_accepts() -> None:
     )
     ids = done.stdout.split()
 
-    assert any(i.startswith("tests/api/") for i in ids)
-    assert any(i.startswith("tests/ui/") for i in ids)
+    assert any(i.startswith("tests/e2e/api/") for i in ids)
+    assert any(i.startswith("tests/e2e/ui/") for i in ids)
     assert [i for i in ids if not PLAIN_TEST_ID.fullmatch(i)] == []

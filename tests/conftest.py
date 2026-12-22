@@ -3,7 +3,7 @@ never construct infrastructure classes.
 
 Tests and their suites use only these:
 
-- ``skyhaul`` (per test): the facade. tests/ui/conftest.py gives one with a browser.
+- ``skyhaul`` (per test): the facade. tests/e2e/ui/conftest.py gives one with a browser.
 - ``skyhaul_api`` and ``skyhaul_db`` (per worker): for class, module and function setup.
 - ``suite_drones`` (per class): drones in the class's own namespace.
 - ``suite_actors`` (per class): users the class owns.

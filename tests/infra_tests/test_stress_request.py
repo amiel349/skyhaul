@@ -9,7 +9,7 @@ def _comment(body: str, association: str = "OWNER") -> dict[str, str]:
 
 def test_the_last_request_wins_with_its_number_of_runs() -> None:
     comments = [
-        _comment("Stress: tests/api/test_a.py"),
+        _comment("Stress: tests/e2e/api/test_a.py"),
         _comment("Please:\r\nStress:20 web/a.test.ts::a store \r\nthanks"),
         _comment("looks good"),
     ]

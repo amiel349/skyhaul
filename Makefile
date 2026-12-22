@@ -78,8 +78,8 @@ test-integration: ## Run integration tests (needs Docker for Testcontainers)
 # can aim these targets at the dev stack.
 E2E_STACK := python3 tools/e2e_stack.py
 WORKERS ?= 4
-# Which suites make e2e runs: SUITES=tests/api for the API tests only.
-SUITES ?= tests/api tests/ui
+# Which suites make e2e runs: SUITES=tests/e2e/api for the API tests only.
+SUITES ?= tests/e2e/api tests/e2e/ui
 # The per-test timeout comes from tests/infra/timeouts.py. To watch the browser while debugging:
 # make e2e HEADED=1 SLOWMO=300 WORKERS=1 ARGS="-k sign_in"
 E2E_BROWSER = $(if $(filter 1,$(HEADED)),--headed) $(if $(SLOWMO),--slowmo $(SLOWMO))

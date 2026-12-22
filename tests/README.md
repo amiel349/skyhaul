@@ -1,6 +1,6 @@
 # End-to-end tests
 
-pytest and Playwright against a running stack: API tests in `api/`, browser tests in `ui/`. The framework's core is `infra/` and never imports Playwright; the browser layer (pages, panels, widgets, browser fixtures, `UiSkyhaul`) is `ui/infra/`. Design: [`docs/architecture/m4-e2e.md`](../docs/architecture/m4-e2e.md), decisions: [ADR 0021](../docs/adr/0021-e2e-framework.md).
+pytest and Playwright against a running stack: API tests in `e2e/api/`, browser tests in `e2e/ui/`. The framework's core is `infra/` and never imports Playwright; the browser layer (pages, panels, widgets, browser fixtures, `UiSkyhaul`) is `e2e/ui/infra/`. Design: [`docs/architecture/m4-e2e.md`](../docs/architecture/m4-e2e.md), decisions: [ADR 0021](../docs/adr/0021-e2e-framework.md).
 
 ```sh
 make e2e-setup           # once, and after a Playwright update: install the pinned Chromium
@@ -33,7 +33,7 @@ make e2e-gate                         # check and stage what CI would upload (ne
 
 1. Every page, panel, widget and row holds a `...Locators` class by composition, defined above it; only locators classes build locators, and the others hold only actions and flows.
 2. A panel gets a root `Locator`, never the `Page`; the page injects widgets that lie over it, such as a confirm dialog.
-3. Every test under `api/` and `ui/` is in a test class with no base class.
+3. Every test under `e2e/api/` and `e2e/ui/` is in a test class with no base class.
 4. A suite's setup is expensive, so group related tests that share it; a single-test suite is fine when nothing is worth sharing. Each test passes alone and in any order.
 5. E2E covers happy paths and critical flows only, never component-level checks.
 
@@ -43,12 +43,12 @@ make e2e-gate                         # check and stage what CI would upload (ne
 
 | Suite | Proves |
 |---|---|
-| `ui/test_session.py` | sign-in through the form, reload, sign-out that the server enforces |
-| `ui/test_commands.py` | (real) one go-to from the form takes a landed drone to its destination; a drone's marker moves on the open map |
-| `ui/test_alerts.py` | a raised alert is acknowledged; removal seen live by a colleague |
-| `ui/test_missions.py` | plan and launch reaches the drone and becomes ACTIVE; abort from the page reaches the drone; a finished mission is deleted and stays gone |
-| `ui/test_visitor_simulation.py` | (real) opening the page starts a visitor's own five-drone simulation; a restart replaces the fleet and delivers live updates for the new drone; a stop leaves no rows; two visitors at once each see only their own drones; a chat flight is confirmed and flown. One test for each |
-| `api/` | smoke: registered drones and commands across the deployed stack; ACKED, NACKED and TIMED_OUT heard on the live events; (real) a command sent while the link is cut is accepted and ends TIMED_OUT; (real) a mission flown to COMPLETED, one aborted that lands at home, and one aborted that flies to a new point; a recovered battery clears its alert; (real) a visitor is answered 404 for another's drone, is left alone by another's restart, and gets an injected NACK; the deployed HTTP edge (`skyhaul.edge`): public liveness, a proxied JSON 404 with its request id, the body limit through nginx |
+| `e2e/ui/test_session.py` | sign-in through the form, reload, sign-out that the server enforces |
+| `e2e/ui/test_commands.py` | (real) one go-to from the form takes a landed drone to its destination; a drone's marker moves on the open map |
+| `e2e/ui/test_alerts.py` | a raised alert is acknowledged; removal seen live by a colleague |
+| `e2e/ui/test_missions.py` | plan and launch reaches the drone and becomes ACTIVE; abort from the page reaches the drone; a finished mission is deleted and stays gone |
+| `e2e/ui/test_visitor_simulation.py` | (real) opening the page starts a visitor's own five-drone simulation; a restart replaces the fleet and delivers live updates for the new drone; a stop leaves no rows; two visitors at once each see only their own drones; a chat flight is confirmed and flown. One test for each |
+| `e2e/api/` | smoke: registered drones and commands across the deployed stack; ACKED, NACKED and TIMED_OUT heard on the live events; (real) a command sent while the link is cut is accepted and ends TIMED_OUT; (real) a mission flown to COMPLETED, one aborted that lands at home, and one aborted that flies to a new point; a recovered battery clears its alert; (real) a visitor is answered 404 for another's drone, is left alone by another's restart, and gets an injected NACK; the deployed HTTP edge (`skyhaul.edge`): public liveness, a proxied JSON 404 with its request id, the body limit through nginx |
 
 The E2E stack has the visitor sandboxes on, served by its own simulator; `skyhaul.new_visitor()` is an anonymous visitor with an unrecorded browser context, no password and no simulator handle. Most tests play the drone themselves with a fake drone. Those marked `real_sim` (marked "real" above) need the simulator: `make e2e ARGS="-m real_sim"`.
 

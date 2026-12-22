@@ -1,5 +1,5 @@
 """Anonymous visitors of the public demo, through the API, and the clean-up of every
-visitor's simulation. The visitor with a browser tab is ``tests/ui/infra/visitor.py``.
+visitor's simulation. The visitor with a browser tab is ``tests/e2e/ui/infra/visitor.py``.
 
 A visitor has no password and no account anyone made: the server starts the session and
 allocates the simulation. Nothing here creates, resets or names a sandbox namespace: the

@@ -43,7 +43,7 @@ def _jobs(*paths: str) -> set[str]:
         "web/src/App.vue",
         "contracts/schemas/ack.json",
         "deploy/compose.e2e.yaml",
-        "tests/ui/test_alerts.py",
+        "tests/e2e/ui/test_alerts.py",
         "tools/e2e_stack.py",
         "scripts/gen-env.sh",
         ".env.example",
@@ -276,7 +276,7 @@ def test_marked():
 """
 ENTRY = """
 entries:
-  - test: tests/api/test_sample.py::test_plain
+  - test: tests/e2e/api/test_sample.py::test_plain
     state: flaky
     date: 2026-12-01
     reason: Fails now and then.
@@ -286,7 +286,7 @@ entries:
 
 def _ask(project: Project) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [sys.executable, "-m", "tools.flaky_quarantine", "tests/api"],
+        [sys.executable, "-m", "tools.flaky_quarantine", "tests/e2e/api"],
         cwd=project.root,
         capture_output=True,
         text=True,
@@ -307,7 +307,7 @@ def _ask(project: Project) -> subprocess.CompletedProcess[str]:
 def test_the_flaky_job_is_told_whether_anything_is_quarantined_as_flaky(
     project: Project, source: str, quarantine: str, answer: str
 ) -> None:
-    project.write("tests/api/test_sample.py", source)
+    project.write("tests/e2e/api/test_sample.py", source)
     project.quarantine(quarantine)
 
     done = _ask(project)
@@ -318,7 +318,7 @@ def test_the_flaky_job_is_told_whether_anything_is_quarantined_as_flaky(
 def test_a_suite_that_cannot_be_collected_is_an_error_not_an_empty_quarantine(
     project: Project,
 ) -> None:
-    project.write("tests/api/test_sample.py", "import no_such_module\n")
+    project.write("tests/e2e/api/test_sample.py", "import no_such_module\n")
 
     done = _ask(project)
 
@@ -336,7 +336,7 @@ def test_a_suite_that_cannot_be_collected_is_an_error_not_an_empty_quarantine(
 def test_the_canary_runs_only_when_asked_for(
     project: Project, options: list[str], outcomes: dict[str, int]
 ) -> None:
-    project.write("tests/api/test_sample.py", PLAIN)
+    project.write("tests/e2e/api/test_sample.py", PLAIN)
     project.write("tests/canary/test_canary.py", "def test_fails():\n    assert False\n")
 
     # Even a run aimed at the whole of tests/.

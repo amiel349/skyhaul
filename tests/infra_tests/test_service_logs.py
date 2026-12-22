@@ -163,7 +163,7 @@ def test_a_failed_attempt_gets_its_service_logs_and_its_result_never_changes(
 ) -> None:
     conftest = project.root / "conftest.py"
     conftest.write_text(conftest.read_text() + FAKE_SOURCE.format(body=body))
-    project.write("tests/api/test_sample.py", TESTS)
+    project.write("tests/e2e/api/test_sample.py", TESTS)
 
     result = project.run(
         "--skyhaul-retries",

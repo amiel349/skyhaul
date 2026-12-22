@@ -1,6 +1,6 @@
 """A start or cancel that lost to a removal, against real Postgres: the service functions are
 called directly on a stale object, which a request cannot do. The missions that fly, with both
-services running, are E2E's (tests/ui/test_missions.py); the transition table and the link-loss
+services running, are E2E's (tests/e2e/ui/test_missions.py); the transition table and the link-loss
 detector are unit tests. Everything else of missions over HTTP, the pushes included, is in
 services/api/tests/api/missions (phase 4 of docs/architecture/test-architecture.md).
 

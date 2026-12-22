@@ -18,8 +18,8 @@ The design and the move plan: `docs/architecture/test-architecture.md`.
 | **Contract** | the shape agreed between parts: JSON Schemas and their golden examples, the OpenAPI spec equals the app, generated types and routes, no drift | `contracts/tests/contract/`, `services/api/tests/contract/` (the spec equals the app) | `make contracts-check`, `make openapi-check` |
 | **Integration** | **production functions and classes, called directly**, against real Postgres, RabbitMQ or Redis (Testcontainers). Only what a request cannot show | `services/*/tests/integration/`, marker `integration` | `make test-integration` (needs Docker) |
 | **API** | **one service's HTTP and Socket.IO interface, through requests only**: every rule of every endpoint | `services/*/tests/api/` (a folder per domain), marker `integration` | `make test-integration` |
-| **API E2E** | a flow across deployed services with no browser, and the edge (nginx, CSP, body limit) | `tests/api/` | `make e2e` |
-| **UI E2E** | a critical journey through the real browser and the real stack | `tests/ui/`, Playwright | `make e2e` |
+| **API E2E** | a flow across deployed services with no browser, and the edge (nginx, CSP, body limit) | `tests/e2e/api/` | `make e2e` |
+| **UI E2E** | a critical journey through the real browser and the real stack | `tests/e2e/ui/`, Playwright | `make e2e` |
 | **Web unit** | a Pinia store, composable or pure function (merge rules, filters, validation) | next to the source, `*.test.ts` (jsdom) | `pnpm test` in `web/` |
 | **Web component** | one Vue component in a real browser: what the user sees and does | next to the `.vue`, `Name.test.ts` | `pnpm test:components` |
 | **AI eval** | copilot tool choice and arguments, triage accuracy, with a real model | `tests/evals/` | `make copilot-eval` (fake LLM, every PR); real model nightly and on demand |
@@ -51,7 +51,7 @@ If a behaviour seems to need layer 8, first ask whether layers 3, 5 and 7 alread
 |---|---|---|
 | **Unit** | call production code with plain inputs; build what it can instead of mocking | start a container, open a socket, carry the `integration` marker |
 | **Integration** | call the production function or class under test; build inputs with production models; assert on rows, keys, queues, confirms, `EXPLAIN` plans | build or serve the Flask app; use the `tests/infra` API client, a test client, a Socket.IO client or any HTTP request |
-| **API** | serve the app from `create_app` and `Config`; send requests and listen to events through the `tests/client` client, from the layer's own `skyhaul` fixture; inject a fault through a product seam (a `create_app` argument or a `Config` value); read the published command with the broker listener | import anything else from a service package, or anything from `tests/infra` or `tests/ui`; patch production code (`monkeypatch` of internals); mint a token; take an expected answer from production code; run another Skyhaul service (the ingestor, the simulator); write a path |
+| **API** | serve the app from `create_app` and `Config`; send requests and listen to events through the `tests/client` client, from the layer's own `skyhaul` fixture; inject a fault through a product seam (a `create_app` argument or a `Config` value); read the published command with the broker listener | import anything else from a service package, or anything from `tests/infra` or `tests/e2e/ui`; patch production code (`monkeypatch` of internals); mint a token; take an expected answer from production code; run another Skyhaul service (the ingestor, the simulator); write a path |
 | **API E2E / UI E2E** | what the `e2e-tests` skill allows: the deployed stack, fake drones, the simulator's control API, named read-only queries, and the named write methods of the E2E database clients (ADR 0028) | import a service package; check one endpoint's rules (API layer) or a label or control state (component) |
 
 - **Starting a service is not testing it.** `create_app` and `Config` are the only production imports of the API layer.
@@ -62,11 +62,7 @@ If a behaviour seems to need layer 8, first ask whether layers 3, 5 and 7 alread
 
 ## Where a test goes today
 
-Every layer below E2E has its folder; no test file sits directly in `services/<svc>/tests/` (`tests/infra_tests/test_layers.py`). What is left of the move (`docs/architecture/test-architecture.md`, phase 6):
-
-| Layer | Target | Today, until it exists |
-|---|---|---|
-| API E2E / UI E2E | `tests/e2e/api/`, `tests/e2e/ui/` | `tests/api/`, `tests/ui/` |
+Every layer has its folder, the one in the first table; below E2E, `tests/infra_tests/test_layers.py` refuses a test file outside them. `tests/infra`, `tests/client` and `tests/infra_tests` are the framework and its own tests.
 
 ## Worked examples from this project
 
