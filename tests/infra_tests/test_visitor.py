@@ -492,8 +492,11 @@ from tests.client.client import ApiSessions
 from tests.e2e.ui.infra.scope import VisitorBrowser
 from tests.e2e.ui.infra.visitor_access import VisitorAccess
 
+from tests.client import transport
+from tests.infra_tests.conftest import AnyAnswer
 from stack_journal import journal
 
+transport.api_contract = AnyAnswer
 TOKEN = "Canary" + "Visitor" + "Tk93nQ"
 
 SIMULATION = {

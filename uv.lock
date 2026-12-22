@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.15'",
@@ -2452,6 +2452,7 @@ dependencies = [
 [package.dev-dependencies]
 client = [
     { name = "httpx" },
+    { name = "jsonschema" },
     { name = "python-socketio", extra = ["client"] },
     { name = "websocket-client" },
 ]
@@ -2473,6 +2474,7 @@ dev = [
 e2e = [
     { name = "allure-pytest" },
     { name = "httpx" },
+    { name = "jsonschema" },
     { name = "playwright" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pytest-playwright" },
@@ -2505,6 +2507,7 @@ requires-dist = [
 [package.metadata.requires-dev]
 client = [
     { name = "httpx", specifier = ">=0.28" },
+    { name = "jsonschema", specifier = ">=4.26" },
     { name = "python-socketio", extras = ["client"], specifier = ">=5.14" },
     { name = "websocket-client", specifier = ">=1.9" },
 ]
@@ -2526,6 +2529,7 @@ dev = [
 e2e = [
     { name = "allure-pytest", specifier = ">=2.15" },
     { name = "httpx", specifier = ">=0.28" },
+    { name = "jsonschema", specifier = ">=4.26" },
     { name = "playwright", specifier = ">=1.55" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.8" },
     { name = "pytest-playwright", specifier = ">=0.7" },

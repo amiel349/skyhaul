@@ -51,6 +51,7 @@ dev = [
 # without Playwright. The e2e group includes it too.
 client = [
     "httpx>=0.28",
+    "jsonschema>=4.26",
     "python-socketio[client]>=5.14",
     "websocket-client>=1.9",
 ]

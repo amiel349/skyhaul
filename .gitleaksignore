@@ -1,3 +1,0 @@
-# Findings checked by hand that are not secrets, one fingerprint each (commit:file:rule:line).
-# A Python module path after the word "api", in a commit of the branch test/p6-e2e-folders.
-b9df4e6e7cb37c0c5e149016f9604e352e208dcb:tests/infra_tests/test_layers.py:generic-api-key:194

@@ -3,6 +3,9 @@ redacted log line per call.
 
 The log has the method, path, status, duration, error code and correlation id. It never has
 headers, cookies, tokens or bodies.
+
+Every answer is checked against the OpenAPI contract (``tests/client/contract.py``), whatever
+its status and whatever the caller expects.
 """
 
 from __future__ import annotations
@@ -16,6 +19,7 @@ from typing import Any, Final, Protocol
 
 import httpx
 
+from tests.client.contract import ApiContract, api_contract
 from tests.client.framework_log import FrameworkLog
 from tests.client.redaction import Secret
 
@@ -124,12 +128,15 @@ class HttpTransport:
         *,
         token: TokenSource | None = None,
         new_correlation_id: Callable[[], str] = _new_correlation_id,
+        contract: ApiContract | None = None,
     ) -> None:
-        """``client`` carries the base URL and the timeout."""
+        """``client`` carries the base URL and the timeout. ``contract`` is the committed one
+        unless a test of the framework brings its own."""
         self._client = client
         self._log = log
         self._token = token
         self._new_correlation_id = new_correlation_id
+        self._contract = contract or api_contract()
 
     def request(
         self,
@@ -212,6 +219,7 @@ class HttpTransport:
         self._record(
             method, path, correlation_id, started, status=response.status_code, error=code or None
         )
+        self._check_contract(method, path, response)
         if failed:
             detail = self._log.redact(str(error.get("detail", error.get("message", ""))))
             error_type = ServerError if response.status_code >= 500 else ApiError
@@ -282,6 +290,7 @@ class HttpTransport:
         self._record(
             method, path, correlation_id, started, status=response.status_code, error=error or None
         )
+        self._check_contract(method, path, response)
         return ProbeAnswer(
             status=response.status_code,
             media_type=response.headers.get("content-type", "").split(";")[0].strip().lower(),
@@ -295,6 +304,15 @@ class HttpTransport:
             fields=_field_names(fields.get("fields"), self._log),
             mentioned=frozenset(value for value in watch if value in response.text),
             keys=frozenset(str(name) for name in fields),
+        )
+
+    def _check_contract(self, method: str, path: str, response: httpx.Response) -> None:
+        self._contract.check_response(
+            method,
+            path,
+            response.status_code,
+            response.headers.get("content-type", ""),
+            response.content,
         )
 
     def _safe_headers(self, response: httpx.Response) -> dict[str, str]:

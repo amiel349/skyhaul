@@ -6,6 +6,10 @@ from pathlib import Path
 
 import pytest
 
+from tests.client import transport
+from tests.client.contract import ApiContract
+from tests.client.events import listener
+
 REPOSITORY = Path(__file__).resolve().parents[2]
 
 _CONFTEST = """
@@ -19,6 +23,27 @@ def pytest_addoption(parser):
 def pytest_configure(config):
     plugins.install(config)
 """
+
+
+class AnyAnswer(ApiContract):
+    """A contract that accepts whatever it is shown."""
+
+    def __init__(self) -> None:
+        super().__init__({"fleet-api.v1.json": {"servers": [{"url": "/"}], "paths": {}}})
+
+    def check_response(self, *_: object) -> None:
+        pass
+
+    def check_event(self, *_: object) -> None:
+        pass
+
+
+@pytest.fixture(autouse=True)
+def fakes_answer_what_they_like(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The fake servers and sockets here answer the few fields a test is about. A test of the
+    contract check itself passes its contract (``contract=``)."""
+    for module in (transport, listener):
+        monkeypatch.setattr(module, "api_contract", AnyAnswer)
 
 
 class Project:

@@ -43,6 +43,7 @@ def live_state(**fields: object) -> dict[str, object]:
         "target": None,
         "mission_id": None,
         "link": "UP",
+        "cruise_mps": 10.0,
         "last_heartbeat_at": NOW,
         "last_seen_at": NOW,
         "ts": NOW,

@@ -11,6 +11,7 @@ export const liveStateFaketory = {
       target: null,
       mission_id: null,
       link: "UP",
+      cruise_mps: 10,
       last_heartbeat_at: null,
       last_seen_at: null,
       ts: "2026-01-01T00:00:10.000Z",

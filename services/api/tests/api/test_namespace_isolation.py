@@ -314,7 +314,8 @@ def start_sandbox(w: World) -> None:
         return
     started = w.me.api.sandbox.current()
     assert started is not None
-    assert started.state == "STARTING"
+    # The run goes on by itself, so by this read it may have started already.
+    assert started.state in ("STARTING", "RUNNING")
     assert started.namespace not in {w.me.own(lambda rows: rows.namespace), w.b.namespace}
 
 
