@@ -231,14 +231,15 @@ def memory_alarm(broker: Broker):  # type: ignore[no-untyped-def]
     alarm.off()
 
 
-def publisher_connection(broker: Broker) -> dict[str, object]:
-    connections = broker.api("GET", "connections")
-    (connection,) = [
-        c
-        for c in connections
+def blocked_publishers(broker: Broker) -> list[str]:
+    """The names of the publisher connections the broker holds back. The management API lists
+    a connection a moment after it opened, so poll this: empty can mean "not listed yet"."""
+    return [
+        c["name"]
+        for c in broker.api("GET", "connections")
         if c.get("client_properties", {}).get("connection_name") == "skyhaul-drone-sim publisher"
+        and c.get("state") in {"blocked", "blocking"}
     ]
-    return connection  # type: ignore[no-any-return]
 
 
 def queued(broker: Broker) -> int:
@@ -279,10 +280,10 @@ def test_publisher_reconnects_after_a_forced_close_and_still_sends_the_waiting_m
     memory_alarm.on()
     sim = start_sim([drone])
     poll(lambda: queued(broker) == 0)  # all 50 handled: their replies wait in the outbox
-    poll(lambda: publisher_connection(broker).get("state") in {"blocked", "blocking"})
+    poll(lambda: len(blocked_publishers(broker)) == 1)
 
-    name = publisher_connection(broker)["name"]
-    broker.api("DELETE", f"connections/{urllib.parse.quote(str(name), safe='')}")
+    (name,) = blocked_publishers(broker)
+    broker.api("DELETE", f"connections/{urllib.parse.quote(name, safe='')}")
     memory_alarm.off()
 
     replies = client.wait_replies(50, timeout_s=60)
