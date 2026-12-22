@@ -64,10 +64,10 @@ class TestDispatcherCommands:
         )
         expect(row.locators.flight_state).to_have_attribute("data-state", "HOVERING")
         sent = dispatcher.api.drones.commands(courier.id)
-        assert [(command.type, command.status) for command in sent] == [
-            ("GOTO", CommandStatus.ACKED),
-            ("TAKEOFF", CommandStatus.ACKED),
-            ("ARM", CommandStatus.ACKED),
+        assert [(command.type, command.status, command.requested_by) for command in sent] == [
+            ("GOTO", CommandStatus.ACKED, dispatcher.user.id),
+            ("TAKEOFF", CommandStatus.ACKED, dispatcher.user.id),
+            ("ARM", CommandStatus.ACKED, dispatcher.user.id),
         ]
         assert len({command.correlation_id for command in sent}) == 1
         expect(row.locators.outcome).to_have_text(re.compile(r"^Arrived"))
