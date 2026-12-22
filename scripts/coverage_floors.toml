@@ -1,19 +1,31 @@
-# Coverage floors per package, checked by scripts/check_coverage.py (CI's Python job and
-# `make test`) against the unit tests (`pytest -m "not integration"`), source files only.
+# Coverage floors per package, checked by scripts/check_coverage.py, source files only.
+#
+# - [floors]: the unit tests alone (`pytest -m "not integration"`), in CI's Python job and
+#   `make test`.
+# - [merged]: the unit, integration and API-layer tests together, in CI's last integration job
+#   only (scripts/ci-merged-coverage.sh). Checked when the change needs the integration tests.
 #
 # Ratchet policy:
 # - Raise a floor in the same PR that raises a package's coverage: about 2 points below the new
 #   measured value, rounded down.
 # - Never lower a floor without saying why in the PR description.
-# - A new package under services/ or contracts/ needs an entry here and a path in
+# - A new package under services/ or contracts/ needs an entry in both tables and a path in
 #   [tool.coverage.run] source (pyproject.toml); the check fails without either.
 #
-# skyhaul_api, skyhaul_ingestor and skyhaul_copilot are low on purpose: their integration and
-# API-layer tests (a separate CI job, Testcontainers) prove most of their behaviour, and that
-# coverage is not merged in yet. skyhaul_copilot went from 92 to 77 when its message tests moved
-# to the API layer (phase 4b); the merged coverage of phase 6 brings it back.
+# skyhaul_api, skyhaul_ingestor and skyhaul_copilot are low in [floors] on purpose: their
+# integration and API-layer tests prove most of their behaviour, and [merged] counts those. A
+# simulator that a test starts as a process of its own is not measured.
 
 [floors]
+skyhaul_api = 58
+skyhaul_contracts = 97
+skyhaul_copilot = 77
+skyhaul_drone_sim = 92
+skyhaul_fleet_core = 85
+skyhaul_ingestor = 61
+skyhaul_mcp_sim = 80
+
+[merged]
 skyhaul_api = 58
 skyhaul_contracts = 97
 skyhaul_copilot = 77

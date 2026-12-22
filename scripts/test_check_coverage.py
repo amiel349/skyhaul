@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -81,12 +82,12 @@ def test_a_package_with_data_but_no_floor_fails() -> None:
     assert status_by_package(rows) == {"pkg_new": "NO FLOOR"}
 
 
-def run_main(tmp_path: Path, files: dict[str, object], floors: str) -> int:
+def run_main(tmp_path: Path, files: dict[str, object], floors: str, *options: str) -> int:
     report = tmp_path / "coverage.json"
     report.write_text(json.dumps({"files": files}))
     floors_file = tmp_path / "floors.toml"
     floors_file.write_text(floors)
-    return check_coverage.main(["--report", str(report), "--floors", str(floors_file)])
+    return check_coverage.main(["--report", str(report), "--floors", str(floors_file), *options])
 
 
 def test_main_exits_zero_and_prints_the_table_when_every_package_passes(
@@ -113,3 +114,18 @@ def test_main_exits_one_naming_the_failing_package(
     out = capsys.readouterr().out
     assert code == 1
     assert "pkg_a (BELOW)" in out
+
+
+def test_the_merged_table_is_checked_instead_of_the_unit_floors(tmp_path: Path) -> None:
+    files = {"services/a/src/pkg_a/one.py": file_entry(10, 9)}
+    floors = "[floors]\npkg_a = 80\n[merged]\npkg_a = 95\n"
+
+    assert run_main(tmp_path, files, floors) == 0
+    assert run_main(tmp_path, files, floors, "--table", "merged") == 1
+
+
+def test_a_package_is_never_held_lower_by_all_its_tests_than_by_its_unit_tests() -> None:
+    tables = tomllib.loads(check_coverage.DEFAULT_FLOORS.read_text())
+
+    assert tables["merged"].keys() == tables["floors"].keys()
+    assert all(tables["merged"][name] >= floor for name, floor in tables["floors"].items())

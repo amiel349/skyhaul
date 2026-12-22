@@ -3,7 +3,8 @@
 
     uv run coverage json && uv run python scripts/check_coverage.py
 
-The floors are in scripts/coverage_floors.toml (policy there). The gate fails when:
+The floors are in scripts/coverage_floors.toml (policy there): ``[floors]`` for the unit tests,
+and with ``--table merged`` those of the unit and integration tests together. The gate fails when:
 
 - a package is below its floor,
 - a package in the floors file has no coverage data (renamed, removed or not measured), or
@@ -100,10 +101,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--report", type=Path, default=DEFAULT_REPORT, help="coverage json file")
     parser.add_argument("--floors", type=Path, default=DEFAULT_FLOORS, help="floors TOML file")
+    parser.add_argument("--table", default="floors", help="table of the floors file to check")
     args = parser.parse_args(argv)
 
     report = json.loads(args.report.read_text())
-    floors = tomllib.loads(args.floors.read_text())["floors"]
+    floors = tomllib.loads(args.floors.read_text())[args.table]
     rows = evaluate(summarize(report), {name: float(value) for name, value in floors.items()})
     print(render(rows))
     failed = [row for row in rows if not row.ok]

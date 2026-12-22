@@ -76,6 +76,15 @@ def test_redis_acl_changes_run_integration() -> None:
     assert "integration" in _jobs("deploy/redis/start.sh")
 
 
+def test_every_change_that_runs_integration_runs_the_python_job() -> None:
+    """The merged coverage floors need the coverage of both."""
+    script = (REPOSITORY / "scripts/ci-changes.sh").read_text()
+    rules = [line for line in script.splitlines() if "integration=true" in line]
+
+    assert rules
+    assert all("python=true" in rule for rule in rules)
+
+
 def test_a_documentation_change_runs_neither(tmp_path: Path) -> None:
     assert _jobs("README.md", "docs/adr/0021-e2e-framework.md") == set()
 
@@ -125,15 +134,17 @@ def test_the_required_check_always_runs_and_stands_for_the_parts() -> None:
     (check,) = [job for job in workflow["jobs"].values() if job["name"] == REQUIRED_CHECK]
 
     assert check["if"] == "always()"
-    assert set(check["needs"]) == {"changes", "integration-parts"}
+    assert set(check["needs"]) == {"changes", "python", "integration-parts"}
 
 
 def test_the_integration_jobs_judge_the_real_results() -> None:
     """What the script is fed, and that no job hides a failure from it."""
     jobs = yaml.safe_load((REPOSITORY / ".github/workflows/ci.yml").read_text())["jobs"]
     check, parts = jobs["integration"], jobs["integration-parts"]
-    result, tests = check["steps"][-1], parts["steps"][-1]
+    result = check["steps"][1]  # right after the checkout: nothing can fail or skip before it
+    (tests,) = [step for step in parts["steps"] if "pytest" in step.get("run", "")]
 
+    assert "if" not in result
     assert result["run"] == "scripts/ci-integration-result.sh"
     assert result["env"] == {
         "CHANGES": "${{ needs.changes.result }}",
@@ -155,6 +166,24 @@ def test_the_integration_parts_leave_no_folder_out() -> None:
 
     assert ignored == {w for w in words if not w.startswith("--")}
     assert sum("--ignore=" in part["select"] for part in parts) == 1
+
+
+def test_the_merged_coverage_names_every_job_whose_data_is_missing(tmp_path: Path) -> None:
+    workflow = yaml.safe_load((REPOSITORY / ".github/workflows/ci.yml").read_text())
+    parts = workflow["jobs"]["integration-parts"]["strategy"]["matrix"]["include"]
+
+    done = subprocess.run(  # noqa: S603 - the repository's own script
+        ["bash", str(REPOSITORY / "scripts/ci-merged-coverage.sh"), str(tmp_path)],  # noqa: S607
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    missing = {
+        line.partition(": ")[2] for line in done.stdout.splitlines() if "No coverage data" in line
+    }
+    assert done.returncode == 1
+    assert missing == {"unit", *(part["part"] for part in parts)}
 
 
 # --- is anything quarantined as flaky ------------------------------------------------------
