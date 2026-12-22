@@ -128,6 +128,24 @@ def test_the_required_check_always_runs_and_stands_for_the_parts() -> None:
     assert set(check["needs"]) == {"changes", "integration-parts"}
 
 
+def test_the_integration_jobs_judge_the_real_results() -> None:
+    """What the script is fed, and that no job hides a failure from it."""
+    jobs = yaml.safe_load((REPOSITORY / ".github/workflows/ci.yml").read_text())["jobs"]
+    check, parts = jobs["integration"], jobs["integration-parts"]
+    result, tests = check["steps"][-1], parts["steps"][-1]
+
+    assert result["run"] == "scripts/ci-integration-result.sh"
+    assert result["env"] == {
+        "CHANGES": "${{ needs.changes.result }}",
+        "NEEDED": "${{ needs.changes.outputs.integration }}",
+        "PARTS": "${{ needs.integration-parts.result }}",
+    }
+    assert "pytest -m integration " in tests["run"]
+    assert tests["run"].endswith("${{ matrix.select }}")
+    for holder in (check, parts, *check["steps"], *parts["steps"]):
+        assert "continue-on-error" not in holder
+
+
 def test_the_integration_parts_leave_no_folder_out() -> None:
     """What one part ignores, another one selects."""
     workflow = yaml.safe_load((REPOSITORY / ".github/workflows/ci.yml").read_text())

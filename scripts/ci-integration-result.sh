@@ -12,7 +12,7 @@ case "${CHANGES:-}/${NEEDED:-}/${PARTS:-}" in
   success/true/success) echo "Every part passed." ;;
   success/false/skipped) echo "This change needs no integration tests." ;;
   *)
-    echo "::error::The integration tests did not all pass. See the parts of this check."
+    echo "::error::Not a pass: see the results on the line above, and the job that failed."
     exit 1
     ;;
 esac
