@@ -7,10 +7,8 @@ from playwright.sync_api import Page
 from tests.client.domains.auth import KeptSession
 from tests.ui.infra.pages.alerts import AlertsPage
 from tests.ui.infra.pages.app_chrome import AppChromeLocators
-from tests.ui.infra.pages.drones import DronesPage
 from tests.ui.infra.pages.fleet import FleetPage
 from tests.ui.infra.pages.login import LoginPage
-from tests.ui.infra.pages.logs import LogsPage
 from tests.ui.infra.pages.missions import MissionsPage
 from tests.ui.infra.panels.app_nav import AppNav
 
@@ -24,10 +22,8 @@ class ActorUi:
     ) -> None:
         nav = AppNav(AppChromeLocators(page).navigation)  # one for every page with a link
         self.fleet = FleetPage(page, nav)
-        self.drones = DronesPage(page, nav)
         self.missions = MissionsPage(page, nav)
         self.alerts = AlertsPage(page, nav)
-        self.logs = LogsPage(page, nav)
         self.login = LoginPage(page, may_type_password=may_type_password)
         self._keep_session = keep_session
 

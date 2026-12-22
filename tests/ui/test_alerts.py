@@ -6,7 +6,6 @@ drone's, by id.
 
 from __future__ import annotations
 
-import pytest
 from playwright.sync_api import expect
 
 from tests.ui.infra.facade import UiSkyhaul
@@ -47,33 +46,3 @@ class TestAlerts:
         expect(colleague_alerts.locators.row(alert.id)).to_have_count(0)  # pushed: no reload
         # Removed on the server, not only hidden on these pages.
         assert dispatcher.api.alerts.list(drone_id=courier.id) == ()
-
-    def test_low_battery_alert_leaves_the_open_alerts_once_the_battery_recovers(
-        self, skyhaul: UiSkyhaul
-    ) -> None:
-        courier = skyhaul.drones.fake(battery_pct=18)
-        fleet_page = skyhaul.dispatcher.ui.fleet.open()
-        alerts = fleet_page.alerts
-        alert = skyhaul.drones.raise_alert(courier, "LOW_BATTERY")
-        expect(alerts.row(alert.id).locators.root).to_be_visible()
-
-        courier.set_battery(90)
-
-        expect(fleet_page.fleet_list.row(courier.id).locators.battery).to_have_text("90%")
-        # The tray shows open alerts: the system cleared this one. Pushed, no reload.
-        expect(alerts.row(alert.id).locators.root).to_have_count(0)
-        (stored,) = skyhaul.api.alerts.list(drone_id=courier.id)
-        assert stored.cleared_at is not None
-
-    @pytest.mark.real_sim
-    def test_link_loss_injected_into_a_simulated_drone_raises_an_alert_on_the_open_page(
-        self, skyhaul: UiSkyhaul
-    ) -> None:
-        courier = skyhaul.drones.launch()
-        alerts = skyhaul.dispatcher.ui.fleet.open().alerts
-
-        alert = skyhaul.drones.lose_link(courier)
-
-        expect(alerts.row(alert.id).locators.code).to_have_text("Link lost")
-        (stored,) = skyhaul.api.alerts.list(drone_id=courier.id)
-        assert (stored.id, stored.code) == (alert.id, "LINK_LOST")

@@ -67,6 +67,12 @@ describe("AppHeader", () => {
     await expect.element(page.getByRole("button", { name: /^Simulation/ })).not.toBeInTheDocument();
   });
 
+  it.each(["viewer", "dispatcher", "admin", "visitor"] as const)("offers Send feedback to a %s", async (role) => {
+    await renderHeader(role);
+
+    await expect.element(page.getByRole("button", { name: "Send feedback" })).toBeVisible();
+  });
+
   it("asks to toggle the chat when the launcher is pressed, and says whether it is open", async () => {
     const { emitted } = await renderHeader("visitor", { chatOpen: true });
 

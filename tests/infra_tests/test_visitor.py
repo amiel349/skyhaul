@@ -608,7 +608,6 @@ VISITOR_FILES = (
     "tests/ui/infra/visitor_access.py",
     "tests/client/domains/sandbox.py",
     "tests/ui/infra/panels/simulation.py",
-    "tests/ui/infra/panels/break_something.py",
     "tests/ui/infra/widgets/new_simulation_dialog.py",
 )
 CONTROL_MODULES = ("tests.infra.sim", "tests.infra.namespace", "tests.infra.workspace")

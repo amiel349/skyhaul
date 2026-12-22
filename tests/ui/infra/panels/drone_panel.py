@@ -17,12 +17,6 @@ class DronePanelLocators:
         """Yes or No, once the drone's state is known. Under Details."""
         return self._root.get_by_test_id("drone-panel-armed")
 
-    @property
-    def last_heartbeat(self) -> Locator:
-        """The ``<time>`` of the drone's latest heartbeat. It shows "2 s ago": read its
-        ``datetime`` attribute for the moment, to the second. Under Details."""
-        return self._root.get_by_test_id("drone-panel-heartbeat")
-
 
 class DronePanel:
     """What the page shows of the selected drone. ``root`` is the region "Drone". The page

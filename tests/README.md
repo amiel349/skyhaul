@@ -44,11 +44,10 @@ make e2e-gate                         # check and stage what CI would upload (ne
 | Suite | Proves |
 |---|---|
 | `ui/test_session.py` | sign-in through the form, reload, sign-out that the server enforces |
-| `ui/test_live_fleet.py` | a drone appears on the open page and is drawn on a later one; (real) its marker moves on the map |
-| `ui/test_commands.py` | go-to reaches the drone and is ACKED; a refusal is shown NACKED with its reason; (real) arm and take off |
-| `ui/test_alerts.py` | a raised alert is acknowledged; removal seen live by a colleague; a recovered battery clears its alert; (real) link loss |
-| `ui/test_missions.py` | plan and launch reaches the drone and becomes ACTIVE; a completed mission is shown on the open page; abort from the page reaches the drone |
-| `ui/test_visitor_simulation.py` | (real) opening the page starts a visitor's own five-drone simulation; a restart with one drone gives a new live fleet; a restart delivers live updates for the new drone; a stop leaves no rows; two visitors at once each see only their own drones. One test for each |
+| `ui/test_commands.py` | (real) one go-to from the form takes a landed drone to its destination; a drone's marker moves on the open map |
+| `ui/test_alerts.py` | a raised alert is acknowledged; removal seen live by a colleague |
+| `ui/test_missions.py` | plan and launch reaches the drone and becomes ACTIVE; abort from the page reaches the drone; a finished mission is deleted and stays gone |
+| `ui/test_visitor_simulation.py` | (real) opening the page starts a visitor's own five-drone simulation; a restart replaces the fleet and delivers live updates for the new drone; a stop leaves no rows; two visitors at once each see only their own drones; a chat flight is confirmed and flown. One test for each |
 | `api/` | smoke: registered drones and commands across the deployed stack; ACKED, NACKED and TIMED_OUT heard on the live events; (real) a command sent while the link is cut is accepted and ends TIMED_OUT; (real) a mission flown to COMPLETED, one aborted that lands at home, and one aborted that flies to a new point; a recovered battery clears its alert; (real) a visitor is answered 404 for another's drone, is left alone by another's restart, and gets an injected NACK; the deployed HTTP edge (`skyhaul.edge`): public liveness, a proxied JSON 404 with its request id, the body limit through nginx |
 
 The E2E stack has the visitor sandboxes on, served by its own simulator; `skyhaul.new_visitor()` is an anonymous visitor with an unrecorded browser context, no password and no simulator handle. Most tests play the drone themselves with a fake drone. Those marked `real_sim` (marked "real" above) need the simulator: `make e2e ARGS="-m real_sim"`.

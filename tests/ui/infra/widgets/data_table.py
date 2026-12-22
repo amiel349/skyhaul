@@ -7,7 +7,7 @@ from playwright.sync_api import Locator
 
 class DataTableLocators:
     """What the app's ``DataTable`` draws that a journey needs. ``root`` holds exactly one
-    table: a page's main region, or one tab panel of the Logs."""
+    table: a page's main region."""
 
     def __init__(self, root: Locator) -> None:
         self._root = root
@@ -20,16 +20,6 @@ class DataTableLocators:
     def row(self, key: str) -> Locator:
         """By the id the API gave the thing in the row."""
         return self._root.get_by_test_id(f"data-table-row-{key}")
-
-    def row_at(self, position: int, key: str) -> Locator:
-        """The row of ``key``, only if it is the ``position``-th shown (from 0): it proves
-        the order of the table."""
-        return self.rows.nth(position).and_(self.row(key))
-
-    def checkbox(self, key: str) -> Locator:
-        """A row that cannot be selected (a live mission) keeps its box, with ``aria-disabled``
-        and the reason as its description: it is not natively disabled, so a keyboard reaches it."""
-        return self._root.get_by_test_id(f"data-table-select-{key}")
 
     @property
     def empty(self) -> Locator:
@@ -45,7 +35,3 @@ class DataTable:
 
     def __init__(self, root: Locator) -> None:
         self.locators = DataTableLocators(root)
-
-    def select(self, key: str, *, checked: bool = True) -> None:
-        """Check the row's box, or with ``checked=False`` uncheck it."""
-        self.locators.checkbox(key).set_checked(checked)

@@ -14,7 +14,7 @@
 
 ## Accepted command reaches its sender
 
-**API · fake drone.** Subscribe as the dispatcher before sending ARM. Match the ACKED event to the sent command, the correlation ID to the command heard by the drone, and ACKED to the REST record. This catches breaks in broker routing, ingestion or socket delivery. The fake gives an immediate deterministic ACK.
+**API · fake drone.** Put the drone in flight and subscribe as the dispatcher before sending a GOTO. Match the ACKED event to the sent command, the payload and correlation ID to the command heard by the drone, and ACKED and the sender to the REST record. This catches breaks in broker routing, ingestion or socket delivery. The fake gives an immediate deterministic ACK.
 
 [test_command_the_drone_accepts_is_pushed_to_its_sender_as_acked](../../../tests/api/test_commands.py)
 
@@ -30,33 +30,9 @@
 
 [test_command_the_drone_never_answers_is_pushed_to_its_sender_as_timed_out](../../../tests/api/test_commands.py)
 
-## Dispatcher submits a destination
-
-**UI · fake drone.** Put the drone in flight, enter a GOTO target through the form and send. Compare the received coordinates and altitude to the input, then verify ACKED in the page and the sender and correlation in REST. This exercises form serialization all the way to the wire. A fake avoids waiting for travel.
-
-[test_go_to_sent_from_the_form_reaches_the_flying_drone_and_is_shown_acked](../../../tests/ui/test_commands.py)
-
-## Dispatcher sees the refusal reason
-
-**UI · fake drone.** Script a BATTERY_TOO_LOW refusal and submit ARM on the page. Wait for NACKED and the reason in the command log, then check the stored reason. The API suite proves socket delivery; this test also catches a page that drops the live refusal. Keep detailed error wording and form availability in components.
-
-[test_command_the_drone_refuses_is_shown_nacked_with_its_reason](../../../tests/ui/test_commands.py)
-
-## Missed command failure pops up
-
-**UI · fake drone.** Script NoReply for ARM, send it from the form, wait for it to reach the drone, then select a second drone. When the command times out, check the event's sentence in the bell and that its link selects the first drone again. Not the toast: it shows only the newest event of every drone the dispatcher sees, so the events of parallel tests replaced it in 5 runs of main (#298). The overlay's three-second timeout leaves ample time to move on, with no timer in the test. Component tests cover the toast's wording and Show; store and component tests cover the refusal wording, Fly to grouping and AI chat summaries (#281).
-
-[test_command_that_gets_no_answer_after_moving_on_reaches_the_bell_and_opens_its_drone](../../../tests/ui/test_commands.py)
-
-## ARM and takeoff change real flight state
-
-**UI · real simulator.** Launch a landed drone. Send ARM and TAKEOFF from the form, wait for each ACKED row and an airborne transition, then verify both commands under the dispatcher in REST. A scripted ACK alone cannot exercise the real state machine and telemetry path. Accept TAKING_OFF or HOVERING so a slow browser can observe either.
-
-[test_arm_then_take_off_from_the_form_are_acked_and_the_drone_leaves_the_ground](../../../tests/ui/test_commands.py)
-
 ## One Go to takes a landed drone to its destination
 
-**UI · real simulator.** Use a landed drone from the class reserve. Submit one point and altitude in the Go to form. Verify the live Go to acknowledgement, then wait for the drone to hover at the point and check the three accepted commands share one correlation ID. Check that the fleet row and the bell both show Arrived for that drone. The route is long enough for an in-flight target report and short enough to bound the wait. This proves the deployed takeoff and travel end with the browser correlating the accepted command, cleared position target and hovering heartbeat.
+**UI · real simulator.** Launch a landed drone. Submit one point and altitude in the Go to form. Verify the live Go to acknowledgement, then wait for the drone to hover at the point and check the three accepted commands share one correlation ID. Check that the fleet row and the bell both show Arrived for that drone. The route is long enough for an in-flight target report and short enough to bound the wait. This proves the deployed takeoff and travel end with the browser correlating the accepted command, cleared position target and hovering heartbeat.
 
 [test_one_go_to_takes_a_landed_drone_to_its_destination](../../../tests/ui/test_commands.py)
 
@@ -70,4 +46,11 @@
 
 **A late real ACK supersedes TIMED_OUT: dropped (#145, 5c).** Already proven at lower layers, with the real broker, ingestor and API: `test_no_reply_times_out_and_a_late_reply_wins_while_duplicates_and_strangers_do_not` (API integration, `late=true`), the ingestor integration test, and the web store and component tests. An E2E test would add only the simulator's own `REPLY_DELAY`; it stays optional in [issue #19](https://github.com/amiel349/skyhaul/issues/19).
 
-**PR 7 decision · map-picked GoTo.** Drop the extra browser journey. The map component clicks the rendered map and observes the picked target. The form component consumes the same store, submits a six-decimal target with typed altitude and checks the request body. The existing fake flying drone above observes the deployed GOTO payload. No page-object addition or second command flight is needed. The outside-area warning stays in component coverage. [Map](../../../web/src/components/FleetMap.test.ts) · [Form](../../../web/src/components/CommandForm.test.ts)
+**PR 7 decision · map-picked GoTo.** Drop the extra browser journey. The map component clicks the rendered map and observes the picked target. The form component consumes the same store, submits a six-decimal target with typed altitude and checks the request body. The accepted-command API test above observes the deployed GOTO payload. No page-object addition or second command flight is needed. The outside-area warning stays in component coverage. [Map](../../../web/src/components/FleetMap.test.ts) · [Form](../../../web/src/components/CommandForm.test.ts)
+
+## Proven below the browser
+
+- **The form's payload reaches the drone:** `CommandForm.test.ts` posts what was typed; the accepted-command API test above compares it with what the drone received. [Form](../../../web/src/components/CommandForm.test.ts)
+- **A refusal and its reason on the page:** `CommandList.test.ts`; its delivery is the API refusal test above. [List](../../../web/src/components/CommandList.test.ts)
+- **An unanswered command in the bell, with a link to its drone:** `FlightNotifications.test.ts`; its delivery is the API timeout test above. [Bell](../../../web/src/components/FlightNotifications.test.ts)
+- **ARM and TAKEOFF change real flight state:** the landed Go to above sends both, each ACKED by the simulator. Each command type's request is in `commands.test.ts`. [Store](../../../web/src/stores/commands.test.ts)

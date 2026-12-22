@@ -24,7 +24,7 @@ The single source for how E2E tests are written here, and for the API client tha
 | Check | Layer |
 |---|---|
 | Staff sign in through the form and reach the live fleet | UI E2E |
-| A command sent from the form is ACKED in the log and stored under its sender | UI E2E |
+| A go-to sent from the form is ACKED in the log and flies the drone there | UI E2E |
 | A removed alert disappears from a colleague's open page without a reload | UI E2E |
 | A mission planned on the page becomes ACTIVE | UI E2E |
 | A mission is flown to COMPLETED; an aborted one brings the drone home or to a new point | API E2E (`tests/api/test_missions.py`) |
