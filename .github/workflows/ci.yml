@@ -91,6 +91,16 @@ jobs:
         run: |
           uv run coverage json
           uv run python scripts/check_coverage.py
+      # For the merged floors, checked by the last integration job.
+      - name: Keep the coverage data
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-unit
+          path: .coverage
+          include-hidden-files: true
+          if-no-files-found: error
+          overwrite: true # a re-run of this job replaces its data
+          retention-days: 7
       # The E2E framework's own tests (no stack, no browser), with its dependency group. The
       # upload gate's tests run the real gitleaks.
       - name: Install gitleaks (checksum verified)
@@ -163,16 +173,29 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --locked
-      - run: uv run pytest -m integration --durations=25 ${{ matrix.select }}
+      - run: uv run pytest -m integration --cov --cov-report= --durations=25 ${{ matrix.select }}
+      # For the merged floors, checked by the last integration job.
+      - name: Keep the coverage data
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-${{ matrix.part }}
+          path: .coverage
+          include-hidden-files: true
+          if-no-files-found: error
+          overwrite: true # a re-run of this job replaces its data
+          retention-days: 7
 
   integration:
     # The check that branch protection requires, by this name. A skipped job counts as passed
     # there, so this one always runs and says itself what counts as a pass.
-    needs: [changes, integration-parts]
+    needs: [changes, python, integration-parts]
     if: always()
     name: Integration · Testcontainers RabbitMQ, Postgres, Redis
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # to download this run's coverage data
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -183,6 +206,27 @@ jobs:
           NEEDED: ${{ needs.changes.outputs.integration }}
           PARTS: ${{ needs.integration-parts.result }}
         run: scripts/ci-integration-result.sh
+      # The steps below run only if that one passed. Without unit coverage there is nothing to
+      # merge; the Python job is required itself, so skipping the floors lets nothing through.
+      - name: No merged floors, the Python job did not pass
+        if: needs.changes.outputs.integration == 'true' && needs.python.result != 'success'
+        run: echo "::notice::The merged coverage is not checked, because the Python job did not pass."
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: needs.changes.outputs.integration == 'true' && needs.python.result == 'success'
+        with:
+          enable-cache: true
+      # A step of its own, so only it sees the token. When nothing is left to download it fails;
+      # the gate then says whose data is missing, and why.
+      - name: Download the coverage data
+        if: needs.changes.outputs.integration == 'true' && needs.python.result == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" --pattern 'coverage-*' --dir "$RUNNER_TEMP/coverage" || true
+      - name: Merged coverage gate (scripts/coverage_floors.toml, [merged])
+        if: needs.changes.outputs.integration == 'true' && needs.python.result == 'success'
+        run: |
+          uv sync --locked
+          scripts/ci-merged-coverage.sh "$RUNNER_TEMP/coverage"
 
   web:
     needs: changes

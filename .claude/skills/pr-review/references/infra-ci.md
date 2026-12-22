@@ -30,7 +30,7 @@ Applies to `deploy/**`, `**/Dockerfile`, `.github/**`, `Makefile`, `pyproject.to
 ## Test jobs
 - Integration and API-layer tests run in three parallel CI jobs: `api`, `drone_sim` and the rest, which is chosen by exclusion so that a new service is never left out. `scripts/ci-integration-result.sh` turns their results into the one check that branch protection requires by name; a change to that name or its pass rule is blocking unless the protection changes with it. A part starts only the containers its tests use. A job that starts a container its tests do not need is should-fix.
 - Retries are allowed only in the E2E workflow, and are recorded as flaky.
-- The coverage floors gate the unit tests; a merged unit + integration + API report is published, not gated.
+- Two sets of coverage floors (`scripts/coverage_floors.toml`): `[floors]` gates the unit tests in every run, `[merged]` gates the unit, integration and API-layer tests together in the last integration job. A new integration part keeps its coverage data and is named in `scripts/ci-merged-coverage.sh`.
 
 ## Dependencies
 - New dependencies are needed, maintained, and widely used. Prefer the standard library or an existing dependency.

@@ -4,12 +4,14 @@ quarantined as flaky, the Allure tool, and printing logs that may hold a secret.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 import yaml
+from coverage import CoverageData
 
 from tests.infra_tests.conftest import REPOSITORY, Project
 from tools import allure_report, safe_output
@@ -76,6 +78,15 @@ def test_redis_acl_changes_run_integration() -> None:
     assert "integration" in _jobs("deploy/redis/start.sh")
 
 
+def test_every_change_that_runs_integration_runs_the_python_job() -> None:
+    """The merged coverage floors need the coverage of both."""
+    script = (REPOSITORY / "scripts/ci-changes.sh").read_text()
+    rules = [line for line in script.splitlines() if "integration=true" in line]
+
+    assert rules
+    assert all("python=true" in rule for rule in rules)
+
+
 def test_a_documentation_change_runs_neither(tmp_path: Path) -> None:
     assert _jobs("README.md", "docs/adr/0021-e2e-framework.md") == set()
 
@@ -125,15 +136,17 @@ def test_the_required_check_always_runs_and_stands_for_the_parts() -> None:
     (check,) = [job for job in workflow["jobs"].values() if job["name"] == REQUIRED_CHECK]
 
     assert check["if"] == "always()"
-    assert set(check["needs"]) == {"changes", "integration-parts"}
+    assert set(check["needs"]) == {"changes", "python", "integration-parts"}
 
 
 def test_the_integration_jobs_judge_the_real_results() -> None:
     """What the script is fed, and that no job hides a failure from it."""
     jobs = yaml.safe_load((REPOSITORY / ".github/workflows/ci.yml").read_text())["jobs"]
     check, parts = jobs["integration"], jobs["integration-parts"]
-    result, tests = check["steps"][-1], parts["steps"][-1]
+    result = check["steps"][1]  # right after the checkout: nothing can fail or skip before it
+    (tests,) = [step for step in parts["steps"] if "pytest" in step.get("run", "")]
 
+    assert "if" not in result
     assert result["run"] == "scripts/ci-integration-result.sh"
     assert result["env"] == {
         "CHANGES": "${{ needs.changes.result }}",
@@ -155,6 +168,92 @@ def test_the_integration_parts_leave_no_folder_out() -> None:
 
     assert ignored == {w for w in words if not w.startswith("--")}
     assert sum("--ignore=" in part["select"] for part in parts) == 1
+
+
+def test_the_merged_coverage_names_every_job_whose_data_is_missing(tmp_path: Path) -> None:
+    workflow = yaml.safe_load((REPOSITORY / ".github/workflows/ci.yml").read_text())
+    parts = workflow["jobs"]["integration-parts"]["strategy"]["matrix"]["include"]
+
+    done = subprocess.run(  # noqa: S603 - the repository's own script
+        ["bash", str(REPOSITORY / "scripts/ci-merged-coverage.sh"), str(tmp_path)],  # noqa: S607
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    missing = {
+        line.partition(": ")[2] for line in done.stdout.splitlines() if "No coverage data" in line
+    }
+    assert done.returncode == 1
+    assert missing == {"unit", *(part["part"] for part in parts)}
+
+
+def test_the_merged_gate_runs_whenever_both_kinds_of_tests_passed() -> None:
+    workflow = yaml.safe_load((REPOSITORY / ".github/workflows/ci.yml").read_text())
+    steps = workflow["jobs"]["integration"]["steps"]
+    (gate,) = [step for step in steps if "ci-merged-coverage.sh" in step.get("run", "")]
+    (skipped,) = [step for step in steps if "No merged floors" in step.get("name", "")]
+    needed = "needs.changes.outputs.integration == 'true' && needs.python.result"
+
+    assert gate["if"] == f"{needed} == 'success'"
+    assert skipped["if"] == f"{needed} != 'success'"
+    assert gate["run"].splitlines()[-1] == ('scripts/ci-merged-coverage.sh "$RUNNER_TEMP/coverage"')
+
+
+PARTS = ("unit", "api", "drone_sim", "the rest")
+
+
+def _merged_gate(root: Path, lines: dict[str, list[int]], broken: str = "") -> int:
+    """The real scripts on a package of 10 statements, with the ``lines`` each part covered.
+    Its floors: 20% for the unit tests, 80% merged."""
+    package = root / "services/a/src/pkg_a/one.py"
+    package.parent.mkdir(parents=True)
+    package.write_text("".join(f"x{number} = {number}\n" for number in range(10)))
+    scripts = root / "scripts"
+    scripts.mkdir()
+    for name in ("ci-merged-coverage.sh", "check_coverage.py"):
+        shutil.copy(REPOSITORY / "scripts" / name, scripts)
+    (scripts / "coverage_floors.toml").write_text("[floors]\npkg_a = 20\n[merged]\npkg_a = 80\n")
+    for part in PARTS:
+        file = root / f"data/coverage-{part}/.coverage"
+        file.parent.mkdir(parents=True)
+        data = CoverageData(basename=str(file))
+        data.add_lines({str(package): lines[part]})
+        data.write()
+        data.close()
+        if part == broken:
+            file.write_bytes(file.read_bytes()[:100])
+    uv = root / "bin/uv"  # `uv run X` is X of this environment: the project here has no lock
+    uv.parent.mkdir()
+    uv.write_text('#!/bin/sh\nshift\nexec "$@"\n')
+    uv.chmod(0o755)
+    path = os.pathsep.join([str(uv.parent), str(Path(sys.executable).parent), os.environ["PATH"]])
+    return subprocess.run(
+        ["bash", "scripts/ci-merged-coverage.sh", "data"],  # noqa: S607
+        cwd=root,
+        env={"PATH": path},
+        capture_output=True,
+        check=False,
+    ).returncode
+
+
+ENOUGH = {"unit": [1, 2, 3], "api": [4, 5, 6], "drone_sim": [7, 8], "the rest": [9]}
+
+
+def test_the_merged_gate_adds_up_what_each_part_covered(tmp_path: Path) -> None:
+    assert _merged_gate(tmp_path, ENOUGH) == 0
+
+
+def test_the_merged_gate_fails_below_the_merged_floor_even_above_the_unit_floor(
+    tmp_path: Path,
+) -> None:
+    assert _merged_gate(tmp_path, {**ENOUGH, "api": []}) == 1
+
+
+def test_the_merged_gate_fails_on_data_it_cannot_read(tmp_path: Path) -> None:
+    everything = {part: list(range(1, 11)) for part in PARTS}
+
+    assert _merged_gate(tmp_path, everything, broken="drone_sim") != 0
 
 
 # --- is anything quarantined as flaky ------------------------------------------------------
