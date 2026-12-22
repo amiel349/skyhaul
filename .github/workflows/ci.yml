@@ -215,12 +215,16 @@ jobs:
         if: needs.changes.outputs.integration == 'true' && needs.python.result == 'success'
         with:
           enable-cache: true
-      - name: Merged coverage gate (scripts/coverage_floors.toml, [merged])
+      # A step of its own, so only it sees the token. When nothing is left to download it fails;
+      # the gate then says whose data is missing, and why.
+      - name: Download the coverage data
         if: needs.changes.outputs.integration == 'true' && needs.python.result == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" --pattern 'coverage-*' --dir "$RUNNER_TEMP/coverage" || true
+      - name: Merged coverage gate (scripts/coverage_floors.toml, [merged])
+        if: needs.changes.outputs.integration == 'true' && needs.python.result == 'success'
         run: |
-          gh run download "$GITHUB_RUN_ID" --pattern 'coverage-*' --dir "$RUNNER_TEMP/coverage"
           uv sync --locked
           scripts/ci-merged-coverage.sh "$RUNNER_TEMP/coverage"
 
