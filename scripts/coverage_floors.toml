@@ -26,10 +26,10 @@ skyhaul_ingestor = 61
 skyhaul_mcp_sim = 80
 
 [merged]
-skyhaul_api = 58
+skyhaul_api = 92
 skyhaul_contracts = 97
-skyhaul_copilot = 77
-skyhaul_drone_sim = 92
-skyhaul_fleet_core = 85
-skyhaul_ingestor = 61
-skyhaul_mcp_sim = 80
+skyhaul_copilot = 93
+skyhaul_drone_sim = 93
+skyhaul_fleet_core = 95
+skyhaul_ingestor = 91
+skyhaul_mcp_sim = 82
