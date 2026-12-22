@@ -830,7 +830,8 @@ export interface components {
             ts: components["schemas"]["Timestamp"];
             /** Format: date-time */
             received_at: string;
-            correlation_id: components["schemas"]["Uuid"];
+            /** @description The id of the command that caused the message. Null when the drone sent it by itself: always for BATTERY and ALERT. */
+            correlation_id: components["schemas"]["Uuid"] | null;
             /** @description The message payload as defined in contracts/schemas/v1/telemetry (TS types in @skyhaul/contracts). */
             payload: Record<string, never>;
         };

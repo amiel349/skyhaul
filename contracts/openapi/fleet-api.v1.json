@@ -3562,7 +3562,15 @@
             "format": "date-time"
           },
           "correlation_id": {
-            "$ref": "#/components/schemas/Uuid"
+            "description": "The id of the command that caused the message. Null when the drone sent it by itself: always for BATTERY and ALERT.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "payload": {
             "description": "The message payload as defined in contracts/schemas/v1/telemetry (TS types in @skyhaul/contracts).",

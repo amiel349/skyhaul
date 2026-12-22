@@ -17,10 +17,10 @@ with it never will."""
 from __future__ import annotations
 
 import secrets
-import time
-from collections.abc import Mapping
-from datetime import timedelta
-from typing import TYPE_CHECKING
+import uuid
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from skyhaul_fleet_core.models import Role, SandboxState
@@ -58,15 +58,66 @@ def _drone(namespace: str) -> str:
 
 
 def _marker() -> str:
-    return f"m-{time.monotonic_ns()}"
+    """An id that the events of one publish carry, to tell them from every other's."""
+    return str(uuid.uuid4())
+
+
+def _moment(marker: str) -> str:
+    """A time made from ``marker``: ``sandbox.updated`` has no field for an id."""
+    return datetime.fromtimestamp(uuid.UUID(marker).int % 2**31, UTC).isoformat()
+
+
+def _carries(marker: str) -> Callable[[Mapping[str, Any]], bool]:
+    return lambda data: not {marker, _moment(marker)}.isdisjoint(_strings(data))
+
+
+def _strings(value: object) -> Iterator[str]:
+    """Every string in ``value``, however deep."""
+    inside = value.values() if isinstance(value, Mapping) else value
+    if isinstance(inside, str):
+        yield inside
+    elif isinstance(inside, Iterable):
+        for item in inside:
+            yield from _strings(item)
 
 
 def _data(event: str, namespace: str, marker: str) -> dict[str, object]:
-    """A payload the fan-out can route: ``alert.removed`` and ``sandbox.updated`` name their
-    namespace, the rest a drone of it."""
-    named = event in ("alert.removed", SANDBOX_UPDATED)
-    where = {"namespace": namespace} if named else {"drone_id": _drone(namespace)}
-    return {"marker": marker, "event": event, **where}
+    """A payload of the contract with ``marker`` in it. ``alert.removed`` and ``sandbox.updated``
+    name their namespace, the rest a drone of it."""
+    drone, at = _drone(namespace), _moment(marker)
+    payloads: dict[str, dict[str, object]] = {
+        "drone.state": {
+            "drone_id": drone,
+            "state": {
+                **dict.fromkeys(("flight_state", "armed", "battery_pct", "est_remaining_s")),
+                **dict.fromkeys(("position", "target", "last_heartbeat_at", "last_seen_at", "ts")),
+                "link": "UP",
+                "mission_id": marker,
+            },
+        },
+        "alert.removed": {"ids": [marker], "namespace": namespace},
+        "mission.updated": {
+            **{"id": marker, "drone_id": drone, "state": "ACTIVE", "waypoints": []},
+            **{"correlation_id": marker, "created_by": marker, "created_at": at},
+            **dict.fromkeys(("name", "started_at", "ended_at", "failure_reason")),
+            **dict.fromkeys(("waypoint_index", "progress_pct")),
+        },
+        "command.updated": {
+            **{"id": marker, "drone_id": drone, "type": "ARM", "payload": {}, "status": "SENT"},
+            **{"correlation_id": marker, "requested_by": marker, "created_at": at, "late": False},
+            **dict.fromkeys(("mission_id", "nack_reason", "nack_detail", "sent_at", "replied_at")),
+        },
+        SANDBOX_UPDATED: {
+            **{"namespace": namespace, "state": "RUNNING", "drone_count": 1},
+            **{"drone_ids": [drone], "patrols": False, "idle_expires_at": at, "error": None},
+        },
+    }
+    alert = {
+        **{"id": marker, "drone_id": drone, "code": "LOW_BATTERY", "severity": "WARNING"},
+        **{"message": "Low battery", "source": "DRONE", "raised_at": at},
+        **dict.fromkeys(("value", "acknowledged_by", "acknowledged_at", "cleared_at")),
+    }
+    return payloads.get(event, alert)
 
 
 def _publish_all(skyhaul: Skyhaul, namespace: str, marker: str, *, sandbox: bool = False) -> None:
@@ -84,7 +135,7 @@ def _fence(skyhaul: Skyhaul, listeners: Mapping[EventListener, str]) -> None:
         listener.wait_for(
             "drone.state",
             _drone(namespace),
-            lambda data: data.get("marker") == marker,
+            _carries(marker),
             description=f"the fence of {namespace}",
         )
 
@@ -93,9 +144,7 @@ def _seen(listener: EventListener, namespace: str, marker: str) -> list[str]:
     """The names of the events with ``marker`` that ``listener`` got of ``namespace``."""
     names = (*ALL_EVENTS, SANDBOX_UPDATED)
     return sorted(
-        name
-        for name in names
-        for _ in listener.arrived(name, _drone(namespace), lambda d: d.get("marker") == marker)
+        name for name in names for _ in listener.arrived(name, _drone(namespace), _carries(marker))
     )
 
 
@@ -170,7 +219,8 @@ def test_a_sandbox_reaches_only_its_owner_and_staff_get_the_fleet_outside_sandbo
     of = {namespace: _marker() for namespace in (ns_a, ns_b, ns_c, staff)}
 
     for namespace, marker in of.items():
-        _publish_all(skyhaul, namespace, marker, sandbox=True)
+        # sandbox.updated names a sandbox by contract, so none is published for the fleet's own.
+        _publish_all(skyhaul, namespace, marker, sandbox=namespace != staff)
     _fence(
         skyhaul,
         {a: ns_a, b: ns_b, of_admin: staff, of_dispatcher: staff, of_viewer: staff},
@@ -182,9 +232,9 @@ def test_a_sandbox_reaches_only_its_owner_and_staff_get_the_fleet_outside_sandbo
     assert _seen(b, ns_b, of[ns_b]) == events
     assert _seen(of_admin, ns_c, of[ns_c]) == events
     # Staff: the fleet outside the sandboxes, command replies to dispatchers and admins only.
-    assert _seen(of_admin, staff, of[staff]) == events
-    assert _seen(of_dispatcher, staff, of[staff]) == events
-    assert set(_seen(of_viewer, staff, of[staff])) == FLEET_EVENTS | {SANDBOX_UPDATED}
+    assert _seen(of_admin, staff, of[staff]) == sorted(ALL_EVENTS)
+    assert _seen(of_dispatcher, staff, of[staff]) == sorted(ALL_EVENTS)
+    assert set(_seen(of_viewer, staff, of[staff])) == FLEET_EVENTS
     # Nobody gets a sandbox that is not their own, nor visitors the fleet.
     owned = {a: ns_a, b: ns_b, of_admin: ns_c, of_dispatcher: None, of_viewer: None}
     for listener, own in owned.items():
@@ -208,9 +258,7 @@ def test_events_reach_rooms_by_role_and_commands_only_dispatchers_and_admins(
     assert _seen(listeners[Role.DISPATCHER], staff, marker) == sorted(ALL_EVENTS)
     assert _seen(listeners[Role.ADMIN], staff, marker) == sorted(ALL_EVENTS)
     # The payload is passed through as is (the REST shape the producer wrote).
-    (raised,) = listeners[Role.VIEWER].arrived(
-        "alert.raised", _drone(staff), lambda d: d.get("marker") == marker
-    )
+    (raised,) = listeners[Role.VIEWER].arrived("alert.raised", _drone(staff), _carries(marker))
     assert raised.data == _data("alert.raised", staff, marker)
 
 
