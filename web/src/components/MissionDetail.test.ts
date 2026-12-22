@@ -98,7 +98,7 @@ describe("MissionDetail", () => {
     ["OUT_OF_BOUNDS", "the target is outside the geofence"],
     ["BATTERY_TOO_LOW", "battery is critical"],
   ] as const)("shows why Go to was refused (%s) while the mission keeps running", async (reason, detail) => {
-    const { pinia } = await renderDetail({ name: "Harbour run", state: "ACTIVE" });
+    const { pinia, id } = await renderDetail({ name: "Harbour run", state: "ACTIVE" });
     await userEvent.click(button("Abort"));
     await userEvent.click(item("Go to a point"));
     useMapPickStore(pinia).pick(32.08, 34.81);
@@ -106,6 +106,9 @@ describe("MissionDetail", () => {
     await userEvent.click(button("Review Go to"));
     await userEvent.click(button("Abort and go to"));
     await expect.element(page.getByText("Go to sent. Waiting for the drone.")).toBeVisible();
+    expect(writes()).toEqual([
+      { action: "abort", id, body: { action: "GOTO", target: { lat: 32.08, lon: 34.81, altitude_m: 30 } } },
+    ]);
 
     const command = fakeDb.commands.forDrone("d1")[0]!;
     fakeSocket.push("command.updated", { ...command, status: "NACKED", nack_reason: reason, nack_detail: detail });
@@ -125,6 +128,16 @@ describe("MissionDetail", () => {
     await expect.element(page.getByRole("progressbar", { name: "Mission progress" })).toHaveAttribute("value", "20");
     // The map draws what this store holds (FleetMap's own test covers the drawing).
     await expect.poll(() => useMapPickStore(pinia).route).toEqual({ points: waypoints, current: 1 });
+  });
+
+  it("shows Completed and 100% when the drone finishes while the page is open", async () => {
+    const { id } = await renderDetail({ state: "ACTIVE" });
+    await expect.element(state("Active")).toBeInTheDocument();
+
+    fakeSocket.push("mission.updated", fakeDb.missions.move(id, "COMPLETED", { progress_pct: 100 }));
+
+    await expect.element(state("Completed")).toBeInTheDocument();
+    await expect.element(await fact("Progress")).toHaveTextContent("100%");
   });
 
   it("lists the history in time order and adds the new entries after a mission.updated", async () => {

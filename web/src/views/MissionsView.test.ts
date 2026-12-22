@@ -513,6 +513,8 @@ describe("MissionsView", () => {
 
     await expect.element(page.getByText("Deleted 2 missions.")).toBeInTheDocument();
     await expect.element(cell("Plan C")).toBeInTheDocument();
+    await expect.element(cell("Plan A")).not.toBeInTheDocument();
+    await expect.element(cell("Done B")).not.toBeInTheDocument();
     expect(fakeDb.missions.requests.map((r) => r.id).sort()).toEqual([M1, M2]);
   });
 

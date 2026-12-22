@@ -312,6 +312,31 @@ describe("AlertList", () => {
     await expect.element(page.getByText(/^1 open/)).toBeInTheDocument();
   });
 
+  it("drops the row and the count when the system clears an alert", async () => {
+    const low = alertOf({ id: A1, code: "LOW_BATTERY", message: "Recovers" });
+    fakeDb.alerts.add(low, alertOf({ id: A2, message: "Stays here" }));
+    await render();
+    await expect.element(page.getByText("Recovers")).toBeInTheDocument();
+    await expect.element(page.getByText(/^2 open/)).toBeInTheDocument();
+
+    fakeSocket.push("alert.updated", { ...low, cleared_at: "2026-01-01T00:06:00Z" });
+
+    await expect.element(page.getByText("Recovers")).not.toBeInTheDocument();
+    await expect.element(page.getByText("Stays here")).toBeInTheDocument();
+    await expect.element(page.getByText(/^1 open/)).toBeInTheDocument();
+  });
+
+  it.each([
+    ["GEOFENCE_BREACH", "Geofence breach"],
+    ["LINK_LOST", "Link lost"],
+  ] as const)("names %s in words when it is raised on the open page", async (code, title) => {
+    await render();
+
+    fakeSocket.push("alert.raised", alertOf({ id: A1, code, message: "From the drone" }));
+
+    await expect.element(rows().first().getByText(title, { exact: true })).toBeInTheDocument();
+  });
+
   it("keeps the row and says why when removal answers 403, and the menu works again", async () => {
     fakeDb.alerts.add(alertOf({ id: A1, message: "Still here", ...acked }));
     worker.use(...alertEndpoints.failRemovalWith(403));

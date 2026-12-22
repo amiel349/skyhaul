@@ -18,6 +18,10 @@
 
 [test_low_battery_alert_leaves_the_open_alerts_once_the_battery_recovers](../../../tests/ui/test_alerts.py)
 
+**API · fake drone.** The same recovery without a page: the alert's end and the new battery value are pushed to a dispatcher, and REST has `cleared_at`. `AlertList.test.ts` proves that the pushed end takes the row out of the tray.
+
+[test_low_battery_alert_is_cleared_and_pushed_once_the_battery_recovers](../../../tests/api/test_alerts.py)
+
 ## A simulator outage raises a visible alert
 
 **UI · real simulator.** Launch a private drone, open the filtered page and cut the link. Match the alert’s ID and LINK_LOST code on the page and through REST. Only actual simulator silence exercises the fault and the ingestor watchdog together. Launch and the silence threshold dominate the cost. The namespace reset clears the injected fault.

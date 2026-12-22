@@ -28,9 +28,9 @@
 
 ## Abort redirects the drone to a new point
 
-**UI · real simulator.** Launch a route north through the API, open its detail and wait until the drone has moved away from home. Use Abort and Go to a point to send it south instead. Verify ABORTED in the browser and REST, watch the active Go to marker, and wait for the drone to hover at the new coordinates. A drone of its own, a low altitude and a nearby redirect keep the flight short. The component tests cover the map pick, confirmation and refusal reasons.
+**API · real simulator.** Launch a route north, wait until the drone is at least 40 m from home and abort with GOTO to a point south of home. Verify ABORTED, then wait for the drone to hover at that point. The low altitude and the nearby redirect keep the flight short. The page's part has no flight: `MissionDetail.test.ts` proves the menu, the review, the request with its target and the refusal reasons, and `FleetView.test.ts` that the map keeps the accepted destination.
 
-[test_aborting_with_go_to_ends_the_mission_and_redirects_the_drone](../../../tests/ui/test_missions.py)
+[test_mission_aborted_with_go_to_ends_aborted_and_the_drone_flies_to_the_new_point](../../../tests/api/test_missions.py)
 
 ## A saved plan stays planned and can be renamed
 

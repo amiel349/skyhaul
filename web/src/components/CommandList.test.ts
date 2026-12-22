@@ -133,6 +133,18 @@ describe("CommandList", () => {
     await expect.element(page.getByText("ARM · NACKED · INVALID_STATE", { exact: true })).toBeVisible();
   });
 
+  it("says Simulated rejection when the drone refuses a command because of the demo fault", async () => {
+    const sent = commandFaketory.build({ id: id(1), status: "SENT" });
+    fakeDb.commands.add(sent);
+    await renderList();
+    await expect.element(shown("Sent")).toBeInTheDocument();
+
+    fakeSocket.push("command.updated", { ...sent, status: "NACKED", nack_reason: "INJECTED" });
+
+    await expect.element(items().first()).toMatchTextContent("Rejected");
+    await expect.element(items().first()).toMatchTextContent("Simulated rejection");
+  });
+
   it("shows No reply from drone for TIMED_OUT, then the new status with Late reply", async () => {
     fakeDb.commands.add(commandFaketory.build({ id: id(1), status: "TIMED_OUT" }));
     await renderList();

@@ -1,5 +1,7 @@
-"""A visitor of the public demo runs their own simulation: it starts by itself, takes a
-command or a chat flight, is restarted and stopped. The E2E stack sets no Turnstile keys, so
+"""A visitor of the public demo runs their own simulation: it starts by itself, takes a chat
+flight, is restarted and stopped, and shows nothing of another visitor's. What the server alone
+proves of visitors (an injected refusal, a restart that leaves another visitor alone) is
+``tests/api/test_visitors.py``. The E2E stack sets no Turnstile keys, so
 there is no human check here (issue #314: the API integration and component tests prove it).
 
 One behaviour per test, so that a failure early on does not hide what comes after it. Each
@@ -26,7 +28,6 @@ from tests.ui.infra.visitor import Visitor
 
 FLIGHT_STATE = re.compile(r"^[A-Z_]+$")
 """Any flight state in words. Which one a patrolling drone is in depends on the moment."""
-SPEED_MPS = 10
 FIRST_FLEET_SIZE = 5
 """What the app starts by itself."""
 HOME = GeoPoint(lat=32.0731, lon=34.7912)
@@ -61,18 +62,25 @@ class ChatFlight(NamedTuple):
     message: str
 
 
+def open_visit(skyhaul: UiSkyhaul) -> Visit:
+    visitor = skyhaul.new_visitor()
+    page = visitor.ui.fleet.open()
+    first = visitor.wait_for_simulation(SandboxState.RUNNING)
+    visitor.wait_until_patrolling(first.drone_ids[0])
+    return Visit(visitor, page, first)
+
+
 @pytest.mark.real_sim
 class TestVisitorSimulation:
     @pytest.fixture
     def visit(self, skyhaul: UiSkyhaul) -> Visit:
         """The way in that the tests below start from, as a person would: open the page and
-        wait until the patrol is ACTIVE, so a fault set up afterwards cannot be spent on one
-        of the drone's own start commands. New for every test: it changes its simulation."""
-        visitor = skyhaul.new_visitor()
-        page = visitor.ui.fleet.open()
-        first = visitor.wait_for_simulation(SandboxState.RUNNING)
-        visitor.wait_until_patrolling(first.drone_ids[0])
-        return Visit(visitor, page, first)
+        wait until the patrol is ACTIVE. New for every test: it changes its simulation."""
+        return open_visit(skyhaul)
+
+    @pytest.fixture
+    def two_visits(self, skyhaul: UiSkyhaul) -> tuple[Visit, Visit]:
+        return open_visit(skyhaul), open_visit(skyhaul)
 
     def test_opening_the_page_starts_a_five_drone_simulation_that_patrols(
         self, skyhaul: UiSkyhaul
@@ -89,30 +97,6 @@ class TestVisitorSimulation:
         visitor.wait_until_patrolling(courier_id)
         courier = fleet_page.fleet_list.row(courier_id)
         expect(courier.locators.flight_state).to_have_attribute("data-state", FLIGHT_STATE)
-
-    def test_command_after_the_reject_next_fault_is_shown_nacked_with_the_injected_reason(
-        self, visit: Visit
-    ) -> None:
-        visitor, fleet_page, first = visit
-        courier_id = first.drone_ids[0]
-
-        fleet_page.fleet_list.row(courier_id).select()
-        fleet_page.break_something.reject_next_command()
-        expect(fleet_page.break_something.locators.done).not_to_be_empty()
-        fleet_page.command_form.send("SET_SPEED", {"speed_mps": SPEED_MPS})
-
-        expect(fleet_page.command_log.latest.locators.type).to_have_text("Set speed")
-        sent = visitor.api.drones.commands(courier_id)[0]
-        refused = fleet_page.command_log.row(sent.id)
-        expect(refused.status.locators.text).to_have_attribute("data-state", "NACKED")
-        expect(refused.locators.nack_reason).to_have_text("Simulated rejection")
-        stored = visitor.api.commands.get(sent.id)
-        assert (stored.type, stored.status, stored.nack_reason) == (
-            "SET_SPEED",
-            CommandStatus.NACKED,
-            "INJECTED",
-        )
-        assert stored.requested_by == visitor.user.id
 
     def test_restart_with_one_drone_replaces_the_fleet_with_a_new_live_one(
         self, visit: Visit
@@ -192,6 +176,23 @@ class TestVisitorSimulation:
         ended = skyhaul.db.postgres.sandbox(first.namespace)
         assert ended is not None
         assert (ended.state, ended.drone_count) == ("STOPPED", FIRST_FLEET_SIZE)
+
+    def test_each_visitor_sees_only_their_own_drones_on_the_open_page(
+        self, two_visits: tuple[Visit, Visit]
+    ) -> None:
+        (_, a_page, a_run), (_, b_page, b_run) = two_visits
+        assert not set(a_run.drone_ids) & set(b_run.drone_ids)
+
+        # Seen live first, so that "no row" below is not just a page that shows nothing.
+        for page, own in ((a_page, a_run.drone_ids), (b_page, b_run.drone_ids)):
+            for drone_id in own:
+                expect(page.fleet_list.row(drone_id).locators.flight_state).to_have_attribute(
+                    "data-state", FLIGHT_STATE
+                )
+
+        for page, others in ((a_page, b_run.drone_ids), (b_page, a_run.drone_ids)):
+            for drone_id in others:
+                expect(page.fleet_list.row(drone_id).locators.root).to_have_count(0)
 
     @pytest.fixture
     def chat_flight(self, skyhaul: UiSkyhaul) -> ChatFlight:
