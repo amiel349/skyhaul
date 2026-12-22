@@ -54,18 +54,16 @@ flowchart LR
 
 **The tests.** Every check sits at the lowest layer that can prove it. The wide layers run in the [CI workflow](.github/workflows/ci.yml). The top runs on a stack of its own in the [E2E workflow](.github/workflows/e2e.yml).
 
-<!-- test-counts:start -->
-| Layer | What it proves | Tool | Tests |
-|---|---|---|---:|
-| Python unit and contract | Rules, message contracts, concurrency in the simulator | pytest | 1,690 |
-| Integration | Real RabbitMQ, PostgreSQL and Redis | pytest, Testcontainers | 568 |
-| Web unit | Stores and logic | Vitest | 397 |
-| Web components | One test file per component, in a real browser | Vitest browser mode | 1,065 |
-| Test infrastructure | The E2E framework's own code and CI tools | pytest | 1,240 |
-| End to end | Critical and happy flows on the whole stack | pytest, Playwright | 38 |
-<!-- test-counts:end -->
+| Layer | What it proves | Tool |
+|---|---|---|
+| Python unit and contract | Rules, message contracts, concurrency in the simulator | pytest |
+| Integration | Real RabbitMQ, PostgreSQL and Redis | pytest, Testcontainers |
+| Web unit | Stores and logic | Vitest |
+| Web components | One test file per component, in a real browser | Vitest browser mode |
+| Test infrastructure | The E2E framework's own code and CI tools | pytest |
+| End to end | Critical and happy flows on the whole stack | pytest, Playwright |
 
-[`scripts/count_tests.py`](scripts/count_tests.py) builds the table. Pytest rows are collected and not executed. The Vitest rows are `numTotalTests` from a run, so `it.each` counts every case. `make check` runs `--check` and fails when the table has drifted. CI runs the same check in **Test counts match the README** whenever Python or web files change. `uv run python scripts/count_tests.py --write` refreshes the table. The canary, a test that fails on purpose, is not counted. Copilot evals are a separate scored set, 126 cases in [`tests/evals/cases.json`](tests/evals/cases.json).
+Copilot evals are a separate scored set, 126 cases in [`tests/evals/cases.json`](tests/evals/cases.json).
 
 What the end-to-end framework does:
 
@@ -143,7 +141,7 @@ make env && make up        # secrets, then Postgres, RabbitMQ, Redis, the API, t
 make sim && make seed && make web
 ```
 
-The UI is at <http://localhost:5173>. `make check` is lint, types, tests, the coverage gates and the test-count check. `make down` stops the stack and keeps the data.
+The UI is at <http://localhost:5173>. `make check` is lint, types, tests and the coverage gates. `make down` stops the stack and keeps the data.
 
 **A staff login** is off until you add one to the git-ignored `.env.dev` before `make up`:
 
