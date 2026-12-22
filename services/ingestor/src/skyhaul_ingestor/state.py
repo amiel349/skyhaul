@@ -16,14 +16,19 @@ from skyhaul_fleet_core.keys import (
     DRONE_STATE_PREFIX,
     EVENTS_CHANNEL,
     drone_state_key,
+    stopped_namespace_key,
 )
 from skyhaul_fleet_core.live_state import STATE_TTL_S, read_live_state
+from skyhaul_fleet_core.namespaces import namespace_of
 
 from skyhaul_ingestor.handlers import StateUpdate
 
-# KEYS[1] the hash. ARGV: group, ts (wire form, fixed width, so string order is time order),
-# seen_at, ttl, then field/value pairs (JSON-encoded). Returns the hash if anything changed.
+# KEYS[1] the hash, KEYS[2] the mark of a stopped sandbox (#149): checked in the script, so a
+# stop cannot come between the check and the write. ARGV: group, ts (wire form, fixed width, so
+# string order is time order), seen_at, ttl, then field/value pairs (JSON-encoded). Returns the
+# hash if anything changed.
 NEWER_WINS: Final = """
+if redis.call('EXISTS', KEYS[2]) == 1 then return false end
 local key, group, ts = KEYS[1], ARGV[1], ARGV[2]
 local group_ts = redis.call('HGET', key, group .. '_ts')
 if group_ts and group_ts >= ts then return false end
@@ -56,13 +61,15 @@ class StateWriter:
 
     def write(self, updates: Sequence[tuple[str, StateUpdate]], seen_at: datetime) -> int:
         """Apply the updates, then publish one ``drone.state`` per changed drone. Idempotent,
-        so a retried flush is safe. Returns the number of events sent."""
+        so a retried flush is safe. A stopped sandbox's drones are skipped. Returns the
+        number of events sent."""
         if not updates:
             return 0
         seen = json.dumps(format_ts(seen_at))
         pipe = self._client.pipeline(transaction=False)
         for drone_id, update in updates:
-            self._script(keys=[drone_state_key(drone_id)], args=_args(update, seen), client=pipe)
+            keys = [drone_state_key(drone_id), stopped_namespace_key(namespace_of(drone_id))]
+            self._script(keys=keys, args=_args(update, seen), client=pipe)
         latest: dict[str, Any] = {}
         for (drone_id, _), result in zip(updates, pipe.execute(), strict=True):
             if result:

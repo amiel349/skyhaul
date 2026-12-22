@@ -23,7 +23,12 @@ from skyhaul_api.sandbox.control import FAULT_BODIES, FaultAction
 from skyhaul_api.sandbox.reaper import Reaper
 from skyhaul_contracts.message import format_ts
 from skyhaul_fleet_core.clock import FakeClock
-from skyhaul_fleet_core.keys import drone_state_key, sandbox_limit_pattern
+from skyhaul_fleet_core.keys import (
+    drone_state_key,
+    namespace_drone_state_pattern,
+    sandbox_limit_pattern,
+    stopped_namespace_key,
+)
 from skyhaul_fleet_core.models import (
     Feedback,
     RefreshToken,
@@ -236,6 +241,31 @@ def test_an_admins_idle_sandbox_is_expired_like_a_visitors_and_its_counters_go_t
     assert (stopped.state, stopped.error) == (S.STOPPED, "idle_expired")
     assert sandbox.namespace in sandboxes.control.resets
     assert not list(client.scan_iter(match=pattern))
+    client.close()
+
+
+def test_a_stop_marks_the_namespace_before_it_looks_for_the_drone_state(
+    sandboxes: Sandboxes, make_user: Callable[[Role], User], db_session: Session, stack: Stack
+) -> None:
+    """#149: the ingestor writes no state of a marked namespace. State it wrote between the
+    delete and a later mark would stay."""
+    sandbox = add_sandbox(db_session, make_user(Role.ADMIN), S.RUNNING, age=timedelta(minutes=11))
+    mark = stopped_namespace_key(sandbox.namespace)
+    state = namespace_drone_state_pattern(sandbox.namespace)
+    fence = f"fence:{sandbox.namespace}"
+    client = redis.Redis.from_url(stack.redis_url, decode_responses=True)
+
+    with client.monitor() as monitor:
+        assert sandboxes.reaper.run_once() is True
+        client.exists(fence)
+        commands: list[str] = []
+        while not commands or fence not in commands[-1]:
+            commands.append(monitor.next_command()["command"])
+
+    marked = next(i for i, command in enumerate(commands) if command.startswith(f"SET {mark} "))
+    looked = next(i for i, command in enumerate(commands) if f"MATCH {state} " in command)
+    assert marked < looked
+    assert client.ttl(mark) > 0
     client.close()
 
 

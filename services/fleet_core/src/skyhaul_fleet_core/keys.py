@@ -24,6 +24,17 @@ def drone_state_key(drone_id: str) -> str:
     return f"{DRONE_STATE_PREFIX}{drone_id}"
 
 
+STOPPED_NAMESPACE_TTL_S: Final = 600
+"""Longer than the ingestor can take a deleted drone for a registered one (its cache: 30 s)."""
+
+
+def stopped_namespace_key(namespace: str) -> str:
+    """Set by a sandbox stop before it deletes the ``drone:<id>`` hashes. The ingestor writes
+    no state of such a namespace, so what was still queued brings no hash back (#149). A
+    sandbox namespace is never used again."""
+    return f"stopped:{namespace}"
+
+
 SANDBOX_LIMIT_PREFIX: Final = "rl:sbx:"
 """Rate-limit buckets of one sandbox (ADR 0019): ``rl:sbx:<namespace>:<bucket>``. The limiter
 stores them under its own fixed prefix, so the SCAN pattern starts with ``*``."""
