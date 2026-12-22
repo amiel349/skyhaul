@@ -1,7 +1,7 @@
 import { page, userEvent } from "vitest/browser";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { droneFaketory, sandboxFaketory, droneStateEventFaketory, liveStateFaketory, missionFaketory } from "../../tests/faketories";
-import { fake } from "../../tests/fake-socket";
+import { fake, fakeSocket } from "../../tests/fake-socket";
 import { fakeDb } from "../../tests/fake-db";
 import { droneEndpoints } from "../../tests/fake-endpoints";
 import { renderComponent } from "../../tests/render";
@@ -131,7 +131,7 @@ describe("DronesView", () => {
     await render();
     await expect.element(cell("Old run")).toBeInTheDocument();
 
-    fake.handlers?.onMissionUpdated({ ...mission, state: "COMPLETED" });
+    fakeSocket.push("mission.updated", { ...mission, state: "COMPLETED" });
 
     await expect.element(cell("Last: Old run")).toBeInTheDocument();
   });
@@ -391,7 +391,8 @@ describe("DronesView", () => {
     await render();
     await expect.element(cell(/^80%/)).toBeInTheDocument();
 
-    fake.handlers?.onDroneState(
+    fakeSocket.push(
+      "drone.state",
       droneStateEventFaketory.build({ drone_id: "ns-d1", state: liveStateFaketory.build({ battery_pct: 12, ts: "2026-01-01T00:01:00.000Z" }) }),
     );
 

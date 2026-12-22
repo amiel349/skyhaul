@@ -10,7 +10,7 @@ import { useMapPickStore } from "../stores/mapPick";
 import { useSandboxStore } from "../stores/sandbox";
 import { useSelectionStore } from "../stores/selection";
 import { THEMES, axeViolations, useTheme } from "../../tests/axe";
-import { fake } from "../../tests/fake-socket";
+import { fake, fakeSocket } from "../../tests/fake-socket";
 import { renderComponent } from "../../tests/render";
 import { worker } from "../../tests/worker";
 import { fakeDb } from "../../tests/fake-db";
@@ -205,8 +205,8 @@ describe("FleetView", () => {
     await expect.element(form.getByText("Go to sent. Waiting for the drone.")).toBeVisible();
 
     const sent = fakeDb.commands.forDrone("d1")[0]!;
-    fake.handlers!.onCommandUpdated({ ...sent, status: "ACKED" });
-    fake.handlers!.onDroneState(droneStateEventFaketory.build({
+    fakeSocket.push("command.updated", { ...sent, status: "ACKED" });
+    fakeSocket.push("drone.state", droneStateEventFaketory.build({
       drone_id: "d1",
       state: liveStateFaketory.build({ ts: new Date().toISOString(), flight_state: "FLYING", target: { lat: 32.03, lon: 34.81 } }),
     }));
@@ -247,9 +247,9 @@ describe("FleetView", () => {
       await expect.poll(() => log.getByText("Sent", { exact: true }).elements()).toHaveLength(3);
       expect(fakeDb.commands.flyToRequests).toEqual([{ droneId: "d1", body: { ...target, altitude_m: 30 } }]);
       for (const command of fakeDb.commands.forDrone("d1")) {
-        fake.handlers!.onCommandUpdated({ ...command, status: "ACKED" });
+        fakeSocket.push("command.updated", { ...command, status: "ACKED" });
       }
-      fake.handlers!.onDroneState(droneStateEventFaketory.build({
+      fakeSocket.push("drone.state", droneStateEventFaketory.build({
         drone_id: "d1",
         state: liveStateFaketory.build({ ts: new Date().toISOString(), flight_state: "FLYING", target }),
       }));
@@ -306,10 +306,10 @@ describe("FleetView", () => {
         id: mission.id, action: "abort", body: { action: "GOTO", target: { ...target, altitude_m: 30 } },
       }]);
       const ended = fakeDb.missions.move(mission.id, "ABORTED");
-      fake.handlers!.onMissionUpdated(ended);
-      fake.handlers!.onCommandUpdated({ ...command, status: "ACKED" });
+      fakeSocket.push("mission.updated", ended);
+      fakeSocket.push("command.updated", { ...command, status: "ACKED" });
       const observation = Date.now();
-      fake.handlers!.onDroneState(droneStateEventFaketory.build({
+      fakeSocket.push("drone.state", droneStateEventFaketory.build({
         drone_id: "d1",
         state: liveStateFaketory.build({ ts: new Date(observation).toISOString(), flight_state: "FLYING", target }),
       }));
@@ -317,7 +317,7 @@ describe("FleetView", () => {
       await expect.element(page.getByTitle("ABORTED", { exact: true })).toBeVisible();
       await expect.element(label).toHaveAttribute("data-testid", "map-active-goto");
 
-      fake.handlers!.onDroneState(droneStateEventFaketory.build({
+      fakeSocket.push("drone.state", droneStateEventFaketory.build({
         drone_id: "d1",
         state: liveStateFaketory.build({ ts: new Date(observation + 1).toISOString(), flight_state: "HOVERING", target: null }),
       }));
@@ -539,7 +539,7 @@ describe("FleetView", () => {
     const { pinia } = await renderViewAs("visitor");
     await expect.poll(() => useSandboxStore(pinia).sandbox?.state).toBe("RUNNING");
 
-    fake.handlers?.onSandboxUpdated(fakeDb.sandbox.move({ state: "STOPPED", error: "idle_expired" }));
+    fakeSocket.push("sandbox.updated", fakeDb.sandbox.move({ state: "STOPPED", error: "idle_expired" }));
 
     await expect.element(page.getByTestId("fleet-simulation")).toHaveAttribute("data-state", "stopped");
     await expect.element(page.getByRole("region", { name: "Fleet map" })).toBeVisible();
@@ -626,7 +626,7 @@ describe("FleetView", () => {
     await expect.element(page.getByRole("region", { name: "Fleet map" })).toBeInTheDocument();
     await expect.element(page.getByText("Select a drone on the map or in the list")).not.toBeInTheDocument();
 
-    fake.handlers?.onMissionUpdated(fakeDb.missions.move(missionFaketory.build().id, "ACTIVE"));
+    fakeSocket.push("mission.updated", fakeDb.missions.move(missionFaketory.build().id, "ACTIVE"));
 
     await expect.element(page.getByRole("button", { name: /Active.*Courier/ })).toBeInTheDocument();
     await userEvent.click(button("Drone"));

@@ -5,7 +5,7 @@ import { fakeDb } from "../../tests/fake-db";
 import { feedbackEndpoints } from "../../tests/fake-endpoints";
 import { renderComponent } from "../../tests/render";
 import { worker } from "../../tests/worker";
-import { fake as socket } from "../../tests/fake-socket";
+import { fakeSocket } from "../../tests/fake-socket";
 import { useFlightOutcomesStore } from "../stores/flightOutcomes";
 import FeedbackView from "./FeedbackView.vue";
 
@@ -60,7 +60,7 @@ describe("FeedbackView", () => {
 
   it("keeps receiving flight outcomes on the Feedback page", async () => {
     const { pinia } = await render();
-    socket.handlers?.onMissionUpdated(missionFaketory.build({
+    fakeSocket.push("mission.updated", missionFaketory.build({
       state: "COMPLETED", ended_at: "2026-01-01T00:01:00Z",
     }));
 

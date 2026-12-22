@@ -2,16 +2,7 @@
 // The component setup mocks the module for every component test; a unit test adds
 // vi.mock("../realtime/socket", async () => await import("../../tests/fake-socket")) itself.
 import type { FleetSocketHandlers } from "../src/realtime/socket";
-import type {
-  AlertRaisedEvent,
-  AlertRemovedEvent,
-  AlertUpdatedEvent,
-  CommandUpdatedEvent,
-  DroneStateEvent,
-  MissionRemovedEvent,
-  MissionUpdatedEvent,
-  SandboxUpdatedEvent,
-} from "../src/api/types";
+import type { components } from "@contracts/api/fleet-api.v1";
 import { registerReset } from "./reset";
 
 export const fake = {
@@ -46,16 +37,47 @@ export function closeFleetSocket(): void {
   fake.closed += 1;
 }
 
-/** The server's push events, by socket.io event name, with the payload each one carries. */
-export interface PushEvents {
-  "drone.state": DroneStateEvent;
-  "command.updated": CommandUpdatedEvent;
-  "mission.updated": MissionUpdatedEvent;
-  "mission.removed": MissionRemovedEvent;
-  "alert.raised": AlertRaisedEvent;
-  "alert.updated": AlertUpdatedEvent;
-  "alert.removed": AlertRemovedEvent;
-  "sandbox.updated": SandboxUpdatedEvent;
+/** The server's push events, by socket.io event name, with the schema of the payload each one carries. */
+export const PUSH_SCHEMAS = {
+  "drone.state": "DroneStateEvent",
+  "command.updated": "CommandUpdatedEvent",
+  "mission.updated": "MissionUpdatedEvent",
+  "mission.removed": "MissionRemovedEvent",
+  "alert.raised": "AlertRaisedEvent",
+  "alert.updated": "AlertUpdatedEvent",
+  "alert.removed": "AlertRemovedEvent",
+  "sandbox.updated": "SandboxUpdatedEvent",
+} as const satisfies Record<string, keyof components["schemas"]>;
+
+type PushEvents = { [E in keyof typeof PUSH_SCHEMAS]: components["schemas"][(typeof PUSH_SCHEMAS)[E]] };
+
+/** Which handler each event goes to. `src/realtime/socket.test.ts` holds both maps to the spec and the real socket. */
+export const PUSH_HANDLERS = {
+  "drone.state": "onDroneState",
+  "command.updated": "onCommandUpdated",
+  "mission.updated": "onMissionUpdated",
+  "mission.removed": "onMissionRemoved",
+  "alert.raised": "onAlertRaised",
+  "alert.updated": "onAlertUpdated",
+  "alert.removed": "onAlertRemoved",
+  "sandbox.updated": "onSandboxUpdated",
+} as const satisfies { [E in keyof PushEvents]: HandlerOf<PushEvents[E]> };
+
+/**
+ * The handlers whose one parameter accepts `Data`. It catches most wrong handlers, not all: a mission also
+ * fits `onMissionRemoved`. The test in `src/realtime/socket.test.ts` is what proves the mapping.
+ */
+type HandlerOf<Data> = {
+  [H in keyof FleetSocketHandlers]: Parameters<FleetSocketHandlers[H]> extends [infer P]
+    ? Data extends P
+      ? H
+      : never
+    : never;
+}[keyof FleetSocketHandlers];
+
+function openHandlers(call: string): FleetSocketHandlers {
+  if (!fake.handlers || !fake.open) throw new Error(`fakeSocket.${call}: the socket is not open; render with { realtime: true } first`);
+  return fake.handlers;
 }
 
 /**
@@ -66,19 +88,12 @@ export interface PushEvents {
  */
 export const fakeSocket = {
   push<E extends keyof PushEvents>(event: E, data: PushEvents[E]): void {
-    const handlers = fake.handlers;
-    if (!handlers) throw new Error(`fakeSocket.push("${event}"): the socket is not open; render with { realtime: true } first`);
-    const deliver: { [K in keyof PushEvents]: (data: PushEvents[K]) => void } = {
-      "drone.state": handlers.onDroneState,
-      "command.updated": handlers.onCommandUpdated,
-      "mission.updated": handlers.onMissionUpdated,
-      "mission.removed": handlers.onMissionRemoved,
-      "alert.raised": handlers.onAlertRaised,
-      "alert.updated": handlers.onAlertUpdated,
-      "alert.removed": handlers.onAlertRemoved,
-      "sandbox.updated": handlers.onSandboxUpdated,
-    };
-    deliver[event](data);
+    const deliver = openHandlers(`push("${event}")`)[PUSH_HANDLERS[event]] as (data: PushEvents[E]) => void;
+    deliver(data);
+  },
+  /** The socket connects, or connects again: the app reloads what it may have missed. */
+  connect(): void {
+    openHandlers("connect()").onConnect();
   },
 };
 

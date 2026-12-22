@@ -277,10 +277,10 @@ The job takes 6.5 to 7 min against a baseline of 5. It is the slowest check of a
    - Web: 25 lines in four view tests call the socket handlers directly (`handlers!.on…` and `handlers?.on…`: MissionsView 12, FleetView 10, DronesView 2, FeedbackView 1) instead of `fakeSocket.push`, and no web test compares the event names with the spec's `x-socketio` section.
    - `test_layers.py` checks imports of the API layer only. It also gets a check of `services/*/tests/integration`: no `test_client`, no `monkeypatch`, no literal path. That keeps the list closed.
 
-   This is two PRs. **Done:** the Python one. The web one is left.
+   **Done** in two PRs, Python and web.
 6. **Rename `tests/api` and `tests/ui` to `tests/e2e/api` and `tests/e2e/ui`**, last and alone. About 290 lines in 97 files name them today: the imports of `tests/ui/infra`, which moves with its suite, the Makefile, `stress.yml` and `label-runs.yml`, `tools/stress.py`, `tools/flaky_quarantine.py` and `tools/quarantine_bot/`, `test_layers.py`, `count_tests.py`, the skills and the E2E plans. `tests/client`, `tests/infra`, `tests/infra_tests` and `tests/canary` stay. The quarantine bot and the Allure history know a test by its path, so both start again; that costs little while `tests/quarantine.yaml` is empty, so do it while it is. No other test PR may be open at the time. Not a blind replace: `../../tests/api` in `web/` is another folder, and docstrings under `services/` mean the API layer.
 
-**Done** (#340 and the second PR): the web `fakeSocket.push(event, data)` helper (`web/tests/fake-socket.ts`; `renderComponent(..., { realtime: true })` opens the socket for a component that is not a view), and the store `apply*` calls in the 19 component test files that used them. What it left is in item 5.
+**Done** (#340 and the second PR): the web `fakeSocket.push(event, data)` helper (`web/tests/fake-socket.ts`; `renderComponent(..., { realtime: true })` opens the socket for a component that is not a view), and the store `apply*` calls in the 19 component test files that used them. What it left was item 5.
 
 ## Done when
 
