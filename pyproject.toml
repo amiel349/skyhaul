@@ -32,7 +32,7 @@ skyhaul-mcp-sim = { workspace = true }
 dev = [
     { include-group = "client" },
     # Its output is committed, so the generator is pinned exactly (ADR 0005).
-    "datamodel-code-generator==0.109.0",
+    "datamodel-code-generator==0.112.0",
     "jsonschema>=4.26",
     "mypy>=1.18",
     "pip-audit>=2.10.1",
