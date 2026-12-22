@@ -40,9 +40,12 @@ class Events:
         self._new_client = new_client
         self._open: list[EventListener] = []
 
-    def listen(self, actor: Subscriber, *drones: Identified) -> EventListener:
+    def listen(
+        self, actor: Subscriber, *drones: Identified, every_sandbox: bool = False
+    ) -> EventListener:
         """A listener, already connected, that hears what ``actor`` is sent about
-        ``drones``. Open it before the action whose events you wait for."""
+        ``drones`` (with ``every_sandbox``, about any visitor's drone as well). Open it before
+        the action whose events you wait for."""
         listener = EventListener(
             self._new_client(),
             self._url,
@@ -52,6 +55,7 @@ class Events:
             redact=self._redact,
             timeout=self._timeouts.event,
             connect_timeout=self._timeouts.http,
+            every_sandbox=every_sandbox,
         )
         listener.connect()
         self._open.append(listener)

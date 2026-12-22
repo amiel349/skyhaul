@@ -29,7 +29,8 @@ The single source for how E2E tests are written here, and for the API client tha
 | A mission planned on the page becomes ACTIVE | UI E2E |
 | A mission is flown to COMPLETED; an aborted one brings the drone home or to a new point | API E2E (`tests/api/test_missions.py`) |
 | A mission aborted from the page reaches the drone and is shown ABORTED | UI E2E, fake drone |
-| A visitor's simulation starts by itself, takes an injected NACK, is restarted and stopped | UI E2E |
+| A visitor's simulation starts by itself, is restarted and stopped | UI E2E |
+| A visitor's injected fault refuses the next command; one visitor's restart leaves another alone | API E2E (`tests/api/test_visitors.py`) |
 | A signed-out session is refused by the server, and only that session | API E2E (`tests/api/test_sessions.py`) |
 | A signed-out browser is not restored by a new page load | UI E2E |
 | A sent command is stored and audited under its request id | API E2E |

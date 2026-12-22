@@ -82,8 +82,9 @@ class TestVisitors:
         self, skyhaul: Skyhaul, two_visits: tuple[Visit, Visit]
     ) -> None:
         a, b = two_visits
-        # Open across the restart: the server ending B's socket fails this listener.
-        b_events = skyhaul.events.listen(b.visitor, b.drone)
+        # Open across the restart, as B's page is: the server ending the socket fails this
+        # listener, and it keeps what B is sent about any visitor's drone.
+        b_events = skyhaul.events.listen(b.visitor, b.drone, every_sandbox=True)
         wait_for_new_heartbeat(b_events, b.drone)
 
         a_new = start_simulation(skyhaul, a.visitor)
@@ -93,13 +94,12 @@ class TestVisitors:
         assert fleet_of(b.visitor) == [b.drone.id]
         assert fleet_of(a.visitor) == [a_new.id]
         # And after it each hears its own drone live, and nothing of the other's.
-        a_after = skyhaul.events.listen(a.visitor, a_new, b.drone)
-        b_after = skyhaul.events.listen(b.visitor, b.drone, a_new)
+        a_events = skyhaul.events.listen(a.visitor, a_new, every_sandbox=True)
         for _ in range(2):  # the second one comes after the other drone's was pushed
-            wait_for_new_heartbeat(a_after, a_new)
-            wait_for_new_heartbeat(b_after, b.drone)
-        assert a_after.arrived(DRONE_STATE, b.drone.id) == ()
-        assert b_after.arrived(DRONE_STATE, a_new.id) == ()
+            wait_for_new_heartbeat(a_events, a_new)
+            wait_for_new_heartbeat(b_events, b.drone)
+        assert {event.drone_id for event in a_events.received(DRONE_STATE)} == {a_new.id}
+        assert {event.drone_id for event in b_events.received(DRONE_STATE)} == {b.drone.id}
 
     def test_command_after_the_reject_next_fault_ends_nacked_with_the_injected_reason(
         self, skyhaul: Skyhaul
