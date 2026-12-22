@@ -3,7 +3,7 @@
 # prints `name=true|false` lines for $GITHUB_OUTPUT.
 #
 # Safe by default: a path that matches no rule below turns everything on. Only paths known to
-# be documentation turn nothing on. CI and build plumbing (.github, Makefile, this script)
+# be documentation turn nothing on. CI and build plumbing (.github, Makefile, scripts/ci-*.sh)
 # turns everything on, because those change how every job runs.
 #
 # Usage: git diff --name-only BASE HEAD | scripts/ci-changes.sh
@@ -16,7 +16,7 @@ all() { python=true web=true contracts=true integration=true compose=true e2e=tr
 while IFS= read -r f; do
   [ -z "$f" ] && continue
   case "$f" in
-    .github/* | Makefile | scripts/ci-changes.sh) all ;;
+    .github/* | Makefile | scripts/ci-*.sh) all ;;
     tools/fake_llm/* | services/* | pyproject.toml | uv.lock | tests/*)
       python=true integration=true contracts=true compose=true e2e=true ;;
     contracts/*)

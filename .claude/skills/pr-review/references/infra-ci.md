@@ -28,7 +28,7 @@ Applies to `deploy/**`, `**/Dockerfile`, `.github/**`, `Makefile`, `pyproject.to
 - Required checks in branch protection match the job names; renaming a job needs the protection rule updated.
 
 ## Test jobs
-- Integration and API-layer tests run in one CI job per service (target: path-filtered, in parallel), with only the containers that service uses. A job that starts a container its tests do not need is should-fix.
+- Integration and API-layer tests run in three parallel CI jobs: `api`, `drone_sim` and the rest, which is chosen by exclusion so that a new service is never left out. `scripts/ci-integration-result.sh` turns their results into the one check that branch protection requires by name; a change to that name or its pass rule is blocking unless the protection changes with it. A part starts only the containers its tests use. A job that starts a container its tests do not need is should-fix.
 - Retries are allowed only in the E2E workflow, and are recorded as flaky.
 - The coverage floors gate the unit tests; a merged unit + integration + API report is published, not gated.
 
