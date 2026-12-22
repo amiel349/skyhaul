@@ -247,18 +247,20 @@ The job takes 6.5 to 7 min against a baseline of 5. It is the slowest check of a
 
 `services/api/tests/api/realtime/test_socket.py` alone takes 69 to 79 s.
 
-#### Order, one PR each
+#### Order, one PR each unless it says otherwise
 
 1. **Split the integration job in three, not per service.** Seven jobs would end no sooner than three, since `api` sets the time, and five of them would spend longer on setup than on tests.
    - The jobs are a matrix without `fail-fast`: `api`, `drone_sim` and the rest. The rest is chosen **by exclusion** (`pytest -m integration --ignore=services/api --ignore=services/drone_sim`), so the tests of a new service run without a change to the workflow.
-   - **The required check keeps its name.** Branch protection requires `Integration · Testcontainers RabbitMQ, Postgres, Redis`; without a job of that name every pull request would wait forever. A last job takes the name. It runs with `if: always()`, passes when the change needs no integration tests, and otherwise fails unless every part succeeded: a failed, cancelled or skipped part is a failure, and so is a failed "Changed paths" job.
+   - **The required check keeps its name.** Branch protection requires `Integration · Testcontainers RabbitMQ, Postgres, Redis`; without a job of that name every pull request would wait forever. A last job takes the name. It runs with `if: always()` and has two passes: every part succeeded; or "Changed paths" succeeded, its answer is exactly `false`, and the parts were skipped. All else fails: a failed, cancelled or skipped part, a failed "Changed paths" job (which today skips the integration job, and a skipped job counts as passed), an empty answer.
    - Each part prints `--durations=25`, so the next item starts from numbers.
+   - The review checklist (`pr-review/references/infra-ci.md`, "Test jobs") says one job per service. The same PR changes it.
    - Expected: about 4 min.
-2. **Find out why `test_socket.py` is slow, and fix it.** 10 test functions that wait for nothing on purpose should not take over a minute. The cause is not known yet; the durations of item 1 show whether it is a few tests, the setup or the teardown.
+2. **Make closing a test socket fast.** `test_socket.py` waits for nothing on purpose. The likely cause: `websocket-client`'s `close()` waits up to 3 s for the server's close frame, and the file opens 23 sockets, which makes 69 s. The durations of item 1 confirm it or not. The wait is in the shared client (`tests/client/events/listener.py`), so the fix helps every test that listens. It must not hide a socket the server ended, which fails a listener today.
 3. **Merge the coverage and gate it.**
-   - The Python job and the three parts each keep their coverage data as an artifact for one day. It holds paths and line numbers of a public repository, nothing of a run. The last integration job combines them, checks the floors and writes the table to the job summary. No outside service is used.
+   - The Python job and the three parts each keep their coverage data as an artifact for 7 days, so that "Re-run failed jobs" still finds them. It holds paths and line numbers of a public repository, nothing of a run. The last integration job combines them, checks the floors and writes the table to the job summary. No outside service is used.
+   - The last job then also needs the Python job. It judges the parts first, in a step of its own. If the Python job did not succeed, it says so and skips the floors: that job is required itself, so nothing gets through. If the Python job succeeded and data is missing, it fails and says which.
    - **Two sets of floors** in `scripts/coverage_floors.toml`: `[floors]` stays for the unit tests, which `make test` and the Python job check in every run, and `[merged]` is new. The merged floors are checked only when the integration tests ran: a change to `scripts/*.py` runs the Python job alone, and its coverage without the integration part would always be below them. Every change that runs the integration tests also runs the Python job; a test of `ci-changes.sh` holds that.
-   - The merged floors are set from the first measured run, by the ratchet policy of the file.
+   - The merged floors are set from the first measured run, by the ratchet policy of the file. They are checked in CI only: `make check` runs no integration tests. The same PR changes `infra-ci.md`, which says the merged report is not gated.
    - **Only code that runs in pytest's own process counts.** The API, copilot and the ingestor do. The simulator that the integration tests start as a subprocess does not: its environment is built from nothing on purpose, and its unit tests already cover 92% or more.
 4. **Move the loose unit tests into `unit/`**: 15 files in `api`, 13 in `copilot`, 4 in `fleet_core`, and `contracts/tests/test_demo_area.py`, which the first version of this plan missed. Four are not unit tests of the service:
    - `api/tests/test_openapi_spec.py` compares the app with the spec, a contract test by the table above. It goes to `services/api/tests/contract/`, since `contracts/tests/` imports no service.
@@ -268,15 +270,21 @@ The job takes 6.5 to 7 min against a baseline of 5. It is the slowest check of a
 5. **Close the gaps in "Done when"** found by this check:
    - `ingestor/tests/integration/test_ingestor.py` runs the real simulator beside the ingestor (`start_sim`), so a test below E2E runs two services. The test publishes the messages itself instead, from `contracts/examples/`. That the real simulator's telemetry arrives is E2E's.
    - `test_missing_queue_makes_the_ingestor_exit...` and the crash between flush and ack patch the ingestor (`INGESTOR_QUEUE`, `Flusher.flush`), and `api/tests/integration/conftest.py` replaces the app's config with `monkeypatch`. Each becomes an argument or a config value.
-   - `mcp_sim/tests/integration` runs the simulator beside the MCP server. This stays, as the one named exception: the server does nothing but drive a simulator.
-   - Web: 9 lines in the view tests call the socket handlers directly instead of `fakeSocket.push`, and no web test compares the event names with the spec's `x-socketio` section.
-6. **Rename `tests/api` and `tests/ui` to `tests/e2e/api` and `tests/e2e/ui`**, last and alone. About 290 lines in 97 files name them today: the imports of `tests/ui/infra`, which moves with its suite, the Makefile, `stress.yml` and `tools/stress.py`, `test_layers.py`, `count_tests.py`, the skills and the E2E plans. `tests/client`, `tests/infra`, `tests/infra_tests` and `tests/canary` stay. The quarantine bot and the Allure history know a test by its path, so both start again; that costs little while `tests/quarantine.yaml` is empty, so do it while it is. No other test PR may be open at the time.
+   - `api/tests/integration/test_trusted_edge.py` posts to a path through `app.test_client()`. It moves to `services/api/tests/api/edge/`, with a config of its own.
+   - `drone_sim/tests/integration/test_control_api.py` and `test_faults.py` call the control API by literal paths. They stay integration, since they prove what the simulator then sends, and use the shared client's simulator domain (`tests/client/domains/simulator.py`).
+   - Two tests sleep a fixed time: `api/tests/test_commands_units.py` (0.6 s) and `drone_sim/tests/concurrency/test_reset_concurrency.py` (0.05 s). Each waits for an event or a moved clock instead.
+   - `mcp_sim/tests/integration` runs the simulator beside the MCP server. This stays, as the one named exception: the server does nothing but drive a simulator. `pr-review/references/tests-automation.md` names it too.
+   - Web: 25 lines in four view tests call the socket handlers directly (`handlers!.on…` and `handlers?.on…`: MissionsView 12, FleetView 10, DronesView 2, FeedbackView 1) instead of `fakeSocket.push`, and no web test compares the event names with the spec's `x-socketio` section.
+   - `test_layers.py` checks imports of the API layer only. It also gets a check of `services/*/tests/integration`: no `test_client`, no `monkeypatch`, no literal path. That keeps the list closed.
+
+   This is two PRs, Python and web.
+6. **Rename `tests/api` and `tests/ui` to `tests/e2e/api` and `tests/e2e/ui`**, last and alone. About 290 lines in 97 files name them today: the imports of `tests/ui/infra`, which moves with its suite, the Makefile, `stress.yml` and `label-runs.yml`, `tools/stress.py`, `tools/flaky_quarantine.py` and `tools/quarantine_bot/`, `test_layers.py`, `count_tests.py`, the skills and the E2E plans. `tests/client`, `tests/infra`, `tests/infra_tests` and `tests/canary` stay. The quarantine bot and the Allure history know a test by its path, so both start again; that costs little while `tests/quarantine.yaml` is empty, so do it while it is. No other test PR may be open at the time. Not a blind replace: `../../tests/api` in `web/` is another folder, and docstrings under `services/` mean the API layer.
 
 **Done** (#340 and the second PR): the web `fakeSocket.push(event, data)` helper (`web/tests/fake-socket.ts`; `renderComponent(..., { realtime: true })` opens the socket for a component that is not a view), and the store `apply*` calls in the 19 component test files that used them. What it left is in item 5.
 
 ## Done when
 
-- `services/*/tests/integration/` sends no request, and `services/*/tests/api/` imports nothing from a service but `create_app` and `Config`.
+- `services/*/tests/integration/` sends no request, except to the simulator's control API where the test reads the messages that follow. Test files in `services/*/tests/api/` import nothing from a service but `create_app`, `Config` and the models; their conftests may import more.
 - No test outside E2E runs two Skyhaul services together, except `services/mcp_sim/tests/integration` (phase 6, item 5).
 - No test or domain method writes a path; every route has one domain method.
 - Below E2E, integration and API-layer tests patch no production code, and no test waits a fixed time: a poll ends when its condition holds. Unit tests may replace a collaborator.
