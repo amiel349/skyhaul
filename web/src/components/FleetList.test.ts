@@ -148,6 +148,18 @@ describe("FleetList", () => {
     await expect.element(page.getByRole("listitem").nth(1)).toMatchTextContent("ID d2");
   });
 
+  it("adds a row, with its state and battery, for a drone that comes online while the page is open", async () => {
+    await renderList(droneFaketory.build({ id: "d1" }));
+    await expect.element(row("d1")).toBeInTheDocument();
+
+    const state = liveStateFaketory.build({ flight_state: "LANDED", battery_pct: 64 });
+    fakeDb.drones.add(droneFaketory.build({ id: "d2", state }));
+    fakeSocket.push("drone.state", droneStateEventFaketory.build({ drone_id: "d2", state }));
+
+    await expect.element(row("d2").getByText("Landed", { exact: true })).toBeInTheDocument();
+    await expect.element(row("d2").getByText("64%", { exact: true })).toBeInTheDocument();
+  });
+
   it("searches by name or id, ignoring case, and says so when nothing matches", async () => {
     await renderList(droneFaketory.build({ id: "gw0-d001", name: "Alpha" }), droneFaketory.build({ id: "gw0-d002", name: "Bravo" }));
 

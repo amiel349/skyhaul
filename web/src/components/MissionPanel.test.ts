@@ -40,6 +40,26 @@ describe("MissionPanel", () => {
     await expect.element(page.getByRole("button", { name: /Active.*Alpha/ })).toBeInTheDocument();
   });
 
+  it("opens a saved plan as Planned, and renames it there", async () => {
+    fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Alpha" }));
+    const { pinia } = await renderComponent(MissionPanel, { user: { role: "dispatcher" } });
+    await useFleetStore(pinia).loadAll();
+    useSelectionStore(pinia).select("d1");
+    await userEvent.click(button("Add waypoint"));
+    await userEvent.fill(page.getByRole("textbox", { name: "Latitude" }), "32.01");
+    await userEvent.fill(page.getByRole("textbox", { name: "Longitude" }), "34.81");
+
+    await userEvent.click(button("Save plan"));
+
+    await expect.element(page.getByRole("heading", { name: "Alpha · 1 stop" })).toBeVisible();
+    await expect.element(shown("Planned")).toBeInTheDocument();
+    await userEvent.click(button("Rename"));
+    await userEvent.fill(page.getByRole("textbox", { name: "Mission name" }), "Harbour run");
+    await userEvent.click(button("Save name"));
+    await expect.element(page.getByRole("heading", { name: "Harbour run" })).toBeVisible();
+    expect([...fakeDb.missions.missions.values()]).toMatchObject([{ state: "PLANNED", name: "Harbour run" }]);
+  });
+
   it("ignores an old save after switching away and back to the same aircraft", async () => {
     let release = () => {};
     worker.use(missionEndpoints.holdBack("create", new Promise<void>((resolve) => (release = resolve))));

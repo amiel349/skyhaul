@@ -103,6 +103,12 @@ class TestCommandOutcomes:
 
         # This drone's own alert, still open: the outage is confirmed before the command goes.
         assert (alert.drone_id, alert.code, alert.cleared_at) == (courier.id, LINK_LOST, None)
+        events.wait_for(
+            "alert.raised",
+            courier.id,
+            lambda data: (data["id"], data["code"]) == (alert.id, LINK_LOST),
+            description=f"alert {alert.id}",
+        )
         sent = dispatcher.api.drones.send(courier.id, "ARM")
         assert sent.status is CommandStatus.SENT  # the broker took it; the drone never answers
         assert events.wait_for_command_end(sent).status is CommandStatus.TIMED_OUT

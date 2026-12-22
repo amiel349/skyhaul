@@ -95,6 +95,19 @@ describe("FlightNotifications", () => {
     expect(router.currentRoute.value.params.id).toBe("d1");
   });
 
+  it("keeps a command that got no answer in the bell, with a link that opens its drone", async () => {
+    const { land, router } = await renderNotifications();
+    const command = land("d1", 1);
+    fakeSocket.push("command.updated", command);
+
+    fakeSocket.push("command.updated", { ...command, status: "TIMED_OUT" });
+    await userEvent.click(bell());
+
+    await expect.element(history().getByText("No answer", { exact: true })).toBeVisible();
+    await userEvent.click(history().getByRole("link", { name: /Land got no answer from Courier/ }));
+    expect(router.currentRoute.value.params.id).toBe("d1");
+  });
+
   it("lists the failed drones of a chat request under its summary in the bell", async () => {
     const { notices, land, refuse } = await renderNotifications();
     const [first, second] = [land("d1", 1), land("d2", 2)];
