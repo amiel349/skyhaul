@@ -2453,6 +2453,7 @@ dependencies = [
 client = [
     { name = "httpx" },
     { name = "python-socketio", extra = ["client"] },
+    { name = "websocket-client" },
 ]
 dev = [
     { name = "datamodel-code-generator" },
@@ -2467,6 +2468,7 @@ dev = [
     { name = "ruff" },
     { name = "testcontainers", extra = ["rabbitmq", "redis"] },
     { name = "types-flask-socketio" },
+    { name = "websocket-client" },
 ]
 e2e = [
     { name = "allure-pytest" },
@@ -2481,6 +2483,7 @@ e2e = [
     { name = "pyyaml" },
     { name = "redis" },
     { name = "types-pyyaml" },
+    { name = "websocket-client" },
 ]
 quarantine-writer = [
     { name = "httpx" },
@@ -2503,6 +2506,7 @@ requires-dist = [
 client = [
     { name = "httpx", specifier = ">=0.28" },
     { name = "python-socketio", extras = ["client"], specifier = ">=5.14" },
+    { name = "websocket-client", specifier = ">=1.9" },
 ]
 dev = [
     { name = "datamodel-code-generator", specifier = "==0.109.0" },
@@ -2517,6 +2521,7 @@ dev = [
     { name = "ruff", specifier = ">=0.14" },
     { name = "testcontainers", extras = ["postgres", "rabbitmq", "redis"], specifier = ">=4.15" },
     { name = "types-flask-socketio", specifier = ">=5.7.0.20261122" },
+    { name = "websocket-client", specifier = ">=1.9" },
 ]
 e2e = [
     { name = "allure-pytest", specifier = ">=2.15" },
@@ -2531,6 +2536,7 @@ e2e = [
     { name = "pyyaml", specifier = ">=6.0.3" },
     { name = "redis", specifier = ">=8.1.0" },
     { name = "types-pyyaml", specifier = ">=6.0" },
+    { name = "websocket-client", specifier = ">=1.9" },
 ]
 quarantine-writer = [
     { name = "httpx", specifier = ">=0.28" },

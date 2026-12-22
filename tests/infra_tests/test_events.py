@@ -3,14 +3,21 @@ wait, and how a lost event shows. Only the socket client is a fake."""
 
 from __future__ import annotations
 
+import socket as sockets
 import threading
+import time
 from collections.abc import Callable
 from typing import Any
 from unittest.mock import Mock
 
 import pytest
 
-from tests.client.events.listener import EventListener, EventListenerError, refusal
+from tests.client.events.listener import (
+    EventListener,
+    EventListenerError,
+    new_socket_client,
+    refusal,
+)
 from tests.client.events.mailbox import Mailbox, MailboxBrokenError
 from tests.client.framework_log import FrameworkLog
 from tests.client.models import Command, CommandStatus, Drone, GeoPoint
@@ -388,6 +395,20 @@ def test_a_connect_the_server_accepts_or_refuses_without_a_reason_is_no_refusal(
         _refusal(FakeSocket())
     with pytest.raises(EventListenerError, match="gave no reason"):
         _refusal(FakeSocket(refuses=ConnectionError("refused")))
+
+
+def test_a_closing_socket_does_not_wait_long_for_a_close_frame_that_never_comes() -> None:
+    client: Any = new_socket_client()
+    ours, servers = sockets.socketpair()
+    with ours, servers:
+        connection = client.eio.websocket_extra_options["class_"]()
+        connection.sock, connection.connected = ours, True
+
+        started = time.monotonic()
+        connection.close()
+
+        assert time.monotonic() - started < 1.5  # 3 s by the library's default
+        assert servers.recv(16)  # the server was still told
 
 
 def test_the_hub_closes_every_listener_and_raises_their_failures_together() -> None:
