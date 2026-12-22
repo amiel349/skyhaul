@@ -209,6 +209,9 @@ describe("MissionsView", () => {
 
     await expect.element(cell("Dispatching")).toBeInTheDocument();
     expect(fakeDb.missions.requests).toMatchObject([{ action: "start", id: M1 }]);
+
+    fake.handlers!.onMissionUpdated(fakeDb.missions.move(M1, "ACTIVE"));
+    await expect.element(cell("Active")).toBeInTheDocument();
   });
 
   it("offers Launch only on planned missions", async () => {

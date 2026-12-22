@@ -5,13 +5,10 @@ from typing import ClassVar
 
 from playwright.sync_api import Locator, Page
 
-from tests.ui.infra.pages.app_chrome import AppChromeLocators
 from tests.ui.infra.pages.base import BasePage
 from tests.ui.infra.panels.app_nav import AppNav
-from tests.ui.infra.panels.feedback_launcher import FeedbackLauncher
 from tests.ui.infra.widgets.confirm_dialog import ConfirmDialog
 from tests.ui.infra.widgets.data_table import DataTable
-from tests.ui.infra.widgets.feedback_dialog import FeedbackDialog
 from tests.ui.infra.widgets.select import Select
 
 
@@ -23,15 +20,6 @@ class MissionTableRowLocators:
     @property
     def root(self) -> Locator:
         return self._root
-
-    @property
-    def state(self) -> Locator:
-        # The chip in the state cell: `data-state` is the enum (ACTIVE), the text a word (Active).
-        return self._root.get_by_test_id(f"missions-page-state-{self._id}")
-
-    @property
-    def launch_button(self) -> Locator:
-        return self._root.get_by_test_id(f"missions-page-launch-{self._id}")
 
     @property
     def menu_button(self) -> Locator:
@@ -48,9 +36,6 @@ class MissionTableRow:
     def __init__(self, root: Locator, mission_id: str, *, delete_dialog: ConfirmDialog) -> None:
         self.locators = MissionTableRowLocators(root, mission_id)
         self._delete_dialog = delete_dialog
-
-    def start_mission(self) -> None:
-        self.locators.launch_button.click()
 
     def delete(self) -> None:
         """Delete and confirm. The row leaves when the server has removed the mission."""
@@ -75,11 +60,7 @@ class MissionsPageLocators:
     def drone_filter(self) -> Locator:
         return self.main.get_by_label("Drone", exact=True)
 
-    @property
-    def delete_selected_button(self) -> Locator:
-        return self.main.get_by_role("button", name="Delete selected", exact=True)
-
-    def dialog(self, title: str | re.Pattern[str]) -> Locator:
+    def dialog(self, title: str) -> Locator:
         return self._page.get_by_role("dialog", name=title)
 
 
@@ -95,13 +76,6 @@ class MissionsPage(BasePage):
         self.locators = MissionsPageLocators(page)
         self.table = DataTable(self.locators.main)
         self._delete_dialog = ConfirmDialog(self.locators.dialog("Delete the mission?"))
-        self._delete_selected_dialog = ConfirmDialog(
-            self.locators.dialog(re.compile(r"^Delete \d+ missions?\?$"))
-        )
-        self.feedback = FeedbackLauncher(
-            AppChromeLocators(page).top_bar,
-            FeedbackDialog(self.locators.dialog("Send feedback")),
-        )
 
     def identity(self) -> tuple[Locator, ...]:
         return (self.locators.heading,)
@@ -113,8 +87,3 @@ class MissionsPage(BasePage):
 
     def filter_by_drone(self, drone_id: str) -> None:
         Select(self.locators.drone_filter).choose(drone_id)
-
-    def delete_selected(self) -> None:
-        """Delete the checked rows and confirm."""
-        self.locators.delete_selected_button.click()
-        self._delete_selected_dialog.confirm("Delete")

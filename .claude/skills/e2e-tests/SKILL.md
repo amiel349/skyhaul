@@ -24,7 +24,7 @@ The single source for how E2E tests are written here, and for the API client tha
 | Check | Layer |
 |---|---|
 | Staff sign in through the form and reach the live fleet | UI E2E |
-| A command sent from the form is ACKED in the log and stored under its sender | UI E2E |
+| A go-to sent from the form is ACKED in the log and flies the drone there | UI E2E |
 | A removed alert disappears from a colleague's open page without a reload | UI E2E |
 | A mission planned on the page becomes ACTIVE | UI E2E |
 | A mission is flown to COMPLETED; an aborted one brings the drone home or to a new point | API E2E (`tests/api/test_missions.py`) |
@@ -116,23 +116,21 @@ The real suites are in `tests/ui/test_missions.py`.
 The `real_sim` set stays small: live movement, one command journey, one fault, mission completion, return home, a visitor's simulation. `make e2e ARGS="-m real_sim"` runs it; `-m "not real_sim"` the rest. A suite mixing fake and simulated drones marks only its simulated tests. `make test-infra` refuses an unmarked test that calls `launch`, `reserve`, `take_off` or `lose_link`, directly or through its suite's fixtures, autouse fixtures, `usefixtures` or `self.` helpers.
 
 ```python
-class TestDispatcherCommands:
-    def test_command_the_drone_refuses_is_shown_nacked_with_its_reason(
-        self, skyhaul: UiSkyhaul
+class TestCommands:
+    def test_command_the_drone_refuses_is_pushed_to_its_sender_as_nacked_with_the_reason(
+        self, skyhaul: Skyhaul
     ) -> None:
         courier = skyhaul.drones.fake()  # registered, landed, on until the test ends
-        courier.on_command("ARM", reply=Nack("BATTERY_TOO_LOW"))  # script, then act
+        courier.on_command("ARM", reply=Nack("INVALID_STATE"))  # script, then act
         dispatcher = skyhaul.dispatcher
-        fleet_page = dispatcher.ui.fleet.open()
-        fleet_page.fleet_list.row(courier.id).select()
+        events = skyhaul.events.listen(dispatcher, courier)  # before the action it waits for
 
-        fleet_page.command_form.send("ARM")
+        sent = dispatcher.api.drones.send(courier.id, "ARM")
 
-        latest = fleet_page.command_log.latest
-        expect(latest.status.locators.text).to_have_text("NACKED")
-        expect(latest.locators.nack_reason).to_have_text("BATTERY_TOO_LOW")
-        (stored,) = dispatcher.api.drones.commands(courier.id)
-        assert (stored.status, stored.nack_reason) == (CommandStatus.NACKED, "BATTERY_TOO_LOW")
+        pushed = events.wait_for_command_end(sent)
+        assert (pushed.status, pushed.nack_reason) == (CommandStatus.NACKED, "INVALID_STATE")
+        stored = dispatcher.api.commands.get(sent.id)
+        assert (stored.status, stored.nack_reason) == (CommandStatus.NACKED, "INVALID_STATE")
 ```
 
 | A fake drone | |

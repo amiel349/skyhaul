@@ -228,7 +228,7 @@ The real model is not called by any of these. The Copilot evals against Gemini (
 ### Phase 5 · E2E (M)
 
 1. **Done.** Move server proofs from Playwright to E2E API: mission abort to home or to a new point and flown to COMPLETED (`tests/api/test_missions.py`), visitor-to-visitor 404, a restart that leaves the other visitor alone and the injected refusal (`tests/api/test_visitors.py`), refused refresh after sign-out (`tests/api/test_sessions.py`, moved earlier). The UI mission tests keep the page's part, on fake drones.
-2. Cut the UI suite toward 10 to 15 journeys. Drop the component-level checks the review names. A test goes only once each of its assertions is proven lower down; the missing ones are written first.
+2. **Done**: 15 UI journeys, 7 of them on the real simulator; what the others proved is in [`e2e-plans/`](e2e-plans/README.md). Cut the UI suite toward 10 to 15 journeys. Drop the component-level checks the review names. A test goes only once each of its assertions is proven lower down; the missing ones are written first.
 3. **Done** (#339). Make the "newest first" Logs tests independent of the API's own order.
 
 ### Phase 6 · Layout, CI and web (S to M)

@@ -98,35 +98,25 @@ class TestVisitorSimulation:
         courier = fleet_page.fleet_list.row(courier_id)
         expect(courier.locators.flight_state).to_have_attribute("data-state", FLIGHT_STATE)
 
-    def test_restart_with_one_drone_replaces_the_fleet_with_a_new_live_one(
+    def test_restart_replaces_the_fleet_and_delivers_live_updates_for_the_new_drone(
         self, visit: Visit
     ) -> None:
-        visitor, fleet_page, first = visit
-        simulation = fleet_page.simulation
-        old_row = fleet_page.fleet_list.row(first.drone_ids[0])
-
-        simulation.restart(drones=1)
-
-        second = visitor.wait_for_simulation(SandboxState.RUNNING, other_than=first.namespace)
-        assert (second.drone_count, len(second.drone_ids)) == (1, 1)
-        (drone_id,) = second.drone_ids
-        assert drone_id not in first.drone_ids
-        visitor.wait_until_live(drone_id)
-        expect(simulation.locators.drone_count).to_have_text("1")
-        expect(fleet_page.fleet_list.row(drone_id).locators.flight_state).to_have_attribute(
-            "data-state", FLIGHT_STATE
-        )
-        expect(old_row.locators.root).to_have_count(0)
-
-    def test_restart_delivers_live_updates_for_the_new_drone(self, visit: Visit) -> None:
         visitor, fleet_page, first = visit
 
         # Landed, so that the page can show the drone arming: a patrolling one is armed already.
         fleet_page.simulation.restart(drones=1, patrols=False)
 
         second = visitor.wait_for_simulation(SandboxState.RUNNING, other_than=first.namespace)
+        assert second.drone_count == 1
         (drone_id,) = second.drone_ids
-        fleet_page.fleet_list.row(drone_id).select()
+        assert drone_id not in first.drone_ids
+        visitor.wait_until_live(drone_id)
+        expect(fleet_page.simulation.locators.drone_count).to_have_text("1")
+        row = fleet_page.fleet_list.row(drone_id)
+        expect(row.locators.flight_state).to_have_attribute("data-state", FLIGHT_STATE)
+        for old_id in first.drone_ids:
+            expect(fleet_page.fleet_list.row(old_id).locators.root).to_have_count(0)
+        row.select()
         fleet_page.drone_panel.show_details()
         expect(fleet_page.locators.live_connection).to_be_visible()
         # The page read "No" over REST (it loads the fleet when the new run is RUNNING and

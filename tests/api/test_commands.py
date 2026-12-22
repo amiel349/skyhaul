@@ -53,14 +53,22 @@ class TestCommandOutcomes:
         self, skyhaul: Skyhaul
     ) -> None:
         courier = skyhaul.drones.fake()
+        courier.fly_to(courier.home)
         dispatcher = skyhaul.dispatcher
         events = skyhaul.events.listen(dispatcher, courier)
+        target = {"lat": courier.home.lat, "lon": courier.home.lon, "altitude_m": 15}
 
-        sent = dispatcher.api.drones.send(courier.id, "ARM")
+        sent = dispatcher.api.drones.send(courier.id, "GOTO", target)
 
         assert events.wait_for_command_end(sent).status is CommandStatus.ACKED
-        assert courier.wait_for_command("ARM").correlation_id == sent.correlation_id
-        assert dispatcher.api.commands.get(sent.id).status is CommandStatus.ACKED
+        received = courier.wait_for_command("GOTO")
+        assert (received.payload, received.correlation_id) == (target, sent.correlation_id)
+        stored = dispatcher.api.commands.get(sent.id)
+        assert (stored.type, stored.status, stored.requested_by) == (
+            "GOTO",
+            CommandStatus.ACKED,
+            dispatcher.user.id,
+        )
 
     def test_command_the_drone_refuses_is_pushed_to_its_sender_as_nacked_with_the_reason(
         self, skyhaul: Skyhaul

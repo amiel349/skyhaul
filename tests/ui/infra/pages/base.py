@@ -48,13 +48,6 @@ class BasePage:
         self.wait_until_ready()
         return self
 
-    @property
-    def nav_link(self) -> Locator:
-        """This page's link in the top navigation."""
-        if self.nav_label is None:
-            raise ValueError(f"{type(self).__name__} has no link in the top navigation")
-        return self.nav.locators.link(self.nav_label)
-
     def identity(self) -> tuple[Locator, ...]:
         """What only this page shows (its heading, its main region): the page, not the one
         before it. What ``wait_until_ready`` waits for."""

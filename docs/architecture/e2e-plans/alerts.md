@@ -14,19 +14,13 @@
 
 ## Battery recovery clears an open alert
 
-**UI · fake drone.** Raise LOW_BATTERY on an owned drone at 18%, observe the open row, then report 90%. Wait for the new battery value and the row’s disappearance and check cleared_at through REST. This proves that a real ingestor decision reaches the open browser. A fake makes the recovery immediate and repeatable.
-
-[test_low_battery_alert_leaves_the_open_alerts_once_the_battery_recovers](../../../tests/ui/test_alerts.py)
-
-**API · fake drone.** The same recovery without a page: the alert's end and the new battery value are pushed to a dispatcher, and REST has `cleared_at`. `AlertList.test.ts` proves that the pushed end takes the row out of the tray.
+**API · fake drone.** Raise LOW_BATTERY on a fake drone at 18%, then report 90%. The alert's end and the new battery value are pushed to a dispatcher, and REST has `cleared_at`. A fake makes the recovery immediate and repeatable. `AlertList.test.ts` proves that the pushed end takes the row out of the tray.
 
 [test_low_battery_alert_is_cleared_and_pushed_once_the_battery_recovers](../../../tests/api/test_alerts.py)
 
-## A simulator outage raises a visible alert
+## A simulator outage raises an alert
 
-**UI · real simulator.** Launch a private drone, open the filtered page and cut the link. Match the alert’s ID and LINK_LOST code on the page and through REST. Only actual simulator silence exercises the fault and the ingestor watchdog together. Launch and the silence threshold dominate the cost. The namespace reset clears the injected fault.
-
-[test_link_loss_injected_into_a_simulated_drone_raises_an_alert_on_the_open_page](../../../tests/ui/test_alerts.py)
+The link-loss API test in [commands](commands.md) cuts a real drone's link and requires its LINK_LOST alert in REST and on the dispatcher's live events. `AlertList.test.ts` shows a raised LINK_LOST as "Link lost" on an open page.
 
 ## Single removal and first acknowledgement (service integration)
 

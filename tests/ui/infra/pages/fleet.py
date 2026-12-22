@@ -9,7 +9,6 @@ from tests.ui.infra.pages.app_chrome import AppChromeLocators
 from tests.ui.infra.pages.base import BasePage
 from tests.ui.infra.panels.alerts import AlertsPanel
 from tests.ui.infra.panels.app_nav import AppNav
-from tests.ui.infra.panels.break_something import BreakSomethingPanel
 from tests.ui.infra.panels.command_form import CommandForm
 from tests.ui.infra.panels.command_log import CommandLog
 from tests.ui.infra.panels.copilot import CopilotPanel
@@ -50,18 +49,6 @@ class FleetPageLocators:
             has=self._page.get_by_role("link", name=drone_name, exact=True)
         )
 
-    def notification_saying(self, text: str) -> Locator:
-        """A notice in the bell's history, whose link is its sentence."""
-        history = self.top_bar.get_by_role("region", name="Recent notifications")
-        return history.get_by_role("listitem").filter(
-            has=self._page.get_by_role("link", name=text, exact=True)
-        )
-
-    def notification_link(self, text: str) -> Locator:
-        """The link of a notice in the bell's history: it opens the notice's drone."""
-        history = self.top_bar.get_by_role("region", name="Recent notifications")
-        return history.get_by_role("link", name=text, exact=True)
-
     @property
     def fleet_list(self) -> Locator:
         # The heading holds the number of drones, so the name is matched by its shape.
@@ -90,11 +77,6 @@ class FleetPageLocators:
         return self._page.get_by_role("group", name="Your simulation", exact=True)
 
     @property
-    def break_something(self) -> Locator:
-        """The faults a visitor may inject into the selected drone of their simulation."""
-        return self._page.get_by_role("region", name="Break something", exact=True)
-
-    @property
     def command_log(self) -> Locator:
         return self._page.get_by_role("region", name="Command log")
 
@@ -107,11 +89,6 @@ class FleetPageLocators:
         """Turns the right column from the selected drone to the missions."""
         switch = self._page.get_by_role("group", name="Side panel", exact=True)
         return switch.get_by_role("button", name="Missions", exact=True)
-
-    @property
-    def connection_badge(self) -> Locator:
-        """The connection badge in any state: a visitor with no running simulation has none."""
-        return self._page.get_by_test_id("connection-badge")
 
     @property
     def ask_skyhaul(self) -> Locator:
@@ -137,7 +114,6 @@ class FleetPage(BasePage):
         self.alerts = AlertsPanel(self.locators.alerts)
         self.drone_panel = DronePanel(self.locators.drone_panel)
         self.command_form = CommandForm(self.locators.command_form)
-        self.break_something = BreakSomethingPanel(self.locators.break_something)
         self.simulation = SimulationPanel(
             self.locators.simulation,
             new_dialog=NewSimulationDialog(self.locators.dialog("New simulation")),
