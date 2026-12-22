@@ -92,6 +92,7 @@ def _data(event: str, namespace: str, marker: str) -> dict[str, object]:
                 **dict.fromkeys(("flight_state", "armed", "battery_pct", "est_remaining_s")),
                 **dict.fromkeys(("position", "target", "last_heartbeat_at", "last_seen_at", "ts")),
                 "link": "UP",
+                "cruise_mps": 10,
                 "mission_id": marker,
             },
         },

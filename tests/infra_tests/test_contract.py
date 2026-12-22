@@ -75,6 +75,7 @@ def test_an_answer_of_the_contract_passes(
         (200, {**ALERT, "value": CANARY}, "value: "),
         (200, {**ALERT, "code": CANARY}, "code: breaks enum"),
         (200, {**ALERT, "raised_at": "2026-12-22T08:00:00"}, "raised_at: breaks format"),
+        (200, {**ALERT, "raised_at": "2026-12-22 08:00:00+00:00"}, "raised_at: breaks format"),
         (200, None, "the body is not JSON"),
         (201, ALERT, "the operation does not document this status"),
         (404, _without(ERROR, "error"), "the body: no error"),

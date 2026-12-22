@@ -1,4 +1,4 @@
-"""Every real answer and every live event, checked against the OpenAPI contract.
+"""Every answer and live event that this client gets, checked against the OpenAPI contract.
 
 The transport checks each response by operation and status, and the event listener each event
 by name, so a test needs no line for it: a field the API drops, renames or adds fails whatever
@@ -8,6 +8,7 @@ test asked for it. The contract is the file in contracts/openapi/, never the ser
 - A status the operation does not document fails. An undocumented 5xx is a fault, not a part of
   the contract, so it is left to the test; its body must still be the API's ``Error``.
 - A path under the API that is no operation (a 404, a 405) must answer with that ``Error`` too.
+- What the browser itself requests in a UI test does not pass here, so it is not checked.
 - Any other path (the web origin's pages, the simulator's control API) is not checked.
 
 A message says where and what (``items.0: no raised_at``) and never quotes a value: an answer
@@ -36,12 +37,16 @@ JSON: Final = "application/json"
 METHODS: Final = frozenset({"get", "post", "put", "patch", "delete"})
 ERROR: Final = "/components/schemas/Error"
 
+_RFC_3339: Final = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d")
+"""How it starts. ``fromisoformat`` alone also takes ``str(datetime)`` and week dates."""
 _FORMATS: Final = FormatChecker(formats=("uuid", "email"))
 
 
 def _is_date_time(value: object) -> bool:
-    """RFC 3339, which needs a UTC offset; jsonschema checks it only with an extra package."""
-    return not isinstance(value, str) or datetime.fromisoformat(value).tzinfo is not None
+    """RFC 3339: a ``T`` and a UTC offset. jsonschema checks it only with an extra package."""
+    if not isinstance(value, str):
+        return True
+    return bool(_RFC_3339.match(value)) and datetime.fromisoformat(value).tzinfo is not None
 
 
 _FORMATS.checks("date-time", raises=ValueError)(_is_date_time)

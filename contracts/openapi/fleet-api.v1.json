@@ -3467,6 +3467,7 @@
           "target",
           "mission_id",
           "link",
+          "cruise_mps",
           "last_heartbeat_at",
           "last_seen_at",
           "ts"

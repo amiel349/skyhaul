@@ -101,6 +101,7 @@ SERVER_ERRORS = (
     + """
 from tests.client.contract import ContractError
 from tests.client.transport import ApiError, ServerError
+import pytest
 
 def test_contract_error_once():
     if first_time("contract"):
@@ -109,6 +110,28 @@ def test_contract_error_once():
 def test_server_error_once():
     if first_time("server"):
         raise ServerError("POST", "/api/v1/sandbox", 500, "internal_error", "boom", "c-1")
+
+@pytest.fixture
+def events():
+    yield
+    if first_time("events"):
+        raise ExceptionGroup("live events were lost", [ValueError(), ContractError("no id")])
+
+@pytest.fixture
+def actors():
+    yield
+    if first_time("actors"):
+        raise ServerError("DELETE", "/api/v1/users/1", 500, "internal_error", "boom", "c-3")
+
+def test_contract_error_in_a_group_once(events):
+    pass
+
+def test_two_fixtures_fail_once(actors, events):
+    pass
+
+def test_harmless_group_once():
+    if first_time("harmless"):
+        raise ExceptionGroup("closing failed", [ValueError()])
 
 def test_refusal_once():
     if first_time("refusal"):
@@ -129,6 +152,9 @@ def test_a_server_or_contract_error_fails_at_once_while_a_refusal_is_retried(
     assert found == {
         "test_contract_error_once": (Outcome.FAILED, 1),
         "test_server_error_once": (Outcome.FAILED, 1),
+        "test_contract_error_in_a_group_once": (Outcome.FAILED, 1),
+        "test_two_fixtures_fail_once": (Outcome.FAILED, 1),
+        "test_harmless_group_once": (Outcome.FLAKY, 2),
         "test_refusal_once": (Outcome.FLAKY, 2),
     }
 
