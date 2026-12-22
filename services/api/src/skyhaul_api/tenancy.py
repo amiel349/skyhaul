@@ -215,9 +215,18 @@ def purge_namespace(session: Session, namespace: str) -> int:
     """Delete every row of a sandbox namespace (the sandbox stop, ADR 0019): mission events,
     commands, alerts, missions, drones, in foreign-key order. Not a principal's view: only
     the sandbox manager calls it, and only with a sandbox namespace (the database refuses any
-    other for the API role too). Idempotent. The caller commits. Returns the drones deleted."""
+    other for the API role too). Idempotent. The caller commits. Returns the drones deleted.
+
+    It locks the rows first (#319): the ingestor may still store what the old run's drones
+    sent, and a row it adds after its table was emptied would fail the delete of its mission
+    or drone. The locks wait for such a writer and hold off the next, whose insert then fails
+    its foreign key. They follow the ingestor's order (command, mission, drone), to
+    keep deadlocks with it away."""
     if not SANDBOX_NAMESPACE_RE.fullmatch(namespace):
         raise ValueError("not a sandbox namespace")
+    for model in (Command, Mission, Drone):
+        rows = select(model.id).where(model.namespace == namespace).order_by(model.id)
+        session.execute(rows.with_for_update())
     missions = select(Mission.id).where(Mission.namespace == namespace)
     session.execute(delete(MissionEvent).where(MissionEvent.mission_id.in_(missions)))
     session.execute(delete(Command).where(Command.namespace == namespace))
