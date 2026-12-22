@@ -370,23 +370,33 @@ def test_no_test_below_e2e_runs_two_services() -> None:
 
 
 LAYER_FOLDERS = frozenset({"unit", "concurrency", "contract", "integration", "api"})
+# The folders of tests/ that a make target or a CI job runs; a test elsewhere would never run.
+RUN_FOLDERS = ("tests/e2e/api", "tests/e2e/ui", "tests/canary", "tests/infra_tests")
+
+
+def _is_test_file(path: Path) -> bool:
+    return path.name.startswith("test_") or path.name.endswith("_test.py")
 
 
 def misplaced_tests(root: Path) -> list[str]:
-    """Files pytest collects in a package that are not in ``<package>/tests/<a layer>/``."""
+    """Test files of a package that are not in ``<package>/tests/<a layer>/``, and test files of
+    ``tests/`` that are in none of ``RUN_FOLDERS``."""
     misplaced = []
     for place, depth in (("services", 2), ("contracts", 1)):
         for path in (root / place).rglob("*.py"):
             parts = path.relative_to(root).parts
-            if not (path.name.startswith("test_") or path.name.endswith("_test.py")):
+            if not _is_test_file(path):
                 continue
             inside = parts[depth:-1]  # the folders between the package and the file
             if inside[:1] != ("tests",) or not LAYER_FOLDERS.intersection(inside[1:2]):
                 misplaced.append("/".join(parts))
+    for path in filter(_is_test_file, (root / "tests").rglob("*.py")):
+        if not any(path.is_relative_to(root / folder) for folder in RUN_FOLDERS):
+            misplaced.append(path.relative_to(root).as_posix())
     return sorted(misplaced)
 
 
-def test_every_test_below_e2e_sits_in_the_folder_of_its_layer() -> None:
+def test_every_test_sits_in_a_folder_that_is_run() -> None:
     assert misplaced_tests(REPOSITORY) == []
 
 
@@ -397,12 +407,21 @@ def test_the_folder_check_finds_every_way_to_misplace_a_test(tmp_path: Path) -> 
         "services/api/tests/loose_test.py",
         "services/api/tests/test_loose.py",
         "services/api/tests/uint/test_loose.py",
+        "tests/e2e/copilot/test_loose.py",
+        "tests/e2e/test_loose.py",
+        "tests/infra/test_loose.py",
+        "tests/test_loose.py",
     ]
     placed = [
         "contracts/tests/contract/test_codec.py",
         "services/api/tests/api/fleet/test_drones.py",
         "services/api/tests/seam_fakes/fake_control.py",
         "services/api/tests/unit/conftest.py",
+        "tests/canary/test_canary.py",
+        "tests/e2e/api/test_drones.py",
+        "tests/e2e/ui/infra/facade.py",
+        "tests/e2e/ui/test_alerts.py",
+        "tests/infra_tests/test_layers.py",
     ]
     for name in misplaced + placed:
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)

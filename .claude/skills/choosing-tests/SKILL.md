@@ -62,7 +62,7 @@ If a behaviour seems to need layer 8, first ask whether layers 3, 5 and 7 alread
 
 ## Where a test goes today
 
-Every layer has its folder, the one in the first table; below E2E, `tests/infra_tests/test_layers.py` refuses a test file outside them. `tests/infra`, `tests/client` and `tests/infra_tests` are the framework and its own tests.
+Every layer has its folder, the one in the first table; `tests/infra_tests/test_layers.py` refuses a test file outside them, because nothing would run it. `tests/infra`, `tests/client` and `tests/infra_tests` are the framework and its own tests.
 
 ## Worked examples from this project
 
