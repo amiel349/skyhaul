@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from typing import Any, Final, Protocol
 
 import socketio
+import websocket
 
 from tests.client.events.mailbox import Mailbox
 from tests.client.framework_log import FrameworkLog
@@ -31,6 +32,8 @@ SANDBOX_PREFIX: Final = "sb"
 COMMAND_UPDATED: Final = "command.updated"
 CAPACITY: Final = 2000
 """A drone pushes its state about once a second, so this is many minutes of a few drones."""
+CLOSE_WAIT_S: Final = 0.2
+"""How long a closing socket waits for the server's close frame."""
 _SUMMARY_KEYS: Final = (
     "id",
     "status",
@@ -94,9 +97,24 @@ class SocketClient(Protocol):
     def disconnect(self) -> None: ...
 
 
+class _QuickClose(websocket.WebSocket):
+    """The client's reading thread and ``close`` read the same socket. When the thread takes the
+    server's close frame, ``close`` waits for it in vain, 3 s by default. Nothing needs the
+    frame: a listener has heard all it waits for before it closes."""
+
+    def close(
+        self, status: int = 1000, reason: str | bytes = b"", timeout: float | None = CLOSE_WAIT_S
+    ) -> None:
+        super().close(status, reason, timeout)
+
+
 def new_socket_client() -> SocketClient:
     # No reconnection (see above), and no signal handler of its own inside pytest.
-    client: SocketClient = socketio.Client(reconnection=False, handle_sigint=False)
+    client: SocketClient = socketio.Client(
+        reconnection=False,
+        handle_sigint=False,
+        websocket_extra_options={"class_": _QuickClose},
+    )
     return client
 
 

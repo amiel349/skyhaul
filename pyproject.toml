@@ -52,6 +52,7 @@ dev = [
 client = [
     "httpx>=0.28",
     "python-socketio[client]>=5.14",
+    "websocket-client>=1.9",
 ]
 # The end-to-end suite in tests/ (ADR 0021). Not installed by a plain `uv sync`; `make e2e` adds
 # it with `uv run --group e2e`, so `make test` and CI's unit job never need a browser.
