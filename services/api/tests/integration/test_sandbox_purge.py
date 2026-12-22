@@ -8,7 +8,7 @@ import secrets
 import time
 import uuid
 from collections.abc import Callable, Iterator
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, datetime
 
 import pytest
@@ -27,8 +27,9 @@ from skyhaul_fleet_core.models import (
     Role,
     User,
 )
-from sqlalchemy import Engine, create_engine, func, select, text
-from sqlalchemy.orm import Session
+from skyhaul_fleet_core.namespaces import namespace_of
+from sqlalchemy import Engine, create_engine, func, select, text, update
+from sqlalchemy.orm import Session, sessionmaker
 from stack_support import Stack
 
 pytestmark = [pytest.mark.integration, pytest.mark.timeout(60)]
@@ -86,41 +87,90 @@ def _wait_until_blocked_by(engine: Engine, pid: int) -> None:
             time.sleep(0.02)
 
 
+@pytest.fixture
+def purge(stack: Stack) -> Iterator[Callable[[str], Future[int]]]:
+    """Starts a purge of a namespace on another thread, as the API's own database role."""
+    engine = create_engine(stack.api_database_url)
+    with ThreadPoolExecutor(1) as pool:
+        yield lambda namespace: pool.submit(tenancy.purge_sandbox, sessionmaker(engine), namespace)
+    engine.dispose()
+
+
+@pytest.fixture
+def writer(engine: Engine) -> Iterator[Session]:
+    """The other transaction, in the ingestor's place."""
+    with Session(engine, expire_on_commit=False) as session:
+        yield session
+
+
+@pytest.fixture
+def mission(writer: Session, make_user: Callable[[Role], User]) -> Mission:
+    """The ACTIVE mission of the one drone of an old run."""
+    drone_id = f"{_sandbox_namespace()}-d001"
+    writer.add(Drone(id=drone_id, name="Old run", home_lat=32.0, home_lon=34.8))
+    writer.flush()
+    mission = Mission(
+        drone_id=drone_id,
+        state=MissionState.ACTIVE,
+        waypoints=[],
+        correlation_id=uuid.uuid4(),
+        created_by=make_user(Role.VISITOR).id,
+    )
+    writer.add(mission)
+    writer.commit()
+    return mission
+
+
+def _pid(session: Session) -> int:
+    pid = session.scalar(select(func.pg_backend_pid()))
+    assert pid is not None
+    return pid
+
+
+def _nothing_left(session: Session, mission: Mission) -> bool:
+    return not any(
+        session.scalar(
+            select(func.count()).where(model.namespace == namespace_of(mission.drone_id))
+        )
+        for model in (Drone, Mission, Command, Alert)
+    )
+
+
 @pytest.mark.parametrize("late", [_late_event, _late_alert, _late_command])
 def test_a_purge_takes_the_row_a_writer_commits_while_it_runs(
     engine: Engine,
-    make_user: Callable[[Role], User],
+    writer: Session,
+    mission: Mission,
+    purge: Callable[[str], Future[int]],
     late: Callable[[Mission], MissionEvent | Alert | Command],
 ) -> None:
-    namespace = _sandbox_namespace()
-    drone_id = f"{namespace}-d001"
-    user_id = make_user(Role.VISITOR).id
+    writer.add(late(mission))
+    writer.flush()
 
-    def purge() -> int:
-        with Session(engine) as session, session.begin():
-            return tenancy.purge_namespace(session, namespace)
+    purged = purge(namespace_of(mission.drone_id))
+    _wait_until_blocked_by(engine, _pid(writer))
+    writer.commit()
 
-    with Session(engine, expire_on_commit=False) as writer, ThreadPoolExecutor(1) as pool:
-        writer.add(Drone(id=drone_id, name="Old run", home_lat=32.0, home_lon=34.8))
-        writer.flush()
-        mission = Mission(
-            drone_id=drone_id,
-            state=MissionState.ACTIVE,
-            waypoints=[],
-            correlation_id=uuid.uuid4(),
-            created_by=user_id,
-        )
-        writer.add(mission)
-        writer.commit()
-        writer.add(late(mission))
-        writer.flush()
-        pid = writer.scalar(select(func.pg_backend_pid()))
-        assert pid is not None
+    assert purged.result(WAIT_S) == 1
+    assert _nothing_left(writer, mission)
 
-        purged = pool.submit(purge)
-        _wait_until_blocked_by(engine, pid)
-        writer.commit()
 
-        assert purged.result(WAIT_S) == 1
-        assert writer.get(Drone, drone_id, populate_existing=True) is None
-        assert writer.get(Mission, mission.id, populate_existing=True) is None
+def test_a_purge_that_postgres_ends_to_break_a_deadlock_is_tried_again(
+    engine: Engine, writer: Session, mission: Mission, purge: Callable[[str], Future[int]]
+) -> None:
+    """One flush of the ingestor: a drone's MISSION_STATUS, then its ACK of a command. The
+    purge locks the command first and then waits for the mission. Postgres looks for a deadlock
+    after a wait of one second and ends the side that looks: the purge, which waits first."""
+    command = _late_command(mission)
+    writer.add(command)
+    writer.commit()
+    writer.execute(update(Mission).where(Mission.id == mission.id).values(progress_pct=50))
+
+    purged = purge(namespace_of(mission.drone_id))
+    _wait_until_blocked_by(engine, _pid(writer))
+    acked = update(Command).where(Command.id == command.id).values(status=CommandStatus.ACKED)
+    writer.execute(acked)
+    writer.commit()
+
+    assert purged.result(WAIT_S) == 1
+    assert _nothing_left(writer, mission)

@@ -21,11 +21,13 @@ anywhere but here.
 
 from __future__ import annotations
 
+import time
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, Final, overload
 
+from psycopg.errors import DeadlockDetected
 from skyhaul_fleet_core.missions import live_alerts, live_missions
 from skyhaul_fleet_core.models import (
     LIVE_SANDBOX_STATES,
@@ -52,12 +54,15 @@ from sqlalchemy import (
     select,
     update,
 )
-from sqlalchemy.orm import Session
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import Session, sessionmaker
 
 from skyhaul_api.auth.permissions import Permission, has_permission
 from skyhaul_api.database import db
 from skyhaul_api.errors import ApiError
 
+PURGE_ATTEMPTS: Final = 4
+PURGE_PAUSE_S: Final = 0.1
 STAFF_ROLES: Final = frozenset({Role.ADMIN, Role.DISPATCHER, Role.VIEWER})
 
 _NAMES: Final[dict[type[Any], str]] = {
@@ -211,6 +216,21 @@ def referenced_by_fleet_rows(user_id: SQLColumnExpression[uuid.UUID]) -> ColumnE
     )
 
 
+def purge_sandbox(sessions: sessionmaker[Session], namespace: str) -> int:
+    """``purge_namespace`` in its own transaction, tried again when Postgres ends it to break
+    a deadlock with the ingestor. The pause lets the ingestor's transaction finish."""
+    for _ in range(PURGE_ATTEMPTS - 1):
+        try:
+            with sessions.begin() as session:
+                return purge_namespace(session, namespace)
+        except OperationalError as exc:
+            if not isinstance(exc.orig, DeadlockDetected):
+                raise
+        time.sleep(PURGE_PAUSE_S)
+    with sessions.begin() as session:
+        return purge_namespace(session, namespace)
+
+
 def purge_namespace(session: Session, namespace: str) -> int:
     """Delete every row of a sandbox namespace (the sandbox stop, ADR 0019): mission events,
     commands, alerts, missions, drones, in foreign-key order. Not a principal's view: only
@@ -220,8 +240,8 @@ def purge_namespace(session: Session, namespace: str) -> int:
     It locks the rows first (#319): the ingestor may still store what the old run's drones
     sent, and a row it adds after its table was emptied would fail the delete of its mission
     or drone. The locks wait for such a writer and hold off the next, whose insert then fails
-    its foreign key. They follow the ingestor's order (command, mission, drone), to
-    keep deadlocks with it away."""
+    its foreign key. The two can still deadlock, whatever the order here: a flush of the
+    ingestor locks rows in the order its messages came. ``purge_sandbox`` retries that."""
     if not SANDBOX_NAMESPACE_RE.fullmatch(namespace):
         raise ValueError("not a sandbox namespace")
     for model in (Command, Mission, Drone):
