@@ -195,8 +195,10 @@ def _state(type: MessageType, ts: str, p: dict[str, Any]) -> StateUpdate | None:
         case MessageType.MISSION_STATUS:
             # The final status ends the mission: the drone has none until the next one starts.
             # Newer ts wins, so a late final or a delayed ACTIVE never overwrites newer news.
+            # An id the API did not issue (not a UUID) is no mission: the API could not show it.
             active = p["state"] == MissionState.ACTIVE
-            return StateUpdate("mis", ts, {"mission_id": p["mission_id"] if active else None})
+            mission_id = _uuid_or_none(p["mission_id"]) if active else None
+            return StateUpdate("mis", ts, {"mission_id": str(mission_id) if mission_id else None})
         case _:
             return None
 

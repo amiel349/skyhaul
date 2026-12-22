@@ -285,16 +285,19 @@ def test_ack_and_nack_are_not_stored_and_become_replies() -> None:
     assert handle(ack, NOW) == Handled(None, None, reply)
 
 
-def test_a_final_mission_status_clears_the_live_mission_id_and_an_active_one_keeps_it() -> None:
-    def status(state: str) -> Any:
+def test_only_an_active_mission_the_api_issued_is_the_live_mission_id() -> None:
+    issued = str(uuid.uuid4())
+
+    def status(state: str, mission_id: str = issued) -> Any:
         payload = MissionStatusPayload(
-            mission_id="m-1", state=state, waypoint_index=1, waypoints_total=2, progress_pct=50
+            mission_id=mission_id, state=state, waypoint_index=1, waypoints_total=2, progress_pct=50
         )
         return codec.new(MessageType.MISSION_STATUS, "u-d001", payload, None)
 
     active = handle(status("ACTIVE"), NOW).state
     assert active is not None
-    assert (active.group, active.fields) == ("mis", {"mission_id": "m-1"})
-    for final in ("COMPLETED", "ABORTED"):
-        msg = status(final)
+    assert (active.group, active.fields) == ("mis", {"mission_id": issued})
+    # A final status, or an id that is not a UUID (the message contract allows it, the API
+    # contract does not): the drone flies no mission.
+    for msg in (status("COMPLETED"), status("ABORTED"), status("ACTIVE", "m-1")):
         assert handle(msg, NOW).state == StateUpdate("mis", msg.ts, {"mission_id": None})
