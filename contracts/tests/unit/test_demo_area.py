@@ -4,7 +4,7 @@ import json
 import math
 from pathlib import Path
 
-AREA_FILE = Path(__file__).resolve().parents[1] / "geo" / "demo-area.v1.json"
+AREA_FILE = Path(__file__).resolve().parents[2] / "geo" / "demo-area.v1.json"
 
 
 def test_demo_area_is_a_sane_box_with_its_center_inside() -> None:

@@ -15,7 +15,7 @@ Lookups by id use the same filter, so another sandbox's row is 404, never 403. S
 (the ingestor, the link watchdog, the sandbox manager's purge, the reaper, pruning) do not go
 through here and still reach every namespace.
 
-``tests/test_tenancy_units.py`` fails the build when a fleet module queries these tables
+``tests/unit/test_tenancy_units.py`` fails the build when a fleet module queries these tables
 anywhere but here.
 """
 

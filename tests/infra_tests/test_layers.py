@@ -241,3 +241,45 @@ def test_the_rules_cover_every_layer() -> None:
         "tests/client/transport.py",
         "services/api/tests/api/conftest.py",
     } <= covered
+
+
+LAYER_FOLDERS = frozenset({"unit", "concurrency", "contract", "integration", "api"})
+
+
+def misplaced_tests(root: Path) -> list[str]:
+    """Files pytest collects in a package that are not in ``<package>/tests/<a layer>/``."""
+    misplaced = []
+    for place, depth in (("services", 2), ("contracts", 1)):
+        for path in (root / place).rglob("*.py"):
+            parts = path.relative_to(root).parts
+            if not (path.name.startswith("test_") or path.name.endswith("_test.py")):
+                continue
+            inside = parts[depth:-1]  # the folders between the package and the file
+            if inside[:1] != ("tests",) or not LAYER_FOLDERS.intersection(inside[1:2]):
+                misplaced.append("/".join(parts))
+    return sorted(misplaced)
+
+
+def test_every_test_below_e2e_sits_in_the_folder_of_its_layer() -> None:
+    assert misplaced_tests(REPOSITORY) == []
+
+
+def test_the_folder_check_finds_every_way_to_misplace_a_test(tmp_path: Path) -> None:
+    misplaced = [
+        "contracts/tests/test_loose.py",
+        "services/api/test_loose.py",
+        "services/api/tests/loose_test.py",
+        "services/api/tests/test_loose.py",
+        "services/api/tests/uint/test_loose.py",
+    ]
+    placed = [
+        "contracts/tests/contract/test_codec.py",
+        "services/api/tests/api/fleet/test_drones.py",
+        "services/api/tests/seam_fakes/fake_control.py",
+        "services/api/tests/unit/conftest.py",
+    ]
+    for name in misplaced + placed:
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).touch()
+
+    assert misplaced_tests(tmp_path) == misplaced

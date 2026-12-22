@@ -22,7 +22,7 @@ from skyhaul_fleet_core.transitions import (
     allowed_from,
 )
 
-CONTRACT = Path(__file__).resolve().parents[3] / "contracts" / "openapi" / "fleet-api.v1.json"
+CONTRACT = Path(__file__).resolve().parents[4] / "contracts" / "openapi" / "fleet-api.v1.json"
 SCHEMAS = json.loads(CONTRACT.read_text())["components"]["schemas"]
 
 C = CommandStatus

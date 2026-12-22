@@ -24,7 +24,7 @@ from referencing import Registry
 from referencing.jsonschema import DRAFT202012
 
 CONTRACT = json.loads(
-    (Path(__file__).resolve().parents[3] / "contracts/openapi/fleet-api.v1.json").read_text()
+    (Path(__file__).resolve().parents[4] / "contracts/openapi/fleet-api.v1.json").read_text()
 )
 REGISTRY = Registry().with_resource("urn:fleet", DRAFT202012.create_resource(CONTRACT))
 
