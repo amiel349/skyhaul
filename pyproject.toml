@@ -151,6 +151,8 @@ pythonpath = [
 ]
 markers = ["integration: needs Docker (Testcontainers): integration and API-layer tests; run with `make test-integration`"]
 timeout = 30
+# A glob that finds no case is a wrong path: an error, not a skipped test.
+empty_parameter_set_mark = "fail_at_collect"
 
 # Source only: tests, conftest and the generated contract models are not measured. Per-package
 # floors live in scripts/coverage_floors.toml and are enforced by scripts/check_coverage.py.
