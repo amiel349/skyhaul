@@ -277,8 +277,10 @@ def test_full_outbox_blocks_the_consumer_and_nothing_is_lost_once_it_drains(
     poll(lambda: sim.control.stats().outbox_depth == OUTBOX_MAX)
     left = waiting(broker)
     client.pump(2.0)
-    # The consumer is blocked, not slowly draining: at most the command it was at is done since.
-    assert 0 <= left - waiting(broker) <= 1
+    # The consumer is blocked, not slowly draining: in two seconds it would take hundreds. Since
+    # the first look it finished at most the command it was at, and the broker, which may still
+    # have been handling its acks, filled its prefetch again.
+    assert 0 <= left - waiting(broker) <= PREFETCH + 1
     # At most one publish got through before the block, and the consumer holds a prefetch.
     assert left >= total - OUTBOX_MAX - 3 - PREFETCH
     assert sim.process.poll() is None
