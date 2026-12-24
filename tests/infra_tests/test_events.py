@@ -262,6 +262,7 @@ def _command(status: CommandStatus = CommandStatus.SENT, command_id: str = "c1")
         "nack_reason": None,
         "correlation_id": "corr",
         "requested_by": "user",
+        "mission_id": None,
     }
 
 

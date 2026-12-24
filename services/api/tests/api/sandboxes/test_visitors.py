@@ -15,10 +15,9 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager
 from datetime import timedelta
 from http import HTTPStatus
-from typing import TYPE_CHECKING
 
 import pytest
-from skyhaul_api.config import Config
+from api_environment.skyhaul import Skyhaul, SkyhaulWithSandboxes
 from skyhaul_fleet_core.models import AuditEntry, RefreshToken, Role, User
 from sqlalchemy import select
 
@@ -28,9 +27,6 @@ from tests.client.redaction import Secret
 from tests.client.response import ApiResponse
 from tests.client.routes import START_VISITOR_SESSION
 from tests.client.transport import StaticToken
-
-if TYPE_CHECKING:  # the fixtures' types; pytest finds the fixtures by name
-    from ..conftest import Skyhaul
 
 pytestmark = pytest.mark.integration
 
@@ -61,13 +57,13 @@ def _start_visit(
 
 
 def _stored_sessions(skyhaul: Skyhaul, user_id: str) -> list[RefreshToken]:
-    with skyhaul.database() as db:
+    with skyhaul.db.session() as db:
         statement = select(RefreshToken).where(RefreshToken.user_id == uuid.UUID(user_id))
         return list(db.scalars(statement))
 
 
 def test_a_visit_signs_in_a_new_visitor_with_a_two_hour_cookie(
-    skyhaul_with_sandboxes: Skyhaul,
+    skyhaul_with_sandboxes: SkyhaulWithSandboxes,
 ) -> None:
     visit = _start_visit(skyhaul_with_sandboxes)
 
@@ -85,13 +81,13 @@ def test_a_visit_signs_in_a_new_visitor_with_a_two_hour_cookie(
 
 
 def test_a_visitor_is_stored_without_a_password_and_audited(
-    skyhaul_with_sandboxes: Skyhaul,
+    skyhaul_with_sandboxes: SkyhaulWithSandboxes,
 ) -> None:
     skyhaul = skyhaul_with_sandboxes
     visit = _start_visit(skyhaul)
     user_id = visit.data.user.id
 
-    with skyhaul.database() as db:
+    with skyhaul.db.session() as db:
         user = db.get_one(User, uuid.UUID(user_id))
         (audit,) = db.scalars(
             select(AuditEntry).where(
@@ -107,7 +103,7 @@ def test_a_visitor_is_stored_without_a_password_and_audited(
 
 
 def test_a_visitors_token_works_and_the_visit_can_be_refreshed(
-    skyhaul_with_sandboxes: Skyhaul,
+    skyhaul_with_sandboxes: SkyhaulWithSandboxes,
 ) -> None:
     skyhaul = skyhaul_with_sandboxes
     visit = _start_visit(skyhaul)
@@ -121,9 +117,11 @@ def test_a_visitors_token_works_and_the_visit_can_be_refreshed(
     assert refreshed.data.user.id == visit.data.user.id
 
 
-def test_a_visit_ends_the_session_the_browser_still_holds(skyhaul_with_sandboxes: Skyhaul) -> None:
+def test_a_visit_ends_the_session_the_browser_still_holds(
+    skyhaul_with_sandboxes: SkyhaulWithSandboxes,
+) -> None:
     skyhaul = skyhaul_with_sandboxes
-    staff = skyhaul.credentials(skyhaul.add_user(Role.VIEWER))
+    staff = skyhaul.seed.add_user(Role.VIEWER)
     login = skyhaul.sessions.anonymous().auth.login(staff.email, staff.password)
     earlier = kept_session(login)
     skyhaul.redactor.register(earlier.refresh_token, earlier.csrf_token)
@@ -153,7 +151,7 @@ def test_a_visit_ends_the_session_the_browser_still_holds(skyhaul_with_sandboxes
     ],
 )
 def test_the_start_takes_the_empty_json_object_and_nothing_else(
-    skyhaul_with_sandboxes: Skyhaul, raw: bytes | None, content_type: str, status: int
+    skyhaul_with_sandboxes: SkyhaulWithSandboxes, raw: bytes | None, content_type: str, status: int
 ) -> None:
     anonymous = skyhaul_with_sandboxes.sessions.anonymous()
 
@@ -164,7 +162,7 @@ def test_the_start_takes_the_empty_json_object_and_nothing_else(
 
 
 def test_a_visitor_address_never_signs_in_and_fails_like_an_unknown_email(
-    skyhaul_with_sandboxes: Skyhaul,
+    skyhaul_with_sandboxes: SkyhaulWithSandboxes,
 ) -> None:
     """Same work as an unknown email, so the same timing: test_login_units.py."""
     skyhaul = skyhaul_with_sandboxes
@@ -180,7 +178,9 @@ def test_a_visitor_address_never_signs_in_and_fails_like_an_unknown_email(
     assert as_visitor.cookies == {}
 
 
-def test_visits_are_limited_to_5_a_minute_per_address(skyhaul_with_sandboxes: Skyhaul) -> None:
+def test_visits_are_limited_to_5_a_minute_per_address(
+    skyhaul_with_sandboxes: SkyhaulWithSandboxes,
+) -> None:
     auth = skyhaul_with_sandboxes.sessions.anonymous().auth
     for _ in range(PER_MINUTE):
         assert auth.start_visitor().status_code == HTTPStatus.CREATED
@@ -193,13 +193,12 @@ def test_visits_are_limited_to_5_a_minute_per_address(skyhaul_with_sandboxes: Sk
 
 
 def test_one_address_at_its_limit_leaves_another_address_its_own(
-    skyhaul_on: Callable[[Config], AbstractContextManager[Skyhaul]],
-    sandbox_config: Callable[..., Config],
+    skyhaul_with_sandboxes_on: Callable[..., AbstractContextManager[SkyhaulWithSandboxes]],
 ) -> None:
     # Behind the demo's edge (ADR 0027) the address is the one nginx vouches for with its
     # secret, so one test can be two visitors.
     edge = secrets.token_urlsafe(32)
-    with skyhaul_on(sandbox_config(trusted_edge=True, edge_token=edge)) as skyhaul:
+    with skyhaul_with_sandboxes_on(trusted_edge=True, edge_token=edge) as skyhaul:
         anonymous = skyhaul.sessions.anonymous()
 
         def start_from(address: str) -> int:
@@ -218,11 +217,10 @@ def test_one_address_at_its_limit_leaves_another_address_its_own(
 
 
 def test_visits_are_limited_to_30_a_day_per_address(
-    skyhaul_on: Callable[[Config], AbstractContextManager[Skyhaul]],
-    sandbox_config: Callable[..., Config],
+    skyhaul_with_sandboxes_on: Callable[..., AbstractContextManager[SkyhaulWithSandboxes]],
 ) -> None:
     # The minute limit is raised so that the day's is reached within one minute.
-    with skyhaul_on(sandbox_config(visitor_limit_per_ip=PER_DAY + 1)) as skyhaul:
+    with skyhaul_with_sandboxes_on(visitor_limit_per_ip=PER_DAY + 1) as skyhaul:
         auth = skyhaul.sessions.anonymous().auth
         for _ in range(PER_DAY):
             assert auth.start_visitor().status_code == HTTPStatus.CREATED
@@ -234,9 +232,11 @@ def test_visits_are_limited_to_30_a_day_per_address(
     assert int(limited.headers["retry-after"]) > 60
 
 
-def test_the_user_admin_lists_and_changes_staff_only(skyhaul_with_sandboxes: Skyhaul) -> None:
+def test_the_user_admin_lists_and_changes_staff_only(
+    skyhaul_with_sandboxes: SkyhaulWithSandboxes,
+) -> None:
     skyhaul = skyhaul_with_sandboxes
-    admin = skyhaul.actor(Role.ADMIN)
+    admin = skyhaul.new_actor(Role.ADMIN)
     visitor_id = _start_visit(skyhaul).data.user.id
 
     listed: set[str] = set()
@@ -254,6 +254,6 @@ def test_the_user_admin_lists_and_changes_staff_only(skyhaul_with_sandboxes: Sky
     deactivated = admin.api.users.deactivate(visitor_id)
     assert deactivated.status_code == HTTPStatus.NOT_FOUND
     assert deactivated.error == "not_found"
-    with skyhaul.database() as db:
+    with skyhaul.db.session() as db:
         stored = db.get_one(User, uuid.UUID(visitor_id))
     assert (stored.role, stored.is_active) == (Role.VISITOR, True)

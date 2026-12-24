@@ -9,17 +9,14 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable
 from http import HTTPStatus
-from typing import TYPE_CHECKING
 
 import pytest
+from api_environment.skyhaul import Skyhaul
 
 from tests.client import routes
 from tests.client.edge import API_BODY_LIMIT_BYTES, padded_json
 from tests.client.redaction import Secret
 from tests.client.transport import ProbeAnswer
-
-if TYPE_CHECKING:  # the fixture's type; pytest finds the fixture by name
-    from ..conftest import Skyhaul
 
 pytestmark = pytest.mark.integration
 

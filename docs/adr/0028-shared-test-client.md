@@ -35,3 +35,16 @@ The client itself needs very little from the rest of `tests/infra`: `artifacts/r
 A domain method returns one `ApiResponse` (`tests/client/response.py`): the status code, the error, detail and invalid fields of a refusal, and the validated model of a success (`.data`). A test asserts `response.status_code == 422`, which anyone who knows an HTTP client can read. A refusal no longer raises, so a framework test fails when a response is dropped. A 5xx other than a documented 503 still raises, so a rerun cannot hide a server bug. No credential header is kept, and the data is not printed by a failed assert.
 
 This replaces a first version of the same day, in which an `operation` decorator gave each method two calls (one for the result, `.answer()` for the HTTP answer). It worked, but took too long to explain for what the tests need. The domains move over one PR at a time.
+
+## Amendment (2026-12-24): one `skyhaul` object for people and parts
+
+The API layer had two kinds of fixture: a client per role (`dispatcher`) and `skyhaul` for everything else. It was hard to explain why a test needs both. There was also a trap: the role fixtures always used the normal app, so a test that took `dispatcher` and `skyhaul_with_clock` would have talked to two apps.
+
+Now `skyhaul` gives both. `skyhaul.dispatcher` is an `Actor`, as in E2E, and belongs to the app of its `skyhaul`. The parts (`seed`, `db`, `redis`, `events`, `sandboxes`) each do one job, and the class itself has no SQL, Redis or HTTP code. The clock and the sandboxes exist only on the environments that have them.
+
+Considered and not chosen:
+
+- **Keep both kinds of fixture.** It works and shows who acts in the arguments, but leaves two ways to get a user, and the trap.
+- **Small fixtures only** (`database`, `events`). The most usual pytest style, but a fixture cannot follow an app that a test starts itself (`skyhaul_on`).
+
+The cost: the arguments say less, and a person signs in on first use. So a test takes its people on its first line. The rules are in the `api-tests` skill. The folders move over in two PRs, missions first.

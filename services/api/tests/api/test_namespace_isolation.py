@@ -28,6 +28,8 @@ from http import HTTPStatus
 from typing import Any, Protocol
 
 import pytest
+from api_environment.seed import SandboxRows
+from api_environment.skyhaul import Skyhaul, SkyhaulWithSandboxes
 from skyhaul_fleet_core.models import (
     Alert,
     Command,
@@ -45,8 +47,6 @@ from tests.client.actor import Actor
 from tests.client.client import SkyhaulApi, VisitorSession
 from tests.client.route import Route
 from tests.client.transport import ProbeAnswer
-
-from .conftest import SandboxRows, Skyhaul
 
 pytestmark = pytest.mark.integration
 
@@ -449,16 +449,16 @@ def contract_permissions(contract: dict[str, Any]) -> dict[str, str | None]:
 
 def caller(sky: Skyhaul, role: Role, with_sandbox: bool) -> Tenant:
     """Staff sign in; a visitor starts through ``POST /auth/visitor``."""
-    who = sky.visitor() if role is Role.VISITOR else sky.actor(role)
-    rows = sky.add_sandbox_rows(who.user.id) if with_sandbox else None
+    who = sky.new_visitor() if role is Role.VISITOR else sky.new_actor(role)
+    rows = sky.seed.add_sandbox_rows(who.user.id) if with_sandbox else None
     return Tenant(role, who, rows)
 
 
-def unchanged(sky: Skyhaul, b: SandboxRows) -> None:
+def unchanged(sky: SkyhaulWithSandboxes, b: SandboxRows) -> None:
     """B's rows are as written: nothing deleted, moved, acked, removed or added, and the
     simulator never got a call for B's namespace."""
     prefix = f"{b.namespace}-%"
-    with sky.database() as db:
+    with sky.db.session() as db:
         assert db.get_one(Drone, b.drone).deleted_at is None
         assert db.get_one(Mission, uuid.UUID(b.mission)).state is MissionState.PLANNED
         alert = db.get_one(Alert, uuid.UUID(b.alert))
@@ -471,7 +471,7 @@ def unchanged(sky: Skyhaul, b: SandboxRows) -> None:
         assert [db.scalar(count) for count in counts] == [1, 1, 1]
         sandbox = db.scalars(select(Sandbox).where(Sandbox.namespace == b.namespace)).one()
         assert (sandbox.state, sandbox.error) == (SandboxState.RUNNING, None)
-    simulator = sky.simulator
+    simulator = sky.sandboxes.simulator
     assert b.namespace not in simulator.resets
     assert b.namespace not in {namespace for namespace, _ in simulator.spawns}
     assert b.drone not in {drone for drone, _ in simulator.faults}
@@ -493,29 +493,32 @@ CALLERS = [
     ids=[f"{role.value}{'' if own else '-without-sandbox'}" for role, own in CALLERS],
 )
 def test_nobody_sees_or_changes_another_users_sandbox_on_any_contract_path(
-    skyhaul_with_sandboxes: Skyhaul, contract: dict[str, Any], role: Role, with_sandbox: bool
+    skyhaul_with_sandboxes: SkyhaulWithSandboxes,
+    contract: dict[str, Any],
+    role: Role,
+    with_sandbox: bool,
 ) -> None:
     sky = skyhaul_with_sandboxes
     permissions = contract_permissions(contract)
     walked = {route.operation_id for route in WALK}
     assert not set(permissions) - walked, "contract operations without an isolation entry"
     assert not walked - set(permissions), "isolation entries for operations not in the contract"
-    sky.end_live_sandboxes()
-    b_visit = sky.visitor()
-    b = sky.add_sandbox_rows(b_visit.user.id)
+    sky.sandboxes.end_live()
+    b_visit = sky.new_visitor()
+    b = sky.seed.add_sandbox_rows(b_visit.user.id)
     me = caller(sky, role, with_sandbox)
     held = frozenset(contract["x-role-permissions"][role.value])
     world = World(me, b, b_visit, permissions, held)
 
     for check in WALK.values():
         check(world)
-    sky.settle()
+    sky.sandboxes.settle()
 
     unchanged(sky, b)
     # The 404s are scoping, not missing rows: B still sees B's drone.
     assert b_visit.api.drones.get(b.drone).data.id == b.drone
     if me.rows:
         # The caller's New simulation ended their run and deleted their rows, and only theirs.
-        assert me.rows.namespace in sky.simulator.resets
-        with sky.database() as db:
+        assert me.rows.namespace in sky.sandboxes.simulator.resets
+        with sky.db.session() as db:
             assert db.get(Drone, me.rows.drone) is None

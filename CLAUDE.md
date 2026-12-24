@@ -46,6 +46,7 @@ Python: `uv run pytest` (per-package coverage floors: `scripts/coverage_floors.t
 - Push every check to the lowest test layer that can prove it. Which layer: `.claude/skills/choosing-tests/`.
 - Layers stay apart: integration tests call production functions with real Postgres, Redis or RabbitMQ and never send a request (except the simulator's, which drive its control API with the shared client); API-layer tests send requests through the `tests/client` client only (their own `skyhaul` fixture, never `tests/infra`), never call service code, never patch it and never write an endpoint path. Below E2E a test runs one Skyhaul service (except the MCP server's, which drive a simulator). Design and move plan: `docs/architecture/test-architecture.md`.
 - Web component tests: one test file per `.vue`, rendering only that component. Follow `.claude/skills/web-component-tests/`.
+- API-layer tests (`services/*/tests/api/`) and their fixtures: follow `.claude/skills/api-tests/`.
 - E2E tests, page objects, fixtures and all of `tests/infra`: follow `.claude/skills/e2e-tests/`.
 - Anything a user sees in `web/` (components, styles, status words, times, icons): follow `.claude/skills/ui-design/`. Shared parts and tokens only; `pnpm lint` (Stylelint) enforces colours, radius and font size.
 

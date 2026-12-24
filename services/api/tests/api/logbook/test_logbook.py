@@ -15,13 +15,13 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
-from typing import TYPE_CHECKING, Any, Literal
+from typing import Any, Literal
 
 import pytest
+from api_environment.skyhaul import Skyhaul, SkyhaulWithSandboxes
 from skyhaul_fleet_core.models import (
     Command,
     CommandStatus,
-    Drone,
     Mission,
     MissionEvent,
     MissionState,
@@ -35,9 +35,6 @@ from tests.client.client import SkyhaulApi
 from tests.client.domains.logs import Query
 from tests.client.models import CommandLogPage, MissionEventLogPage
 from tests.client.response import ApiResponse
-
-if TYPE_CHECKING:  # the fixtures' types; pytest finds the fixtures by name
-    from ..conftest import Skyhaul
 
 pytestmark = pytest.mark.integration
 
@@ -71,7 +68,7 @@ class Rows:
         """A drone in a fresh namespace, or in ``namespace``."""
         namespace = namespace or f"lg{secrets.token_hex(4)}"
         drone = f"{namespace}-d001"
-        self._add(Drone(id=drone, name="Log drone", home_lat=32.0, home_lon=34.8))
+        self._skyhaul.seed.add_drone(drone)
         return Seeded(drone, namespace, self._owner)
 
     def command(self, seeded: Seeded, created: datetime, **changes: Any) -> str:
@@ -110,7 +107,7 @@ class Rows:
         return event.id
 
     def _add(self, row: object) -> None:
-        with self._skyhaul.database() as db:
+        with self._skyhaul.db.session() as db:
             db.add(row)
             db.commit()
 
@@ -118,7 +115,7 @@ class Rows:
 @pytest.fixture
 def rows(skyhaul: Skyhaul) -> Rows:
     """Rows written as a staff user of their own (the logs show anyone's rows to the admin)."""
-    return Rows(skyhaul, skyhaul.actor(Role.DISPATCHER).user.id)
+    return Rows(skyhaul, skyhaul.new_actor(Role.DISPATCHER).user.id)
 
 
 def _read_log(
@@ -148,10 +145,10 @@ def test_an_unauthenticated_caller_is_401(skyhaul: Skyhaul, which: Which) -> Non
 @pytest.mark.parametrize("which", LISTS)
 @pytest.mark.parametrize("role", [Role.VIEWER, Role.DISPATCHER, Role.VISITOR])
 def test_every_role_but_admin_is_refused_with_403(
-    skyhaul_with_sandboxes: Skyhaul, role: Role, which: Which
+    skyhaul_with_sandboxes: SkyhaulWithSandboxes, role: Role, which: Which
 ) -> None:
     sky = skyhaul_with_sandboxes
-    api = sky.visitor().api if role is Role.VISITOR else sky.actor(role).api
+    api = sky.new_visitor().api if role is Role.VISITOR else sky.new_actor(role).api
 
     response = _read_log(api, which)
 
@@ -445,10 +442,10 @@ def test_events_of_a_removed_mission_are_never_listed(
 def own_sandbox(skyhaul: Skyhaul) -> Iterator[tuple[SkyhaulApi, str]]:
     """An admin with a RUNNING sandbox row of their own (no simulator: only tenancy reads
     it), stopped again after the test."""
-    admin = skyhaul.actor(Role.ADMIN)
-    namespace = skyhaul.add_sandbox(admin.user.id, SandboxState.RUNNING).namespace
+    admin = skyhaul.new_actor(Role.ADMIN)
+    namespace = skyhaul.seed.add_sandbox(admin.user.id, SandboxState.RUNNING).namespace
     yield admin.api, namespace
-    with skyhaul.database() as db:
+    with skyhaul.db.session() as db:
         db.execute(
             update(Sandbox).where(Sandbox.namespace == namespace).values(state=SandboxState.STOPPED)
         )
@@ -471,7 +468,7 @@ def test_another_users_sandbox_matches_nothing_even_when_asked_for_by_name(
     skyhaul: Skyhaul, admin: SkyhaulApi, rows: Rows
 ) -> None:
     # A sandbox namespace whose row names someone else as owner: not the admin's.
-    other = skyhaul.add_sandbox(skyhaul.actor(Role.VIEWER).user.id, SandboxState.STOPPED)
+    other = skyhaul.seed.add_sandbox(skyhaul.new_actor(Role.VIEWER).user.id, SandboxState.STOPPED)
     seeded = rows.drone(other.namespace)
     rows.command(seeded, at(0))
     mission = rows.mission(seeded)
