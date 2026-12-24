@@ -12,9 +12,9 @@ from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from http import HTTPStatus
-from typing import TYPE_CHECKING
 
 import pytest
+from api_environment.skyhaul import Skyhaul
 from skyhaul_api.config import Config
 from testcontainers.community.postgres import PostgresContainer
 from testcontainers.community.rabbitmq import RabbitMqContainer
@@ -25,9 +25,6 @@ from tests.client.domains.health import HealthApi
 from tests.client.models import Readiness, ReadinessChecks
 from tests.client.redaction import Secret
 from tests.client.response import ApiResponse
-
-if TYPE_CHECKING:  # the fixture's type; pytest finds the fixture by name
-    from ..conftest import Skyhaul
 
 pytestmark = pytest.mark.integration
 

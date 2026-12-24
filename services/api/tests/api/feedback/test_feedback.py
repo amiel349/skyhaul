@@ -10,16 +10,13 @@ from __future__ import annotations
 
 import uuid
 from http import HTTPStatus
-from typing import TYPE_CHECKING
 
 import pytest
+from api_environment.skyhaul import Skyhaul, SkyhaulWithSandboxes
 from skyhaul_fleet_core.models import Feedback, Role
 from sqlalchemy import inspect, select
 
 from tests.client.client import SkyhaulApi
-
-if TYPE_CHECKING:  # the fixtures' types; pytest finds the fixtures by name
-    from ..conftest import Skyhaul
 
 pytestmark = pytest.mark.integration
 
@@ -50,22 +47,22 @@ def _unique_message() -> str:
 
 def _sender(skyhaul: Skyhaul, role: Role) -> SkyhaulApi:
     """A new user of ``role``: a visit for a visitor, a sign-in for staff."""
-    return skyhaul.visitor().api if role is Role.VISITOR else skyhaul.actor(role).api
+    return skyhaul.new_visitor().api if role is Role.VISITOR else skyhaul.new_actor(role).api
 
 
 def _rows_in_database(skyhaul: Skyhaul, message: str) -> list[Feedback]:
-    with skyhaul.database() as db:
+    with skyhaul.db.session() as db:
         return list(db.scalars(select(Feedback).where(Feedback.message.contains(message))))
 
 
 def _newest(skyhaul: Skyhaul) -> uuid.UUID | None:
-    with skyhaul.database() as db:
+    with skyhaul.db.session() as db:
         return db.scalar(select(Feedback.id).order_by(Feedback.created_at.desc()).limit(1))
 
 
 @pytest.mark.parametrize("role", list(Role))
 def test_any_role_sends_feedback_and_it_is_stored(
-    skyhaul_with_sandboxes: Skyhaul, role: Role
+    skyhaul_with_sandboxes: SkyhaulWithSandboxes, role: Role
 ) -> None:
     skyhaul, message = skyhaul_with_sandboxes, _unique_message()
 
@@ -107,11 +104,11 @@ def test_invalid_feedback_is_a_422_and_is_not_stored(
 
 
 def test_the_row_keeps_the_context_and_nothing_that_identifies_the_sender(
-    skyhaul_with_sandboxes: Skyhaul,
+    skyhaul_with_sandboxes: SkyhaulWithSandboxes,
 ) -> None:
     skyhaul, message = skyhaul_with_sandboxes, _unique_message()
 
-    visitor = skyhaul.visitor()
+    visitor = skyhaul.new_visitor()
 
     # The answer's model allows no field the contract does not name (a user id, an email).
     sent = visitor.api.feedback.send({"message": message, "context": CONTEXT}).data
@@ -123,13 +120,13 @@ def test_the_row_keeps_the_context_and_nothing_that_identifies_the_sender(
     assert (row.route, row.app_version, row.copilot_mode, row.sandbox_state) == tuple(
         CONTEXT.values()
     )
-    with skyhaul.database() as db:
+    with skyhaul.db.session() as db:
         columns = {column["name"] for column in inspect(db.get_bind()).get_columns("feedback")}
     assert columns == COLUMNS
 
 
-def test_a_user_sends_at_most_three_an_hour(skyhaul_with_sandboxes: Skyhaul) -> None:
-    sender = skyhaul_with_sandboxes.visitor().api
+def test_a_user_sends_at_most_three_an_hour(skyhaul_with_sandboxes: SkyhaulWithSandboxes) -> None:
+    sender = skyhaul_with_sandboxes.new_visitor().api
     for _ in range(PER_USER_AN_HOUR):
         assert sender.feedback.send({"rating": 5}).status_code == HTTPStatus.CREATED
 
@@ -144,10 +141,10 @@ def test_an_address_sends_at_most_ten_a_day_whoever_sends(skyhaul: Skyhaul) -> N
     # Every user here is on 127.0.0.1. Each stays under their own three an hour, so the
     # eleventh is refused by the address's limit alone.
     for _ in range(3):
-        sender = skyhaul.actor(Role.VIEWER).api
+        sender = skyhaul.new_actor(Role.VIEWER).api
         for _ in range(3):
             assert sender.feedback.send({"rating": 5}).status_code == HTTPStatus.CREATED
-    last = skyhaul.actor(Role.VIEWER).api
+    last = skyhaul.new_actor(Role.VIEWER).api
     assert last.feedback.send({"rating": 5}).status_code == HTTPStatus.CREATED  # the tenth
 
     response = last.feedback.send({"rating": 5})
@@ -159,7 +156,7 @@ def test_an_address_sends_at_most_ten_a_day_whoever_sends(skyhaul: Skyhaul) -> N
 
 @pytest.mark.parametrize("role", [Role.VIEWER, Role.DISPATCHER, Role.VISITOR])
 def test_only_an_admin_may_list_or_delete_feedback(
-    skyhaul_with_sandboxes: Skyhaul, role: Role
+    skyhaul_with_sandboxes: SkyhaulWithSandboxes, role: Role
 ) -> None:
     skyhaul, message = skyhaul_with_sandboxes, _unique_message()
     sender = _sender(skyhaul, role)

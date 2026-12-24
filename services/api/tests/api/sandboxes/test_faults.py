@@ -12,9 +12,9 @@ from __future__ import annotations
 import uuid
 from datetime import timedelta
 from http import HTTPStatus
-from typing import TYPE_CHECKING
 
 import pytest
+from api_environment.skyhaul import SkyhaulWithSandboxes
 from skyhaul_fleet_core.models import AuditEntry, Sandbox, SandboxState
 from sqlalchemy import func, select, update
 
@@ -22,9 +22,6 @@ from tests.client.client import SkyhaulApi
 from tests.client.models import Sandbox as Run
 from tests.client.models import SandboxState as RunState
 from tests.client.models import Waypoint
-
-if TYPE_CHECKING:  # the fixtures' types; pytest finds the fixtures by name
-    from ..conftest import Skyhaul
 
 pytestmark = pytest.mark.integration
 
@@ -39,34 +36,34 @@ FAULTS_A_MINUTE = 6  # per sandbox
 MISSION_WRITES_A_MINUTE = 20  # per sandbox, renames included
 
 
-def _running_sandbox(skyhaul: Skyhaul, api: SkyhaulApi) -> Run:
+def _running_sandbox(skyhaul: SkyhaulWithSandboxes, api: SkyhaulApi) -> Run:
     """The caller's new one-drone sandbox, once it is RUNNING."""
     run = api.sandbox.start(drone_count=1).data
-    skyhaul.settle()
+    skyhaul.sandboxes.settle()
     current = api.sandbox.current().data
     assert (current.namespace, current.state) == (run.namespace, RunState.RUNNING)
     return current
 
 
-def _faults_sent(skyhaul: Skyhaul, drone_id: str) -> list[dict[str, object]]:
+def _faults_sent(skyhaul: SkyhaulWithSandboxes, drone_id: str) -> list[dict[str, object]]:
     """What the simulator was sent for ``drone_id`` (the module's fake is shared)."""
-    return [body for drone, body in skyhaul.simulator.faults if drone == drone_id]
+    return [body for drone, body in skyhaul.sandboxes.simulator.faults if drone == drone_id]
 
 
 def test_each_action_injects_its_fixed_fault_counts_as_activity_and_is_audited(
-    skyhaul_with_sandboxes: Skyhaul,
+    skyhaul_with_sandboxes: SkyhaulWithSandboxes,
 ) -> None:
     skyhaul = skyhaul_with_sandboxes
-    visitor = skyhaul.visitor()
+    visitor = skyhaul.new_visitor()
     run = _running_sandbox(skyhaul, visitor.api)
     (drone_id,) = run.drone_ids
-    skyhaul.idle_for(run.namespace, timedelta(minutes=5))
+    skyhaul.sandboxes.idle_for(run.namespace, timedelta(minutes=5))
 
     for action in ACTIONS:
         assert visitor.api.sandbox.fault(drone_id, action).status_code == HTTPStatus.ACCEPTED
 
     assert _faults_sent(skyhaul, drone_id) == list(SENT)
-    with skyhaul.database() as db:
+    with skyhaul.db.session() as db:
         idle = db.scalars(
             select(func.now() - Sandbox.last_activity_at).where(Sandbox.namespace == run.namespace)
         ).one()
@@ -88,9 +85,11 @@ def test_each_action_injects_its_fixed_fault_counts_as_activity_and_is_audited(
     ]
 
 
-def test_a_fault_for_another_visitors_drone_is_404(skyhaul_with_sandboxes: Skyhaul) -> None:
+def test_a_fault_for_another_visitors_drone_is_404(
+    skyhaul_with_sandboxes: SkyhaulWithSandboxes,
+) -> None:
     skyhaul = skyhaul_with_sandboxes
-    visitor, other = skyhaul.visitor(), skyhaul.visitor()
+    visitor, other = skyhaul.new_visitor(), skyhaul.new_visitor()
     _running_sandbox(skyhaul, visitor.api)
     (foreign,) = _running_sandbox(skyhaul, other.api).drone_ids
 
@@ -102,12 +101,14 @@ def test_a_fault_for_another_visitors_drone_is_404(skyhaul_with_sandboxes: Skyha
     assert _faults_sent(skyhaul, foreign) == []
 
 
-def test_a_fault_for_a_sandbox_that_is_stopping_is_404(skyhaul_with_sandboxes: Skyhaul) -> None:
+def test_a_fault_for_a_sandbox_that_is_stopping_is_404(
+    skyhaul_with_sandboxes: SkyhaulWithSandboxes,
+) -> None:
     skyhaul = skyhaul_with_sandboxes
-    visitor = skyhaul.visitor()
+    visitor = skyhaul.new_visitor()
     run = _running_sandbox(skyhaul, visitor.api)
     (drone_id,) = run.drone_ids
-    with skyhaul.database() as db:
+    with skyhaul.db.session() as db:
         db.execute(
             update(Sandbox)
             .where(Sandbox.namespace == run.namespace)
@@ -122,9 +123,11 @@ def test_a_fault_for_a_sandbox_that_is_stopping_is_404(skyhaul_with_sandboxes: S
     assert _faults_sent(skyhaul, drone_id) == []
 
 
-def test_an_unknown_action_is_422_and_reaches_nothing(skyhaul_with_sandboxes: Skyhaul) -> None:
+def test_an_unknown_action_is_422_and_reaches_nothing(
+    skyhaul_with_sandboxes: SkyhaulWithSandboxes,
+) -> None:
     skyhaul = skyhaul_with_sandboxes
-    visitor = skyhaul.visitor()
+    visitor = skyhaul.new_visitor()
     (drone_id,) = _running_sandbox(skyhaul, visitor.api).drone_ids
 
     response = visitor.api.sandbox.fault(drone_id, "GPS_DRIFT")
@@ -136,10 +139,10 @@ def test_an_unknown_action_is_422_and_reaches_nothing(skyhaul_with_sandboxes: Sk
 
 
 def test_six_faults_a_minute_per_sandbox_then_429_and_a_stop_clears_the_counter(
-    skyhaul_with_sandboxes: Skyhaul,
+    skyhaul_with_sandboxes: SkyhaulWithSandboxes,
 ) -> None:
     skyhaul = skyhaul_with_sandboxes
-    visitor = skyhaul.visitor()
+    visitor = skyhaul.new_visitor()
     run = _running_sandbox(skyhaul, visitor.api)
     (drone_id,) = run.drone_ids
 
@@ -151,17 +154,17 @@ def test_six_faults_a_minute_per_sandbox_then_429_and_a_stop_clears_the_counter(
     assert limited.error == "rate_limited"
     assert "retry-after" in limited.headers
     assert len(_faults_sent(skyhaul, drone_id)) == FAULTS_A_MINUTE
-    assert any(":faults" in key for key in skyhaul.sandbox_limits(run.namespace))
+    assert any(":faults" in key for key in skyhaul.redis.sandbox_limits(run.namespace))
     assert visitor.api.sandbox.stop().status_code == HTTPStatus.ACCEPTED
-    skyhaul.settle()
-    assert skyhaul.sandbox_limits(run.namespace) == []
+    skyhaul.sandboxes.settle()
+    assert skyhaul.redis.sandbox_limits(run.namespace) == []
 
 
 def test_a_sandbox_rename_is_counted_with_its_other_mission_writes_and_ends_429(
-    skyhaul_with_sandboxes: Skyhaul,
+    skyhaul_with_sandboxes: SkyhaulWithSandboxes,
 ) -> None:
     skyhaul = skyhaul_with_sandboxes
-    visitor = skyhaul.visitor()
+    visitor = skyhaul.new_visitor()
     (drone_id,) = _running_sandbox(skyhaul, visitor.api).drone_ids
     waypoint = Waypoint(lat=32.07, lon=34.8, altitude_m=30.0)
     planned = visitor.api.missions.create(drone_id, [waypoint], start=False).data.mission

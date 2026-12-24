@@ -21,17 +21,15 @@ import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import pytest
+from api_environment.skyhaul import Skyhaul, SkyhaulWithClock, SkyhaulWithSandboxes
 from skyhaul_fleet_core.models import Role, SandboxState
 
 from tests.client.actor import Actor
 from tests.client.client import VisitorSession
 from tests.client.events.listener import EventListener
-
-if TYPE_CHECKING:  # the fixtures' types; pytest finds the fixtures by name
-    from ..conftest import Skyhaul
 
 pytestmark = pytest.mark.integration
 
@@ -124,7 +122,7 @@ def _data(event: str, namespace: str, marker: str) -> dict[str, object]:
 
 def _publish_all(skyhaul: Skyhaul, namespace: str, marker: str, *, sandbox: bool = False) -> None:
     for event in (*ALL_EVENTS, SANDBOX_UPDATED) if sandbox else ALL_EVENTS:
-        skyhaul.publish(event, _data(event, namespace, marker))
+        skyhaul.events.publish(event, _data(event, namespace, marker))
 
 
 def _fence(skyhaul: Skyhaul, listeners: Mapping[EventListener, str]) -> None:
@@ -132,7 +130,7 @@ def _fence(skyhaul: Skyhaul, listeners: Mapping[EventListener, str]) -> None:
     every event published earlier has then arrived or never will."""
     marker = _marker()
     for namespace in set(listeners.values()):
-        skyhaul.publish("drone.state", _data("drone.state", namespace, marker))
+        skyhaul.events.publish("drone.state", _data("drone.state", namespace, marker))
     for listener, namespace in listeners.items():
         listener.wait_for(
             "drone.state",
@@ -168,56 +166,57 @@ def _token(who: Actor | VisitorSession) -> dict[str, str]:
 def test_connect_is_refused_without_a_valid_token_in_the_auth_payload(
     skyhaul: Skyhaul, auth: str, query: str
 ) -> None:
-    valid = _token(skyhaul.actor(Role.ADMIN))["token"]
+    valid = _token(skyhaul.new_actor(Role.ADMIN))["token"]
     sent = {"none": None, "forged": {"token": "not-a-jwt"}, "valid": {"token": valid}}[auth]
 
-    assert skyhaul.refusal(sent, query.format(valid=valid)) == "unauthorized"
+    assert skyhaul.events.refusal(sent, query.format(valid=valid)) == "unauthorized"
 
 
-def test_an_expired_token_is_refused_with_token_expired(skyhaul_with_clock: Skyhaul) -> None:
+def test_an_expired_token_is_refused_with_token_expired(
+    skyhaul_with_clock: SkyhaulWithClock,
+) -> None:
     skyhaul = skyhaul_with_clock
-    admin = skyhaul.actor(Role.ADMIN)
-    assert skyhaul.clock is not None
+    admin = skyhaul.new_actor(Role.ADMIN)
 
     skyhaul.clock.advance((TOKEN_TTL + timedelta(seconds=5)).total_seconds())
 
-    assert skyhaul.refusal(_token(admin)) == "token_expired"
+    assert skyhaul.events.refusal(_token(admin)) == "token_expired"
 
 
 def test_a_disabled_user_cannot_connect(skyhaul: Skyhaul) -> None:
-    dispatcher = skyhaul.actor(Role.DISPATCHER)
+    dispatcher = skyhaul.new_actor(Role.DISPATCHER)
 
-    admin = skyhaul.actor(Role.ADMIN).api
+    admin = skyhaul.new_actor(Role.ADMIN).api
     assert admin.users.deactivate(dispatcher.user.id).status_code == HTTPStatus.OK
 
-    assert skyhaul.refusal(_token(dispatcher)) == "unauthorized"
+    assert skyhaul.events.refusal(_token(dispatcher)) == "unauthorized"
 
 
 def test_a_visitor_without_a_sandbox_is_refused_with_sandbox_required(
-    skyhaul_with_sandboxes: Skyhaul,
+    skyhaul_with_sandboxes: SkyhaulWithSandboxes,
 ) -> None:
-    visitor = skyhaul_with_sandboxes.visitor()
+    visitor = skyhaul_with_sandboxes.new_visitor()
 
-    assert skyhaul_with_sandboxes.refusal(_token(visitor)) == "sandbox_required"
+    assert skyhaul_with_sandboxes.events.refusal(_token(visitor)) == "sandbox_required"
 
 
 def test_a_sandbox_reaches_only_its_owner_and_staff_get_the_fleet_outside_sandboxes(
-    skyhaul_with_sandboxes: Skyhaul,
+    skyhaul_with_sandboxes: SkyhaulWithSandboxes,
 ) -> None:
     """#111: no staff socket gets another user's sandbox events (sandbox.updated and
     alert.removed included); an admin gets their own sandbox's in its room."""
     skyhaul = skyhaul_with_sandboxes
-    visitor_a, visitor_b = skyhaul.visitor(), skyhaul.visitor()
-    admin, dispatcher, viewer = (skyhaul.actor(role) for role in reversed(STAFF_ROLES))
+    visitor_a, visitor_b = skyhaul.new_visitor(), skyhaul.new_visitor()
+    admin, dispatcher, viewer = (skyhaul.new_actor(role) for role in reversed(STAFF_ROLES))
     ns_a, ns_b, ns_c = (
-        skyhaul.add_sandbox(owner.user.id, SandboxState.RUNNING).namespace
+        skyhaul.seed.add_sandbox(owner.user.id, SandboxState.RUNNING).namespace
         for owner in (visitor_a, visitor_b, admin)
     )
     staff = _staff_namespace()
     every = [_drone(namespace) for namespace in (ns_a, ns_b, ns_c, staff)]
-    a, b = skyhaul.listen(visitor_a, *every), skyhaul.listen(visitor_b, *every)
+    a, b = skyhaul.events.listen(visitor_a, *every), skyhaul.events.listen(visitor_b, *every)
     of_admin, of_dispatcher, of_viewer = (
-        skyhaul.listen(who, *every) for who in (admin, dispatcher, viewer)
+        skyhaul.events.listen(who, *every) for who in (admin, dispatcher, viewer)
     )
     of = {namespace: _marker() for namespace in (ns_a, ns_b, ns_c, staff)}
 
@@ -251,7 +250,9 @@ def test_events_reach_rooms_by_role_and_commands_only_dispatchers_and_admins(
     skyhaul: Skyhaul,
 ) -> None:
     staff = _staff_namespace()
-    listeners = {role: skyhaul.listen(skyhaul.actor(role), _drone(staff)) for role in STAFF_ROLES}
+    listeners = {
+        role: skyhaul.events.listen(skyhaul.new_actor(role), _drone(staff)) for role in STAFF_ROLES
+    }
     marker = _marker()
 
     _publish_all(skyhaul, staff, marker)
@@ -269,7 +270,7 @@ def test_client_events_are_ignored_and_a_viewer_cannot_join_the_command_rooms(
     skyhaul: Skyhaul,
 ) -> None:
     staff = _staff_namespace()
-    viewer = skyhaul.listen(skyhaul.actor(Role.VIEWER), _drone(staff))
+    viewer = skyhaul.events.listen(skyhaul.new_actor(Role.VIEWER), _drone(staff))
     for room in ("role:dispatcher", "role:admin", "ns:sbother"):
         viewer.emit("join", {"room": room})
         viewer.emit("join_room", room)
@@ -279,8 +280,8 @@ def test_client_events_are_ignored_and_a_viewer_cannot_join_the_command_rooms(
     # A payload naming a room does not redirect the emit either.
     command = {**_data("command.updated", staff, marker), "room": "all", "to": "all"}
 
-    skyhaul.publish("command.updated", command)
-    skyhaul.publish("drone.state", _data("drone.state", staff, marker))
+    skyhaul.events.publish("command.updated", command)
+    skyhaul.events.publish("drone.state", _data("drone.state", staff, marker))
     _fence(skyhaul, {viewer: staff})
 
     assert _seen(viewer, staff, marker) == ["drone.state"]
@@ -289,20 +290,19 @@ def test_client_events_are_ignored_and_a_viewer_cannot_join_the_command_rooms(
 
 
 def test_the_sweep_disconnects_expired_tokens_and_disabled_users(
-    skyhaul_with_sweep: Skyhaul,
+    skyhaul_with_sweep: SkyhaulWithClock,
 ) -> None:
     skyhaul = skyhaul_with_sweep
-    assert skyhaul.clock is not None
     staff = _staff_namespace()
-    short = skyhaul.listen(skyhaul.actor(Role.VIEWER), _drone(staff))
+    short = skyhaul.events.listen(skyhaul.new_actor(Role.VIEWER), _drone(staff))
     short.allow_disconnect()
     # The rest sign in ten minutes later, so their tokens outlive the first one.
     skyhaul.clock.advance(timedelta(minutes=10).total_seconds())
-    admin = skyhaul.actor(Role.ADMIN)
-    disabled_user = skyhaul.actor(Role.DISPATCHER)
-    disabled = skyhaul.listen(disabled_user, _drone(staff))
+    admin = skyhaul.new_actor(Role.ADMIN)
+    disabled_user = skyhaul.new_actor(Role.DISPATCHER)
+    disabled = skyhaul.events.listen(disabled_user, _drone(staff))
     disabled.allow_disconnect()
-    steady = skyhaul.listen(skyhaul.actor(Role.VIEWER), _drone(staff))
+    steady = skyhaul.events.listen(skyhaul.new_actor(Role.VIEWER), _drone(staff))
 
     assert admin.api.users.deactivate(disabled_user.user.id).status_code == HTTPStatus.OK
     skyhaul.clock.advance(timedelta(minutes=5, seconds=1).total_seconds())  # past the first
@@ -311,25 +311,25 @@ def test_the_sweep_disconnects_expired_tokens_and_disabled_users(
     disabled.wait_disconnected()
     assert steady.connected
     # A reconnect authenticates again.
-    assert skyhaul.refusal(_token(disabled_user)) == "unauthorized"
+    assert skyhaul.events.refusal(_token(disabled_user)) == "unauthorized"
 
 
 def test_new_simulation_disconnects_the_visitors_socket_and_it_rejoins_the_new_room(
-    skyhaul_with_sandboxes: Skyhaul,
+    skyhaul_with_sandboxes: SkyhaulWithSandboxes,
 ) -> None:
     """The real disconnect (#83 helper, #85 caller): a restart ends the socket's room."""
     skyhaul = skyhaul_with_sandboxes
-    visitor = skyhaul.visitor()
+    visitor = skyhaul.new_visitor()
     old = visitor.api.sandbox.start(drone_count=1).data.namespace
-    skyhaul.settle()
-    first = skyhaul.listen(visitor, _drone(old))
+    skyhaul.sandboxes.settle()
+    first = skyhaul.events.listen(visitor, _drone(old))
     first.allow_disconnect()
 
     new = visitor.api.sandbox.start(drone_count=1).data.namespace
 
     first.wait_disconnected()
-    skyhaul.settle()
-    second = skyhaul.listen(visitor, _drone(old), _drone(new))
+    skyhaul.sandboxes.settle()
+    second = skyhaul.events.listen(visitor, _drone(old), _drone(new))
     of_old, of_new = _marker(), _marker()
     _publish_all(skyhaul, old, of_old)
     _publish_all(skyhaul, new, of_new)
@@ -339,18 +339,18 @@ def test_new_simulation_disconnects_the_visitors_socket_and_it_rejoins_the_new_r
 
 
 def test_an_admins_socket_follows_their_own_start_and_restart_without_a_disconnect(
-    skyhaul_with_sandboxes: Skyhaul,
+    skyhaul_with_sandboxes: SkyhaulWithSandboxes,
 ) -> None:
     """#111: an admin's socket is moved, never disconnected: from no sandbox room into the
     first one, then into the restart's, and it gets every sandbox.updated of their own runs
     (STARTING included) and nothing of the old room afterwards."""
     skyhaul = skyhaul_with_sandboxes
-    admin = skyhaul.actor(Role.ADMIN)
-    listener = skyhaul.listen(admin, every_sandbox=True)
+    admin = skyhaul.new_actor(Role.ADMIN)
+    listener = skyhaul.events.listen(admin, every_sandbox=True)
     first = admin.api.sandbox.start(drone_count=1).data.namespace
-    skyhaul.settle()
+    skyhaul.sandboxes.settle()
     second = admin.api.sandbox.start(drone_count=1).data.namespace
-    skyhaul.settle()
+    skyhaul.sandboxes.settle()
 
     late = _marker()
     _publish_all(skyhaul, first, late)

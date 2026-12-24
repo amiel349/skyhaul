@@ -13,10 +13,10 @@ import secrets
 import uuid
 from collections.abc import Iterator
 from http import HTTPStatus
-from typing import TYPE_CHECKING
 
 import jwt
 import pytest
+from api_environment.skyhaul import Skyhaul
 from skyhaul_fleet_core.models import AuditEntry, Role, User
 from sqlalchemy import func, select
 
@@ -25,9 +25,6 @@ from tests.client.client import SkyhaulApi
 from tests.client.models import GeoPoint, StaffRole
 from tests.client.redaction import PLACEHOLDER, Secret
 from tests.client.transport import StaticToken
-
-if TYPE_CHECKING:  # the fixture's type; pytest finds the fixture by name
-    from ..conftest import Skyhaul
 
 pytestmark = pytest.mark.integration
 
@@ -45,12 +42,12 @@ def _new_email() -> str:
 
 
 def _last_audit_id(skyhaul: Skyhaul) -> int:
-    with skyhaul.database() as db:
+    with skyhaul.db.session() as db:
         return db.scalar(select(func.coalesce(func.max(AuditEntry.id), 0))) or 0
 
 
 def _audit_since(skyhaul: Skyhaul, first_id: int, action: str) -> list[AuditEntry]:
-    with skyhaul.database() as db:
+    with skyhaul.db.session() as db:
         statement = (
             select(AuditEntry)
             .where(AuditEntry.id > first_id, AuditEntry.action == action)
@@ -62,7 +59,7 @@ def _audit_since(skyhaul: Skyhaul, first_id: int, action: str) -> list[AuditEntr
 def test_login_returns_a_15_minute_token_for_the_user_and_me_returns_the_caller(
     skyhaul: Skyhaul, anonymous: SkyhaulApi
 ) -> None:
-    credentials = skyhaul.credentials(skyhaul.add_user(Role.DISPATCHER))
+    credentials = skyhaul.seed.add_user(Role.DISPATCHER)
 
     response = anonymous.auth.login(credentials.email, credentials.password)
 
@@ -76,7 +73,7 @@ def test_login_returns_a_15_minute_token_for_the_user_and_me_returns_the_caller(
     assert claims["exp"] - claims["iat"] == result.expires_in == TOKEN_TTL_S
     me = skyhaul.sessions.acting_with(StaticToken(token)).users.me().data
     assert me == result.user
-    with skyhaul.database() as db:
+    with skyhaul.db.session() as db:
         stored = db.scalar(select(User.password_hash).where(User.id == uuid.UUID(me.id)))
     assert stored is not None
     assert stored.startswith("$argon2id$")
@@ -88,7 +85,7 @@ def test_a_wrong_password_and_an_unknown_email_get_the_same_401(
     skyhaul: Skyhaul, anonymous: SkyhaulApi
 ) -> None:
     """So nobody learns which emails exist. The same work on both: test_login_units.py."""
-    email = skyhaul.add_user(Role.VIEWER)
+    email = skyhaul.seed.add_user(Role.VIEWER).email
 
     wrong_password = anonymous.auth.login(email, skyhaul.redactor.secret("not-the-password"))
     unknown_email = anonymous.auth.login(_new_email(), skyhaul.redactor.secret("whatever-x"))
@@ -103,7 +100,7 @@ def test_a_wrong_password_and_an_unknown_email_get_the_same_401(
 def test_an_empty_or_too_long_password_is_422(
     skyhaul: Skyhaul, anonymous: SkyhaulApi, password: str
 ) -> None:
-    email = skyhaul.add_user(Role.VIEWER)
+    email = skyhaul.seed.add_user(Role.VIEWER).email
 
     response = anonymous.auth.login(email, Secret(password))
 
@@ -115,7 +112,7 @@ def test_an_empty_or_too_long_password_is_422(
 def test_login_answers_429_with_retry_after_after_5_tries_of_one_email_and_audits_each_try(
     skyhaul: Skyhaul, anonymous: SkyhaulApi
 ) -> None:
-    credentials = skyhaul.credentials(skyhaul.add_user(Role.VIEWER))
+    credentials = skyhaul.seed.add_user(Role.VIEWER)
     wrong = skyhaul.redactor.secret(secrets.token_urlsafe(12))
     first_id = _last_audit_id(skyhaul)
 
@@ -160,7 +157,7 @@ def test_login_answers_429_after_20_tries_from_one_address_across_emails(
 
 
 def test_a_tampered_token_is_401(skyhaul: Skyhaul) -> None:
-    token = skyhaul.actor(Role.ADMIN).token.bearer().reveal()
+    token = skyhaul.new_actor(Role.ADMIN).token.bearer().reveal()
     tampered = token[:-2] + ("BB" if token.endswith("AA") else "AA")
     stranger = skyhaul.sessions.acting_with(StaticToken(skyhaul.redactor.secret(tampered)))
 
@@ -171,10 +168,10 @@ def test_a_tampered_token_is_401(skyhaul: Skyhaul) -> None:
 
 
 def test_a_demotion_applies_to_the_next_request(skyhaul: Skyhaul) -> None:
-    admin = skyhaul.actor(Role.ADMIN)
+    admin = skyhaul.new_actor(Role.ADMIN)
     assert admin.api.users.list().status_code == HTTPStatus.OK
 
-    with skyhaul.database() as db:
+    with skyhaul.db.session() as db:
         db.get_one(User, uuid.UUID(admin.user.id)).role = Role.VIEWER
         db.commit()
 
@@ -185,10 +182,10 @@ def test_a_demotion_applies_to_the_next_request(skyhaul: Skyhaul) -> None:
 
 
 def test_a_deactivation_applies_to_the_next_request(skyhaul: Skyhaul) -> None:
-    viewer = skyhaul.actor(Role.VIEWER)
+    viewer = skyhaul.new_actor(Role.VIEWER)
     assert viewer.api.drones.list().status_code == HTTPStatus.OK
 
-    with skyhaul.database() as db:
+    with skyhaul.db.session() as db:
         db.get_one(User, uuid.UUID(viewer.user.id)).is_active = False
         db.commit()
 
@@ -220,7 +217,7 @@ def test_a_user_cannot_be_created_as_a_visitor(skyhaul: Skyhaul, admin: SkyhaulA
 
 
 def test_a_user_cannot_be_changed_into_a_visitor(skyhaul: Skyhaul, admin: SkyhaulApi) -> None:
-    viewer = skyhaul.actor(Role.VIEWER)
+    viewer = skyhaul.new_actor(Role.VIEWER)
 
     response = admin.users.update(viewer.user.id, body={"role": "visitor"})
 
@@ -242,7 +239,7 @@ def test_an_email_can_be_used_only_once(skyhaul: Skyhaul, admin: SkyhaulApi) -> 
 
 
 def test_creating_and_updating_a_user_is_audited_with_the_request(skyhaul: Skyhaul) -> None:
-    admin = skyhaul.actor(Role.ADMIN)
+    admin = skyhaul.new_actor(Role.ADMIN)
     password = skyhaul.redactor.secret(secrets.token_urlsafe(16))
 
     skyhaul.log.clear()
@@ -256,7 +253,7 @@ def test_creating_and_updating_a_user_is_audited_with_the_request(skyhaul: Skyha
     assert created.status_code == HTTPStatus.CREATED
     assert updated.status_code == HTTPStatus.OK
     assert (updated.data.role, updated.data.is_active) == ("dispatcher", False)
-    with skyhaul.database() as db:
+    with skyhaul.db.session() as db:
         statement = select(AuditEntry).where(AuditEntry.target_id == user_id)
         entries = {entry.action: entry for entry in db.scalars(statement)}
     assert {str(entry.actor_user_id) for entry in entries.values()} == {admin.user.id}
@@ -283,7 +280,7 @@ def test_the_audit_log_is_listed_newest_first(skyhaul: Skyhaul, admin: SkyhaulAp
 def test_no_token_or_password_reaches_the_logs_or_an_error_body(
     skyhaul: Skyhaul, anonymous: SkyhaulApi, caplog: pytest.LogCaptureFixture
 ) -> None:
-    viewer = skyhaul.actor(Role.VIEWER)
+    viewer = skyhaul.new_actor(Role.VIEWER)
     token = viewer.token.bearer().reveal()
     wrong = skyhaul.redactor.secret(secrets.token_urlsafe(16))
     caplog.set_level(logging.DEBUG)
@@ -318,8 +315,8 @@ def test_no_token_or_password_reaches_the_logs_or_an_error_body(
 def only_active_admin(skyhaul: Skyhaul) -> Iterator[Actor]:
     """A new admin, with every other admin deactivated until the test is over, also a failed
     one."""
-    admin = skyhaul.actor(Role.ADMIN)
-    with skyhaul.database() as db:
+    admin = skyhaul.new_actor(Role.ADMIN)
+    with skyhaul.db.session() as db:
         others = list(
             db.scalars(
                 select(User).where(
@@ -331,7 +328,7 @@ def only_active_admin(skyhaul: Skyhaul) -> Iterator[Actor]:
             other.is_active = False
         db.commit()
     yield admin
-    with skyhaul.database() as db:
+    with skyhaul.db.session() as db:
         for other in others:
             db.get_one(User, other.id).is_active = True
         db.commit()
@@ -350,7 +347,7 @@ def test_the_last_active_admin_cannot_be_demoted_or_deactivated(
     assert deactivated.status_code == HTTPStatus.CONFLICT
     assert deactivated.error == "last_admin"
 
-    skyhaul.add_user(Role.ADMIN)  # no longer the last one
+    skyhaul.seed.add_user(Role.ADMIN)  # no longer the last one
     response = admin.api.users.update(admin.user.id, role=StaffRole.VIEWER)
     assert response.status_code == HTTPStatus.OK
     assert response.data.role == "viewer"

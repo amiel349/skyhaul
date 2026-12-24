@@ -8,17 +8,14 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
-from typing import TYPE_CHECKING
 
 import pytest
-from skyhaul_fleet_core.models import AuditEntry, Drone, Role, Telemetry
+from api_environment.skyhaul import Skyhaul
+from skyhaul_fleet_core.models import AuditEntry, Role, Telemetry
 from sqlalchemy import select
 
 from tests.client.client import SkyhaulApi
 from tests.client.models import GeoPoint
-
-if TYPE_CHECKING:  # the fixture's type; pytest finds the fixture by name
-    from ..conftest import Skyhaul
 
 pytestmark = pytest.mark.integration
 
@@ -33,10 +30,8 @@ def _new_id(prefix: str) -> str:
 def _drone_with_telemetry(skyhaul: Skyhaul, count: int) -> str:
     """A drone with ``count`` stored messages, one a second from ``T0``: BATTERY on even
     seconds, POSITION on odd ones. Written as the ingestor would store them."""
-    drone_id = _new_id("tl")
-    with skyhaul.database() as db:
-        db.add(Drone(id=drone_id, name="T", home_lat=32.0, home_lon=34.8))
-        db.flush()
+    drone_id = skyhaul.seed.add_drone()
+    with skyhaul.db.session() as db:
         for i in range(count):
             db.add(
                 Telemetry(
@@ -87,7 +82,7 @@ def test_a_removed_drone_is_gone_and_its_id_is_never_reused(
     again = admin.drones.register(drone_id, "Test drone", HOME)
     assert again.status_code == HTTPStatus.CONFLICT
     assert again.error == "drone_id_taken"
-    with skyhaul.database() as db:
+    with skyhaul.db.session() as db:
         audited = db.scalars(
             select(AuditEntry.action)
             .where(AuditEntry.target_id == drone_id)
@@ -114,7 +109,7 @@ def test_registration_refuses_a_trailing_newline_id_and_lon_180(
 
 @pytest.mark.parametrize("role", [Role.VIEWER, Role.ADMIN])
 def test_reading_an_unknown_drone_is_a_404(skyhaul: Skyhaul, role: Role) -> None:
-    response = skyhaul.actor(role).api.drones.get("no-such-drone")
+    response = skyhaul.new_actor(role).api.drones.get("no-such-drone")
 
     assert response.status_code == HTTPStatus.NOT_FOUND
     assert response.error == "not_found"
@@ -131,7 +126,7 @@ def test_removing_an_unknown_drone_is_a_404(admin: SkyhaulApi) -> None:
 def test_every_role_reads_telemetry_newest_first(skyhaul: Skyhaul, role: Role) -> None:
     drone_id = _drone_with_telemetry(skyhaul, 3)
 
-    response = skyhaul.actor(role).api.drones.telemetry(drone_id)
+    response = skyhaul.new_actor(role).api.drones.telemetry(drone_id)
 
     assert response.status_code == HTTPStatus.OK
     assert [item.payload["i"] for item in response.data.items] == [2, 1, 0]
@@ -199,7 +194,7 @@ def test_the_drone_list_and_detail_carry_the_redis_latest_state(
         "link": "UP",
         "ts": "2026-11-25T10:00:00.000Z",
     }
-    skyhaul.set_live_state(with_state, fields)
+    skyhaul.redis.set_live_state(with_state, fields)
 
     states = {d.id: d.state for d in viewer.drones.list(limit=200).data.items}
     detail = viewer.drones.get(with_state).data

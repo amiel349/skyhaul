@@ -7,18 +7,17 @@ import secrets
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager
 from http import HTTPStatus
-from typing import TYPE_CHECKING
 
+import httpx
 import pytest
+from api_environment.skyhaul import Skyhaul
 from skyhaul_api.config import Config
 from skyhaul_fleet_core.models import AuditEntry, Role, User
 from sqlalchemy import select
 from stack_support import Stack
 
+from tests.client.client import ApiSessions
 from tests.client.redaction import Secret
-
-if TYPE_CHECKING:  # the fixture's type; pytest finds the fixture by name
-    from ..conftest import Skyhaul
 
 pytestmark = pytest.mark.integration
 
@@ -36,12 +35,13 @@ def skyhaul_at_the_edge(
 
 def failed_login_ip(skyhaul: Skyhaul, forwarded: Mapping[str, str]) -> str | None:
     """The address the audit log keeps for a wrong password sent with the ``forwarded`` headers."""
-    email = skyhaul.add_user(Role.VIEWER)
-    with skyhaul.sessions_sending(forwarded) as sessions:
-        response = sessions.anonymous().auth.login(email, Secret("not-the-password"))
+    email = skyhaul.seed.add_user(Role.VIEWER).email
+    with httpx.Client(base_url=skyhaul.url, headers=dict(forwarded)) as client:
+        behind_nginx = ApiSessions(client, skyhaul.log, skyhaul.redactor).anonymous()
+        response = behind_nginx.auth.login(email, Secret("not-the-password"))
     assert response.status_code == HTTPStatus.UNAUTHORIZED
     assert response.error == "invalid_credentials"
-    with skyhaul.database() as db:
+    with skyhaul.db.session() as db:
         user_id = db.scalars(select(User.id).where(User.email == email)).one()
         ip = db.scalars(
             select(AuditEntry.ip).filter_by(

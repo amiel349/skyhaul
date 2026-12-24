@@ -12,9 +12,9 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
-from typing import TYPE_CHECKING
 
 import pytest
+from api_environment.skyhaul import Skyhaul, SkyhaulWithClock
 from skyhaul_fleet_core.models import AuditEntry, RefreshToken, Role, User
 from sqlalchemy import func, select, update
 
@@ -24,9 +24,6 @@ from tests.client.models import SessionResult
 from tests.client.redaction import Secret
 from tests.client.response import ApiResponse
 from tests.client.transport import StaticToken
-
-if TYPE_CHECKING:  # the fixture's type; pytest finds the fixture by name
-    from ..conftest import Skyhaul
 
 pytestmark = pytest.mark.integration
 
@@ -41,7 +38,7 @@ NO_SESSION = KeptSession(Secret(""), Secret(""))
 
 
 def _sign_in_new_user(skyhaul: Skyhaul, role: Role = Role.VIEWER) -> ApiResponse[SessionResult]:
-    credentials = skyhaul.credentials(skyhaul.add_user(role))
+    credentials = skyhaul.seed.add_user(role)
     response = skyhaul.sessions.anonymous().auth.login(credentials.email, credentials.password)
     _hide_from_reports(skyhaul, response)
     return response
@@ -76,18 +73,18 @@ def _with_csrf(session: KeptSession, csrf: str) -> KeptSession:
 
 
 def _stored_sessions(skyhaul: Skyhaul, user_id: str) -> list[RefreshToken]:
-    with skyhaul.database() as db:
+    with skyhaul.db.session() as db:
         statement = select(RefreshToken).where(RefreshToken.user_id == uuid.UUID(user_id))
         return list(db.scalars(statement))
 
 
 def _last_audit_id(skyhaul: Skyhaul) -> int:
-    with skyhaul.database() as db:
+    with skyhaul.db.session() as db:
         return db.scalar(select(func.coalesce(func.max(AuditEntry.id), 0))) or 0
 
 
 def _audit_since(skyhaul: Skyhaul, first_id: int) -> list[AuditEntry]:
-    with skyhaul.database() as db:
+    with skyhaul.db.session() as db:
         statement = select(AuditEntry).where(AuditEntry.id > first_id).order_by(AuditEntry.id)
         return list(db.scalars(statement))
 
@@ -151,10 +148,9 @@ def test_a_refresh_token_used_twice_within_the_grace_window_is_409(
 
 
 def test_a_replay_after_the_grace_window_revokes_every_token_of_the_session(
-    skyhaul_with_clock: Skyhaul,
+    skyhaul_with_clock: SkyhaulWithClock,
 ) -> None:
     skyhaul = skyhaul_with_clock
-    assert skyhaul.clock is not None
     login = _sign_in_new_user(skyhaul)
     user_id = login.data.user.id
     stolen = kept_session(login)
@@ -193,10 +189,9 @@ def test_a_refresh_with_a_missing_or_wrong_csrf_token_is_403_and_spends_nothing(
 
 
 def test_an_access_token_stops_working_when_the_apps_clock_passes_its_expiry(
-    skyhaul_with_clock: Skyhaul,
+    skyhaul_with_clock: SkyhaulWithClock,
 ) -> None:
     skyhaul = skyhaul_with_clock
-    assert skyhaul.clock is not None
     refreshed = _refresh(skyhaul, kept_session(_sign_in_new_user(skyhaul)))
     token = StaticToken(Secret(refreshed.data.access_token.get_secret_value()))
     users = skyhaul.sessions.acting_with(token).users
@@ -230,7 +225,7 @@ def test_an_expired_or_revoked_session_is_401_and_clears_both_cookies(
     login = _sign_in_new_user(skyhaul)
     user_id = uuid.UUID(login.data.user.id)
     a_second_ago = datetime.now(UTC) - timedelta(seconds=1)
-    with skyhaul.database() as db:
+    with skyhaul.db.session() as db:
         of_the_user = update(RefreshToken).where(RefreshToken.user_id == user_id)
         db.execute(of_the_user.values({column: a_second_ago}))
         db.commit()
@@ -247,7 +242,7 @@ def test_a_refresh_of_an_inactive_user_is_401_and_revokes_the_session(
 ) -> None:
     login = _sign_in_new_user(skyhaul)
     user_id = login.data.user.id
-    with skyhaul.database() as db:
+    with skyhaul.db.session() as db:
         db.get_one(User, uuid.UUID(user_id)).is_active = False
         db.commit()
 

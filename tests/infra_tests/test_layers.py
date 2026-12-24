@@ -6,7 +6,8 @@
 - tests/e2e/ui/infra, the browser layer, builds on the core and on itself, never on a suite;
 - tests/client, the one HTTP client (ADR 0028), imports no other test package, no browser and no
   service, so the API layer can use it without reaching the E2E framework;
-- the API layer (services/*/tests/api) imports nothing from tests/infra or the browser layer.
+- the API layer (services/*/tests/api, api_environment) imports nothing from tests/infra or the
+  browser layer.
 
 A browser in an API test is a type error: there ``skyhaul`` is the core ``Skyhaul``, with no
 ``ui`` (tests/e2e/ui/infra/facade.py)."""
@@ -39,6 +40,7 @@ RULES: dict[str, tuple[str, ...]] = {
     "tests/e2e/ui/infra": ("tests.e2e.api", "tests.canary", "tests.e2e.ui"),
     "tests/client": (*E2E, *BROWSER, *SERVICES),
     "services/api/tests/api": (*E2E, *BROWSER),
+    "services/api/tests/api_environment": (*E2E, *BROWSER),
     "services/copilot/tests/api": (*E2E, *BROWSER),
     "services/drone_sim/tests/api": (*E2E, *BROWSER),
 }
@@ -100,8 +102,8 @@ API_LAYER_TESTS_MAY_IMPORT = frozenset(
     }
 )
 """From a service, an API-layer test file takes the app and its config, and the models as data:
-exactly these modules, not what is below them. The ``skyhaul`` fixture in ``conftest.py`` may
-take more: what starts and stops the app."""
+exactly these modules, not what is below them. ``api_environment``, which the ``skyhaul``
+fixtures are built from, may take more: what starts and stops the app."""
 
 
 def service_imports_beyond_the_app(source: str) -> set[str]:

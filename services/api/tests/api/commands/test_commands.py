@@ -14,19 +14,17 @@ import secrets
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from http import HTTPStatus
-from typing import TYPE_CHECKING
 
 import pytest
+from api_environment.broker import BrokerListener
+from api_environment.skyhaul import Skyhaul
 from skyhaul_api.config import Config
-from skyhaul_fleet_core.models import AuditEntry, Command, Drone, Role
+from skyhaul_fleet_core.models import AuditEntry, Command, Role
 from sqlalchemy import select
 from stack_support import Stack
 
 from tests.client.client import SkyhaulApi
 from tests.client.models import CommandStatus, GeoPoint
-
-if TYPE_CHECKING:  # the fixtures' types; pytest finds the fixtures by name
-    from ..conftest import BrokerListener, Skyhaul
 
 pytestmark = pytest.mark.integration
 
@@ -34,33 +32,19 @@ NEARBY = GeoPoint(lat=32.002, lon=34.8)
 GOTO = {"lat": 32.0, "lon": 34.8, "altitude_m": 30}
 
 
-def _add_drone(skyhaul: Skyhaul) -> str:
-    """A registered drone of its own namespace (no simulator flies it)."""
-    drone_id = f"c{secrets.token_hex(3)}-d001"
-    with skyhaul.database() as db:
-        db.add(Drone(id=drone_id, name="Test drone", home_lat=32.0, home_lon=34.8))
-        db.commit()
-    return drone_id
-
-
-@pytest.fixture
-def drone_id(skyhaul: Skyhaul) -> str:
-    return _add_drone(skyhaul)
-
-
 def _unknown_drone_id() -> str:
     return f"m{secrets.token_hex(3)}-d001"
 
 
 def _stored_commands(skyhaul: Skyhaul, drone_id: str) -> list[Command]:
-    with skyhaul.database() as db:
+    with skyhaul.db.session() as db:
         return list(db.scalars(select(Command).where(Command.drone_id == drone_id)))
 
 
 def test_a_sent_command_is_stored_audited_and_published_under_the_request_id(
     skyhaul: Skyhaul, broker: BrokerListener, drone_id: str
 ) -> None:
-    dispatcher = skyhaul.actor(Role.DISPATCHER)
+    dispatcher = skyhaul.new_actor(Role.DISPATCHER)
     broker.listen(drone_id)
 
     sent = dispatcher.api.drones.send(drone_id, "ARM").data
@@ -77,7 +61,7 @@ def test_a_sent_command_is_stored_audited_and_published_under_the_request_id(
     assert published.envelope["drone_id"] == drone_id
     assert sent.id in [c.id for c in dispatcher.api.drones.commands(drone_id).data.items]
     assert dispatcher.api.commands.get(sent.id).data.status is CommandStatus.SENT
-    with skyhaul.database() as db:
+    with skyhaul.db.session() as db:
         audited = db.execute(
             select(AuditEntry.action, AuditEntry.actor_user_id).where(
                 AuditEntry.target_id == sent.id
@@ -103,7 +87,7 @@ def test_a_fly_to_out_of_range_is_422_naming_the_field_and_stores_nothing(
 def test_a_fly_to_sends_arm_takeoff_and_goto_for_a_landed_drone_under_one_request(
     skyhaul: Skyhaul, dispatcher: SkyhaulApi, broker: BrokerListener, drone_id: str
 ) -> None:
-    skyhaul.set_live_state(drone_id, {"flight_state": "LANDED"})
+    skyhaul.redis.set_live_state(drone_id, {"flight_state": "LANDED"})
     broker.listen(drone_id)
 
     response = dispatcher.drones.fly_to(drone_id, NEARBY, altitude_m=20)
@@ -126,7 +110,7 @@ def test_a_fly_to_for_a_drone_that_is_not_landed_is_409_and_stores_nothing(
     skyhaul: Skyhaul, dispatcher: SkyhaulApi, flight_state: str | None, drone_id: str
 ) -> None:
     if flight_state is not None:
-        skyhaul.set_live_state(drone_id, {"flight_state": flight_state})
+        skyhaul.redis.set_live_state(drone_id, {"flight_state": flight_state})
 
     response = dispatcher.drones.fly_to(drone_id, NEARBY, altitude_m=20)
 
@@ -205,7 +189,7 @@ def test_a_user_sends_at_most_thirty_commands_a_minute(
     assert launch.status_code == HTTPStatus.TOO_MANY_REQUESTS
     assert launch.error == "rate_limited"
     # Per user: another dispatcher is not limited.
-    other = skyhaul.actor(Role.DISPATCHER).api.drones.send(missing, "ARM")
+    other = skyhaul.new_actor(Role.DISPATCHER).api.drones.send(missing, "ARM")
     assert other.status_code == HTTPStatus.NOT_FOUND
     assert other.error == "not_found"
 
@@ -266,9 +250,9 @@ def test_a_broker_that_cannot_take_the_command_is_503_and_the_command_failed(
         else stack.config(rabbitmq_port=1)
     )
     with skyhaul_on(config) as skyhaul:
-        drone_id = _add_drone(skyhaul)
+        drone_id = skyhaul.seed.add_drone()
 
-        response = skyhaul.actor(Role.DISPATCHER).api.drones.send(drone_id, "ARM")
+        response = skyhaul.new_actor(Role.DISPATCHER).api.drones.send(drone_id, "ARM")
 
         assert response.status_code == HTTPStatus.SERVICE_UNAVAILABLE
         assert response.error == "command_not_sent"

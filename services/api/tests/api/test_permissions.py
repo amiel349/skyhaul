@@ -14,6 +14,7 @@ from http import HTTPStatus
 from typing import Any
 
 import pytest
+from api_environment.skyhaul import Skyhaul, SkyhaulWithSandboxes
 from skyhaul_fleet_core.models import AuditEntry, Role
 from sqlalchemy import select
 
@@ -22,8 +23,6 @@ from tests.client.client import SkyhaulApi
 from tests.client.redaction import Secret
 from tests.client.route import Route
 from tests.client.transport import ProbeAnswer
-
-from .conftest import Skyhaul
 
 pytestmark = pytest.mark.integration
 
@@ -60,17 +59,17 @@ def holds(contract: dict[str, Any], role: str, permission: str) -> bool:
 
 
 def test_every_gated_route_is_403_for_the_roles_without_its_permission_and_each_denial_is_audited(
-    skyhaul_with_sandboxes: Skyhaul, contract: dict[str, Any]
+    skyhaul_with_sandboxes: SkyhaulWithSandboxes, contract: dict[str, Any]
 ) -> None:
     """Sandboxes are on, so the sandbox routes reach the permission check (off, they are 404
     for everyone before it)."""
     sky = skyhaul_with_sandboxes
     gated = gated_routes(contract)
-    visit = sky.visitor()
+    visit = sky.new_visitor()
     people = {
-        "admin": sky.actor(Role.ADMIN),
-        "dispatcher": sky.actor(Role.DISPATCHER),
-        "viewer": sky.actor(Role.VIEWER),
+        "admin": sky.new_actor(Role.ADMIN),
+        "dispatcher": sky.new_actor(Role.DISPATCHER),
+        "viewer": sky.new_actor(Role.VIEWER),
         "visitor": visit,
     }
     assert set(people) == set(contract["x-role-permissions"])
@@ -88,7 +87,7 @@ def test_every_gated_route_is_403_for_the_roles_without_its_permission_and_each_
             else:
                 denials += 1
                 assert (answer.status, answer.error) == FORBIDDEN, (role, route.operation_id)
-        with sky.database() as db:
+        with sky.db.session() as db:
             audited = list(
                 db.scalars(
                     select(AuditEntry)
@@ -116,7 +115,9 @@ def anonymous_call(sky: Skyhaul, route: Route, authorization: str | None) -> Pro
 
 @pytest.mark.parametrize("authorization", NO_SESSION.values(), ids=NO_SESSION.keys())
 def test_every_gated_route_refuses_a_request_without_a_session(
-    skyhaul_with_sandboxes: Skyhaul, contract: dict[str, Any], authorization: str | None
+    skyhaul_with_sandboxes: SkyhaulWithSandboxes,
+    contract: dict[str, Any],
+    authorization: str | None,
 ) -> None:
     for route, _ in gated_routes(contract):
         answer = anonymous_call(skyhaul_with_sandboxes, route, authorization)
