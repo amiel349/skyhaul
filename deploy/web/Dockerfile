@@ -3,7 +3,7 @@
 # (deploy/compose.e2e.yaml). Build from the repo root:
 #   docker build -f deploy/web/Dockerfile .
 # What may enter the build context is listed in Dockerfile.dockerignore beside this file.
-FROM node:26.14.0-alpine3.24 AS build
+FROM node:26.15.0-alpine3.24 AS build
 # The version of web/package.json's "packageManager".
 RUN npm install --global pnpm@12.21.0
 WORKDIR /src/web
