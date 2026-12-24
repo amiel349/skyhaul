@@ -59,7 +59,7 @@ class TestMissions:
         detail = fleet_page.missions.detail
         expect(detail.state.locators.text).to_have_attribute("data-state", "ACTIVE")
         expect(detail.locators.progress).to_have_text("0%")
-        (mission,) = dispatcher.api.missions.list(drone_id=courier.id)
+        (mission,) = dispatcher.api.missions.list(drone_id=courier.id).data.items
         assert (mission.state, mission.created_by) == (MissionState.ACTIVE, dispatcher.user.id)
         assert [(w.lat, w.lon) for w in mission.waypoints] == [(target.lat, target.lon)]
         # And the drone was sent that mission, along that route.
@@ -73,9 +73,10 @@ class TestMissions:
         """An ACTIVE mission, reported by its fake drone from the air."""
         courier = skyhaul.drones.fake()
         courier.fly_to(courier.home)
-        mission = skyhaul.dispatcher.api.missions.create(
+        launched = skyhaul.dispatcher.api.missions.create(
             courier.id, [waypoint_north_of(courier.home)], start=True
         )
+        mission = launched.data.mission
         start = courier.wait_for_command("START_MISSION")
         courier.report_mission(start, "ACTIVE")
         return Flying(courier, start, skyhaul.missions.wait_for(mission.id, MissionState.ACTIVE))
@@ -95,16 +96,17 @@ class TestMissions:
         courier.report_mission(start, "ABORTED")
 
         expect(detail.state.locators.text).to_have_attribute("data-state", "ABORTED")
-        assert dispatcher.api.missions.get(mission.id).state is MissionState.ABORTED
+        assert dispatcher.api.missions.get(mission.id).data.state is MissionState.ABORTED
 
     @pytest.fixture
     def aborted(self, skyhaul: UiSkyhaul) -> Finished:
         """A mission that was launched, aborted and reported ABORTED by its drone."""
         courier = skyhaul.drones.fake()
         api = skyhaul.dispatcher.api.missions
-        mission = api.create(courier.id, [waypoint_north_of(courier.home)], start=True)
+        launched = api.create(courier.id, [waypoint_north_of(courier.home)], start=True)
+        mission = launched.data.mission
         start = courier.wait_for_command("START_MISSION")
-        api.abort(mission.id)
+        assert api.abort(mission.id).status_code == 202
         courier.report_mission(start, "ABORTED")
         return Finished(courier, skyhaul.missions.wait_for(mission.id, MissionState.ABORTED))
 
@@ -123,7 +125,7 @@ class TestMissions:
         missions_page.reload()
         missions_page.filter_by_drone(aborted.drone.id)
         expect(missions_page.table.locators.empty).to_be_visible()  # loaded, and nothing left
-        dispatcher.api.missions.read_removed(aborted.mission.id)  # 404, as for a stranger
+        assert dispatcher.api.missions.get(aborted.mission.id).status_code == 404
         # Soft: the row is still there, only marked.
         stored = skyhaul.db.postgres.mission(aborted.mission.id)
         assert stored is not None

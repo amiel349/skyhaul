@@ -222,8 +222,13 @@ class MissionEvent(ApiModel):
     """What changed, by kind (a ``renamed`` event: ``{"name": ...}``)."""
 
 
+class MissionEventPage(ApiModel):
+    items: tuple[MissionEvent, ...]
+    next_cursor: str | None
+
+
 class MissionDispatch(ApiModel):
-    """What creating or changing a mission answers with."""
+    """What creating, starting or aborting a mission answers with."""
 
     mission: Mission
 

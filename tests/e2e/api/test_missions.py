@@ -59,7 +59,7 @@ class TestMissionFlights:
         courier = reserve.take()
         end = north_of_home(courier, HOP_DEGREES)
 
-        mission = skyhaul.dispatcher.api.missions.create(courier.id, [end], start=True)
+        mission = skyhaul.dispatcher.api.missions.create(courier.id, [end], start=True).data.mission
 
         completed = skyhaul.missions.wait_for(mission.id, MissionState.COMPLETED)
         assert completed.progress_pct == 100
@@ -70,11 +70,11 @@ class TestMissionFlights:
         courier = reserve.take()
         api = skyhaul.dispatcher.api
         away = north_of_home(courier, FAR_DEGREES)
-        mission = api.missions.create(courier.id, [away], start=True)
+        mission = api.missions.create(courier.id, [away], start=True).data.mission
         skyhaul.missions.wait_for(mission.id, MissionState.ACTIVE)
         skyhaul.drones.wait_until_away_from_home(courier, ABORT_BEYOND_M)
 
-        api.missions.abort(mission.id, "RETURN_HOME")
+        assert api.missions.abort(mission.id, "RETURN_HOME").status_code == 202
 
         skyhaul.missions.wait_for(mission.id, MissionState.ABORTED)
         # The drone's reply to the abort command can arrive after its final mission status.
@@ -93,11 +93,11 @@ class TestMissionFlights:
         api = skyhaul.dispatcher.api
         away = north_of_home(courier, FAR_DEGREES)
         elsewhere = north_of_home(courier, REDIRECT_DEGREES)
-        mission = api.missions.create(courier.id, [away], start=True)
+        mission = api.missions.create(courier.id, [away], start=True).data.mission
         skyhaul.missions.wait_for(mission.id, MissionState.ACTIVE)
         skyhaul.drones.wait_until_away_from_home(courier, ABORT_BEYOND_M)
 
-        api.missions.abort(mission.id, "GOTO", target=elsewhere)
+        assert api.missions.abort(mission.id, "GOTO", target=elsewhere).status_code == 202
 
         skyhaul.missions.wait_for(mission.id, MissionState.ABORTED)
         skyhaul.drones.wait_for_flight(

@@ -6,8 +6,8 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from tests.client.domains.missions import MissionsApi
 from tests.client.domains.sandbox import SandboxApi
+from tests.client.domains.users import UsersApi
 from tests.client.framework_log import FrameworkLog
 from tests.client.redaction import Redactor, Secret
 from tests.client.transport import ApiError, HttpTransport, ServerError
@@ -26,9 +26,9 @@ def _transport(status: int, body: object) -> HttpTransport:
 
 
 def test_an_answer_to_a_refusal_gives_status_headers_and_code_and_its_body_raises() -> None:
-    missions = MissionsApi(_transport(409, REFUSAL))
+    sandbox = SandboxApi(_transport(409, REFUSAL))
 
-    answer = missions.start.answer("m1")
+    answer = sandbox.start.answer()
 
     assert (answer.status, answer.error) == (409, "idempotency_key_reused")
     assert answer.headers["x-request-id"] == "r-1"
@@ -38,42 +38,38 @@ def test_an_answer_to_a_refusal_gives_status_headers_and_code_and_its_body_raise
     with pytest.raises(ApiError):
         _ = answer.body
     with pytest.raises(ApiError):
-        missions.start("m1")
+        sandbox.start()
 
 
 def test_an_answer_to_a_success_gives_status_headers_and_the_typed_body() -> None:
     page: dict[str, object] = {"items": [], "next_cursor": None}
-    missions = MissionsApi(_transport(200, page))
+    users = UsersApi(_transport(200, page))
 
-    answer = missions.page.answer()
+    answer = users.list.answer()
 
     assert (answer.status, answer.error, answer.headers["x-request-id"]) == (200, "", "r-1")
     assert answer.body.items == ()
 
 
 def test_a_body_where_the_contract_has_none_fails() -> None:
-    missions = MissionsApi(_transport(202, {"unexpected": True}))
     sandbox = SandboxApi(_transport(202, {"unexpected": True}))
 
     with pytest.raises(AssertionError, match="carried a body"):
         sandbox.fault("d1", "NACK_NEXT")
-    assert missions.start.answer("m1").status == 202
 
 
 @pytest.mark.parametrize("status", [500, 502])
 def test_a_server_failure_raises_even_from_answer(status: int) -> None:
-    missions = MissionsApi(
-        _transport(status, {"error": "internal", "detail": "", "request_id": "r"})
-    )
+    sandbox = SandboxApi(_transport(status, {"error": "internal", "detail": "", "request_id": "r"}))
 
     with pytest.raises(ServerError):
-        missions.start.answer("m1")
+        sandbox.start.answer()
 
 
 def test_a_503_is_returned_by_answer_and_no_simulation_reads_as_none() -> None:
-    full = MissionsApi(_transport(503, {"error": "busy", "detail": "", "request_id": "r"}))
+    full = SandboxApi(_transport(503, {"error": "busy", "detail": "", "request_id": "r"}))
     none = SandboxApi(_transport(404, {"error": "not_found", "detail": "", "request_id": "r"}))
 
-    assert full.start.answer("m1").status == 503
+    assert full.start.answer().status == 503
     assert none.current() is None
     assert none.current.answer().status == 404

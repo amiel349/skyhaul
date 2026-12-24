@@ -78,12 +78,12 @@ class DroneFactory:
     def raise_alert(self, drone: FakeDrone, code: str) -> Alert:
         """Have a fake drone raise ``code``, and return the alert the system stored for it:
         a page's alert row is addressed by its id."""
-        before = {alert.id for alert in self._alerts.list(drone_id=drone.id)}
+        before = {alert.id for alert in self._alerts.list(drone_id=drone.id).data.items}
         drone.raise_alert(code)
         (raised,) = self._waiter.wait_until(
             lambda: [
                 a
-                for a in self._alerts.list(drone_id=drone.id)
+                for a in self._alerts.list(drone_id=drone.id).data.items
                 if a.code == code and a.id not in before
             ],
             bool,
@@ -153,7 +153,9 @@ class DroneFactory:
         alert the system raises for it once its heartbeats stop."""
         self._simulator.lose_link(drone.id, LINK_LOSS_S)
         raised = self._waiter.wait_until(
-            lambda: [a for a in self._alerts.list(drone_id=drone.id) if a.code == LINK_LOST],
+            lambda: [
+                a for a in self._alerts.list(drone_id=drone.id).data.items if a.code == LINK_LOST
+            ],
             bool,
             description=f"the {LINK_LOST} alert of {drone.id}",
             timeout=self._launch_timeout,
