@@ -74,11 +74,11 @@ def _add_alerts(skyhaul: Skyhaul, drone_id: str, specs: list[tuple[str, bool]]) 
     return [str(row.id) for row in rows]
 
 
-def _ids(api: SkyhaulApi, drone_id: str) -> list[str]:
+def _listed_alert_ids(api: SkyhaulApi, drone_id: str) -> list[str]:
     return [alert.id for alert in api.alerts.list(drone_id=drone_id).data.items]
 
 
-def _audit(skyhaul: Skyhaul, actor: Actor, action: str) -> list[AuditEntry]:
+def _audit_entries(skyhaul: Skyhaul, actor: Actor, action: str) -> list[AuditEntry]:
     """The actor's audit entries of one action. Other tests write entries too, so never "the
     latest"."""
     with skyhaul.database() as db:
@@ -116,12 +116,12 @@ def test_an_alert_is_acknowledged_once_with_one_audit_entry(skyhaul: Skyhaul) ->
     assert response.data.acknowledged_by == dispatcher.user.id
     assert response.data.acknowledged_at is not None
     # The one entry carries the id of the acknowledging request.
-    (entry,) = _audit(skyhaul, dispatcher, "alert.ack")
+    (entry,) = _audit_entries(skyhaul, dispatcher, "alert.ack")
     assert (entry.target_id, entry.outcome) == (alert_id, "success")
     assert {entry.data["request_id"]} == skyhaul.log.correlation_ids
     # A repeat changes nothing and adds no entry.
     assert dispatcher.api.alerts.acknowledge(alert_id).data == response.data
-    assert len(_audit(skyhaul, dispatcher, "alert.ack")) == 1
+    assert len(_audit_entries(skyhaul, dispatcher, "alert.ack")) == 1
 
 
 def test_a_removed_alert_is_gone_for_everyone_and_audited_once(
@@ -134,11 +134,11 @@ def test_a_removed_alert_is_gone_for_everyone_and_audited_once(
     assert dispatcher.api.alerts.remove(alert_id).status_code == 204
     assert dispatcher.api.alerts.remove(alert_id).status_code == 204  # a repeat is the same
 
-    assert _ids(viewer, drone) == [other]
+    assert _listed_alert_ids(viewer, drone) == [other]
     acknowledged = dispatcher.api.alerts.acknowledge(alert_id)
     assert acknowledged.status_code == 404
     assert acknowledged.error == "not_found"
-    (entry,) = _audit(skyhaul, dispatcher, "alert.remove")
+    (entry,) = _audit_entries(skyhaul, dispatcher, "alert.remove")
     assert (entry.target_type, entry.target_id, entry.outcome) == ("alert", alert_id, "success")
     assert _without_request_id(entry.data) == {"drone_id": drone, "code": "LOW_BATTERY"}
 
@@ -174,9 +174,9 @@ def test_bulk_removal_takes_only_alerts_matching_every_field_and_audits_count_an
     ).data
 
     assert (removal.removed, removal.capped) == (2, False)
-    assert _ids(admin.api, drone) == [cleared, warning]
-    assert _ids(admin.api, elsewhere) == [other]
-    (entry,) = _audit(skyhaul, admin, "alert.remove_bulk")
+    assert _listed_alert_ids(admin.api, drone) == [cleared, warning]
+    assert _listed_alert_ids(admin.api, elsewhere) == [other]
+    (entry,) = _audit_entries(skyhaul, admin, "alert.remove_bulk")
     assert entry.target_id is None
     criteria = {"drone_id": drone, "severity": "CRITICAL", "open": True}
     assert _without_request_id(entry.data) == {"count": 2, "capped": False, "filter": criteria}
@@ -184,7 +184,7 @@ def test_bulk_removal_takes_only_alerts_matching_every_field_and_audits_count_an
     # Nothing left to match: removed 0, and no second audit entry.
     again = admin.api.alerts.remove_matching(drone_id=drone, severity="CRITICAL", open=True).data
     assert (again.removed, again.capped) == (0, False)
-    assert len(_audit(skyhaul, admin, "alert.remove_bulk")) == 1
+    assert len(_audit_entries(skyhaul, admin, "alert.remove_bulk")) == 1
 
 
 def test_a_dry_run_counts_and_changes_nothing_and_a_stale_confirmation_is_409(
@@ -200,8 +200,8 @@ def test_a_dry_run_counts_and_changes_nothing_and_a_stale_confirmation_is_409(
     stale = dispatcher.api.alerts.remove_matching(drone_id=drone, expected=2)
     assert stale.status_code == 409
     assert stale.error == "alerts_changed"
-    assert _ids(dispatcher.api, drone) == ids
-    assert _audit(skyhaul, dispatcher, "alert.remove_bulk") == []
+    assert _listed_alert_ids(dispatcher.api, drone) == ids
+    assert _audit_entries(skyhaul, dispatcher, "alert.remove_bulk") == []
 
 
 def test_bulk_removal_caps_results_at_the_newest_500_alerts(skyhaul: Skyhaul) -> None:
@@ -214,7 +214,7 @@ def test_bulk_removal_caps_results_at_the_newest_500_alerts(skyhaul: Skyhaul) ->
 
     assert (preview.matched, preview.capped) == (BULK_CAP, True)
     assert (removal.removed, removal.capped) == (BULK_CAP, True)
-    assert _ids(dispatcher.api, drone) == [ids[-1]]
+    assert _listed_alert_ids(dispatcher.api, drone) == [ids[-1]]
 
 
 def test_the_list_filters_by_severity_with_open_drone_and_a_cursor_taken_before_a_removal(
@@ -246,7 +246,7 @@ def test_the_list_filters_by_severity_with_open_drone_and_a_cursor_taken_before_
 
 
 def test_an_unknown_severity_is_a_400(dispatcher: SkyhaulApi) -> None:
-    response = dispatcher.alerts.list(severity="LOUD")
+    response = dispatcher.alerts.list(drone_id=None, severity="LOUD")
 
     assert response.status_code == 400
     assert response.error == "bad_request"
@@ -265,7 +265,9 @@ def test_bulk_removal_answers_429_after_20_calls_a_minute_per_user(
     assert response.error == "rate_limited"
 
 
-def _fence(skyhaul: Skyhaul, dispatcher: Actor, listener: EventListener, drone_id: str) -> None:
+def _wait_for_earlier_events(
+    skyhaul: Skyhaul, dispatcher: Actor, listener: EventListener, drone_id: str
+) -> None:
     """Acknowledge a new alert of ``drone_id`` and wait for its ``alert.updated``: every event
     pushed before it has then arrived, or never will (the API pushes in order, and the socket
     delivers in order)."""
@@ -290,10 +292,12 @@ def test_each_removal_pushes_one_alert_removed_and_a_removal_that_takes_nothing_
     assert alerts.remove(single).status_code == 204
     assert alerts.remove(single).status_code == 204
     assert alerts.count_matching(drone_id=drone).data.matched == 2
-    assert alerts.remove_matching(drone_id=drone, expected=3).status_code == 409
+    stale = alerts.remove_matching(drone_id=drone, expected=3)
+    assert stale.status_code == 409
+    assert stale.error == "alerts_changed"
     assert alerts.remove_matching(drone_id=drone, expected=2).data.removed == 2
     assert alerts.remove_matching(drone_id=drone).data.removed == 0
-    _fence(skyhaul, dispatcher, listener, neighbour)
+    _wait_for_earlier_events(skyhaul, dispatcher, listener, neighbour)
 
     assert [event.data for event in listener.arrived("alert.removed", drone)] == [
         {"ids": [single], "namespace": namespace},
@@ -311,7 +315,7 @@ def test_a_capped_removal_pushes_only_the_500_alerts_it_removed(skyhaul: Skyhaul
 
     removal = dispatcher.api.alerts.remove_matching(drone_id=drone, expected=BULK_CAP)
     assert removal.data.removed == BULK_CAP
-    _fence(skyhaul, dispatcher, listener, neighbour)
+    _wait_for_earlier_events(skyhaul, dispatcher, listener, neighbour)
 
     assert [event.data for event in listener.arrived("alert.removed", drone)] == [
         {"ids": ids[:BULK_CAP], "namespace": namespace}
@@ -345,9 +349,9 @@ def test_two_removals_of_one_alert_at_once_write_one_audit_entry_and_push_one_ev
         holder.rollback()
         for removal in removals:
             assert removal.result(timeout=10).status_code == 204
-    _fence(skyhaul, dispatcher, listener, neighbour)
+    _wait_for_earlier_events(skyhaul, dispatcher, listener, neighbour)
 
-    assert len(_audit(skyhaul, dispatcher, "alert.remove")) == 1
+    assert len(_audit_entries(skyhaul, dispatcher, "alert.remove")) == 1
     assert [event.data for event in listener.arrived("alert.removed", drone)] == [
         {"ids": [alert_id], "namespace": namespace}
     ]

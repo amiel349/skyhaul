@@ -5,15 +5,15 @@ from tests.client.routes import ACK_ALERT, LIST_ALERTS, REMOVE_ALERT, REMOVE_ALE
 
 
 class AlertsApi(ApiBase):
-    """Pass ``drone_id`` to every listing, as the tests that run beside this one raise alerts of
-    their own; only the isolation walk lists every drone's. A bulk removal takes the same
+    """A listing with ``drone_id=None`` holds every drone's alerts, those of the tests that run
+    beside this one too. A bulk removal takes the same
     filters, or ``everything=True`` for the contract's ``all: true``
     (every alert the caller can see)."""
 
     def list(
         self,
         *,
-        drone_id: str | None = None,
+        drone_id: str | None,
         severity: str | None = None,
         open: bool | None = None,
         limit: int = 200,

@@ -61,10 +61,10 @@ class MissionsApi(ApiBase):
         return self._call(GET_MISSION, Mission, mission_id=mission_id)
 
     def list(
-        self, *, drone_id: str | None = None, limit: int = 200, cursor: str | None = None
+        self, *, drone_id: str | None, limit: int = 200, cursor: str | None = None
     ) -> ApiResponse[MissionPage]:
-        """One page, newest first. Pass ``drone_id``: without it the page holds every drone's
-        missions, those of the tests that run beside this one too."""
+        """One page, newest first. With ``drone_id=None`` it holds every drone's missions, those
+        of the tests that run beside this one too."""
         given = {"drone_id": drone_id, "limit": limit, "cursor": cursor}
         query = {name: value for name, value in given.items() if value is not None}
         return self._call(LIST_MISSIONS, MissionPage, query=query)

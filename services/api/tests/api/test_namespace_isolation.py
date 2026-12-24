@@ -228,7 +228,9 @@ def list_drones(w: World) -> None:
 def list_missions(w: World) -> None:
     route = routes.LIST_MISSIONS
     missions = every(
-        w, route, lambda cursor: w.me.api.missions.list(limit=PAGE, cursor=cursor).data
+        w,
+        route,
+        lambda cursor: w.me.api.missions.list(drone_id=None, limit=PAGE, cursor=cursor).data,
     )
     listed(w, route, missions, w.me.own(lambda rows: rows.mission), lambda m: m.drone_id)
     filtered_to_b(
@@ -238,7 +240,9 @@ def list_missions(w: World) -> None:
 
 def list_alerts(w: World) -> None:
     route = routes.LIST_ALERTS
-    alerts = every(w, route, lambda cursor: w.me.api.alerts.list(limit=PAGE, cursor=cursor).data)
+    alerts = every(
+        w, route, lambda cursor: w.me.api.alerts.list(drone_id=None, limit=PAGE, cursor=cursor).data
+    )
     listed(w, route, alerts, w.me.own(lambda rows: rows.alert), lambda alert: alert.drone_id)
     filtered_to_b(
         w, route, lambda: w.me.api.alerts.list(drone_id=w.b.drone).data, drone_id=w.b.drone

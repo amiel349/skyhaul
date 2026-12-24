@@ -39,7 +39,7 @@ HOME = (32.0, 34.8)
 ROUTE = [Waypoint(lat=32.01, lon=34.8, altitude_m=40)]
 
 
-def _drone(skyhaul: Skyhaul, flight_state: str | None) -> str:
+def _add_drone_in_state(skyhaul: Skyhaul, flight_state: str | None) -> str:
     """A drone row of its own namespace, in ``flight_state`` as the ingestor last saw it (or
     with no state at all)."""
     drone_id = f"m{secrets.token_hex(3)}-d001"
@@ -60,7 +60,7 @@ def _launch_commands(skyhaul: Skyhaul, mission_id: str) -> int:
         )
 
 
-def _partial(headers: Mapping[str, str]) -> tuple[str, str, str]:
+def _partial_launch_headers(headers: Mapping[str, str]) -> tuple[str, str, str]:
     return (
         headers["x-mission-id"],
         headers["x-confirmed-command-ids"],
@@ -72,7 +72,7 @@ def _partial(headers: Mapping[str, str]) -> tuple[str, str, str]:
 def test_a_drone_not_in_the_reviewed_state_is_409_with_no_mission_and_no_command(
     skyhaul: Skyhaul, dispatcher: SkyhaulApi, broker: BrokerListener, flight_state: str | None
 ) -> None:
-    drone_id = _drone(skyhaul, flight_state)
+    drone_id = _add_drone_in_state(skyhaul, flight_state)
     broker.listen(drone_id)
 
     response = dispatcher.missions.create(
@@ -97,7 +97,7 @@ def test_the_launch_publishes_the_sequence_of_the_reviewed_state(
     reviewed: str,
     sequence: list[str],
 ) -> None:
-    drone_id = _drone(skyhaul, reviewed)
+    drone_id = _add_drone_in_state(skyhaul, reviewed)
     broker.listen(drone_id)
 
     launched = dispatcher.missions.create(
@@ -124,7 +124,7 @@ def test_a_start_mission_the_broker_returned_is_503_naming_the_confirmed_arm(
     # Only ARM has a queue on this vhost: the broker confirms it and returns START_MISSION.
     with skyhaul_on(stack.config(rabbitmq_vhost=vhost_without_queues)) as skyhaul:
         dispatcher = skyhaul.actor(Role.DISPATCHER).api
-        drone_id = _drone(skyhaul, "LANDED")
+        drone_id = _add_drone_in_state(skyhaul, "LANDED")
         broker_without_queues.listen(drone_id, only="ARM")
 
         response = dispatcher.missions.create(
@@ -136,7 +136,11 @@ def test_a_start_mission_the_broker_returned_is_503_naming_the_confirmed_arm(
         (mission,) = dispatcher.missions.list(drone_id=drone_id).data.items
         arm = broker_without_queues.next()
         assert arm.routing_key == f"drone.{drone_id}.ARM"
-        assert _partial(response.headers) == (mission.id, arm.envelope["msg_id"], "false")
+        assert _partial_launch_headers(response.headers) == (
+            mission.id,
+            arm.envelope["msg_id"],
+            "false",
+        )
         assert (mission.state, mission.failure_reason) == (MissionState.FAILED, "command_not_sent")
 
 
@@ -148,7 +152,7 @@ def test_a_replay_of_a_partial_launch_answers_the_same_503_and_sends_nothing_aga
 ) -> None:
     with skyhaul_on(stack.config(rabbitmq_vhost=vhost_without_queues)) as skyhaul:
         missions = skyhaul.actor(Role.DISPATCHER).api.missions
-        drone_id = _drone(skyhaul, "LANDED")
+        drone_id = _add_drone_in_state(skyhaul, "LANDED")
         broker_without_queues.listen(drone_id, only="ARM")
         key = secrets.token_hex(8)
 
@@ -162,10 +166,10 @@ def test_a_replay_of_a_partial_launch_answers_the_same_503_and_sends_nothing_aga
         for response in (original, replay):
             assert response.status_code == 503
             assert response.error == "command_not_sent"
-        mission_id, confirmed, uncertain = _partial(original.headers)
+        mission_id, confirmed, uncertain = _partial_launch_headers(original.headers)
         assert uncertain == "false"  # the broker returned START_MISSION: it was never sent
         # The replay cannot know what the broker did with what it never confirmed.
-        assert _partial(replay.headers) == (mission_id, confirmed, "true")
+        assert _partial_launch_headers(replay.headers) == (mission_id, confirmed, "true")
         assert _launch_commands(skyhaul, mission_id) == 2  # ARM and START_MISSION, once
 
 
@@ -174,7 +178,7 @@ def test_a_start_mission_whose_deadline_passed_is_503_and_marked_uncertain(
 ) -> None:
     with skyhaul_on_script("confirmed", "expired") as scripted:
         dispatcher = scripted.skyhaul.actor(Role.DISPATCHER).api
-        drone_id = _drone(scripted.skyhaul, "LANDED")
+        drone_id = _add_drone_in_state(scripted.skyhaul, "LANDED")
 
         response = dispatcher.missions.create(
             drone_id, ROUTE, start=True, expected_flight_state="LANDED"
@@ -184,5 +188,9 @@ def test_a_start_mission_whose_deadline_passed_is_503_and_marked_uncertain(
         assert response.error == "command_not_sent"
         (mission,) = dispatcher.missions.list(drone_id=drone_id).data.items
         assert [kind for kind, _ in scripted.sent] == ["ARM", "START_MISSION"]
-        assert _partial(response.headers) == (mission.id, scripted.sent[0][1], "true")
+        assert _partial_launch_headers(response.headers) == (
+            mission.id,
+            scripted.sent[0][1],
+            "true",
+        )
         assert (mission.state, mission.failure_reason) == (MissionState.FAILED, "command_not_sent")
