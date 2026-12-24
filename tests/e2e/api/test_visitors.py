@@ -11,7 +11,6 @@ import pytest
 from tests.client.client import VisitorSession
 from tests.client.events.listener import EventListener
 from tests.client.models import CommandStatus, Drone, SandboxState
-from tests.client.refusal import refused
 from tests.infra.skyhaul import Skyhaul
 
 DRONE_STATE = "drone.state"
@@ -42,11 +41,11 @@ def start_simulation(skyhaul: Skyhaul, visitor: VisitorSession) -> Drone:
         description="the visitor's sandbox to start",
     )
     (drone_id,) = run.drone_ids
-    return visitor.api.drones.get(drone_id)
+    return visitor.api.drones.get(drone_id).data
 
 
 def fleet_of(visitor: VisitorSession) -> list[str]:
-    return [drone.id for drone in visitor.api.drones.list().items]
+    return [drone.id for drone in visitor.api.drones.list().data.items]
 
 
 def wait_for_new_heartbeat(events: EventListener, drone: Drone) -> None:
@@ -74,9 +73,10 @@ class TestVisitors:
         a, b = two_visits
 
         # The drone exists and its owner is served it, so the refusal below is about who asks.
-        assert b.visitor.api.drones.get(b.drone.id).id == b.drone.id
-        with refused(404, "not_found"):  # not 403: the server does not confirm it exists
-            a.visitor.api.drones.get(b.drone.id)
+        assert b.visitor.api.drones.get(b.drone.id).data.id == b.drone.id
+        response = a.visitor.api.drones.get(b.drone.id)
+        assert response.status_code == 404  # not 403: the server does not confirm it exists
+        assert response.error == "not_found"
 
     def test_restart_of_one_visitors_simulation_leaves_the_others_live_updates_and_fleet_untouched(
         self, skyhaul: Skyhaul, two_visits: tuple[Visit, Visit]
@@ -108,11 +108,11 @@ class TestVisitors:
         events = skyhaul.events.listen(visitor, drone)
 
         visitor.api.sandbox.fault(drone.id, "NACK_NEXT")
-        sent = visitor.api.drones.send(drone.id, "SET_SPEED", {"speed_mps": 10})
+        sent = visitor.api.drones.send(drone.id, "SET_SPEED", {"speed_mps": 10}).data
 
         pushed = events.wait_for_command_end(sent)
         assert (pushed.status, pushed.nack_reason) == (CommandStatus.NACKED, "INJECTED")
-        stored = visitor.api.commands.get(sent.id)
+        stored = visitor.api.commands.get(sent.id).data
         assert (stored.type, stored.status, stored.nack_reason, stored.requested_by) == (
             "SET_SPEED",
             CommandStatus.NACKED,

@@ -46,7 +46,7 @@ def test_a_refusal_has_its_error_and_fields_and_reading_its_data_fails() -> None
     assert response.status_code == 422
     assert response.error == "validation_failed"
     assert response.fields == ("rating",)
-    with pytest.raises(AssertionError, match="no data: 422 validation_failed"):
+    with pytest.raises(AssertionError, match=r"refused.*422.*validation_failed"):
         _ = response.data
 
 

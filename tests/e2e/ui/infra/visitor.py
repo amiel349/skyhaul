@@ -86,7 +86,7 @@ class Visitor:
     def wait_until_live(self, drone_id: str) -> Drone:
         """Until the API shows the drone's state: its telemetry is flowing."""
         return self._waiter.wait_until(
-            lambda: self._api.drones.get(drone_id),
+            lambda: self._api.drones.get(drone_id).data,
             lambda drone: drone.state is not None and drone.state.flight_state is not None,
             description=f"the first telemetry of {drone_id}",
             timeout=self._timeout,

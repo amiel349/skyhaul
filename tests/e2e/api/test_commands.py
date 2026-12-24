@@ -21,7 +21,7 @@ class TestCommands:
         """ARM to a drone that nobody simulates, so what is stored is everything the stack
         does on its own. Its status moves on (TIMED_OUT) while the class runs: the tests
         read what does not change."""
-        return skyhaul_api.drones.send(suite_drones.register().id, "ARM")
+        return skyhaul_api.drones.send(suite_drones.register().id, "ARM").data
 
     def test_sent_command_is_broker_confirmed_and_stored_under_its_sender(
         self, skyhaul: Skyhaul, sent: Command
@@ -58,12 +58,12 @@ class TestCommandOutcomes:
         events = skyhaul.events.listen(dispatcher, courier)
         target = {"lat": courier.home.lat, "lon": courier.home.lon, "altitude_m": 15}
 
-        sent = dispatcher.api.drones.send(courier.id, "GOTO", target)
+        sent = dispatcher.api.drones.send(courier.id, "GOTO", target).data
 
         assert events.wait_for_command_end(sent).status is CommandStatus.ACKED
         received = courier.wait_for_command("GOTO")
         assert (received.payload, received.correlation_id) == (target, sent.correlation_id)
-        stored = dispatcher.api.commands.get(sent.id)
+        stored = dispatcher.api.commands.get(sent.id).data
         assert (stored.type, stored.status, stored.requested_by) == (
             "GOTO",
             CommandStatus.ACKED,
@@ -78,11 +78,11 @@ class TestCommandOutcomes:
         dispatcher = skyhaul.dispatcher
         events = skyhaul.events.listen(dispatcher, courier)
 
-        sent = dispatcher.api.drones.send(courier.id, "ARM")
+        sent = dispatcher.api.drones.send(courier.id, "ARM").data
 
         pushed = events.wait_for_command_end(sent)
         assert (pushed.status, pushed.nack_reason) == (CommandStatus.NACKED, "INVALID_STATE")
-        stored = dispatcher.api.commands.get(sent.id)
+        stored = dispatcher.api.commands.get(sent.id).data
         assert (stored.status, stored.nack_reason) == (CommandStatus.NACKED, "INVALID_STATE")
 
     def test_command_the_drone_never_answers_is_pushed_to_its_sender_as_timed_out(
@@ -93,11 +93,11 @@ class TestCommandOutcomes:
         dispatcher = skyhaul.dispatcher
         events = skyhaul.events.listen(dispatcher, courier)
 
-        sent = dispatcher.api.drones.send(courier.id, "ARM")
+        sent = dispatcher.api.drones.send(courier.id, "ARM").data
 
         courier.wait_for_command("ARM")  # it arrived: the silence is the drone's
         assert events.wait_for_command_end(sent).status is CommandStatus.TIMED_OUT
-        assert dispatcher.api.commands.get(sent.id).status is CommandStatus.TIMED_OUT
+        assert dispatcher.api.commands.get(sent.id).data.status is CommandStatus.TIMED_OUT
 
     @pytest.mark.real_sim
     def test_command_sent_while_the_link_is_lost_is_accepted_and_ends_timed_out(
@@ -117,7 +117,7 @@ class TestCommandOutcomes:
             lambda data: (data["id"], data["code"]) == (alert.id, LINK_LOST),
             description=f"alert {alert.id}",
         )
-        sent = dispatcher.api.drones.send(courier.id, "ARM")
+        sent = dispatcher.api.drones.send(courier.id, "ARM").data
         assert sent.status is CommandStatus.SENT  # the broker took it; the drone never answers
         assert events.wait_for_command_end(sent).status is CommandStatus.TIMED_OUT
-        assert dispatcher.api.commands.get(sent.id).status is CommandStatus.TIMED_OUT
+        assert dispatcher.api.commands.get(sent.id).data.status is CommandStatus.TIMED_OUT

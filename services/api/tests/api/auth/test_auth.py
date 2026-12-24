@@ -163,12 +163,13 @@ def test_a_tampered_token_is_401_and_a_demotion_or_deactivation_applies_to_the_n
         db.commit()
     with refused(403, "forbidden"):
         admin.api.users.list()
-    admin.api.drones.list()
+    assert admin.api.drones.list().status_code == 200
     with skyhaul.database() as db:
         db.get_one(User, uuid.UUID(admin.user.id)).is_active = False
         db.commit()
-    with refused(401, "unauthorized"):
-        admin.api.drones.list()
+    deactivated = admin.api.drones.list()
+    assert deactivated.status_code == 401
+    assert deactivated.error == "unauthorized"
 
 
 def test_an_unknown_user_is_404_and_the_visitor_role_is_never_assigned(skyhaul: Skyhaul) -> None:
@@ -232,11 +233,12 @@ def test_no_token_or_password_reaches_the_logs_or_an_error_body(
         viewer.api.audit.list()
     with refused(401) as tampered:
         skyhaul.sessions.acting_with(bad_token).users.list()
-    with refused(403) as register:
-        viewer.api.drones.register("ab-d001", "Test drone", GeoPoint(lat=0, lon=0))
-    viewer.api.drones.list()
+    register = viewer.api.drones.register("ab-d001", "Test drone", GeoPoint(lat=0, lon=0))
+    assert register.status_code == 403
+    assert viewer.api.drones.list().status_code == 200
 
-    bodies = [_error_text(caught.value) for caught in (login, audit, tampered, register)]
+    bodies = [_error_text(caught.value) for caught in (login, audit, tampered)]
+    bodies.append(str(register))  # its error, detail and headers
     assert not [body for body in bodies if PLACEHOLDER in body]
     logged = caplog.text + "".join(r.getMessage() + repr(r.__dict__) for r in caplog.records)
     for text in (logged, *bodies):

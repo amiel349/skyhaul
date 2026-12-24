@@ -31,6 +31,7 @@ from tests.conftest import (
     codec, drone_factory_for, framework_log, namespace_factory, namespaces, redactor, settings,
     suite_drones, suite_namespace, waiter, worker_tag,
 )
+from tests.client.response import ApiResponse
 from tests.client.models import Drone
 from tests.infra.skyhaul import Databases
 
@@ -53,12 +54,14 @@ class Postgres:
 class Drones:
     def register(self, drone_id, name, home):
         journal(f"registered {drone_id}")
-        return Drone(id=drone_id, name=name, home=home, state=None)
+        drone = Drone(id=drone_id, name=name, home=home, state=None)
+        return ApiResponse(201, {}, _data=drone)
 
     def remove(self, drone_id):
         if os.environ.get("FAIL_REMOVAL"):
             raise RuntimeError(f"the API refused to remove {drone_id}")
         journal(f"removed {drone_id}")
+        return ApiResponse(204, {})
 
 class Api:
     drones = Drones()

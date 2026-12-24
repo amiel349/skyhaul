@@ -4,8 +4,7 @@ phase 4 of docs/architecture/test-architecture.md; the 90-day purge is a reaper 
 request reaches, and stays in integration (``test_sandbox_reaper.py``).
 
 Tests with a visitor use the app with sandboxes on, the only one a visitor can start on. The
-database is shared by the whole session, so each test finds its own rows by a unique marker in
-the message."""
+database is shared by the whole session, so each test finds its own rows by a unique message."""
 
 from __future__ import annotations
 
@@ -44,7 +43,7 @@ COLUMNS = {
 }
 
 
-def _marker() -> str:
+def _unique_message() -> str:
     return f"feedback-{uuid.uuid4().hex[:12]}"
 
 
@@ -53,9 +52,9 @@ def _sender(skyhaul: Skyhaul, role: Role) -> SkyhaulApi:
     return skyhaul.visitor().api if role is Role.VISITOR else skyhaul.actor(role).api
 
 
-def _stored(skyhaul: Skyhaul, text: str) -> list[Feedback]:
+def _rows_in_database(skyhaul: Skyhaul, message: str) -> list[Feedback]:
     with skyhaul.database() as db:
-        return list(db.scalars(select(Feedback).where(Feedback.message.contains(text))))
+        return list(db.scalars(select(Feedback).where(Feedback.message.contains(message))))
 
 
 def _newest(skyhaul: Skyhaul) -> uuid.UUID | None:
@@ -67,15 +66,17 @@ def _newest(skyhaul: Skyhaul) -> uuid.UUID | None:
 def test_any_role_sends_feedback_and_it_is_stored(
     skyhaul_with_sandboxes: Skyhaul, role: Role
 ) -> None:
-    skyhaul, text = skyhaul_with_sandboxes, _marker()
+    skyhaul, message = skyhaul_with_sandboxes, _unique_message()
 
-    response = _sender(skyhaul, role).feedback.send({"rating": 4, "message": f"  {text}\nnice  "})
+    response = _sender(skyhaul, role).feedback.send(
+        {"rating": 4, "message": f"  {message}\nnice  "}
+    )
 
     assert response.status_code == 201
     sent = response.data
-    assert (sent.rating, sent.message, sent.role) == (4, f"{text}\nnice", role.value)
-    (row,) = _stored(skyhaul, text)
-    assert (row.rating, row.message, row.role) == (4, f"{text}\nnice", role.value)
+    assert (sent.rating, sent.message, sent.role) == (4, f"{message}\nnice", role.value)
+    (row,) = _rows_in_database(skyhaul, message)
+    assert (row.rating, row.message, row.role) == (4, f"{message}\nnice", role.value)
 
 
 @pytest.mark.parametrize(
@@ -107,17 +108,17 @@ def test_invalid_feedback_is_a_422_and_is_not_stored(
 def test_the_row_keeps_the_context_and_nothing_that_identifies_the_sender(
     skyhaul_with_sandboxes: Skyhaul,
 ) -> None:
-    skyhaul, text = skyhaul_with_sandboxes, _marker()
+    skyhaul, message = skyhaul_with_sandboxes, _unique_message()
 
     visitor = skyhaul.visitor()
 
     # The answer's model allows no field the contract does not name (a user id, an email).
-    sent = visitor.api.feedback.send({"message": text, "context": CONTEXT}).data
+    sent = visitor.api.feedback.send({"message": message, "context": CONTEXT}).data
 
     assert sent.context.model_dump() == CONTEXT
     # Nor does any allowed field carry the sender's id.
     assert visitor.user.id not in sent.model_dump_json()
-    (row,) = _stored(skyhaul, text)
+    (row,) = _rows_in_database(skyhaul, message)
     assert (row.route, row.app_version, row.copilot_mode, row.sandbox_state) == tuple(
         CONTEXT.values()
     )
@@ -159,9 +160,9 @@ def test_an_address_sends_at_most_ten_a_day_whoever_sends(skyhaul: Skyhaul) -> N
 def test_only_an_admin_may_list_or_delete_feedback(
     skyhaul_with_sandboxes: Skyhaul, role: Role
 ) -> None:
-    skyhaul, text = skyhaul_with_sandboxes, _marker()
+    skyhaul, message = skyhaul_with_sandboxes, _unique_message()
     sender = _sender(skyhaul, role)
-    sent = sender.feedback.send({"message": text}).data
+    sent = sender.feedback.send({"message": message}).data
 
     listed = sender.feedback.list()
     deleted = sender.feedback.delete(sent.id)
@@ -170,15 +171,15 @@ def test_only_an_admin_may_list_or_delete_feedback(
     assert listed.error == "forbidden"
     assert deleted.status_code == 403
     assert deleted.error == "forbidden"
-    assert len(_stored(skyhaul, text)) == 1
+    assert len(_rows_in_database(skyhaul, message)) == 1
 
 
 def test_an_admin_lists_and_deletes_feedback(skyhaul: Skyhaul, admin: SkyhaulApi) -> None:
-    text = _marker()
-    sent = admin.feedback.send({"message": text}).data
+    message = _unique_message()
+    sent = admin.feedback.send({"message": message}).data
 
     assert sent in admin.feedback.list().data.items
     assert admin.feedback.delete(sent.id).status_code == 204
 
     assert admin.feedback.delete(sent.id).status_code == 404
-    assert _stored(skyhaul, text) == []
+    assert _rows_in_database(skyhaul, message) == []

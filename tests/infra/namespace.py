@@ -21,6 +21,7 @@ from typing import Final, Protocol
 from skyhaul_fleet_core.namespaces import is_reserved
 
 from tests.client.models import ApiModel, GeoPoint
+from tests.client.response import ApiResponse, NoContent
 from tests.infra.utils.json_files import read_json
 
 NAMESPACE_RE: Final = re.compile(r"[a-z0-9]{1,16}")
@@ -91,7 +92,7 @@ class _DroneInventory(Protocol):
 
 
 class _DroneRemoval(Protocol):
-    def remove(self, drone_id: str) -> None: ...
+    def remove(self, drone_id: str) -> ApiResponse[NoContent]: ...
 
 
 class NamespaceCleanupError(ExceptionGroup[Exception]):
@@ -120,9 +121,13 @@ class NamespaceCleaner:
         found: list[str] = []
         _attempt(failures, lambda: _extend(found, self._inventory.live_drone_ids(namespace.name)))
         for drone_id in found:
-            _attempt(failures, partial(self._drones.remove, drone_id))
+            _attempt(failures, partial(self._remove, drone_id))
         if failures:
             raise NamespaceCleanupError(f"cleanup of namespace {namespace.name} failed", failures)
+
+    def _remove(self, drone_id: str) -> None:
+        response = self._drones.remove(drone_id)
+        assert response.status_code == 204, f"{drone_id} was not removed: {response}"
 
 
 class Namespaces:

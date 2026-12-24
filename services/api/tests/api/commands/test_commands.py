@@ -18,18 +18,19 @@ from typing import TYPE_CHECKING
 import pytest
 from skyhaul_api.config import Config
 from skyhaul_fleet_core.models import AuditEntry, Command, Drone, Role
-from sqlalchemy import func, select
+from sqlalchemy import select
 from stack_support import Stack
 
+from tests.client.client import SkyhaulApi
 from tests.client.models import CommandStatus, GeoPoint
 from tests.client.refusal import refused
-from tests.client.transport import ServerError
 
 if TYPE_CHECKING:  # the fixtures' types; pytest finds the fixtures by name
     from ..conftest import BrokerListener, Skyhaul
 
 pytestmark = pytest.mark.integration
 
+NEARBY = GeoPoint(lat=32.002, lon=34.8)
 GOTO = {"lat": 32.0, "lon": 34.8, "altitude_m": 30}
 
 
@@ -58,7 +59,7 @@ def test_a_sent_command_is_stored_audited_and_published_under_the_request_id(
     drone_id = _drone(skyhaul)
     broker.listen(drone_id)
 
-    sent = dispatcher.api.drones.send(drone_id, "ARM")
+    sent = dispatcher.api.drones.send(drone_id, "ARM").data
 
     assert (sent.drone_id, sent.type, sent.status) == (drone_id, "ARM", CommandStatus.SENT)
     assert sent.correlation_id in skyhaul.log.correlation_ids  # the request's X-Request-ID
@@ -70,8 +71,8 @@ def test_a_sent_command_is_stored_audited_and_published_under_the_request_id(
         sent.correlation_id,
     )
     assert published.envelope["drone_id"] == drone_id
-    assert sent.id in [c.id for c in dispatcher.api.drones.commands(drone_id)]
-    assert dispatcher.api.commands.get(sent.id).status is CommandStatus.SENT
+    assert sent.id in [c.id for c in dispatcher.api.drones.commands(drone_id).data.items]
+    assert dispatcher.api.commands.get(sent.id).data.status is CommandStatus.SENT
     with skyhaul.database() as db:
         audited = db.execute(
             select(AuditEntry.action, AuditEntry.actor_user_id).where(
@@ -84,27 +85,29 @@ def test_a_sent_command_is_stored_audited_and_published_under_the_request_id(
 
 
 def test_a_fly_to_out_of_range_is_422_naming_the_field_and_stores_nothing(
-    skyhaul: Skyhaul,
+    skyhaul: Skyhaul, dispatcher: SkyhaulApi
 ) -> None:
     drone_id = _drone(skyhaul)
-    with refused(422, "validation_failed") as refusal:
-        skyhaul.actor(Role.DISPATCHER).api.drones.fly_to(
-            drone_id, GeoPoint(lat=32.0, lon=34.8), altitude_m=500
-        )
-    assert refusal.value.fields == ("altitude_m",)
+
+    response = dispatcher.drones.fly_to(drone_id, NEARBY, altitude_m=500)
+
+    assert response.status_code == 422
+    assert response.error == "validation_failed"
+    assert response.fields == ("altitude_m",)
     assert _stored(skyhaul, drone_id) == []
 
 
 def test_a_fly_to_sends_arm_takeoff_and_goto_for_a_landed_drone_under_one_request(
-    skyhaul: Skyhaul, broker: BrokerListener
+    skyhaul: Skyhaul, dispatcher: SkyhaulApi, broker: BrokerListener
 ) -> None:
     drone_id = _drone(skyhaul)
     skyhaul.set_live_state(drone_id, {"flight_state": "LANDED"})
     broker.listen(drone_id)
-    target = GeoPoint(lat=32.002, lon=34.8)
 
-    commands = skyhaul.actor(Role.DISPATCHER).api.drones.fly_to(drone_id, target, altitude_m=20)
+    response = dispatcher.drones.fly_to(drone_id, NEARBY, altitude_m=20)
 
+    assert response.status_code == 202
+    commands = response.data.commands
     assert [c.type for c in commands] == ["ARM", "TAKEOFF", "GOTO"]
     assert len({c.correlation_id for c in commands}) == 1
     published = [broker.next() for _ in commands]
@@ -113,34 +116,34 @@ def test_a_fly_to_sends_arm_takeoff_and_goto_for_a_landed_drone_under_one_reques
     assert isinstance(takeoff, dict)
     assert isinstance(goto, dict)
     assert takeoff["altitude_m"] == 20
-    assert goto == {**target.model_dump(), "altitude_m": 20}
+    assert goto == {**NEARBY.model_dump(), "altitude_m": 20}
 
 
 @pytest.mark.parametrize("flight_state", ["HOVERING", None], ids=["off the ground", "no state"])
 def test_a_fly_to_for_a_drone_that_is_not_landed_is_409_and_stores_nothing(
-    skyhaul: Skyhaul, flight_state: str | None
+    skyhaul: Skyhaul, dispatcher: SkyhaulApi, flight_state: str | None
 ) -> None:
     drone_id = _drone(skyhaul)
     if flight_state is not None:
         skyhaul.set_live_state(drone_id, {"flight_state": flight_state})
 
-    with refused(409, "drone_not_landed"):
-        skyhaul.actor(Role.DISPATCHER).api.drones.fly_to(
-            drone_id, GeoPoint(lat=32.002, lon=34.8), altitude_m=20
-        )
+    response = dispatcher.drones.fly_to(drone_id, NEARBY, altitude_m=20)
 
+    assert response.status_code == 409
+    assert response.error == "drone_not_landed"
     assert _stored(skyhaul, drone_id) == []
 
 
-def test_one_fly_to_spends_three_commands_of_the_minute(skyhaul: Skyhaul) -> None:
+def test_one_fly_to_spends_three_commands_of_the_minute(dispatcher: SkyhaulApi) -> None:
     """Thirty a minute: ten fly-to calls spend them all, even when each is a 404."""
-    drones = skyhaul.actor(Role.DISPATCHER).api.drones
     missing = _missing()
     for _ in range(10):
-        with refused(404, "not_found"):
-            drones.fly_to(missing, GeoPoint(lat=32.002, lon=34.8), altitude_m=20)
-    with refused(429, "rate_limited"):
-        drones.send(missing, "ARM")
+        assert dispatcher.drones.fly_to(missing, NEARBY, altitude_m=20).status_code == 404
+
+    response = dispatcher.drones.send(missing, "ARM")
+
+    assert response.status_code == 429
+    assert response.error == "rate_limited"
 
 
 @pytest.mark.parametrize(
@@ -155,62 +158,95 @@ def test_one_fly_to_spends_three_commands_of_the_minute(skyhaul: Skyhaul) -> Non
     ],
 )
 def test_a_contract_violation_or_start_mission_is_422_and_stores_nothing(
-    skyhaul: Skyhaul, command_type: str, payload: dict[str, object] | None
+    skyhaul: Skyhaul,
+    dispatcher: SkyhaulApi,
+    command_type: str,
+    payload: dict[str, object] | None,
 ) -> None:
     drone_id = _drone(skyhaul)
-    with refused(422, "validation_failed") as refusal:
-        skyhaul.actor(Role.DISPATCHER).api.drones.send(drone_id, command_type, payload)
-    assert refusal.value.fields
-    assert "987654" not in str(refusal.value)
+
+    response = dispatcher.drones.send(drone_id, command_type, payload)
+
+    assert response.status_code == 422
+    assert response.error == "validation_failed"
+    assert response.fields
+    assert "987654" not in str(response)  # the refused value is not repeated
     assert _stored(skyhaul, drone_id) == []
 
 
-def test_an_unknown_drone_is_404_and_the_31st_command_of_a_minute_is_429_per_user(
-    skyhaul: Skyhaul,
+def test_a_command_to_an_unknown_drone_is_404_and_stores_nothing(
+    skyhaul: Skyhaul, dispatcher: SkyhaulApi
 ) -> None:
-    dispatcher = skyhaul.actor(Role.DISPATCHER)
     missing = _missing()
-    for _ in range(30):
-        with refused(404, "not_found"):
-            dispatcher.api.drones.send(missing, "ARM")
+
+    response = dispatcher.drones.send(missing, "ARM")
+
+    assert response.status_code == 404
+    assert response.error == "not_found"
     assert _stored(skyhaul, missing) == []
 
-    with refused(429, "rate_limited") as limited:
-        dispatcher.api.drones.send(missing, "ARM")
-    assert int(limited.value.headers["retry-after"]) > 0
+
+def test_a_user_sends_at_most_thirty_commands_a_minute(
+    skyhaul: Skyhaul, dispatcher: SkyhaulApi
+) -> None:
+    missing = _missing()
+    for _ in range(30):
+        assert dispatcher.drones.send(missing, "ARM").status_code == 404
+
+    response = dispatcher.drones.send(missing, "ARM")
+
+    assert response.status_code == 429
+    assert response.error == "rate_limited"
+    assert int(response.headers["retry-after"]) > 0
     # Mission launches spend from the same counter, so they cannot bypass the limit.
     with refused(429, "rate_limited"):
-        dispatcher.api.missions.create(missing, [], start=True)
+        dispatcher.missions.create(missing, [], start=True)
     # Per user: another dispatcher is not limited.
-    with refused(404, "not_found"):
-        skyhaul.actor(Role.DISPATCHER).api.drones.send(missing, "ARM")
+    other = skyhaul.actor(Role.DISPATCHER).api
+    assert other.drones.send(missing, "ARM").status_code == 404
 
 
 def test_the_same_idempotency_key_returns_the_first_command_and_publishes_once(
-    skyhaul: Skyhaul, broker: BrokerListener
+    skyhaul: Skyhaul, dispatcher: SkyhaulApi, broker: BrokerListener
 ) -> None:
-    drones = skyhaul.actor(Role.DISPATCHER).api.drones
-    drone_id = _drone(skyhaul)
+    drone_id, key = _drone(skyhaul), secrets.token_hex(8)
     broker.listen(drone_id)
-    key = secrets.token_hex(8)
 
-    first = drones.send(drone_id, "ARM", idempotency_key=key)
-    again = drones.send(drone_id, "ARM", idempotency_key=key)
-    unkeyed = [drones.send(drone_id, "ARM") for _ in range(2)]
-    goto_key = secrets.token_hex(8)
-    drones.send(drone_id, "GOTO", GOTO, idempotency_key=goto_key)
-    with refused(409, "idempotency_key_reused"):
-        drones.send(drone_id, "GOTO", {**GOTO, "lat": 32.1}, idempotency_key=goto_key)
-    fence = drones.send(drone_id, "LAND")
+    first = dispatcher.drones.send(drone_id, "ARM", idempotency_key=key).data
+    again = dispatcher.drones.send(drone_id, "ARM", idempotency_key=key).data
+    last = dispatcher.drones.send(drone_id, "LAND").data
 
     assert again.id == first.id
-    assert len({c.id for c in unkeyed}) == 2
-    published = [p.envelope["msg_id"] for p in broker.until(fence.id)]
-    assert len(published) == len(set(published)) == 5  # keyed ARM, two unkeyed, GOTO, fence
-    assert first.id in published
-    with skyhaul.database() as db:
-        keyed = db.scalar(select(func.count()).where(Command.idempotency_key == key))
-    assert keyed == 1
+    assert [p.envelope["msg_id"] for p in broker.until(last.id)] == [first.id, last.id]
+    assert len(_stored(skyhaul, drone_id)) == 2
+
+
+def test_commands_without_an_idempotency_key_are_separate(
+    skyhaul: Skyhaul, dispatcher: SkyhaulApi, broker: BrokerListener
+) -> None:
+    drone_id = _drone(skyhaul)
+    broker.listen(drone_id)
+
+    first = dispatcher.drones.send(drone_id, "ARM").data
+    second = dispatcher.drones.send(drone_id, "ARM").data
+
+    assert first.id != second.id
+    assert [p.envelope["msg_id"] for p in broker.until(second.id)] == [first.id, second.id]
+
+
+def test_an_idempotency_key_reused_for_another_payload_is_409_and_publishes_nothing(
+    skyhaul: Skyhaul, dispatcher: SkyhaulApi, broker: BrokerListener
+) -> None:
+    drone_id, key = _drone(skyhaul), secrets.token_hex(8)
+    broker.listen(drone_id)
+    first = dispatcher.drones.send(drone_id, "GOTO", GOTO, idempotency_key=key).data
+
+    response = dispatcher.drones.send(drone_id, "GOTO", {**GOTO, "lat": 32.1}, idempotency_key=key)
+
+    assert response.status_code == 409
+    assert response.error == "idempotency_key_reused"
+    last = dispatcher.drones.send(drone_id, "LAND").data
+    assert [p.envelope["msg_id"] for p in broker.until(last.id)] == [first.id, last.id]
 
 
 @pytest.mark.timeout(120)  # as before the move: a broker that never answers takes a while
@@ -228,8 +264,9 @@ def test_a_broker_that_cannot_take_the_command_is_503_and_the_command_failed(
     )
     with skyhaul_on(config) as skyhaul:
         drone_id = _drone(skyhaul)
-        # The one 5xx a test expects: ``refused`` never accepts one, so the error is read here.
-        with pytest.raises(ServerError) as failed:
-            skyhaul.actor(Role.DISPATCHER).api.drones.send(drone_id, "ARM")
-        assert (failed.value.status, failed.value.code) == (503, "command_not_sent")
+
+        response = skyhaul.actor(Role.DISPATCHER).api.drones.send(drone_id, "ARM")
+
+        assert response.status_code == 503
+        assert response.error == "command_not_sent"
         assert [c.status.value for c in _stored(skyhaul, drone_id)] == ["FAILED"]

@@ -5,6 +5,7 @@ from unittest.mock import Mock
 import pytest
 
 from tests.client.models import Alert, Drone, DroneState, GeoPoint
+from tests.client.response import ApiResponse
 from tests.infra.drones.factory import DroneFactory
 from tests.infra.namespace import Namespace, demo_center
 from tests.infra.waiting import Waiter, WaitTimeout
@@ -15,6 +16,17 @@ def _drone(drone_id: str, flight_state: str | None) -> Drone:
     if flight_state is not None:
         state = DroneState(flight_state=flight_state, armed=False, est_remaining_s=None)
     return Drone(id=drone_id, name="n", home=GeoPoint(lat=1, lon=2), state=state)
+
+
+def _answer(drone: Drone) -> ApiResponse[Drone]:
+    return ApiResponse(200, {}, _data=drone)
+
+
+def _drones_api() -> Mock:
+    """A drones API that registers whatever it is given."""
+    api = Mock()
+    api.register.side_effect = lambda drone_id, *_: _answer(_drone(drone_id, None))
+    return api
 
 
 class FakeClock:
@@ -46,8 +58,8 @@ def test_register_uses_the_factorys_namespace() -> None:
 
 
 def test_launch_returns_the_drone_only_once_it_is_live() -> None:
-    api = Mock()
-    api.get.side_effect = [_drone("e1-d001", None), _drone("e1-d001", "LANDED")]
+    api = _drones_api()
+    api.get.side_effect = [_answer(_drone("e1-d001", s)) for s in (None, "LANDED")]
 
     drone = _factory(api, FakeClock()).launch()
 
@@ -60,8 +72,8 @@ def test_launch_returns_the_drone_only_once_it_is_live() -> None:
 def test_launch_waits_for_the_slow_operation_timeout_unless_told_otherwise(
     override: float | None, waited: float
 ) -> None:
-    api, clock = Mock(), FakeClock()
-    api.get.return_value = _drone("e1-d001", None)
+    api, clock = _drones_api(), FakeClock()
+    api.get.return_value = _answer(_drone("e1-d001", None))
 
     with pytest.raises(WaitTimeout, match=r"first telemetry of e1-d001"):
         _factory(api, clock).launch(timeout=override)
@@ -71,8 +83,8 @@ def test_launch_waits_for_the_slow_operation_timeout_unless_told_otherwise(
 
 def _live_factory(*spawned: str) -> tuple[DroneFactory, Mock]:
     """A factory whose simulator spawns ``spawned`` in turn; every drone is live at once."""
-    api = Mock()
-    api.get.side_effect = lambda drone_id: _drone(drone_id, "LANDED")
+    api = _drones_api()
+    api.get.side_effect = lambda drone_id: _answer(_drone(drone_id, "LANDED"))
     simulator = Mock()
     simulator.spawn.side_effect = list(spawned)
     waiter = Waiter(timeout=1, redact=str)
@@ -115,11 +127,12 @@ def test_a_fake_drone_is_registered_before_it_talks_and_returned_once_the_api_sh
         order.append(step)
         return result
 
-    api.register.side_effect = lambda *_: recorded("register", _drone("e1-d901", None))
+    api.register.side_effect = lambda *_: recorded("register", _answer(_drone("e1-d901", None)))
     fakes.power_on.side_effect = lambda *_: recorded("power on", Mock(id="e1-d901"))
     not_yet = _drone("e1-d901", "LANDED")  # landed, but the battery has not arrived
     state = DroneState(flight_state="LANDED", armed=False, battery_pct=40, est_remaining_s=None)
-    api.get.side_effect = [not_yet, not_yet.model_copy(update={"state": state})]
+    live = not_yet.model_copy(update={"state": state})
+    api.get.side_effect = [_answer(not_yet), _answer(live)]
 
     _fake_factory(api, Mock(), fakes).fake(battery_pct=40)
 

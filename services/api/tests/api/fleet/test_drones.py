@@ -15,7 +15,6 @@ from sqlalchemy import select
 
 from tests.client.client import SkyhaulApi
 from tests.client.models import GeoPoint
-from tests.client.refusal import refused
 
 if TYPE_CHECKING:  # the fixture's type; pytest finds the fixture by name
     from ..conftest import Skyhaul
@@ -52,26 +51,39 @@ def _drone_with_telemetry(skyhaul: Skyhaul, count: int) -> str:
     return drone_id
 
 
-def test_a_drone_is_registered_read_and_soft_deleted_and_its_id_is_never_reused(
-    skyhaul: Skyhaul,
-) -> None:
-    admin, viewer = skyhaul.actor(Role.ADMIN), skyhaul.actor(Role.VIEWER)
+def test_a_registered_drone_can_be_read(admin: SkyhaulApi, viewer: SkyhaulApi) -> None:
     drone_id = _new_id("reg")
 
-    created = admin.api.drones.register(drone_id, "Test drone", HOME)
+    response = admin.drones.register(drone_id, "Test drone", HOME)
 
-    assert created.home == HOME
-    assert viewer.api.drones.get(drone_id).id == drone_id
-    with refused(409, "drone_id_taken"):
-        admin.api.drones.register(drone_id, "Test drone", HOME)
+    assert response.status_code == 201
+    assert response.data.home == HOME
+    assert viewer.drones.get(drone_id).data.id == drone_id
 
-    admin.api.drones.remove(drone_id)
 
-    with refused(404, "not_found"):
-        viewer.api.drones.get(drone_id)
-    assert drone_id not in {d.id for d in viewer.api.drones.list(limit=200).items}
-    with refused(409, "drone_id_taken"):
-        admin.api.drones.register(drone_id, "Test drone", HOME)
+def test_a_drone_id_that_is_taken_is_a_409(admin: SkyhaulApi) -> None:
+    drone_id = _new_id("reg")
+    assert admin.drones.register(drone_id, "Test drone", HOME).status_code == 201
+
+    response = admin.drones.register(drone_id, "Test drone", HOME)
+
+    assert response.status_code == 409
+    assert response.error == "drone_id_taken"
+
+
+def test_a_removed_drone_is_gone_and_its_id_is_never_reused(
+    skyhaul: Skyhaul, admin: SkyhaulApi, viewer: SkyhaulApi
+) -> None:
+    drone_id = _new_id("reg")
+    assert admin.drones.register(drone_id, "Test drone", HOME).status_code == 201
+
+    assert admin.drones.remove(drone_id).status_code == 204
+
+    assert viewer.drones.get(drone_id).status_code == 404
+    assert drone_id not in {d.id for d in viewer.drones.list(limit=200).data.items}
+    again = admin.drones.register(drone_id, "Test drone", HOME)
+    assert again.status_code == 409
+    assert again.error == "drone_id_taken"
     with skyhaul.database() as db:
         audited = db.scalars(
             select(AuditEntry.action)
@@ -89,22 +101,24 @@ def test_a_drone_is_registered_read_and_soft_deleted_and_its_id_is_never_reused(
     ],
 )
 def test_registration_refuses_a_trailing_newline_id_and_lon_180(
-    skyhaul: Skyhaul, change: dict[str, object], field: str
+    admin: SkyhaulApi, change: dict[str, object], field: str
 ) -> None:
-    admin = skyhaul.actor(Role.ADMIN)
-    with refused(422) as refusal:
-        admin.api.drones.register(_new_id("edge"), "Test drone", HOME, body=change)
-    assert field in refusal.value.fields
+    response = admin.drones.register(_new_id("edge"), "Test drone", HOME, body=change)
+
+    assert response.status_code == 422
+    assert field in response.fields
 
 
-def test_an_unknown_drone_is_404_to_read_and_to_delete(skyhaul: Skyhaul) -> None:
-    admin, viewer = skyhaul.actor(Role.ADMIN), skyhaul.actor(Role.VIEWER)
-    with refused(404, "not_found"):
-        admin.api.drones.get("no-such-drone")
-    with refused(404, "not_found"):
-        viewer.api.drones.get("no-such-drone")
-    with refused(404, "not_found"):
-        admin.api.drones.remove("no-such-drone")
+def test_an_unknown_drone_is_404_to_read_and_to_delete(
+    admin: SkyhaulApi, viewer: SkyhaulApi
+) -> None:
+    for response in (
+        admin.drones.get("no-such-drone"),
+        viewer.drones.get("no-such-drone"),
+        admin.drones.remove("no-such-drone"),
+    ):
+        assert response.status_code == 404
+        assert response.error == "not_found"
 
 
 @pytest.mark.parametrize("role", [Role.VIEWER, Role.DISPATCHER, Role.ADMIN])
@@ -163,7 +177,9 @@ def test_telemetry_of_an_unknown_drone_is_a_404(viewer: SkyhaulApi) -> None:
     assert response.error == "not_found"
 
 
-def test_the_drone_list_and_detail_carry_the_redis_latest_state(skyhaul: Skyhaul) -> None:
+def test_the_drone_list_and_detail_carry_the_redis_latest_state(
+    skyhaul: Skyhaul, viewer: SkyhaulApi
+) -> None:
     with_state, without = _drone_with_telemetry(skyhaul, 0), _drone_with_telemetry(skyhaul, 0)
     fields = {
         "flight_state": "HOVERING",
@@ -178,10 +194,9 @@ def test_the_drone_list_and_detail_carry_the_redis_latest_state(skyhaul: Skyhaul
         "ts": "2026-11-25T10:00:00.000Z",
     }
     skyhaul.set_live_state(with_state, fields)
-    viewer = skyhaul.actor(Role.VIEWER).api.drones
 
-    states = {d.id: d.state for d in viewer.list(limit=200).items}
-    detail = viewer.get(with_state)
+    states = {d.id: d.state for d in viewer.drones.list(limit=200).data.items}
+    detail = viewer.drones.get(with_state).data
 
     assert states[without] is None
     state = states[with_state]

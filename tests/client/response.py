@@ -15,6 +15,8 @@ class ApiResponse[T]:
     headers: Mapping[str, str]
     error: str = ""
     """The API's error code (``validation_failed``), empty on success."""
+    detail: str = ""
+    """The API's message for a person, empty on success."""
     fields: tuple[str, ...] = ()
     """The names of the invalid fields of a validation error."""
     _data: T | None = field(default=None, repr=False)  # a failed assert must not print it
@@ -22,7 +24,7 @@ class ApiResponse[T]:
     @property
     def data(self) -> T:
         """The model of a successful response. Fails the test when the request was refused."""
-        assert self._data is not None, f"no data: {self.status_code} {self.error} {self.fields}"
+        assert self._data is not None, f"the request was refused: {self}"
         return self._data
 
 

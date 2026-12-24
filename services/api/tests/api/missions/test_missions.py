@@ -100,7 +100,7 @@ def test_a_launch_of_a_landed_drone_sends_arm_then_start_mission_under_the_missi
     broker.listen(drone_id)
 
     mission = dispatcher.api.missions.create(drone_id, [waypoint(40), waypoint(60)], start=True)
-    fence = dispatcher.api.drones.send(drone_id, "LAND")
+    fence = dispatcher.api.drones.send(drone_id, "LAND").data
 
     arm, start = broker.until(fence.id)[:-1]
     assert [arm.routing_key, start.routing_key] == [
@@ -142,7 +142,7 @@ def _abort(
     mission = dispatcher.api.missions.create(drone_id, [waypoint(3000, 50)], start=True)
 
     dispatcher.api.missions.abort(mission.id, action, target=target)
-    fence = dispatcher.api.drones.send(drone_id, "LAND")
+    fence = dispatcher.api.drones.send(drone_id, "LAND").data
 
     start, abort = broker.until(fence.id)[:-1]
     assert abort.routing_key == f"drone.{drone_id}.{action}"

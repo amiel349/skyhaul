@@ -79,7 +79,7 @@ class TestMissionFlights:
         skyhaul.missions.wait_for(mission.id, MissionState.ABORTED)
         # The drone's reply to the abort command can arrive after its final mission status.
         returned = skyhaul.waiter.wait_until(
-            lambda: api.drones.commands(courier.id)[0],
+            lambda: api.drones.commands(courier.id).data.items[0],
             lambda command: command.status in FINAL_COMMAND_STATUSES,
             description=f"the drone's reply to the abort of mission {mission.id}",
         )
@@ -101,7 +101,7 @@ class TestMissionFlights:
 
         skyhaul.missions.wait_for(mission.id, MissionState.ABORTED)
         skyhaul.drones.wait_for_flight(
-            lambda: api.drones.get(courier.id),
+            lambda: api.drones.get(courier.id).data,
             lambda current: is_hovering_at(current, elsewhere),
             description=f"{courier.id} to hover at the target of the mission redirect",
         )

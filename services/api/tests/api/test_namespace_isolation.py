@@ -221,7 +221,7 @@ def register_into_b(w: World) -> None:
 
 def list_drones(w: World) -> None:
     route = routes.LIST_DRONES
-    drones = every(w, route, lambda cursor: w.me.api.drones.list(limit=PAGE, cursor=cursor))
+    drones = every(w, route, lambda cursor: w.me.api.drones.list(limit=PAGE, cursor=cursor).data)
     listed(w, route, drones, w.me.own(lambda rows: rows.drone), lambda drone: drone.id)
 
 
@@ -501,7 +501,7 @@ def test_nobody_sees_or_changes_another_users_sandbox_on_any_contract_path(
 
     unchanged(sky, b)
     # The 404s are scoping, not missing rows: B still sees B's drone.
-    assert b_visit.api.drones.get(b.drone).id == b.drone
+    assert b_visit.api.drones.get(b.drone).data.id == b.drone
     if me.rows:
         # The caller's New simulation ended their run and deleted their rows, and only theirs.
         assert me.rows.namespace in sky.simulator.resets

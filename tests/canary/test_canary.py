@@ -27,6 +27,6 @@ class TestCanary:
         expect(fleet_page.command_log.latest.status.locators.text).to_have_attribute(
             "data-state", "ACKED"
         )
-        dispatcher.api.drones.send(courier.id, "RETURN_HOME")
+        assert dispatcher.api.drones.send(courier.id, "RETURN_HOME").status_code == 202
 
         pytest.fail("canary: this test fails on purpose; check the artifacts it leaves")

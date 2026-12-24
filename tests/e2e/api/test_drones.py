@@ -18,7 +18,7 @@ class TestRegisteredDrone:
         return suite_drones.register(name="Suite courier")
 
     def test_registered_drone_is_served_to_a_viewer(self, skyhaul: Skyhaul, courier: Drone) -> None:
-        served = skyhaul.viewer.api.drones.get(courier.id)
+        served = skyhaul.viewer.api.drones.get(courier.id).data
 
         assert (served.name, served.home) == ("Suite courier", courier.home)
 

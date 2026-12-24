@@ -54,7 +54,7 @@ class DroneFactory:
     def register(self, *, name: str | None = None, home: GeoPoint | None = None) -> Drone:
         """A registered drone that nobody simulates: it never reports or answers."""
         spec = self._namespace.drone_spec(home)
-        return self._api.register(spec.id, name or spec.name, spec.home)
+        return self._api.register(spec.id, name or spec.name, spec.home).data
 
     def fake(
         self,
@@ -69,7 +69,7 @@ class DroneFactory:
         battery draining, injected faults) needs ``launch``."""
         drone = self._fakes.power_on(self.register(name=name, home=home), battery_pct)
         self._waiter.wait_until(
-            lambda: self._api.get(drone.id),
+            lambda: self._api.get(drone.id).data,
             lambda current: _is_live(current, battery_pct),
             description=f"the first telemetry of the fake {drone.id} ({LANDED})",
         )
@@ -114,15 +114,16 @@ class DroneFactory:
 
     def take_off(self, drone: Drone, *, altitude_m: float = CRUISE_ALTITUDE_M) -> None:
         """Arm a landed drone and take it off, returning once it hovers."""
-        self._api.send(drone.id, "ARM")
+        assert self._api.send(drone.id, "ARM").status_code == 202
         self._wait_for_state(drone.id, ARMED)
-        self._api.send(drone.id, "TAKEOFF", {"altitude_m": altitude_m})
+        takeoff = self._api.send(drone.id, "TAKEOFF", {"altitude_m": altitude_m})
+        assert takeoff.status_code == 202
         self._wait_for_state(drone.id, HOVERING)
 
     def wait_until_away_from_home(self, drone: Drone, metres: float) -> None:
         """Until a flying drone reports a position at least ``metres`` from its home."""
         self._waiter.wait_until(
-            lambda: self._api.get(drone.id),
+            lambda: self._api.get(drone.id).data,
             lambda current: _is_away(current, metres),
             description=f"{drone.id} to be {metres:g} m from home",
             timeout=self._launch_timeout,
@@ -141,7 +142,7 @@ class DroneFactory:
     def wait_until_landed_at_home(self, drone: Drone) -> None:
         """Until the drone reports that it is on the ground, at its home."""
         self._waiter.wait_until(
-            lambda: self._api.get(drone.id),
+            lambda: self._api.get(drone.id).data,
             _is_landed_at_home,
             description=f"{drone.id} to be {LANDED} within {AT_HOME_M:g} m of home",
             timeout=self._launch_timeout,
@@ -167,12 +168,11 @@ class DroneFactory:
         """Spawned in the simulator and registered; its telemetry may not be in yet."""
         where = home or demo_center()
         drone_id = self._simulator.spawn(where)
-        self._api.register(drone_id, name or f"E2E {drone_id}", where)
-        return drone_id
+        return self._api.register(drone_id, name or f"E2E {drone_id}", where).data.id
 
     def _wait_until_live(self, drone_id: str, timeout: float | None) -> Drone:
         return self._waiter.wait_until(
-            lambda: self._api.get(drone_id),
+            lambda: self._api.get(drone_id).data,
             lambda drone: drone.state is not None and drone.state.flight_state == LANDED,
             description=f"the first telemetry of {drone_id} ({LANDED})",
             timeout=self._launch_timeout if timeout is None else timeout,
@@ -180,7 +180,7 @@ class DroneFactory:
 
     def _wait_for_state(self, drone_id: str, flight_state: str) -> None:
         self._waiter.wait_until(
-            lambda: self._api.get(drone_id),
+            lambda: self._api.get(drone_id).data,
             lambda drone: drone.state is not None and drone.state.flight_state == flight_state,
             description=f"{drone_id} to be {flight_state}",
             timeout=self._launch_timeout,
