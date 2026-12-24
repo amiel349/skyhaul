@@ -1,4 +1,5 @@
-from tests.client.base import ApiBase
+from tests.client.answer import Request
+from tests.client.base import ApiBase, operation
 from tests.client.models import CommandLogPage, MissionEventLogPage
 from tests.client.routes import LIST_COMMAND_LOG, LIST_MISSION_EVENT_LOG
 
@@ -9,6 +10,7 @@ Query = str | int | None
 class LogsApi(ApiBase):
     """The Logs page's two reads (ADR 0024), admin only: newest first, by keyset cursor."""
 
+    @operation
     def commands(
         self,
         *,
@@ -19,7 +21,7 @@ class LogsApi(ApiBase):
         until: Query = None,
         limit: Query = None,
         cursor: Query = None,
-    ) -> CommandLogPage:
+    ) -> Request[CommandLogPage]:
         query = _query(
             drone_id=drone_id,
             type=command_type,
@@ -29,8 +31,9 @@ class LogsApi(ApiBase):
             limit=limit,
             cursor=cursor,
         )
-        return CommandLogPage.model_validate(self._get(LIST_COMMAND_LOG, query=query))
+        return Request(LIST_COMMAND_LOG, CommandLogPage.model_validate, query=query)
 
+    @operation
     def mission_events(
         self,
         *,
@@ -41,7 +44,7 @@ class LogsApi(ApiBase):
         until: Query = None,
         limit: Query = None,
         cursor: Query = None,
-    ) -> MissionEventLogPage:
+    ) -> Request[MissionEventLogPage]:
         query = _query(
             mission_id=mission_id,
             drone_id=drone_id,
@@ -51,7 +54,7 @@ class LogsApi(ApiBase):
             limit=limit,
             cursor=cursor,
         )
-        return MissionEventLogPage.model_validate(self._get(LIST_MISSION_EVENT_LOG, query=query))
+        return Request(LIST_MISSION_EVENT_LOG, MissionEventLogPage.model_validate, query=query)
 
 
 def _query(**values: Query) -> dict[str, str | int]:

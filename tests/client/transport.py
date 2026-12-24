@@ -13,16 +13,18 @@ from __future__ import annotations
 import time
 import uuid
 from collections.abc import Callable, Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from http.cookies import CookieError, SimpleCookie
 from typing import Any, Final, Protocol
 
 import httpx
 
+from tests.client.answer import Answer
 from tests.client.contract import ApiContract, api_contract
 from tests.client.framework_log import FrameworkLog
 from tests.client.redaction import Secret
 
+SERVICE_UNAVAILABLE: Final = 503
 CORRELATION_HEADER: Final = "X-Request-ID"
 """The API takes it as the request id and stamps it on the commands the request sends."""
 
@@ -151,9 +153,60 @@ class HttpTransport:
         """The decoded JSON answer (None when empty). Raises ``ApiError`` for any status other
         than ``expect``. ``headers`` are plain (an ``Idempotency-Key``); secrets in ``body``
         and ``secret_headers`` stay wrapped until the moment of sending."""
-        return self._exchange(
-            method, path, expect=expect, body=body, headers=headers, secret_headers=secret_headers
-        ).answer
+        done = self._exchange(
+            method,
+            path,
+            expect=_statuses(expect),
+            body=body,
+            headers=headers,
+            secret_headers=secret_headers,
+        )
+        return done.checked()
+
+    def answer[T](
+        self,
+        method: str,
+        path: str,
+        *,
+        success: frozenset[int],
+        read: Callable[[Any], T],
+        body: Mapping[str, object] | None = None,
+        headers: Mapping[str, str] | None = None,
+        secret_headers: Mapping[str, Secret] | None = None,
+        none_on: frozenset[int] = frozenset(),
+    ) -> Answer[T]:
+        """One request whose HTTP answer the caller looks at. A refusal is returned, not
+        raised; its ``body`` raises. A 5xx other than a documented 503 raises ``ServerError``
+        here: it is a bug of the server, and an assert on the status would let a rerun hide
+        it."""
+        done = self._exchange(
+            method,
+            path,
+            expect=success | none_on,
+            body=body,
+            headers=headers,
+            secret_headers=secret_headers,
+        )
+        failure = done.failure
+        if isinstance(failure, ServerError) and failure.status != SERVICE_UNAVAILABLE:
+            raise failure
+
+        def result() -> T:
+            data = done.checked()
+            if done.response.status_code in none_on:
+                return read(None)
+            return read(data)
+
+        return Answer(
+            status=done.response.status_code,
+            headers=self._safe_headers(done.response),
+            error="" if failure is None else failure.code,
+            fields=() if failure is None else failure.fields,
+            issued_cookies=_issued(done.response),
+            cleared_cookies=_cleared(done.response),
+            _text=Secret(done.response.text),
+            _result=result,
+        )
 
     def request_keeping_cookies(
         self,
@@ -169,13 +222,14 @@ class HttpTransport:
         secrets (the caller registers them with the redactor), and their attributes. The
         transport still keeps no cookie: a session of cookies is the caller's, to present
         itself."""
-        return self._exchange(
-            method,
-            path,
-            expect=expect,
-            body=body,
-            secret_headers=secret_headers,
-            cookie_names=cookie_names,
+        done = self._exchange(
+            method, path, expect=_statuses(expect), body=body, secret_headers=secret_headers
+        )
+        return CookieAnswer(
+            done.checked(),
+            _cookies_set(done.response, cookie_names),
+            _attributes(done.response, cookie_names),
+            _cleared(done.response),
         )
 
     def _exchange(
@@ -183,12 +237,11 @@ class HttpTransport:
         method: str,
         path: str,
         *,
-        expect: int | tuple[int, ...],
+        expect: frozenset[int],
         body: Mapping[str, object] | None = None,
         headers: Mapping[str, str] | None = None,
         secret_headers: Mapping[str, Secret] | None = None,
-        cookie_names: Collection[str] = (),
-    ) -> CookieAnswer:
+    ) -> _Exchange:
         correlation_id = self._new_correlation_id()
         sent = {**(headers or {}), CORRELATION_HEADER: correlation_id}
         sent.update({name: value.reveal() for name, value in (secret_headers or {}).items()})
@@ -213,17 +266,18 @@ class HttpTransport:
             # Sessions are bearer tokens only; no cookie may carry over to the next request.
             self._client.cookies.clear()
         answer = _decode(response)
-        failed = response.status_code not in ((expect,) if isinstance(expect, int) else expect)
+        failed = response.status_code not in expect
         error = answer if failed and isinstance(answer, dict) else {}
         code = self._log.redact(str(error.get("error", error.get("code", ""))))
         self._record(
             method, path, correlation_id, started, status=response.status_code, error=code or None
         )
         self._check_contract(method, path, response)
+        unexpected = None
         if failed:
             detail = self._log.redact(str(error.get("detail", error.get("message", ""))))
             error_type = ServerError if response.status_code >= 500 else ApiError
-            raise error_type(
+            unexpected = error_type(
                 method,
                 path,
                 response.status_code,
@@ -235,12 +289,7 @@ class HttpTransport:
                 _cleared(response),
                 _issued(response),
             )
-        return CookieAnswer(
-            answer,
-            _cookies_set(response, cookie_names),
-            _attributes(response, cookie_names),
-            _cleared(response),
-        )
+        return _Exchange(response, answer, unexpected)
 
     def probe(
         self,
@@ -335,6 +384,24 @@ class HttpTransport:
             duration_ms=round((time.monotonic() - started) * 1000, 1),
             **result,
         )
+
+
+@dataclass(frozen=True)
+class _Exchange:
+    """One sent request and its decoded answer, with the error it is if it was not expected."""
+
+    response: httpx.Response = field(repr=False)
+    data: Any = field(repr=False)
+    failure: ApiError | None
+
+    def checked(self) -> Any:
+        if self.failure is not None:
+            raise self.failure
+        return self.data
+
+
+def _statuses(expect: int | tuple[int, ...]) -> frozenset[int]:
+    return frozenset((expect,) if isinstance(expect, int) else expect)
 
 
 @dataclass(frozen=True)
