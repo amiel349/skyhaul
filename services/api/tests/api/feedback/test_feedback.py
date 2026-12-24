@@ -3,7 +3,7 @@ the limits hold, and only the admin reads and deletes it. Moved from the integra
 phase 4 of docs/architecture/test-architecture.md; the 90-day purge is a reaper pass, which no
 request reaches, and stays in integration (``test_sandbox_reaper.py``).
 
-The app with sandboxes on is used throughout, because a visitor is one of the senders. The
+Tests with a visitor use the app with sandboxes on, the only one a visitor can start on. The
 database is shared by the whole session, so each test finds its own rows by a unique marker in
 the message."""
 
@@ -92,12 +92,11 @@ def test_any_role_sends_feedback_and_it_is_stored(
     ],
 )
 def test_invalid_feedback_is_a_422_and_is_not_stored(
-    skyhaul_with_sandboxes: Skyhaul, body: dict[str, object], field: str
+    skyhaul: Skyhaul, dispatcher: SkyhaulApi, body: dict[str, object], field: str
 ) -> None:
-    skyhaul = skyhaul_with_sandboxes
     before = _newest(skyhaul)
 
-    response = skyhaul.actor(Role.DISPATCHER).api.feedback.send(body)
+    response = dispatcher.feedback.send(body)
 
     assert response.status_code == 422
     assert response.error == "validation_failed"
@@ -174,8 +173,8 @@ def test_only_an_admin_may_list_or_delete_feedback(
     assert len(_stored(skyhaul, text)) == 1
 
 
-def test_an_admin_lists_and_deletes_feedback(skyhaul: Skyhaul) -> None:
-    admin, text = skyhaul.actor(Role.ADMIN).api, _marker()
+def test_an_admin_lists_and_deletes_feedback(skyhaul: Skyhaul, admin: SkyhaulApi) -> None:
+    text = _marker()
     sent = admin.feedback.send({"message": text}).data
 
     assert sent in admin.feedback.list().data.items

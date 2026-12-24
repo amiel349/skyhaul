@@ -13,6 +13,7 @@ import pytest
 from skyhaul_fleet_core.models import AuditEntry, Drone, Role, Telemetry
 from sqlalchemy import select
 
+from tests.client.client import SkyhaulApi
 from tests.client.models import GeoPoint
 from tests.client.refusal import refused
 
@@ -116,26 +117,23 @@ def test_every_role_reads_telemetry_newest_first(skyhaul: Skyhaul, role: Role) -
     assert [item.payload["i"] for item in response.data.items] == [2, 1, 0]
 
 
-def test_telemetry_has_pages_of_50_without_gaps(skyhaul: Skyhaul) -> None:
+def test_telemetry_has_pages_of_50_without_gaps(skyhaul: Skyhaul, viewer: SkyhaulApi) -> None:
     drone_id = _drone_with_telemetry(skyhaul, 60)
-    drones = skyhaul.actor(Role.VIEWER).api.drones
 
-    first = drones.telemetry(drone_id).data
-    second = drones.telemetry(drone_id, cursor=first.next_cursor).data
+    first = viewer.drones.telemetry(drone_id).data
+    second = viewer.drones.telemetry(drone_id, cursor=first.next_cursor).data
 
     assert (len(first.items), len(second.items)) == (50, 10)
     assert [item.payload["i"] for item in first.items + second.items] == list(range(59, -1, -1))
     assert second.next_cursor is None
-    assert len(drones.telemetry(drone_id, limit=200).data.items) == 60
+    assert len(viewer.drones.telemetry(drone_id, limit=200).data.items) == 60
 
 
-def test_telemetry_is_filtered_by_type_and_time(skyhaul: Skyhaul) -> None:
+def test_telemetry_is_filtered_by_type_and_time(skyhaul: Skyhaul, viewer: SkyhaulApi) -> None:
     drone_id = _drone_with_telemetry(skyhaul, 30)
     since, until = ((T0 + timedelta(seconds=s)).isoformat() for s in (10, 20))
 
-    response = skyhaul.actor(Role.VIEWER).api.drones.telemetry(
-        drone_id, kind="POSITION", since=since, until=until
-    )
+    response = viewer.drones.telemetry(drone_id, kind="POSITION", since=since, until=until)
 
     assert [item.payload["i"] for item in response.data.items] == [19, 17, 15, 13, 11]
 
@@ -148,18 +146,18 @@ def test_telemetry_is_filtered_by_type_and_time(skyhaul: Skyhaul) -> None:
     ],
 )
 def test_a_bad_telemetry_query_is_a_400(
-    skyhaul: Skyhaul, limit: int | None, kind: str | None
+    skyhaul: Skyhaul, viewer: SkyhaulApi, limit: int | None, kind: str | None
 ) -> None:
     drone_id = _drone_with_telemetry(skyhaul, 1)
 
-    response = skyhaul.actor(Role.VIEWER).api.drones.telemetry(drone_id, limit=limit, kind=kind)
+    response = viewer.drones.telemetry(drone_id, limit=limit, kind=kind)
 
     assert response.status_code == 400
     assert response.error == "bad_request"
 
 
-def test_telemetry_of_an_unknown_drone_is_a_404(skyhaul: Skyhaul) -> None:
-    response = skyhaul.actor(Role.VIEWER).api.drones.telemetry("no-such-drone")
+def test_telemetry_of_an_unknown_drone_is_a_404(viewer: SkyhaulApi) -> None:
+    response = viewer.drones.telemetry("no-such-drone")
 
     assert response.status_code == 404
     assert response.error == "not_found"
