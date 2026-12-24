@@ -40,9 +40,10 @@ def test_a_map_point_must_be_a_lat_lon_pair_inside_the_demo_area(
 ) -> None:
     content = json.dumps({"text": "Fly drone 1 here", "map_point": point}).encode()
 
-    answer_ = copilot.as_(copilot.visitor()).send_raw(content, watch=[OUTSIDE])
+    answer_ = copilot.as_(copilot.visitor()).raw(content)
 
-    assert (answer_.status, answer_.error, answer_.mentioned) == (422, "invalid_message", {OUTSIDE})
+    assert (answer_.status, answer_.error) == (422, "invalid_message")
+    assert answer_.mentions(OUTSIDE)
 
 
 def test_a_refused_map_point_uses_none_of_the_visitors_budget(
@@ -51,7 +52,7 @@ def test_a_refused_map_point_uses_none_of_the_visitors_budget(
     copilot = copilot_with(Options(visitor_limits=(1, 30)))
     client = copilot.as_(copilot.visitor())
     outside = json.dumps({"text": "Fly drone 1 here", "map_point": {"lat": 32.2, "lon": 34.8}})
-    refusals = [client.send_raw(outside.encode()).status for _ in range(2)]
+    refusals = [client.raw(outside.encode()).status for _ in range(2)]
 
     reply = client.say("Is it landed?")
 
@@ -64,7 +65,7 @@ def test_a_refused_map_point_uses_none_of_the_visitors_budget(
 def test_a_map_point_coordinate_must_be_a_finite_number(copilot: Copilot, number: bytes) -> None:
     content = b'{"text":"Fly drone 1 here","map_point":{"lat":' + number + b',"lon":34.8}}'
 
-    answer_ = copilot.as_(copilot.visitor()).send_raw(content)
+    answer_ = copilot.as_(copilot.visitor()).raw(content)
 
     assert answer_.status == 422
 

@@ -9,6 +9,7 @@ from typing import Any
 import httpx
 import pytest
 
+from tests.client.answer import ANY_SUCCESS, as_sent
 from tests.client.contract import ContractError, api_contract
 from tests.client.events.listener import EventListener
 from tests.client.framework_log import FrameworkLog
@@ -157,14 +158,14 @@ def _transport(log: FrameworkLog, status: int, body: object) -> HttpTransport:
     return HttpTransport(client, log, contract=api_contract())
 
 
-def test_a_request_and_a_probe_check_the_answer_whatever_they_expect(log: FrameworkLog) -> None:
+def test_a_request_and_an_answer_check_the_contract_whatever_they_expect(log: FrameworkLog) -> None:
     dropped = _transport(log, 200, _without(ALERT, "raised_at"))
     refused = _transport(log, 409, ERROR)
 
     with pytest.raises(ContractError, match="no raised_at"):
         dropped.request("POST", ACK, expect=200)
     with pytest.raises(ContractError, match="no raised_at"):
-        dropped.probe("POST", ACK)
+        dropped.answer("POST", ACK, success=ANY_SUCCESS, read=as_sent)
     with pytest.raises(ContractError, match="does not document"):  # not an ApiError
         refused.request("POST", ACK, expect=200)
 

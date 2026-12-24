@@ -95,6 +95,10 @@ API_LAYERS = tuple(
 VERBS = {"_get", "_post", "_patch", "_delete"}
 
 
+HAND_WRITTEN = {"COPILOT_READYZ"}
+"""Copilot's readiness check has no contract, so it is written in its domain."""
+
+
 def client_calls() -> list[tuple[str, ast.Call]]:
     """Every place a domain method names a route: ``Request(ROUTE, ...)`` of an operation, and
     the ``self._get(ROUTE, ...)`` calls of the clients not converted yet."""
@@ -132,11 +136,14 @@ def test_the_domain_clients_call_the_api_only_through_routes() -> None:
     for name, call in calls:
         first = call.args[0]
         assert isinstance(first, ast.Name), f"{name}:{call.lineno} names a path, not a route"
-        assert hasattr(routes, first.id), f"{name}:{call.lineno}: {first.id} is no route"
+        known = hasattr(routes, first.id) or first.id in HAND_WRITTEN
+        assert known, f"{name}:{call.lineno}: {first.id} is no route"
 
 
 def test_a_domain_call_passes_exactly_the_parameters_of_its_route() -> None:
     for name, call in client_calls():
+        if cast(ast.Name, call.args[0]).id in HAND_WRITTEN:
+            continue
         route = getattr(routes, cast(ast.Name, call.args[0]).id)
         given = _parameters(call)
         wanted = set(re.findall(r"\{(\w+)\}", route.path))

@@ -101,7 +101,7 @@ def test_new_chat_can_be_repeated(copilot: Copilot) -> None:
 
 
 def test_new_chat_needs_a_signed_in_owner(copilot: Copilot) -> None:
-    assert copilot.anonymous().ask_for_new_chat().status == 401
+    assert copilot.anonymous().new_chat.answer().status == 401
 
 
 def test_new_chat_needs_a_running_sandbox_and_then_forgets_nothing(copilot: Copilot) -> None:
@@ -111,7 +111,7 @@ def test_new_chat_needs_a_running_sandbox_and_then_forgets_nothing(copilot: Copi
     copilot.as_(visitor).say("Is it landed?", adult_notice_accepted=True)
     visitor.sandbox_state = "STOPPED"
 
-    refusal = copilot.as_(visitor).ask_for_new_chat()
+    refusal = copilot.as_(visitor).new_chat.answer()
     visitor.sandbox_state = "RUNNING"
     copilot.as_(visitor).say("And now?", adult_notice_accepted=True)
 
@@ -122,7 +122,7 @@ def test_new_chat_needs_a_running_sandbox_and_then_forgets_nothing(copilot: Copi
 def test_without_redis_new_chat_is_refused(copilot_without_redis: Copilot) -> None:
     copilot = copilot_without_redis
 
-    answer_ = copilot.as_(copilot.visitor()).ask_for_new_chat()
+    answer_ = copilot.as_(copilot.visitor()).new_chat.answer()
 
     assert (answer_.status, answer_.error) == (503, "chat_unavailable")
 

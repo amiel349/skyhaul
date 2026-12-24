@@ -88,36 +88,6 @@ class StaticToken:
         return self.token
 
 
-@dataclass(frozen=True)
-class ProbeAnswer:
-    """What a probe may know of a response: no cookies or body are kept, and of the headers
-    only the request id and the Content-Security-Policy (neither is a secret). Of the body, only
-    the error code, the names of its top-level fields and of the invalid fields, and which of
-    the strings the probe watched for it contained."""
-
-    status: int
-    media_type: str
-    error: str
-    """The API's error code, empty when the body has none."""
-    state: str
-    """The ``status`` of a status body (``ok``), empty when it has none."""
-    body_request_id: str
-    """The ``request_id`` of the JSON error body, empty when it has none."""
-    header_request_id: str
-    """The ``X-Request-ID`` the server returned."""
-    sent_request_id: str
-    security_policy: str
-    """The ``Content-Security-Policy`` the server returned, empty without one."""
-    issued_cookies: frozenset[str] = frozenset()
-    """The names of the cookies the answer set with a value: names only, never a value."""
-    fields: tuple[str, ...] = ()
-    """The names of the invalid fields of a validation refusal, as ``ApiError.fields``."""
-    mentioned: frozenset[str] = frozenset()
-    """Which of the strings the probe watched for appear anywhere in the body."""
-    keys: frozenset[str] = frozenset()
-    """The names of the JSON body's top-level fields (its shape, not its values)."""
-
-
 def _new_correlation_id() -> str:
     return str(uuid.uuid4())
 
@@ -174,11 +144,17 @@ class HttpTransport:
         headers: Mapping[str, str] | None = None,
         secret_headers: Mapping[str, Secret] | None = None,
         none_on: frozenset[int] = frozenset(),
+        content: bytes | None = None,
+        content_type: str = "application/json",
+        request_id: str | None = None,
+        send_request_id: bool = True,
     ) -> Answer[T]:
         """One request whose HTTP answer the caller looks at. A refusal is returned, not
         raised; its ``body`` raises. A 5xx other than a documented 503 raises ``ServerError``
         here: it is a bug of the server, and an assert on the status would let a rerun hide
-        it."""
+        it. ``content`` goes as it is, with ``content_type``, in place of ``body``.
+        ``request_id`` is sent in place of a new one (an edge probe's invalid id), or none at
+        all without ``send_request_id``."""
         done = self._exchange(
             method,
             path,
@@ -186,6 +162,10 @@ class HttpTransport:
             body=body,
             headers=headers,
             secret_headers=secret_headers,
+            content=content,
+            content_type=content_type,
+            request_id=request_id,
+            send_request_id=send_request_id,
         )
         failure = done.failure
         if isinstance(failure, ServerError) and failure.status != SERVICE_UNAVAILABLE:
@@ -197,7 +177,12 @@ class HttpTransport:
                 return read(None)
             return read(data)
 
+        fields = done.data if isinstance(done.data, dict) else {}
         return Answer(
+            sent_request_id=done.sent_request_id,
+            body_request_id=str(fields.get("request_id", "")),
+            state=str(fields.get("status", "")),
+            keys=frozenset(str(name) for name in fields),
             status=done.response.status_code,
             headers=self._safe_headers(done.response),
             error="" if failure is None else failure.code,
@@ -241,9 +226,18 @@ class HttpTransport:
         body: Mapping[str, object] | None = None,
         headers: Mapping[str, str] | None = None,
         secret_headers: Mapping[str, Secret] | None = None,
+        content: bytes | None = None,
+        content_type: str = "application/json",
+        request_id: str | None = None,
+        send_request_id: bool = True,
     ) -> _Exchange:
-        correlation_id = self._new_correlation_id()
+        correlation_id = self._new_correlation_id() if request_id is None else request_id
         sent = {**(headers or {}), CORRELATION_HEADER: correlation_id}
+        if not send_request_id:
+            del sent[CORRELATION_HEADER]
+            correlation_id = ""
+        if content is not None:
+            sent["Content-Type"] = content_type
         sent.update({name: value.reveal() for name, value in (secret_headers or {}).items()})
         if self._token is not None:
             sent["Authorization"] = f"Bearer {self._token.bearer().reveal()}"
@@ -254,6 +248,7 @@ class HttpTransport:
                 path,
                 headers=sent,
                 json=None if body is None else _revealed(body),
+                content=content,
             )
         except httpx.HTTPError as exc:
             failure = type(exc).__name__
@@ -289,71 +284,7 @@ class HttpTransport:
                 _cleared(response),
                 _issued(response),
             )
-        return _Exchange(response, answer, unexpected)
-
-    def probe(
-        self,
-        method: str,
-        path: str,
-        *,
-        content: bytes | None = None,
-        content_type: str = "application/json",
-        secret_headers: Mapping[str, Secret] | None = None,
-        watch: Collection[str] = (),
-        request_id: str | None = None,
-        send_request_id: bool = True,
-    ) -> ProbeAnswer:
-        """One request whose answer is the point, whatever its status. Never raises for a
-        status. Logs method, URL (no query), status and correlation id only. ``content`` goes
-        as it is, with ``content_type``; without content no type is sent. ``secret_headers``
-        stay wrapped until the moment of sending, and are never logged. ``watch`` are strings
-        the answer must be searched for (``mentioned``), as the body itself is not kept.
-        ``request_id`` is sent in place of a new one (an edge probe's invalid id), or none at
-        all without ``send_request_id``."""
-        correlation_id = self._new_correlation_id() if request_id is None else request_id
-        headers = {CORRELATION_HEADER: correlation_id} if send_request_id else {}
-        if not send_request_id:
-            correlation_id = ""
-        if content is not None:
-            headers["Content-Type"] = content_type
-        headers.update({name: value.reveal() for name, value in (secret_headers or {}).items()})
-        if self._token is not None:
-            headers["Authorization"] = f"Bearer {self._token.bearer().reveal()}"
-        started = time.monotonic()
-        try:
-            response = self._client.request(method, path, headers=headers, content=content)
-        except httpx.HTTPError as exc:
-            failure = type(exc).__name__
-            self._record(method, path, correlation_id, started, error=failure)
-            raise TransportError(
-                f"{method} {path} failed: {failure} (correlation_id={correlation_id})"
-            ) from None
-        finally:
-            self._client.cookies.clear()
-        answer = _decode(response)
-        fields = answer if isinstance(answer, dict) else {}
-        code = fields.get("error", fields.get("code"))
-        # A resource may carry an ``error`` field of its own that is null (a sandbox that never
-        # failed): that is no error code.
-        error = "" if code is None else str(code)
-        self._record(
-            method, path, correlation_id, started, status=response.status_code, error=error or None
-        )
-        self._check_contract(method, path, response)
-        return ProbeAnswer(
-            status=response.status_code,
-            media_type=response.headers.get("content-type", "").split(";")[0].strip().lower(),
-            error=error,
-            state=str(fields.get("status", "")),
-            body_request_id=str(fields.get("request_id", "")),
-            header_request_id=response.headers.get(CORRELATION_HEADER, ""),
-            sent_request_id=correlation_id,
-            security_policy=response.headers.get("content-security-policy", ""),
-            issued_cookies=_issued(response),
-            fields=_field_names(fields.get("fields"), self._log),
-            mentioned=frozenset(value for value in watch if value in response.text),
-            keys=frozenset(str(name) for name in fields),
-        )
+        return _Exchange(response, answer, unexpected, correlation_id)
 
     def _check_contract(self, method: str, path: str, response: httpx.Response) -> None:
         self._contract.check_response(
@@ -393,6 +324,7 @@ class _Exchange:
     response: httpx.Response = field(repr=False)
     data: Any = field(repr=False)
     failure: ApiError | None
+    sent_request_id: str
 
     def checked(self) -> Any:
         if self.failure is not None:

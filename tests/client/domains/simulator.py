@@ -5,11 +5,12 @@ and so does the simulator's API layer. The transport carries the control token."
 from __future__ import annotations
 
 import json
-from collections.abc import Collection, Mapping
-from typing import Final
+from collections.abc import Mapping
+from typing import Any, Final
 
 from pydantic import Field
 
+from tests.client.answer import ANY_SUCCESS, Answer, as_sent
 from tests.client.base import ApiBase
 from tests.client.models import ApiModel, GeoPoint
 from tests.client.redaction import Secret
@@ -25,7 +26,7 @@ from tests.client.routes import (
     SIMULATOR_RESET_NAMESPACE,
     SIMULATOR_SPAWN_DRONES,
 )
-from tests.client.transport import ProbeAnswer, ServerError
+from tests.client.transport import ServerError
 
 NO_SUCH_ROUTE: Final = Route("GET", "", "/no-such-route", "noSuchRoute")
 """A path the control API does not have: a wrong token must still get 401, before routing."""
@@ -183,14 +184,18 @@ class SimulatorApi(ApiBase):
         body: Mapping[str, object] | None = None,
         *,
         authorization: str | None = None,
-        watch: Collection[str] = (),
         **params: str,
-    ) -> ProbeAnswer:
+    ) -> Answer[Any]:
         """One call whose answer is the point, whatever its status, with ``authorization`` as
         the whole header (``None``: no header). For a client built without a token."""
         headers = {} if authorization is None else {"Authorization": Secret(authorization)}
         target = route.target(**params)
         content = None if body is None else json.dumps(body).encode()
-        return self._transport.probe(
-            route.method, target, content=content, secret_headers=headers, watch=watch
+        return self._transport.answer(
+            route.method,
+            target,
+            success=ANY_SUCCESS,
+            read=as_sent,
+            content=content,
+            secret_headers=headers,
         )

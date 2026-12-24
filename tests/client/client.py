@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import json
 import time
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Final
+from typing import Any, Final
 from urllib.parse import urlencode
 
 import httpx
 
+from tests.client.answer import ANY_SUCCESS, Answer, as_sent
 from tests.client.domains.alerts import AlertsApi
 from tests.client.domains.audit import AuditApi
 from tests.client.domains.auth import AuthApi
@@ -28,7 +29,7 @@ from tests.client.models import User
 from tests.client.redaction import Redactor, Secret
 from tests.client.route import Route
 from tests.client.session_probe import SessionProbe
-from tests.client.transport import HttpTransport, ProbeAnswer, StaticToken, TokenSource
+from tests.client.transport import HttpTransport, StaticToken, TokenSource
 
 RENEW_BEFORE_EXPIRY_S: Final = 60
 """Access tokens live 15 minutes, so a long run signs in again shortly before the end."""
@@ -101,16 +102,15 @@ class SkyhaulApi:
         raw: bytes | None = None,
         content_type: str = "application/json",
         secret_headers: Mapping[str, Secret] | None = None,
-        watch: Collection[str] = (),
         query: Mapping[str, str | int] | None = None,
         **params: str,
-    ) -> ProbeAnswer:
-        """One request to any route as this user, whatever the answer (never raises for a
-        status): what the permission matrix asks of every route. Path parameters are keywords.
+    ) -> Answer[Any]:
+        """One request to any route as this user, whatever the answer (a refusal is returned;
+        see ``Answer``): what the permission matrix asks of every route. Path parameters are
+        keywords.
         ``raw`` is a body sent as it is, with ``content_type``, for a test of what the API
         does with a body it cannot read; ``body`` is JSON. ``secret_headers`` are sent wrapped
-        until the moment of sending (an edge's secret). ``watch`` are strings the answer is
-        searched for (``mentioned``): what another user owns, which must never show. ``query``
+        until the moment of sending (an edge's secret). ``query``
         goes after the path (a list's filter and page)."""
         if body is not None and raw is not None:
             raise ValueError("give body or raw, not both")
@@ -118,13 +118,14 @@ class SkyhaulApi:
         target = route.target(**params)
         if query:
             target += "?" + urlencode(query)
-        return self._transport.probe(
+        return self._transport.answer(
             route.method,
             target,
+            success=ANY_SUCCESS,
+            read=as_sent,
             content=content,
             content_type=content_type,
             secret_headers=secret_headers,
-            watch=watch,
         )
 
 

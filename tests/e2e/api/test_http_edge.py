@@ -21,7 +21,7 @@ class TestHttpEdge:
         answer = skyhaul.edge.web_app_page()
 
         assert (answer.status, answer.media_type) == (200, "text/html")
-        policy = directives_of(answer.security_policy)
+        policy = directives_of(answer.headers["content-security-policy"])
         # Only the app's own code runs, and Cloudflare's human check (issue #314) in its frame;
         # nothing can frame the app, and no plugin or base change.
         assert {name: policy.get(name) for name in ("default-src", "script-src", "frame-src")} == {
@@ -44,7 +44,7 @@ class TestHttpEdge:
             "not_found",
         )
         # The id the server returned, in its header and its body, is the one that was sent.
-        assert answer.header_request_id == answer.sent_request_id
+        assert answer.headers["x-request-id"] == answer.sent_request_id
         assert answer.body_request_id == answer.sent_request_id
 
     def test_proxy_forwards_the_viewers_token_to_chat(self, skyhaul: Skyhaul) -> None:

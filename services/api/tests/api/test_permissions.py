@@ -17,10 +17,10 @@ from skyhaul_fleet_core.models import AuditEntry, Role
 from sqlalchemy import select
 
 from tests.client import routes
+from tests.client.answer import Answer
 from tests.client.client import SkyhaulApi
 from tests.client.redaction import Secret
 from tests.client.route import Route
-from tests.client.transport import ProbeAnswer
 
 from .conftest import Skyhaul
 
@@ -44,7 +44,7 @@ def gated_routes(contract: dict[str, Any]) -> list[tuple[Route, str]]:
 
 def call(
     api: SkyhaulApi, route: Route, secret_headers: Mapping[str, Secret] | None = None
-) -> ProbeAnswer:
+) -> Answer[Any]:
     """With ids that route but name nothing: the permission check runs before any lookup."""
     params = {
         name: "missing-drone" if name == "drone_id" else str(uuid.uuid4())
@@ -105,7 +105,7 @@ NO_SESSION = {"none": None, "not-a-token": "Bearer not-a-token", "basic": "Basic
 SANDBOX_PERMISSION = "sandbox:use"
 
 
-def anonymous_call(sky: Skyhaul, route: Route, authorization: str | None) -> ProbeAnswer:
+def anonymous_call(sky: Skyhaul, route: Route, authorization: str | None) -> Answer[Any]:
     sent = None if authorization is None else {"Authorization": Secret(authorization)}
     return call(sky.sessions.anonymous(), route, secret_headers=sent)
 

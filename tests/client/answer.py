@@ -15,6 +15,12 @@ from tests.client.redaction import Secret
 from tests.client.route import Route
 
 OK: frozenset[int] = frozenset({200})
+ANY_SUCCESS: frozenset[int] = frozenset(range(200, 400))
+"""For a request to any route, whose success status no method knows."""
+
+
+def as_sent(body: Any) -> Any:
+    return body
 
 
 @dataclass(frozen=True)
@@ -47,8 +53,20 @@ class Answer[T]:
     """The names of the invalid fields of a validation refusal."""
     issued_cookies: frozenset[str]
     cleared_cookies: frozenset[str]
+    sent_request_id: str
+    """The ``X-Request-ID`` the request carried, empty when it carried none."""
+    body_request_id: str
+    """The ``request_id`` of a JSON error body, empty when it has none."""
+    state: str
+    """The ``status`` of a status body (``ok``), empty when it has none."""
+    keys: frozenset[str]
+    """The names of the JSON body's top-level fields (its shape, not its values)."""
     _text: Secret = field(repr=False)
     _result: Callable[[], T] = field(repr=False)
+
+    @property
+    def media_type(self) -> str:
+        return self.headers.get("content-type", "").split(";")[0].strip().lower()
 
     @property
     def body(self) -> T:

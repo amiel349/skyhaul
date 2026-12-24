@@ -85,7 +85,7 @@ def test_an_alert_outage_uses_the_rules_without_charging_the_model(
 def test_without_redis_a_message_is_refused(copilot_without_redis: Copilot) -> None:
     copilot = copilot_without_redis
 
-    answer_ = copilot.as_(copilot.visitor()).ask(COUNT)
+    answer_ = copilot.as_(copilot.visitor()).say.answer(COUNT)
 
     assert (answer_.status, answer_.error) == (503, "chat_unavailable")
 
@@ -116,6 +116,6 @@ def test_without_redis_a_message_is_refused(copilot_without_redis: Copilot) -> N
     ],
 )
 def test_an_invalid_message_is_refused(copilot: Copilot, content: bytes) -> None:
-    answer_ = copilot.as_(copilot.visitor()).send_raw(content)
+    answer_ = copilot.as_(copilot.visitor()).raw(content)
 
     assert (answer_.status, answer_.error) == (422, "invalid_message")

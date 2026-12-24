@@ -289,7 +289,7 @@ def test_without_redis_confirm_is_refused_and_sends_nothing(
     proposal = _propose(copilot, visitor)
     without_redis = copilot_with(Options(redis_port=closed_port()))
 
-    answer = without_redis.as_(visitor).ask_to_confirm(proposal)
+    answer = without_redis.as_(visitor).confirm.answer(proposal)
 
     assert (answer.status, answer.error) == (503, "chat_unavailable")
     assert visitor.writes() == []

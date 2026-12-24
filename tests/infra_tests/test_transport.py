@@ -8,6 +8,7 @@ from collections.abc import Callable
 import httpx
 import pytest
 
+from tests.client.answer import ANY_SUCCESS, as_sent
 from tests.client.client import ApiSessions, Credentials
 from tests.client.framework_log import FrameworkLog
 from tests.client.redaction import Redactor, Secret
@@ -178,7 +179,7 @@ def test_a_refusal_names_the_cookies_it_cleared_and_set_but_no_value(
     assert "Canary" not in str(raised.value)
 
 
-def test_a_probe_sends_a_raw_body_with_its_type_and_names_the_cookies_set(
+def test_an_answer_sends_a_raw_body_with_its_type_and_names_the_cookies_set(
     log: FrameworkLog,
 ) -> None:
     seen: list[tuple[str, bytes]] = []
@@ -189,8 +190,13 @@ def test_a_probe_sends_a_raw_body_with_its_type_and_names_the_cookies_set(
         return httpx.Response(415, json={"error": "unsupported_media_type"}, headers=set_cookie)
 
     with _client(server) as client:
-        answer = HttpTransport(client, log).probe(
-            "POST", "/auth/visitor", content=b"x=1", content_type="text/plain"
+        answer = HttpTransport(client, log).answer(
+            "POST",
+            "/auth/visitor",
+            success=ANY_SUCCESS,
+            read=as_sent,
+            content=b"x=1",
+            content_type="text/plain",
         )
 
     assert seen == [("text/plain", b"x=1")]
@@ -198,7 +204,7 @@ def test_a_probe_sends_a_raw_body_with_its_type_and_names_the_cookies_set(
     assert "Canary" not in repr(answer)
 
 
-def test_a_probe_names_the_watched_strings_and_invalid_fields_but_keeps_no_body(
+def test_an_answer_says_what_it_mentions_and_names_invalid_fields_but_prints_no_body(
     log: FrameworkLog,
 ) -> None:
     def server(_: httpx.Request) -> httpx.Response:
@@ -206,20 +212,24 @@ def test_a_probe_names_the_watched_strings_and_invalid_fields_but_keeps_no_body(
         return httpx.Response(422, json=body)
 
     with _client(server) as client:
-        answer = HttpTransport(client, log).probe("POST", "/drones", watch=("sb1a", "sb2b"))
+        answer = HttpTransport(client, log).answer(
+            "POST", "/drones", success=ANY_SUCCESS, read=as_sent
+        )
 
-    assert answer.mentioned == frozenset({"sb1a"})
+    assert (answer.mentions("sb1a"), answer.mentions("sb2b")) == (True, False)
     assert answer.fields == ("id",)
     assert answer.keys == frozenset({"error", "detail", "fields"})
     assert "taken" not in repr(answer)
 
 
-def test_a_probe_reads_no_error_code_from_a_null_error_field(log: FrameworkLog) -> None:
+def test_an_answer_reads_no_error_code_from_a_null_error_field(log: FrameworkLog) -> None:
     def server(_: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"state": "RUNNING", "error": None})
 
     with _client(server) as client:
-        answer = HttpTransport(client, log).probe("GET", "/sandbox")
+        answer = HttpTransport(client, log).answer(
+            "GET", "/sandbox", success=ANY_SUCCESS, read=as_sent
+        )
 
     assert (answer.status, answer.error) == (200, "")
 

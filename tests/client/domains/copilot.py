@@ -1,11 +1,11 @@
-"""The copilot's HTTP operations: the two the chat journey uses, and the probes the copilot's
-API layer asserts on whatever the status."""
+"""The copilot's HTTP operations. ``raw`` is the door for a message body no method can
+send."""
 
-import json
-from collections.abc import Collection, Mapping
+from collections.abc import Mapping
 from typing import Any, Final, Literal, cast
 
-from tests.client.base import ApiBase
+from tests.client.answer import ANY_SUCCESS, Answer, Request, as_sent
+from tests.client.base import ApiBase, nothing, operation
 from tests.client.models import ApiModel
 from tests.client.redaction import Secret
 from tests.client.route import Route
@@ -14,7 +14,6 @@ from tests.client.routes import (
     CONFIRM_COPILOT_PROPOSAL,
     SEND_COPILOT_MESSAGE,
 )
-from tests.client.transport import ProbeAnswer
 
 COPILOT_READYZ: Final = Route("GET", "", "/readyz", "copilotReadyz")
 """The copilot's readiness check, which Compose probes. The one route written here and not in
@@ -41,15 +40,18 @@ class ConfirmReply(ApiModel):
 
 
 class CopilotApi(ApiBase):
-    def propose(self, message: str, *, adult_notice_accepted: bool) -> CopilotProposal:
+    @operation
+    def propose(self, message: str, *, adult_notice_accepted: bool) -> Request[CopilotProposal]:
         body = {"text": message, "adult_notice_accepted": adult_notice_accepted}
-        return CopilotProposal.model_validate(self._post(SEND_COPILOT_MESSAGE, body, expect=200))
+        return Request(SEND_COPILOT_MESSAGE, CopilotProposal.model_validate, body=body)
 
-    def confirm(self, proposal_id: str) -> ConfirmReply:
-        return ConfirmReply.model_validate(
-            self._post(CONFIRM_COPILOT_PROPOSAL, expect=200, id=proposal_id)
+    @operation
+    def confirm(self, proposal_id: str) -> Request[ConfirmReply]:
+        return Request(
+            CONFIRM_COPILOT_PROPOSAL, ConfirmReply.model_validate, params={"id": proposal_id}
         )
 
+    @operation
     def say(
         self,
         message: str,
@@ -57,69 +59,48 @@ class CopilotApi(ApiBase):
         adult_notice_accepted: bool = False,
         map_point: Mapping[str, float] | None = None,
         headers: Mapping[str, str] | None = None,
-    ) -> dict[str, Any]:
+    ) -> Request[dict[str, Any]]:
         """The reply (200), a text or a proposal, as the contract's ``MessageReply``.
         ``headers`` are what the trusted edge adds (its country and secret)."""
-        body = _message(message, adult_notice_accepted, map_point)
-        reply = self._post(SEND_COPILOT_MESSAGE, body, expect=200, headers=headers)
-        return cast(dict[str, Any], reply)
+        body: dict[str, object] = {
+            "text": message,
+            "adult_notice_accepted": adult_notice_accepted,
+        }
+        if map_point is not None:
+            body["map_point"] = dict(map_point)
+        secret = {name: Secret(value) for name, value in (headers or {}).items()}
+        return Request(SEND_COPILOT_MESSAGE, _reply, body=body, secret_headers=secret)
 
-    def ask(
-        self,
-        message: str,
-        *,
-        adult_notice_accepted: bool = False,
-        headers: Mapping[str, str] | None = None,
-    ) -> ProbeAnswer:
-        """Send a message and keep the answer whatever its status: a refusal, an outage (503)
-        or a reply."""
-        body = _message(message, adult_notice_accepted, None)
-        return self.send_raw(json.dumps(body).encode(), headers=headers)
-
-    def send_raw(
-        self,
-        content: bytes,
-        *,
-        headers: Mapping[str, str] | None = None,
-        watch: Collection[str] = (),
-    ) -> ProbeAnswer:
-        """A message body as it is, valid JSON or not. ``watch``: strings to look for in the
-        answer (``ProbeAnswer.mentioned``)."""
-        return self._transport.probe(
+    def raw(self, content: bytes, *, headers: Mapping[str, str] | None = None) -> Answer[Any]:
+        """A message body as it is, valid JSON or not."""
+        return self._transport.answer(
             SEND_COPILOT_MESSAGE.method,
             SEND_COPILOT_MESSAGE.target(),
+            success=ANY_SUCCESS,
+            read=as_sent,
             content=content,
             secret_headers={name: Secret(value) for name, value in (headers or {}).items()},
-            watch=watch,
         )
 
-    def confirm_answer(self, proposal_id: str) -> dict[str, Any]:
+    @operation
+    def confirm_answer(self, proposal_id: str) -> Request[dict[str, Any]]:
         """The whole answer to a confirm (200): every accepted step with its card, and the
         failed one."""
-        answer = self._post(CONFIRM_COPILOT_PROPOSAL, expect=200, id=proposal_id)
-        return cast(dict[str, Any], answer)
+        return Request(CONFIRM_COPILOT_PROPOSAL, _reply, params={"id": proposal_id})
 
-    def ask_to_confirm(self, proposal_id: str) -> ProbeAnswer:
-        return self._probe(CONFIRM_COPILOT_PROPOSAL, None, id=proposal_id)
-
-    def new_chat(self) -> None:
+    @operation
+    def new_chat(self) -> Request[None]:
         """Forget the conversation (204)."""
-        self._delete(CLEAR_COPILOT_CONVERSATION)
+        return Request(CLEAR_COPILOT_CONVERSATION, nothing, frozenset({204}))
 
-    def ask_for_new_chat(self) -> ProbeAnswer:
-        return self._probe(CLEAR_COPILOT_CONVERSATION, None)
-
-    def readiness(self) -> ProbeAnswer:
-        return self._probe(COPILOT_READYZ, None)
-
-    def _probe(self, route: Route, content: bytes | None, **params: str) -> ProbeAnswer:
-        return self._transport.probe(route.method, route.target(**params), content=content)
+    @operation
+    def readiness(self) -> Request[None]:
+        return Request(COPILOT_READYZ, _ignored)
 
 
-def _message(
-    text: str, adult_notice_accepted: bool, map_point: Mapping[str, float] | None
-) -> dict[str, object]:
-    body: dict[str, object] = {"text": text, "adult_notice_accepted": adult_notice_accepted}
-    if map_point is not None:
-        body["map_point"] = dict(map_point)
-    return body
+def _reply(body: Any) -> dict[str, Any]:
+    return cast(dict[str, Any], body)
+
+
+def _ignored(body: Any) -> None:
+    return None

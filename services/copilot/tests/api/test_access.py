@@ -13,8 +13,9 @@ PROPOSAL = "00000000-0000-4000-8000-000000000001"
 
 
 def _send(client: CopilotApi, operation: str) -> int:
-    answer = client.ask("hello") if operation == "message" else client.ask_to_confirm(PROPOSAL)
-    return answer.status
+    if operation == "message":
+        return client.say.answer("hello").status
+    return client.confirm.answer(PROPOSAL).status
 
 
 @pytest.mark.parametrize("operation", ["message", "confirm"])
@@ -27,7 +28,7 @@ def test_the_owners_drones_come_from_the_fleets_sandbox(copilot: Copilot, role: 
     visitor = copilot.visitor(role=role)
     visitor.override("drones", 200, {"items": [], "next_cursor": None})
 
-    answer = copilot.as_(visitor).ask("hello")
+    answer = copilot.as_(visitor).say.answer("hello")
 
     assert answer.status == 200
     owned = [f"drones/{drone_id}" for drone_id in visitor.drone_ids]
@@ -48,7 +49,7 @@ def test_fleet_checks_use_the_callers_token(copilot: Copilot, operation: str) ->
 def test_staff_without_sandbox_permission_are_denied(copilot: Copilot, role: str) -> None:
     visitor = copilot.visitor(role=role)
 
-    answer = copilot.as_(visitor).ask("hello")
+    answer = copilot.as_(visitor).say.answer("hello")
 
     assert (answer.status, answer.error) == (403, "sandbox_required")
     assert visitor.paths() == ["auth/me"]
@@ -57,7 +58,7 @@ def test_staff_without_sandbox_permission_are_denied(copilot: Copilot, role: str
 def test_a_disabled_user_is_denied(copilot: Copilot) -> None:
     visitor = copilot.visitor(is_active=False)
 
-    answer = copilot.as_(visitor).ask("hello")
+    answer = copilot.as_(visitor).say.answer("hello")
 
     assert (answer.status, answer.error) == (403, "sandbox_required")
 
@@ -66,7 +67,7 @@ def test_a_disabled_user_is_denied(copilot: Copilot) -> None:
 def test_the_sandbox_must_be_running(copilot: Copilot, state: str) -> None:
     visitor = copilot.visitor(sandbox_state=state)
 
-    answer = copilot.as_(visitor).ask("hello")
+    answer = copilot.as_(visitor).say.answer("hello")
 
     assert (answer.status, answer.error) == (403, "sandbox_required")
     assert visitor.paths() == ["auth/me", "sandbox"]
@@ -89,7 +90,7 @@ def test_a_fleet_denial_or_outage(
     visitor = copilot.visitor()
     visitor.override(path, upstream, headers={"Location": copilot.url})
 
-    answer = copilot.as_(visitor).ask("hello")
+    answer = copilot.as_(visitor).say.answer("hello")
 
     assert (answer.status, answer.error) == (status, error)
 
@@ -97,18 +98,18 @@ def test_a_fleet_denial_or_outage(
 def test_an_invalid_namespace_cannot_authorize_chat(copilot: Copilot) -> None:
     visitor = copilot.visitor(namespace="staff")
 
-    answer = copilot.as_(visitor).ask("hello")
+    answer = copilot.as_(visitor).say.answer("hello")
 
     assert (answer.status, answer.error) == (503, "chat_unavailable")
     assert visitor.paths() == ["auth/me", "sandbox"]
 
 
 def test_ready_when_redis_answers(copilot: Copilot) -> None:
-    assert copilot.anonymous().readiness().status == 200
+    assert copilot.anonymous().readiness.answer().status == 200
 
 
 def test_not_ready_without_redis(copilot_without_redis: Copilot) -> None:
-    answer = copilot_without_redis.anonymous().readiness()
+    answer = copilot_without_redis.anonymous().readiness.answer()
 
     assert (answer.status, answer.error) == (503, "chat_unavailable")
 
@@ -116,7 +117,7 @@ def test_not_ready_without_redis(copilot_without_redis: Copilot) -> None:
 def test_a_malformed_bearer_is_refused_before_forwarding(copilot: Copilot) -> None:
     visitor = copilot.visitor(token="not,a,token")  # noqa: S106 - not a secret, a malformed one
 
-    answer = copilot.as_(visitor).ask("hello")
+    answer = copilot.as_(visitor).say.answer("hello")
 
     assert (answer.status, answer.error) == (401, "unauthorized")
     assert visitor.requests == []

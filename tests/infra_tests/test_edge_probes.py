@@ -93,7 +93,7 @@ def test_the_web_page_probe_asks_the_web_root_and_returns_its_security_policy() 
     (request,) = seen
     assert (request.url.host, request.method, request.url.path) == ("web.test", "GET", "/")
     assert (answer.status, answer.media_type) == (200, "text/html")
-    assert answer.security_policy == "default-src 'self'"
+    assert answer.headers["content-security-policy"] == "default-src 'self'"
 
 
 def test_the_oversized_preview_goes_through_the_web_origin_signed_and_over_the_limit() -> None:
@@ -127,7 +127,7 @@ def test_a_probe_returns_only_the_safe_fields_and_logs_no_secret() -> None:
         "application/json",
         "payload_too_large",
     )
-    assert (result.body_request_id, result.header_request_id) == ("abc", "abc")
+    assert (result.body_request_id, result.headers["x-request-id"]) == ("abc", "abc")
     assert "Canary" not in repr(result)
     (line,) = (json.loads(text) for text in log.text().splitlines())
     assert (line["method"], line["status"]) == ("POST", 413)

@@ -41,9 +41,9 @@ from sqlalchemy import func, select
 
 from tests.client import routes
 from tests.client.actor import Actor
+from tests.client.answer import Answer
 from tests.client.client import SkyhaulApi, VisitorSession
 from tests.client.route import Route
-from tests.client.transport import ProbeAnswer
 
 from .conftest import SandboxRows, Skyhaul
 
@@ -118,17 +118,22 @@ class Page(Protocol):
     def next_cursor(self) -> str | None: ...
 
 
+def nothing_of_b(w: World, route: Route, answer: Answer[Any]) -> None:
+    mentioned = sorted(value for value in w.watched() if answer.mentions(value))
+    assert not mentioned, f"{route.operation_id} mentions B: {mentioned}"
+
+
 def probe(
     w: World,
     route: Route,
     body: Mapping[str, object] | None = None,
     query: Mapping[str, str | int] | None = None,
     **params: str,
-) -> ProbeAnswer:
+) -> Answer[Any]:
     """One call as the caller, whatever its status: never a 5xx, never a word of B anywhere
     in the raw body."""
-    answer = w.me.api.call(route, body=body, watch=w.watched(), query=query, **params)
-    assert not answer.mentioned, f"{route.operation_id} mentions B: {sorted(answer.mentioned)}"
+    answer = w.me.api.call(route, body=body, query=query, **params)
+    nothing_of_b(w, route, answer)
     assert answer.status < 500, f"{route.operation_id} failed: {answer.status}"
     return answer
 
@@ -140,7 +145,7 @@ def answers(
     body: Mapping[str, object] | None = None,
     query: Mapping[str, str | int] | None = None,
     **params: str,
-) -> ProbeAnswer:
+) -> Answer[Any]:
     """``held`` when the caller's role holds the operation's permission, else 403."""
     got = probe(w, route, body, query, **params)
     status, error = held if w.may(route) else FORBIDDEN
@@ -353,8 +358,7 @@ def quiet(route: Route) -> Check:
     while the publisher reconnects, which says nothing about isolation."""
 
     def check(w: World) -> None:
-        answer = w.me.api.call(route, watch=w.watched())
-        assert not answer.mentioned, f"{route.operation_id} mentions B: {sorted(answer.mentioned)}"
+        nothing_of_b(w, route, w.me.api.call(route))
 
     return check
 

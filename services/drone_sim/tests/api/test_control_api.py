@@ -15,6 +15,7 @@ from skyhaul_contracts import MessageType
 
 from tests.client.domains.simulator import NO_SUCH_ROUTE
 from tests.client.models import GeoPoint
+from tests.client.redaction import Secret
 from tests.client.refusal import refused
 from tests.client.route import Route
 from tests.client.routes import (
@@ -82,15 +83,15 @@ def test_no_or_wrong_token_gets_401_changes_nothing_and_never_logs_the_token(
     ns, token = namespace(), simulator.config.control_token
     simulator.api().spawn(ns)
     sent = None if authorization == "none" else authorization.format(token=token)
-    watched = [token, UNAUTHORIZED["detail"]]
 
     with caplog.at_level(logging.DEBUG):
         answer = simulator.api(None).attempt(
-            route, _fill(body, ns), authorization=sent, watch=watched, **_fill(params, ns)
+            route, _fill(body, ns), authorization=sent, **_fill(params, ns)
         )
 
     assert (answer.status, answer.error, answer.keys) == (401, "unauthorized", set(UNAUTHORIZED))
-    assert answer.mentioned == {UNAUTHORIZED["detail"]}  # and never the token
+    assert answer.mentions(UNAUTHORIZED["detail"])
+    assert not answer.mentions(Secret(token))
     assert [drone.drone_id for drone in simulator.api().drones(ns)] == [f"{ns}-d001"]
     assert simulator.api().reset(ns).epoch == 1  # no reset happened before this one
     logged = production_log(caplog.records)
