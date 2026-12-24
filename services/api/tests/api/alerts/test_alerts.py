@@ -132,9 +132,9 @@ def test_a_removed_alert_is_gone_for_everyone_and_audited_once(
     drone = _new_drone(skyhaul)
     alert_id, other = _add_alerts(skyhaul, drone, [("WARNING", False), ("WARNING", False)])
 
+    # A repeated removal is answered the same.
     assert dispatcher.api.alerts.remove(alert_id).status_code == HTTPStatus.NO_CONTENT
-    response = dispatcher.api.alerts.remove(alert_id)
-    assert response.status_code == HTTPStatus.NO_CONTENT  # a repeat is the same
+    assert dispatcher.api.alerts.remove(alert_id).status_code == HTTPStatus.NO_CONTENT
 
     assert _listed_alert_ids(viewer, drone) == [other]
     acknowledged = dispatcher.api.alerts.acknowledge(alert_id)

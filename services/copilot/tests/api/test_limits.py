@@ -71,7 +71,7 @@ def test_an_alert_outage_uses_the_rules_without_charging_the_model(
 ) -> None:
     copilot = copilot_with(Options(gemini_limits=(1, 300)))
     visitor = copilot.visitor()
-    visitor.override("alerts", 503)
+    visitor.override("alerts", HTTPStatus.SERVICE_UNAVAILABLE)
 
     reply = copilot.as_(visitor).say(COUNT, adult_notice_accepted=True)
 

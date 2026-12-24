@@ -26,6 +26,7 @@ from tests.client.redaction import Secret
 from tests.client.response import ApiResponse, Cookie
 
 SUCCESS: Final = frozenset(range(200, 300))
+SERVER_ERRORS: Final = range(500, 600)
 CORRELATION_HEADER: Final = "X-Request-ID"
 """The API takes it as the request id and stamps it on the commands the request sends."""
 
@@ -240,11 +241,7 @@ class HttpTransport:
         unexpected = None
         if failed:
             detail = self._log.redact(str(error.get("detail", error.get("message", ""))))
-            error_type = (
-                ServerError
-                if response.status_code >= HTTPStatus.INTERNAL_SERVER_ERROR
-                else ApiError
-            )
+            error_type = ServerError if response.status_code in SERVER_ERRORS else ApiError
             unexpected = error_type(
                 method,
                 path,

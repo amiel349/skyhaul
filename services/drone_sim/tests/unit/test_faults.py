@@ -281,11 +281,15 @@ def test_an_unknown_drone_gets_404_and_no_token_gets_401() -> None:
     api = api_for(flight.board, flight.clock)
     body = {"kind": "NACK_NEXT", "count": 1}
 
-    response = api.post("/drones/main-d999/faults", json=body, headers=AUTH)
-    assert response.status_code == HTTPStatus.NOT_FOUND
-    assert api.delete("/drones/main-d999/faults", headers=AUTH).status_code == HTTPStatus.NOT_FOUND
-    assert api.post(f"/drones/{D1}/faults", json=body).status_code == HTTPStatus.UNAUTHORIZED
-    assert api.delete(f"/drones/{D1}/faults").status_code == HTTPStatus.UNAUTHORIZED
+    unknown_post = api.post("/drones/main-d999/faults", json=body, headers=AUTH)
+    unknown_delete = api.delete("/drones/main-d999/faults", headers=AUTH)
+    post_without_token = api.post(f"/drones/{D1}/faults", json=body)
+    delete_without_token = api.delete(f"/drones/{D1}/faults")
+
+    assert unknown_post.status_code == HTTPStatus.NOT_FOUND
+    assert unknown_delete.status_code == HTTPStatus.NOT_FOUND
+    assert post_without_token.status_code == HTTPStatus.UNAUTHORIZED
+    assert delete_without_token.status_code == HTTPStatus.UNAUTHORIZED
     assert flight.drone.faults == {}
 
 
