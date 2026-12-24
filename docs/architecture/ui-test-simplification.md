@@ -26,7 +26,7 @@ def test_...(self, skyhaul: UiSkyhaul) -> None:
     fleet_page = dispatcher.ui.fleet.open()
 ```
 
-You are right that this is backwards. The line `dispatcher = skyhaul.dispatcher` appears in 5 of the 15 tests. `skyhaul.ui` and `skyhaul.api` are worse: they silently mean *the admin's*, and nothing at the call says so.
+You are right that this is backwards. The line `dispatcher = skyhaul.dispatcher` appears in 6 of the 15 tests. `skyhaul.ui` and `skyhaul.api` are worse: they silently mean *the admin's*, and nothing at the call says so.
 
 | Option | A test reads | For | Against |
 |---|---|---|---|
