@@ -49,4 +49,4 @@ class UsersApi(ApiBase):
 
     def deactivate(self, user_id: str) -> ApiResponse[User]:
         """Users cannot be deleted; this is how a test user is retired."""
-        return self.update(user_id, is_active=False)
+        return self._call(UPDATE_USER, User, body={"is_active": False}, user_id=user_id)
