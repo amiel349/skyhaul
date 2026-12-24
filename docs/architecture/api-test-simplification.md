@@ -74,12 +74,12 @@ There is one gap. The guard that forbids written paths scans only `tests/` and `
 ### Recommendation: one method, two ways to call it
 
 ```python
-sent = dispatcher.api.drones.send(drone_id, "ARM")           # a Command; any refusal raises
+sent = dispatcher.api.drones.send(drone_id, "ARM")  # a Command; any refusal raises
 answer = dispatcher.api.drones.send.answer(drone_id, "ARM")  # the HTTP answer, whatever it is
 
 assert answer.status == 202
 assert answer.headers["x-request-id"] == answer.body.correlation_id
-assert answer.body.type == "ARM"       # the same typed Command
+assert answer.body.type == "ARM"  # the same typed Command
 ```
 
 The whole rule for a test author:
@@ -240,9 +240,11 @@ body = {"drone_id": _drone(skyhaul), "waypoints": [waypoint(30).model_dump()], "
 barrier = threading.Barrier(5)
 statuses: list[int] = []
 
+
 def launch() -> None:
     barrier.wait()
     statuses.append(dispatcher.api.call(routes.CREATE_MISSION, body=body).status)
+
 
 threads = [threading.Thread(target=launch) for _ in range(5)]
 for thread in threads:
@@ -257,8 +259,10 @@ assert sorted(statuses) == [201, 409, 409, 409, 409]
 missions = skyhaul.users.new(Role.DISPATCHER).api.missions
 drone_id = skyhaul.drones.add().id
 
+
 def launch() -> Answer[Mission]:
     return missions.create.answer(drone_id, [waypoint(30)], start=True)
+
 
 answers = at_once(*[launch] * 5)
 
