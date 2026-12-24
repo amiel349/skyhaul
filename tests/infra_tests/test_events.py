@@ -11,10 +11,13 @@ from typing import Any
 from unittest.mock import Mock
 
 import pytest
+from engineio.packet import MESSAGE, Packet
 
 from tests.client.events.listener import (
+    NAMESPACE,
     EventListener,
     EventListenerError,
+    _InOrderEngine,
     new_socket_client,
     refusal,
 )
@@ -432,3 +435,31 @@ def test_the_hub_closes_every_listener_and_raises_their_failures_together() -> N
 
     assert all(socket.disconnected for socket in sockets)
     events.close()  # nothing left
+
+
+def test_events_are_handled_one_by_one_in_the_thread_that_reads_the_socket() -> None:
+    """The library handles each message in a thread of its own, so a small event could overtake
+    a big one."""
+    client: Any = new_socket_client()
+    handled: list[tuple[str, int]] = []
+    client.on(
+        "*", lambda event: handled.append((event, threading.get_ident())), namespace=NAMESPACE
+    )
+
+    for event in ("first", "second"):
+        client.eio._receive_packet(Packet(MESSAGE, f'2{NAMESPACE},["{event}"]'))
+
+    reading_thread = threading.get_ident()
+    assert handled == [("first", reading_thread), ("second", reading_thread)]
+
+
+def test_a_disconnect_by_the_server_does_not_wait_for_its_own_thread() -> None:
+    """The server's disconnect is handled in the reading thread: joining it there would raise."""
+    engine: Any = _InOrderEngine()
+    engine.state, engine.current_transport, engine.ws = "connected", "websocket", Mock()
+    engine.queue = engine.create_queue()
+    engine.read_loop_task = threading.current_thread()
+
+    engine.disconnect()
+
+    assert engine.state == "disconnected"

@@ -108,7 +108,7 @@ ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 # python-socketio ships no type information (Flask-SocketIO has stubs).
-module = ["socketio", "socketio.*"]
+module = ["socketio", "socketio.*", "engineio", "engineio.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
