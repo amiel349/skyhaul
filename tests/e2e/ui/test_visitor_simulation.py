@@ -216,7 +216,7 @@ class TestVisitorSimulation:
         expect(page.fleet_list.row(drone_id).locators.flight_state).to_have_attribute(
             "data-state", "FLYING"
         )
-        (mission,) = visitor.api.missions.list(drone_id=drone_id)
+        (mission,) = visitor.api.missions.list(drone_id=drone_id).data.items
         flown = visitor.missions.wait_for(mission.id, MissionState.COMPLETED)
         assert (flown.waypoints[0].lat, flown.waypoints[0].lon) == (
             DESTINATION.lat,

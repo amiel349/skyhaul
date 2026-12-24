@@ -25,7 +25,7 @@ class TestAlerts:
         row.acknowledge()
 
         expect(row.locators.acknowledged_note).to_be_visible()
-        (stored,) = dispatcher.api.alerts.list(drone_id=courier.id)
+        (stored,) = dispatcher.api.alerts.list(drone_id=courier.id).data.items
         assert (stored.id, stored.acknowledged_by) == (alert.id, dispatcher.user.id)
 
     def test_removed_alert_leaves_the_server_and_a_colleagues_open_page(
@@ -45,4 +45,4 @@ class TestAlerts:
         expect(alerts_page.table.locators.rows).to_have_count(0)
         expect(colleague_alerts.locators.row(alert.id)).to_have_count(0)  # pushed: no reload
         # Removed on the server, not only hidden on these pages.
-        assert dispatcher.api.alerts.list(drone_id=courier.id) == ()
+        assert dispatcher.api.alerts.list(drone_id=courier.id).data.items == ()

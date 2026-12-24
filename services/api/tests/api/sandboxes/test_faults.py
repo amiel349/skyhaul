@@ -155,11 +155,12 @@ def test_a_sandbox_rename_is_counted_with_its_other_mission_writes_and_ends_429(
     visitor = skyhaul.visitor()
     (drone_id,) = _running(skyhaul, visitor.api).drone_ids
     waypoint = Waypoint(lat=32.07, lon=34.8, altitude_m=30.0)
-    planned = visitor.api.missions.create(drone_id, [waypoint], start=False)
+    planned = visitor.api.missions.create(drone_id, [waypoint], start=False).data.mission
 
     # The creation spent one of the 20 writes a minute.
     for n in range(MISSION_WRITES_A_MINUTE - 1):
-        visitor.api.missions.rename(planned.id, f"Run {n}")
+        assert visitor.api.missions.rename(planned.id, f"Run {n}").status_code == 200
     for n in range(6):
-        with refused(429, "rate_limited"):
-            visitor.api.missions.rename(planned.id, f"Late {n}")
+        response = visitor.api.missions.rename(planned.id, f"Late {n}")
+        assert response.status_code == 429
+        assert response.error == "rate_limited"

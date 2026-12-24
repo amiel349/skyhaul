@@ -4,7 +4,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from tests.client.models import Alert, Drone, DroneState, GeoPoint
+from tests.client.models import Alert, AlertPage, Drone, DroneState, GeoPoint
 from tests.client.response import ApiResponse
 from tests.infra.drones.factory import DroneFactory
 from tests.infra.namespace import Namespace, demo_center
@@ -157,7 +157,8 @@ def test_raising_an_alert_returns_the_new_one_not_an_earlier_one_of_the_same_cod
         )
 
     alerts, drone = Mock(), Mock(id="e1-d901")
-    alerts.list.side_effect = [(alert("old"),), (alert("old"),), (alert("new"), alert("old"))]
+    pages = [(alert("old"),), (alert("old"),), (alert("new"), alert("old"))]
+    alerts.list.side_effect = [Mock(data=AlertPage(items=page, next_cursor=None)) for page in pages]
 
     raised = _fake_factory(Mock(), alerts, Mock()).raise_alert(drone, "LOW_BATTERY")
 

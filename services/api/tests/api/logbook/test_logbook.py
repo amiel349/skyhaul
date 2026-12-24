@@ -312,13 +312,13 @@ def test_commands_with_the_same_timestamp_page_by_id_across_the_boundary(
 
 
 def test_a_removed_missions_commands_stay_in_the_command_log(
-    skyhaul: Skyhaul, admin: SkyhaulApi, rows: Rows
+    dispatcher: SkyhaulApi, admin: SkyhaulApi, rows: Rows
 ) -> None:
     seeded = rows.drone()
     mission = rows.mission(seeded)
     command = rows.command(seeded, at(0), mission_id=uuid.UUID(mission))
 
-    skyhaul.actor(Role.DISPATCHER).api.missions.remove(mission, missing_ok=False)
+    assert dispatcher.missions.remove(mission).status_code == 204
 
     (entry,) = admin.logs.commands(drone_id=seeded.drone).items
     assert (entry.id, entry.mission_id) == (command, mission)
@@ -417,14 +417,14 @@ def test_the_mission_event_log_narrows_by_drone(admin: SkyhaulApi, rows: Rows) -
 
 
 def test_events_of_a_removed_mission_are_never_listed(
-    skyhaul: Skyhaul, admin: SkyhaulApi, rows: Rows
+    dispatcher: SkyhaulApi, admin: SkyhaulApi, rows: Rows
 ) -> None:
     seeded = rows.drone()
     kept, removed = rows.mission(seeded), rows.mission(seeded)
     wanted = rows.event(kept, at(0))
     rows.event(removed, at(1))
 
-    skyhaul.actor(Role.DISPATCHER).api.missions.remove(removed, missing_ok=False)
+    assert dispatcher.missions.remove(removed).status_code == 204
 
     assert listed(admin, "mission_events", drone_id=seeded.drone) == [wanted]
 

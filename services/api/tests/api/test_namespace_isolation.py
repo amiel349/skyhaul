@@ -227,16 +227,22 @@ def list_drones(w: World) -> None:
 
 def list_missions(w: World) -> None:
     route = routes.LIST_MISSIONS
-    missions = every(w, route, lambda cursor: w.me.api.missions.page(limit=PAGE, cursor=cursor))
+    missions = every(
+        w, route, lambda cursor: w.me.api.missions.list(limit=PAGE, cursor=cursor).data
+    )
     listed(w, route, missions, w.me.own(lambda rows: rows.mission), lambda m: m.drone_id)
-    filtered_to_b(w, route, lambda: w.me.api.missions.page(drone_id=w.b.drone), drone_id=w.b.drone)
+    filtered_to_b(
+        w, route, lambda: w.me.api.missions.list(drone_id=w.b.drone).data, drone_id=w.b.drone
+    )
 
 
 def list_alerts(w: World) -> None:
     route = routes.LIST_ALERTS
-    alerts = every(w, route, lambda cursor: w.me.api.alerts.page(limit=PAGE, cursor=cursor))
+    alerts = every(w, route, lambda cursor: w.me.api.alerts.list(limit=PAGE, cursor=cursor).data)
     listed(w, route, alerts, w.me.own(lambda rows: rows.alert), lambda alert: alert.drone_id)
-    filtered_to_b(w, route, lambda: w.me.api.alerts.page(drone_id=w.b.drone), drone_id=w.b.drone)
+    filtered_to_b(
+        w, route, lambda: w.me.api.alerts.list(drone_id=w.b.drone).data, drone_id=w.b.drone
+    )
 
 
 def list_command_log(w: World) -> None:
@@ -287,12 +293,12 @@ def remove_alerts(w: World) -> None:
     if not w.may(route):
         return
     alerts = w.me.api.alerts
-    preview = alerts.count_matching(everything=True)
+    preview = alerts.count_matching(everything=True).data
     if w.me.role == Role.VISITOR:
         assert (preview.matched, preview.capped) == (1 if w.me.rows else 0, False)
-    aimed = alerts.count_matching(drone_id=w.b.drone)
+    aimed = alerts.count_matching(drone_id=w.b.drone).data
     assert (aimed.matched, aimed.capped) == (0, False)
-    removed = alerts.remove_matching(everything=True, expected=preview.matched)
+    removed = alerts.remove_matching(everything=True, expected=preview.matched).data
     assert (removed.removed, removed.capped) == (preview.matched, preview.capped)
 
 

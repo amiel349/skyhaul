@@ -24,9 +24,9 @@ from skyhaul_api.config import Config
 from skyhaul_fleet_core.models import Command, Drone, Role
 from sqlalchemy import func, select
 
-from tests.client.models import MissionState, Waypoint
-from tests.client.refusal import refused
-from tests.client.transport import ServerError
+from tests.client.client import SkyhaulApi
+from tests.client.models import MissionDispatch, MissionState, Waypoint
+from tests.client.response import ApiResponse
 
 if TYPE_CHECKING:  # the fixtures' types; pytest finds the fixtures by name
     from stack_support import Stack
@@ -70,17 +70,19 @@ def _partial(headers: Mapping[str, str]) -> tuple[str, str, str]:
 
 @pytest.mark.parametrize("flight_state", ["LANDED", None], ids=["another state", "no state"])
 def test_a_drone_not_in_the_reviewed_state_is_409_with_no_mission_and_no_command(
-    skyhaul: Skyhaul, broker: BrokerListener, flight_state: str | None
+    skyhaul: Skyhaul, dispatcher: SkyhaulApi, broker: BrokerListener, flight_state: str | None
 ) -> None:
-    dispatcher = skyhaul.actor(Role.DISPATCHER)
     drone_id = _drone(skyhaul, flight_state)
     broker.listen(drone_id)
 
-    with refused(409, "flight_state_changed"):
-        dispatcher.api.missions.create(drone_id, ROUTE, start=True, expected_flight_state="ARMED")
+    response = dispatcher.missions.create(
+        drone_id, ROUTE, start=True, expected_flight_state="ARMED"
+    )
 
-    assert dispatcher.api.missions.list(drone_id=drone_id) == ()
-    fence = dispatcher.api.drones.send(drone_id, "LAND").data
+    assert response.status_code == 409
+    assert response.error == "flight_state_changed"
+    assert dispatcher.missions.list(drone_id=drone_id).data.items == ()
+    fence = dispatcher.drones.send(drone_id, "LAND").data
     assert [p.envelope["msg_id"] for p in broker.until(fence.id)] == [fence.id]
 
 
@@ -89,17 +91,22 @@ def test_a_drone_not_in_the_reviewed_state_is_409_with_no_mission_and_no_command
     [("LANDED", ["ARM", "START_MISSION"]), ("ARMED", ["START_MISSION"])],
 )
 def test_the_launch_publishes_the_sequence_of_the_reviewed_state(
-    skyhaul: Skyhaul, broker: BrokerListener, reviewed: str, sequence: list[str]
+    skyhaul: Skyhaul,
+    dispatcher: SkyhaulApi,
+    broker: BrokerListener,
+    reviewed: str,
+    sequence: list[str],
 ) -> None:
-    dispatcher = skyhaul.actor(Role.DISPATCHER)
     drone_id = _drone(skyhaul, reviewed)
     broker.listen(drone_id)
 
-    mission = dispatcher.api.missions.create(
+    launched = dispatcher.missions.create(
         drone_id, ROUTE, start=True, expected_flight_state=reviewed
     )
-    fence = dispatcher.api.drones.send(drone_id, "LAND").data
+    fence = dispatcher.drones.send(drone_id, "LAND").data
 
+    assert launched.status_code == 201
+    mission = launched.data.mission
     assert mission.state is MissionState.DISPATCHING
     published = broker.until(fence.id)[:-1]
     assert [p.routing_key for p in published] == [f"drone.{drone_id}.{t}" for t in sequence]
@@ -116,21 +123,20 @@ def test_a_start_mission_the_broker_returned_is_503_naming_the_confirmed_arm(
 ) -> None:
     # Only ARM has a queue on this vhost: the broker confirms it and returns START_MISSION.
     with skyhaul_on(stack.config(rabbitmq_vhost=vhost_without_queues)) as skyhaul:
-        dispatcher = skyhaul.actor(Role.DISPATCHER)
+        dispatcher = skyhaul.actor(Role.DISPATCHER).api
         drone_id = _drone(skyhaul, "LANDED")
         broker_without_queues.listen(drone_id, only="ARM")
 
-        # The one 5xx a test expects: ``refused`` never accepts one, so the error is read here.
-        with pytest.raises(ServerError) as failed:
-            dispatcher.api.missions.create(
-                drone_id, ROUTE, start=True, expected_flight_state="LANDED"
-            )
+        response = dispatcher.missions.create(
+            drone_id, ROUTE, start=True, expected_flight_state="LANDED"
+        )
 
-        assert (failed.value.status, failed.value.code) == (503, "command_not_sent")
-        (mission,) = dispatcher.api.missions.list(drone_id=drone_id)
+        assert response.status_code == 503
+        assert response.error == "command_not_sent"
+        (mission,) = dispatcher.missions.list(drone_id=drone_id).data.items
         arm = broker_without_queues.next()
         assert arm.routing_key == f"drone.{drone_id}.ARM"
-        assert _partial(failed.value.headers) == (mission.id, arm.envelope["msg_id"], "false")
+        assert _partial(response.headers) == (mission.id, arm.envelope["msg_id"], "false")
         assert (mission.state, mission.failure_reason) == (MissionState.FAILED, "command_not_sent")
 
 
@@ -146,20 +152,16 @@ def test_a_replay_of_a_partial_launch_answers_the_same_503_and_sends_nothing_aga
         broker_without_queues.listen(drone_id, only="ARM")
         key = secrets.token_hex(8)
 
-        answers = []
-        for _ in range(2):
-            with pytest.raises(ServerError) as failed:
-                missions.create(
-                    drone_id,
-                    ROUTE,
-                    start=True,
-                    idempotency_key=key,
-                    expected_flight_state="LANDED",
-                )
-            answers.append(failed.value)
+        def launch() -> ApiResponse[MissionDispatch]:
+            return missions.create(
+                drone_id, ROUTE, start=True, idempotency_key=key, expected_flight_state="LANDED"
+            )
 
-        original, replay = answers
-        assert [(a.status, a.code) for a in answers] == [(503, "command_not_sent")] * 2
+        original, replay = launch(), launch()
+
+        for response in (original, replay):
+            assert response.status_code == 503
+            assert response.error == "command_not_sent"
         mission_id, confirmed, uncertain = _partial(original.headers)
         assert uncertain == "false"  # the broker returned START_MISSION: it was never sent
         # The replay cannot know what the broker did with what it never confirmed.
@@ -171,16 +173,16 @@ def test_a_start_mission_whose_deadline_passed_is_503_and_marked_uncertain(
     skyhaul_on_script: Callable[..., AbstractContextManager[Scripted]],
 ) -> None:
     with skyhaul_on_script("confirmed", "expired") as scripted:
-        dispatcher = scripted.skyhaul.actor(Role.DISPATCHER)
+        dispatcher = scripted.skyhaul.actor(Role.DISPATCHER).api
         drone_id = _drone(scripted.skyhaul, "LANDED")
 
-        with pytest.raises(ServerError) as failed:
-            dispatcher.api.missions.create(
-                drone_id, ROUTE, start=True, expected_flight_state="LANDED"
-            )
+        response = dispatcher.missions.create(
+            drone_id, ROUTE, start=True, expected_flight_state="LANDED"
+        )
 
-        assert (failed.value.status, failed.value.code) == (503, "command_not_sent")
-        (mission,) = dispatcher.api.missions.list(drone_id=drone_id)
+        assert response.status_code == 503
+        assert response.error == "command_not_sent"
+        (mission,) = dispatcher.missions.list(drone_id=drone_id).data.items
         assert [kind for kind, _ in scripted.sent] == ["ARM", "START_MISSION"]
-        assert _partial(failed.value.headers) == (mission.id, scripted.sent[0][1], "true")
+        assert _partial(response.headers) == (mission.id, scripted.sent[0][1], "true")
         assert (mission.state, mission.failure_reason) == (MissionState.FAILED, "command_not_sent")
