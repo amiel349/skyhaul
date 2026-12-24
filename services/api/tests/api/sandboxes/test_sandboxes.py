@@ -118,7 +118,7 @@ def test_a_start_answers_starting_and_patrols_wait_for_every_first_heartbeat(
     starting = visitor.api.sandbox.current()
     assert starting is not None
     assert starting.state is RunState.STARTING
-    assert all(visitor.api.missions.list(drone_id=d) == () for d in run.drone_ids)
+    assert all(visitor.api.missions.list(drone_id=d).data.items == () for d in run.drone_ids)
 
     for drone_id in run.drone_ids:
         simulator.heartbeat(drone_id)
@@ -129,7 +129,7 @@ def test_a_start_answers_starting_and_patrols_wait_for_every_first_heartbeat(
     assert (current.state, current.patrols) == (RunState.RUNNING, True)
     assert current.idle_expires_at is not None
     for drone_id in run.drone_ids:
-        (patrol,) = visitor.api.missions.list(drone_id=drone_id)
+        (patrol,) = visitor.api.missions.list(drone_id=drone_id).data.items
         assert patrol.created_by == visitor.user.id
         # The drone was LANDED when its patrol launched, so ARM went first (newest is first).
         assert visitor.api.drones.commands(drone_id).data.items[-1].type == "ARM"
@@ -321,13 +321,16 @@ def test_an_idempotency_key_used_in_an_earlier_namespace_is_409_not_500(
     (drone_id,) = _running(skyhaul, visitor.api).drone_ids
 
     command = visitor.api.drones.send(drone_id, "LAND", idempotency_key=key)
-    with refused(409, "idempotency_key_reused") as mission:
-        visitor.api.missions.create(drone_id, [Waypoint(**where)], start=False, idempotency_key=key)
+    mission = visitor.api.missions.create(
+        drone_id, [Waypoint(**where)], start=False, idempotency_key=key
+    )
 
     assert command.status_code == 409
     assert command.error == "idempotency_key_reused"
     assert earlier.namespace not in str(command)
-    assert earlier.namespace not in str(mission.value)
+    assert mission.status_code == 409
+    assert mission.error == "idempotency_key_reused"
+    assert earlier.namespace not in str(mission)
 
 
 def test_activity_moves_the_idle_expiry_at_most_every_30_s(skyhaul_with_sandboxes: Skyhaul) -> None:

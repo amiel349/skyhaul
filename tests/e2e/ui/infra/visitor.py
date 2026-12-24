@@ -74,7 +74,7 @@ class Visitor:
         patrols = self._waiter.wait_until(
             lambda: [
                 m
-                for m in self._api.missions.list(drone_id=drone_id)
+                for m in self._api.missions.list(drone_id=drone_id).data.items
                 if m.state is MissionState.ACTIVE
             ],
             bool,

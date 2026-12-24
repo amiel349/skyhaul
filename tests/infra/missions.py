@@ -16,7 +16,7 @@ class MissionWaits:
 
     def wait_for(self, mission_id: str, state: MissionState) -> Mission:
         return self._waiter.wait_until(
-            lambda: self._api.get(mission_id),
+            lambda: self._api.get(mission_id).data,
             lambda mission: mission.state is state,
             description=f"mission {mission_id} to be {state}",
             timeout=self._timeout,

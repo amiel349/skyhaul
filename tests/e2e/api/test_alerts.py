@@ -34,5 +34,5 @@ class TestAlerts:
             lambda data: data["id"] == alert.id and data["cleared_at"] is not None,
             description=f"the end of alert {alert.id}",
         )
-        (stored,) = dispatcher.api.alerts.list(drone_id=courier.id)
+        (stored,) = dispatcher.api.alerts.list(drone_id=courier.id).data.items
         assert (stored.id, stored.cleared_at is not None) == (alert.id, True)

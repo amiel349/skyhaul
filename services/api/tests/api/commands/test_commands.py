@@ -23,7 +23,6 @@ from stack_support import Stack
 
 from tests.client.client import SkyhaulApi
 from tests.client.models import CommandStatus, GeoPoint
-from tests.client.refusal import refused
 
 if TYPE_CHECKING:  # the fixtures' types; pytest finds the fixtures by name
     from ..conftest import BrokerListener, Skyhaul
@@ -199,8 +198,9 @@ def test_a_user_sends_at_most_thirty_commands_a_minute(
     assert response.error == "rate_limited"
     assert int(response.headers["retry-after"]) > 0
     # Mission launches spend from the same counter, so they cannot bypass the limit.
-    with refused(429, "rate_limited"):
-        dispatcher.missions.create(missing, [], start=True)
+    launch = dispatcher.missions.create(missing, [], start=True)
+    assert launch.status_code == 429
+    assert launch.error == "rate_limited"
     # Per user: another dispatcher is not limited.
     other = skyhaul.actor(Role.DISPATCHER).api.drones.send(missing, "ARM")
     assert other.status_code == 404
