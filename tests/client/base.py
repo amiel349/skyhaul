@@ -8,7 +8,10 @@ from collections.abc import Callable, Mapping
 from typing import Any, Concatenate, overload
 from urllib.parse import urlencode
 
+from pydantic import BaseModel
+
 from tests.client.answer import Answer, Request
+from tests.client.response import ApiResponse
 from tests.client.route import Route
 from tests.client.transport import HttpTransport
 
@@ -16,6 +19,19 @@ from tests.client.transport import HttpTransport
 class ApiBase:
     def __init__(self, transport: HttpTransport) -> None:
         self._transport = transport
+
+    def _call[T: BaseModel](
+        self,
+        route: Route,
+        model: type[T],
+        *,
+        body: Mapping[str, object] | None = None,
+        query: Mapping[str, str | int] | None = None,
+        **params: str,
+    ) -> ApiResponse[T]:
+        """Send the request and parse the response. ``params`` fill the route's path."""
+        target = _target(route, query, params)
+        return self._transport.call(route.method, target, model, body=body)
 
     def _answer[T](self, request: Request[T]) -> Answer[T]:
         route = request.route

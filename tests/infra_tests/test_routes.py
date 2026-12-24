@@ -101,7 +101,7 @@ def client_calls() -> list[tuple[str, ast.Call]]:
     found: list[tuple[str, ast.Call]] = []
     for path in sorted((CLIENT / "domains").glob("*.py")):
         for node in ast.walk(ast.parse(path.read_text())):
-            if isinstance(node, ast.Call) and _called(node) in VERBS | {"Request"}:
+            if isinstance(node, ast.Call) and _called(node) in VERBS | {"Request", "_call"}:
                 found.append((path.name, node))
     return found
 
@@ -116,7 +116,7 @@ def _parameters(call: ast.Call) -> set[str]:
     """The path parameters a call gives: the keywords of a ``self._get``, or the keys of a
     ``Request``'s ``params``, which must be written out so they can be read here."""
     if _called(call) != "Request":
-        reserved = {"expect", "query", "headers"}
+        reserved = {"expect", "query", "headers", "body"}
         return {k.arg for k in call.keywords if k.arg and k.arg not in reserved}
     for keyword in call.keywords:
         if keyword.arg == "params":
@@ -141,7 +141,7 @@ def test_a_domain_call_passes_exactly_the_parameters_of_its_route() -> None:
         given = _parameters(call)
         wanted = set(re.findall(r"\{(\w+)\}", route.path))
         assert given == wanted, f"{name}:{call.lineno} {route.operation_id}: {given} != {wanted}"
-        if _called(call) != "Request":  # an operation takes its verb from the route
+        if _called(call) in VERBS:  # the others take their verb from the route
             assert _called(call) == "_" + route.method.lower(), f"{name}:{call.lineno} verb"
 
 

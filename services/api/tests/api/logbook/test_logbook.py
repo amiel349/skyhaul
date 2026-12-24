@@ -115,11 +115,6 @@ class Rows:
 
 
 @pytest.fixture
-def admin(skyhaul: Skyhaul) -> SkyhaulApi:
-    return skyhaul.actor(Role.ADMIN).api
-
-
-@pytest.fixture
 def rows(skyhaul: Skyhaul) -> Rows:
     """Rows written as a staff user of their own (the logs show anyone's rows to the admin)."""
     return Rows(skyhaul, skyhaul.actor(Role.DISPATCHER).user.id)

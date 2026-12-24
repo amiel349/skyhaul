@@ -63,7 +63,7 @@ from stack_support import AMQP_USER, PASSWORD, Stack
 from werkzeug.serving import BaseWSGIServer, make_server
 
 from tests.client.actor import Actor
-from tests.client.client import ApiSessions, Credentials, VisitorSession
+from tests.client.client import ApiSessions, Credentials, SkyhaulApi, VisitorSession
 from tests.client.edge import EdgeProbes
 from tests.client.events.listener import EventListener, new_socket_client, refusal
 from tests.client.framework_log import FrameworkLog
@@ -424,6 +424,22 @@ class Skyhaul:
 @pytest.fixture
 def skyhaul(served: Served, stack: Stack) -> Iterator[Skyhaul]:
     yield from _skyhaul(served, stack)
+
+
+@pytest.fixture
+def admin(skyhaul: Skyhaul) -> SkyhaulApi:
+    """The API as a new admin, signed in: ``admin.drones.get(drone_id)``."""
+    return skyhaul.actor(Role.ADMIN).api
+
+
+@pytest.fixture
+def dispatcher(skyhaul: Skyhaul) -> SkyhaulApi:
+    return skyhaul.actor(Role.DISPATCHER).api
+
+
+@pytest.fixture
+def viewer(skyhaul: Skyhaul) -> SkyhaulApi:
+    return skyhaul.actor(Role.VIEWER).api
 
 
 @pytest.fixture
