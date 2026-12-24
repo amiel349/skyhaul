@@ -35,7 +35,10 @@ def unchecked_calls(source: str) -> list[int]:
         match node.value.func:
             case ast.Attribute(value=ast.Attribute(value=ast.Name(id="skyhaul"))):
                 continue
-            case ast.Attribute(attr=method, value=ast.Attribute(attr=domain)):
+            case ast.Attribute(
+                attr=method,
+                value=ast.Attribute(attr=domain) | ast.Call(func=ast.Attribute(attr=domain)),
+            ):
                 if (domain, method) in methods:
                     lines.append(node.lineno)
     return lines
@@ -43,6 +46,8 @@ def unchecked_calls(source: str) -> list[int]:
 
 def test_an_unchecked_call_is_found() -> None:
     assert unchecked_calls("admin.api.drones.remove(x)\nviewer.drones.list()") == [1, 2]
+    assert unchecked_calls("admin.users.deactivate(x)") == [1]
+    assert unchecked_calls("sessions.health().readiness()") == [1]
     assert unchecked_calls("assert admin.drones.remove(x).status_code == 204") == []
     assert unchecked_calls("skyhaul.drones.register()") == []
 

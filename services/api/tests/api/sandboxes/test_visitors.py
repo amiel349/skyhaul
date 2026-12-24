@@ -105,7 +105,7 @@ def test_a_visit_is_a_passwordless_visitor_user_with_a_two_hour_session(
     refreshed = auth.refresh_keeping_session(visit.kept)
     assert refreshed.result.user.id == result.user.id
     token = StaticToken(skyhaul.redactor.secret(result.access_token.get_secret_value()))
-    assert skyhaul.sessions.acting_with(token).users.me().role == "visitor"
+    assert skyhaul.sessions.acting_with(token).users.me().data.role == "visitor"
 
 
 @pytest.mark.parametrize(
@@ -205,18 +205,20 @@ def test_the_user_admin_lists_and_changes_staff_only(skyhaul_with_sandboxes: Sky
     visitor_id = _start(skyhaul).result.user.id
 
     listed: set[str] = set()
-    page = admin.api.users.list(limit=200)
+    page = admin.api.users.list(limit=200).data
     listed |= {user.id for user in page.items}
     while page.next_cursor:
-        page = admin.api.users.list(limit=200, cursor=page.next_cursor)
+        page = admin.api.users.list(limit=200, cursor=page.next_cursor).data
         listed |= {user.id for user in page.items}
 
     assert admin.user.id in listed
     assert visitor_id not in listed
-    with refused(404, "not_found"):
-        admin.api.users.update(visitor_id, role=StaffRole.ADMIN)
-    with refused(404, "not_found"):
-        admin.api.users.update(visitor_id, is_active=False)
+    promoted = admin.api.users.update(visitor_id, role=StaffRole.ADMIN)
+    assert promoted.status_code == 404
+    assert promoted.error == "not_found"
+    deactivated = admin.api.users.deactivate(visitor_id)
+    assert deactivated.status_code == 404
+    assert deactivated.error == "not_found"
     with skyhaul.database() as db:
         stored = db.get_one(User, uuid.UUID(visitor_id))
     assert (stored.role, stored.is_active) == (Role.VISITOR, True)

@@ -33,7 +33,7 @@ from sqlalchemy import update
 from tests.client.client import SkyhaulApi
 from tests.client.domains.logs import Query
 from tests.client.models import CommandLogPage, MissionEventLogPage
-from tests.client.refusal import refused
+from tests.client.response import ApiResponse
 
 if TYPE_CHECKING:  # the fixtures' types; pytest finds the fixtures by name
     from ..conftest import Skyhaul
@@ -120,10 +120,17 @@ def rows(skyhaul: Skyhaul) -> Rows:
     return Rows(skyhaul, skyhaul.actor(Role.DISPATCHER).user.id)
 
 
-def listed(api: SkyhaulApi, which: Which, **query: Query) -> list[Any]:
-    """The ids of one page of ``which`` log."""
-    page = api.logs.commands(**query) if which == "commands" else api.logs.mission_events(**query)
-    return [item.id for item in page.items]
+def _read_log(
+    api: SkyhaulApi, which: Which, **query: Query
+) -> ApiResponse[CommandLogPage] | ApiResponse[MissionEventLogPage]:
+    """One page of ``which`` log."""
+    if which == "commands":
+        return api.logs.commands(**query)
+    return api.logs.mission_events(**query)
+
+
+def _listed_ids(api: SkyhaulApi, which: Which, **query: Query) -> list[Any]:
+    return [entry.id for entry in _read_log(api, which, **query).data.items]
 
 
 # Permissions.
@@ -131,8 +138,10 @@ def listed(api: SkyhaulApi, which: Which, **query: Query) -> list[Any]:
 
 @pytest.mark.parametrize("which", LISTS)
 def test_an_unauthenticated_caller_is_401(skyhaul: Skyhaul, which: Which) -> None:
-    with refused(401, "unauthorized"):
-        listed(skyhaul.sessions.anonymous(), which)
+    response = _read_log(skyhaul.sessions.anonymous(), which)
+
+    assert response.status_code == 401
+    assert response.error == "unauthorized"
 
 
 @pytest.mark.parametrize("which", LISTS)
@@ -143,8 +152,10 @@ def test_every_role_but_admin_is_refused_with_403(
     sky = skyhaul_with_sandboxes
     api = sky.visitor().api if role is Role.VISITOR else sky.actor(role).api
 
-    with refused(403, "forbidden"):
-        listed(api, which)
+    response = _read_log(api, which)
+
+    assert response.status_code == 403
+    assert response.error == "forbidden"
 
 
 # The command log.
@@ -154,8 +165,8 @@ def test_the_command_log_is_newest_first_and_pages_by_cursor(admin: SkyhaulApi, 
     seeded = rows.drone()
     old, middle, new = (rows.command(seeded, at(s)) for s in (0, 1, 2))
 
-    first = admin.logs.commands(drone_id=seeded.drone, limit=2)
-    rest = admin.logs.commands(drone_id=seeded.drone, limit=2, cursor=first.next_cursor)
+    first = admin.logs.commands(drone_id=seeded.drone, limit=2).data
+    rest = admin.logs.commands(drone_id=seeded.drone, limit=2, cursor=first.next_cursor).data
 
     assert [item.id for item in first.items] == [new, middle]
     assert ([item.id for item in rest.items], rest.next_cursor) == ([old], None)
@@ -177,7 +188,7 @@ def test_a_command_log_entry_is_the_contract_entry_with_namespace_and_duration(
     )
 
     # The page's model allows no field the contract does not name, a payload included.
-    (entry,) = admin.logs.commands(drone_id=seeded.drone).items
+    (entry,) = admin.logs.commands(drone_id=seeded.drone).data.items
 
     assert entry.namespace == seeded.namespace
     assert (entry.status.value, entry.nack_reason) == ("NACKED", "OUT_OF_BOUNDS")
@@ -206,7 +217,7 @@ def test_the_command_log_narrows_by_each_filter(
         rows.command(seeded, at(2), status=CommandStatus.ACKED),
     ]
 
-    found = listed(admin, "commands", drone_id=seeded.drone, **query)
+    found = _listed_ids(admin, "commands", drone_id=seeded.drone, **query)
 
     assert found == [made[i] for i in expected], case
 
@@ -216,7 +227,7 @@ def test_the_command_log_narrows_by_drone(admin: SkyhaulApi, rows: Rows) -> None
     wanted = rows.command(mine, at(0))
     rows.command(other, at(0))
 
-    assert listed(admin, "commands", drone_id=mine.drone) == [wanted]
+    assert _listed_ids(admin, "commands", drone_id=mine.drone) == [wanted]
 
 
 BAD_QUERIES: list[tuple[Which, dict[str, Query]]] = [
@@ -240,14 +251,12 @@ BAD_QUERIES: list[tuple[Which, dict[str, Query]]] = [
 def test_a_bad_query_value_is_a_400_that_does_not_echo_it(
     admin: SkyhaulApi, which: Which, query: dict[str, Query]
 ) -> None:
-    with refused(400) as caught:
-        listed(admin, which, **query)
+    response = _read_log(admin, which, **query)
 
-    assert caught.value.code in {"bad_request", "bad_cursor"}
-    # What the client keeps of the answer's body: its code, detail and field names (the error's
-    # text also names the request, query included, so it is not read here).
-    value, error = str(next(iter(query.values()))), caught.value
-    assert value not in " ".join((error.code, error.detail, *error.fields))
+    assert response.status_code == 400
+    assert response.error in {"bad_request", "bad_cursor"}
+    (sent,) = query.values()
+    assert str(sent) not in " ".join((response.error, response.detail, *response.fields))
 
 
 @pytest.mark.parametrize("limit", [0, 201])
@@ -255,8 +264,10 @@ def test_a_bad_query_value_is_a_400_that_does_not_echo_it(
 def test_a_limit_outside_1_to_200_is_400_as_on_alerts(
     admin: SkyhaulApi, which: Which, limit: int
 ) -> None:
-    with refused(400, "bad_request"):
-        listed(admin, which, limit=limit)
+    response = _read_log(admin, which, limit=limit)
+
+    assert response.status_code == 400
+    assert response.error == "bad_request"
 
 
 @pytest.mark.parametrize("which", LISTS)
@@ -270,12 +281,10 @@ def test_since_after_until_is_an_empty_page(admin: SkyhaulApi, rows: Rows, which
         "until": at(0).isoformat(),
     }
 
-    if which == "commands":
-        page: CommandLogPage | MissionEventLogPage = admin.logs.commands(**query)
-    else:
-        page = admin.logs.mission_events(**query)
+    page = _read_log(admin, which, **query).data
 
-    assert (page.items, page.next_cursor) == ((), None)
+    assert page.items == ()
+    assert page.next_cursor is None
 
 
 OTHER: dict[Which, Which] = {"commands": "mission_events", "mission_events": "commands"}
@@ -288,13 +297,12 @@ def test_a_cursor_of_the_other_log_is_400(admin: SkyhaulApi, rows: Rows, which: 
     for second in (0, 1):
         rows.command(seeded, at(second))
         rows.event(mission, at(second))
-    if OTHER[which] == "commands":
-        cursor = admin.logs.commands(drone_id=seeded.drone, limit=1).next_cursor
-    else:
-        cursor = admin.logs.mission_events(drone_id=seeded.drone, limit=1).next_cursor
+    cursor = _read_log(admin, OTHER[which], drone_id=seeded.drone, limit=1).data.next_cursor
 
-    with refused(400, "bad_cursor"):
-        listed(admin, which, cursor=cursor)
+    response = _read_log(admin, which, cursor=cursor)
+
+    assert response.status_code == 400
+    assert response.error == "bad_cursor"
 
 
 def test_commands_with_the_same_timestamp_page_by_id_across_the_boundary(
@@ -304,8 +312,8 @@ def test_commands_with_the_same_timestamp_page_by_id_across_the_boundary(
     made = [uuid.UUID(rows.command(seeded, at(0))) for _ in range(3)]
     expected = [str(i) for i in sorted(made, reverse=True)]  # Postgres orders uuids as bytes
 
-    first = admin.logs.commands(drone_id=seeded.drone, limit=2)
-    rest = admin.logs.commands(drone_id=seeded.drone, limit=2, cursor=first.next_cursor)
+    first = admin.logs.commands(drone_id=seeded.drone, limit=2).data
+    rest = admin.logs.commands(drone_id=seeded.drone, limit=2, cursor=first.next_cursor).data
 
     assert [item.id for item in first.items + rest.items] == expected
     assert rest.next_cursor is None
@@ -320,7 +328,7 @@ def test_a_removed_missions_commands_stay_in_the_command_log(
 
     assert dispatcher.missions.remove(mission).status_code == 204
 
-    (entry,) = admin.logs.commands(drone_id=seeded.drone).items
+    (entry,) = admin.logs.commands(drone_id=seeded.drone).data.items
     assert (entry.id, entry.mission_id) == (command, mission)
 
 
@@ -333,8 +341,8 @@ def test_the_mission_event_log_is_newest_first_and_pages_by_cursor(
     mission = rows.mission(rows.drone())
     old, middle, new = (rows.event(mission, at(s)) for s in (0, 1, 2))
 
-    first = admin.logs.mission_events(mission_id=mission, limit=2)
-    rest = admin.logs.mission_events(mission_id=mission, limit=2, cursor=first.next_cursor)
+    first = admin.logs.mission_events(mission_id=mission, limit=2).data
+    rest = admin.logs.mission_events(mission_id=mission, limit=2, cursor=first.next_cursor).data
 
     assert [item.id for item in first.items] == [new, middle]
     assert ([item.id for item in rest.items], rest.next_cursor) == ([old], None)
@@ -346,8 +354,8 @@ def test_events_with_the_same_timestamp_page_by_id_across_the_boundary(
     mission = rows.mission(rows.drone())
     made = [rows.event(mission, at(0)) for _ in range(3)]
 
-    first = admin.logs.mission_events(mission_id=mission, limit=2)
-    rest = admin.logs.mission_events(mission_id=mission, limit=2, cursor=first.next_cursor)
+    first = admin.logs.mission_events(mission_id=mission, limit=2).data
+    rest = admin.logs.mission_events(mission_id=mission, limit=2, cursor=first.next_cursor).data
 
     assert [item.id for item in first.items + rest.items] == sorted(made, reverse=True)
     assert rest.next_cursor is None
@@ -361,7 +369,7 @@ def test_a_mission_event_entry_carries_its_missions_name_drone_and_namespace(
     rows.event(mission, at(0), kind="created")
 
     # The page's model allows no field the contract does not name.
-    (entry,) = admin.logs.mission_events(mission_id=mission).items
+    (entry,) = admin.logs.mission_events(mission_id=mission).data.items
 
     assert (entry.mission_name, entry.drone_id, entry.namespace, entry.kind) == (
         "Harbour run",
@@ -394,7 +402,7 @@ def test_the_mission_event_log_narrows_by_each_filter(
         rows.event(mission, at(2)),
     ]
 
-    found = listed(admin, "mission_events", drone_id=seeded.drone, **query)
+    found = _listed_ids(admin, "mission_events", drone_id=seeded.drone, **query)
 
     assert found == [events[i] for i in expected], case
 
@@ -405,7 +413,7 @@ def test_the_mission_event_log_narrows_by_mission(admin: SkyhaulApi, rows: Rows)
     wanted = rows.event(mission, at(0))
     rows.event(other, at(0))
 
-    assert listed(admin, "mission_events", mission_id=mission) == [wanted]
+    assert _listed_ids(admin, "mission_events", mission_id=mission) == [wanted]
 
 
 def test_the_mission_event_log_narrows_by_drone(admin: SkyhaulApi, rows: Rows) -> None:
@@ -413,7 +421,7 @@ def test_the_mission_event_log_narrows_by_drone(admin: SkyhaulApi, rows: Rows) -
     wanted = rows.event(rows.mission(mine), at(0))
     rows.event(rows.mission(other), at(0))
 
-    assert listed(admin, "mission_events", drone_id=mine.drone) == [wanted]
+    assert _listed_ids(admin, "mission_events", drone_id=mine.drone) == [wanted]
 
 
 def test_events_of_a_removed_mission_are_never_listed(
@@ -426,7 +434,7 @@ def test_events_of_a_removed_mission_are_never_listed(
 
     assert dispatcher.missions.remove(removed).status_code == 204
 
-    assert listed(admin, "mission_events", drone_id=seeded.drone) == [wanted]
+    assert _listed_ids(admin, "mission_events", drone_id=seeded.drone) == [wanted]
 
 
 # Namespaces.
@@ -454,8 +462,8 @@ def test_an_admin_sees_their_own_sandbox_in_both_logs(
     command = rows.command(seeded, at(0))
     event = rows.event(rows.mission(seeded), at(0))
 
-    assert listed(admin, "commands", drone_id=seeded.drone) == [command]
-    assert listed(admin, "mission_events", drone_id=seeded.drone) == [event]
+    assert _listed_ids(admin, "commands", drone_id=seeded.drone) == [command]
+    assert _listed_ids(admin, "mission_events", drone_id=seeded.drone) == [event]
 
 
 def test_another_users_sandbox_matches_nothing_even_when_asked_for_by_name(
@@ -468,5 +476,5 @@ def test_another_users_sandbox_matches_nothing_even_when_asked_for_by_name(
     mission = rows.mission(seeded)
     rows.event(mission, at(0))
 
-    assert listed(admin, "commands", drone_id=seeded.drone) == []
-    assert listed(admin, "mission_events", mission_id=mission) == []
+    assert _listed_ids(admin, "commands", drone_id=seeded.drone) == []
+    assert _listed_ids(admin, "mission_events", mission_id=mission) == []

@@ -101,10 +101,16 @@ def api_sessions(
     ):
         sessions = ApiSessions(client, framework_log, redactor, copilot_origin=web)
         try:
-            sessions.health().check_ready()
+            readiness = sessions.health().readiness()
         except (ApiError, TransportError) as exc:
             pytest.fail(
                 f"the stack at {settings.api_url} is not healthy: {exc}. Run 'make e2e-up'.",
+                pytrace=False,
+            )
+        if readiness.status_code != 200:
+            pytest.fail(
+                f"the stack at {settings.api_url} is not ready: {readiness.data.checks}. "
+                "Run 'make e2e-up'.",
                 pytrace=False,
             )
         yield sessions

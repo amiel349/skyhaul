@@ -174,10 +174,11 @@ class HttpTransport:
         *,
         body: Mapping[str, object] | None = None,
         headers: Mapping[str, str] | None = None,
+        success: frozenset[int] = SUCCESS,
     ) -> ApiResponse[T]:
         """One request, its response parsed whatever the status. Only a 5xx raises (a
         documented 503 does not): it is a bug of the server, never what a test expects."""
-        done = self._exchange(method, path, expect=SUCCESS, body=body, headers=headers)
+        done = self._exchange(method, path, expect=success, body=body, headers=headers)
         status, safe_headers = done.response.status_code, self._safe_headers(done.response)
         refusal = done.failure
         if refusal is None:

@@ -114,7 +114,7 @@ def test_a_refresh_answers_a_new_token_and_rotates_the_cookie_and_the_old_one_is
     assert second.kept.refresh_token.reveal() != first.kept.refresh_token.reveal()
     assert second.kept.csrf_token.reveal() != first.kept.csrf_token.reveal()
     token = StaticToken(skyhaul.redactor.secret(second.result.access_token.get_secret_value()))
-    assert skyhaul.sessions.acting_with(token).users.me() == first.result.user
+    assert skyhaul.sessions.acting_with(token).users.me().data == first.result.user
     # The old token, within the grace window: 409, and nothing issued or cleared.
     with refused(409, "refresh_superseded") as superseded:
         skyhaul.sessions.anonymous().auth.refresh(first.kept)
@@ -166,11 +166,12 @@ def test_an_access_token_stops_working_when_the_apps_clock_passes_its_expiry(
     users = skyhaul.sessions.acting_with(token).users
 
     skyhaul.clock.advance(TOKEN_TTL_S - 1)
-    users.me()
+    assert users.me().status_code == 200
     skyhaul.clock.advance(1)
 
-    with refused(401, "unauthorized"):
-        users.me()
+    response = users.me()
+    assert response.status_code == 401
+    assert response.error == "unauthorized"
 
 
 @pytest.mark.parametrize("case", ["unknown", "expired", "revoked", "inactive", "no-cookie"])

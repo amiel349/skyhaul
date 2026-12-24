@@ -116,7 +116,7 @@ def _parameters(call: ast.Call) -> set[str]:
     """The path parameters a call gives: the keywords of a ``self._get``, or the keys of a
     ``Request``'s ``params``, which must be written out so they can be read here."""
     if _called(call) != "Request":
-        reserved = {"expect", "query", "headers", "body"}
+        reserved = {"expect", "success", "query", "headers", "body"}
         return {k.arg for k in call.keywords if k.arg and k.arg not in reserved}
     for keyword in call.keywords:
         if keyword.arg == "params":
