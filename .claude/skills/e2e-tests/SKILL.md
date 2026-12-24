@@ -89,7 +89,7 @@ class TestMissions:  # no base class
         expect(detail.state.locators.text).to_have_text("ACTIVE")
         expect(detail.locators.progress).to_have_text("0%")
         # Assert on the server: a page that only looks right cannot pass.
-        (mission,) = dispatcher.api.missions.list(drone_id=courier.id)
+        (mission,) = dispatcher.api.missions.list(drone_id=courier.id).data.items
         assert (mission.state, mission.created_by) == (MissionState.ACTIVE, dispatcher.user.id)
         assert [(w.lat, w.lon) for w in mission.waypoints] == [(target.lat, target.lon)]
 
