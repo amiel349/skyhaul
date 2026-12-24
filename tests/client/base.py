@@ -4,10 +4,11 @@ never a path."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from typing import Any
+from collections.abc import Callable, Mapping
+from typing import Any, Concatenate, overload
 from urllib.parse import urlencode
 
+from tests.client.answer import Answer, Request
 from tests.client.route import Route
 from tests.client.transport import HttpTransport
 
@@ -15,6 +16,19 @@ from tests.client.transport import HttpTransport
 class ApiBase:
     def __init__(self, transport: HttpTransport) -> None:
         self._transport = transport
+
+    def _answer[T](self, request: Request[T]) -> Answer[T]:
+        route = request.route
+        return self._transport.answer(
+            route.method,
+            _target(route, request.query, request.params),
+            success=request.success,
+            read=request.read,
+            body=request.body,
+            headers=request.headers,
+            secret_headers=request.secret_headers,
+            none_on=request.none_on,
+        )
 
     def _send(
         self,
@@ -28,9 +42,7 @@ class ApiBase:
     ) -> Any:
         if route.method != method:
             raise ValueError(f"{route.operation_id} is a {route.method} route, not {method}")
-        target = route.target(**params)
-        if query:
-            target += "?" + urlencode(query)
+        target = _target(route, query, params)
         return self._transport.request(method, target, expect=expect, body=body, headers=headers)
 
     def _get(
@@ -64,3 +76,50 @@ class ApiBase:
 
     def _delete(self, route: Route, *, expect: int | tuple[int, ...] = 204, **params: str) -> Any:
         return self._send("DELETE", route, None, expect, None, params)
+
+
+def _target(route: Route, query: Mapping[str, str | int] | None, params: Mapping[str, str]) -> str:
+    target = route.target(**params)
+    return target + "?" + urlencode(query) if query else target
+
+
+class Operation[**P, T]:
+    """A domain method bound to its client: ``drones.send(...)`` gives the result and raises on
+    a refusal, ``drones.send.answer(...)`` gives the HTTP answer."""
+
+    def __init__(self, api: ApiBase, describe: Callable[P, Request[T]]) -> None:
+        self._api = api
+        self._describe = describe
+
+    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> T:
+        return self.answer(*args, **kwargs).body
+
+    def answer(self, *args: P.args, **kwargs: P.kwargs) -> Answer[T]:
+        return self._api._answer(self._describe(*args, **kwargs))
+
+
+class operation[A: ApiBase, **P, T]:
+    """Makes a method that only describes its request into an ``Operation``."""
+
+    def __init__(self, describe: Callable[Concatenate[A, P], Request[T]]) -> None:
+        self._describe = describe
+        self.__doc__ = describe.__doc__
+
+    @overload
+    def __get__(self, api: None, owner: type[A]) -> operation[A, P, T]: ...
+    @overload
+    def __get__(self, api: A, owner: type[A]) -> Operation[P, T]: ...
+    def __get__(self, api: A | None, owner: type[A]) -> operation[A, P, T] | Operation[P, T]:
+        if api is None:
+            return self
+
+        def describe(*args: P.args, **kwargs: P.kwargs) -> Request[T]:
+            return self._describe(api, *args, **kwargs)
+
+        return Operation(api, describe)
+
+
+def nothing(body: Any) -> None:
+    """For an answer that must have no body."""
+    if body is not None:
+        raise AssertionError("the answer carried a body where the contract has none")

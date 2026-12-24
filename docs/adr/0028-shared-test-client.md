@@ -29,3 +29,7 @@ The client itself needs very little from the rest of `tests/infra`: `artifacts/r
 - The client's dependencies (httpx, pydantic, the Socket.IO client) must install in the integration CI job without the Playwright part of the `e2e` group. The PR that adds the API layer's first fixture (phase 2, step 4) splits the dependency group, because nothing needs it before then.
 - Moving the client changes 93 import lines in 52 files outside the package, and 9 mentions in Markdown. It is mechanical, and its own PR.
 - A write method can put E2E in a state the product cannot reach. Each method states why it is needed, and a reviewer checks that the state is one the product could produce.
+
+## Amendment (2026-12-24): one method, two ways to call it
+
+A fleet domain method describes its request (`tests/client/answer.py`), and the `operation` decorator gives it two calls: `method(...)` returns the result and raises on a refusal, as before, and `method.answer(...)` returns the HTTP answer. This replaces adding a special method or result type for each thing a test wants to see. An `Answer` follows the secret rules of `ApiError`: no credential header, cookies by name only, a refusal's body only as its code, field names and `mentions()`. A 5xx other than a documented 503 raises from `answer()` too, so a rerun cannot hide a server bug. Plan: [`api-test-simplification.md`](../architecture/api-test-simplification.md).
