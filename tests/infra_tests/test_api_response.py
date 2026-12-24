@@ -32,7 +32,9 @@ def _feedback(status: int, body: object = None) -> FeedbackApi:
 def test_a_success_has_its_status_and_its_validated_data() -> None:
     response = _feedback(201, FEEDBACK).send({"rating": 4})
 
-    assert (response.status_code, response.error, response.data.rating) == (201, "", 4)
+    assert response.status_code == 201
+    assert response.error == ""
+    assert response.data.rating == 4
     assert "canary" not in repr(response)
 
 
@@ -41,7 +43,8 @@ def test_a_refusal_has_its_error_and_fields_and_reading_its_data_fails() -> None
 
     response = _feedback(422, body).send({"rating": 6})
 
-    assert (response.status_code, response.error) == (422, "validation_failed")
+    assert response.status_code == 422
+    assert response.error == "validation_failed"
     assert response.fields == ("rating",)
     with pytest.raises(AssertionError, match="no data: 422 validation_failed"):
         _ = response.data
@@ -56,8 +59,14 @@ def test_a_response_without_a_body_is_a_success() -> None:
     assert _feedback(204).delete("f-1").status_code == 204
 
 
-def test_a_500_raises_and_a_503_is_returned() -> None:
+def test_a_null_error_is_no_error_code() -> None:
+    assert _feedback(409, {"error": None}).send({"rating": 4}).error == ""
+
+
+def test_a_500_raises_because_it_is_a_bug_of_the_server() -> None:
     with pytest.raises(ServerError):
         _feedback(500, {"error": "internal"}).send({"rating": 4})
 
+
+def test_a_503_is_returned() -> None:
     assert _feedback(503, {"error": "busy"}).send({"rating": 4}).status_code == 503

@@ -30,7 +30,6 @@ CONTEXT = {
     "sandbox_state": "RUNNING",
 }
 PER_USER_AN_HOUR = 3
-PER_ADDRESS_A_DAY = 10
 # What the table may hold: no user id, email, address or token.
 COLUMNS = {
     "id",
@@ -143,11 +142,14 @@ def test_a_user_sends_at_most_three_an_hour(skyhaul_with_sandboxes: Skyhaul) -> 
 def test_an_address_sends_at_most_ten_a_day_whoever_sends(skyhaul: Skyhaul) -> None:
     # Every user here is on 127.0.0.1. Each stays under their own three an hour, so the
     # eleventh is refused by the address's limit alone.
-    senders = [skyhaul.actor(Role.VIEWER).api for _ in range(4)]
-    for n in range(PER_ADDRESS_A_DAY):
-        assert senders[n // PER_USER_AN_HOUR].feedback.send({"rating": 5}).status_code == 201
+    for _ in range(3):
+        sender = skyhaul.actor(Role.VIEWER).api
+        for _ in range(3):
+            assert sender.feedback.send({"rating": 5}).status_code == 201
+    last = skyhaul.actor(Role.VIEWER).api
+    assert last.feedback.send({"rating": 5}).status_code == 201  # the tenth
 
-    response = senders[-1].feedback.send({"rating": 5})  # their second
+    response = last.feedback.send({"rating": 5})
 
     assert response.status_code == 429
     assert response.error == "rate_limited"
@@ -165,8 +167,10 @@ def test_only_an_admin_may_list_or_delete_feedback(
     listed = sender.feedback.list()
     deleted = sender.feedback.delete(sent.id)
 
-    assert (listed.status_code, listed.error) == (403, "forbidden")
-    assert (deleted.status_code, deleted.error) == (403, "forbidden")
+    assert listed.status_code == 403
+    assert listed.error == "forbidden"
+    assert deleted.status_code == 403
+    assert deleted.error == "forbidden"
     assert len(_stored(skyhaul, text)) == 1
 
 

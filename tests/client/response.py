@@ -5,7 +5,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
@@ -31,18 +30,3 @@ class NoContent(BaseModel):
     """The model of a response without a body (204)."""
 
     model_config = ConfigDict(extra="forbid")
-
-
-def parse[T: BaseModel](
-    status_code: int, headers: Mapping[str, str], body: Any, model: type[T]
-) -> ApiResponse[T]:
-    """``body`` is the decoded JSON, None when the response had none."""
-    content = body or {}
-    if 200 <= status_code < 300:
-        return ApiResponse(status_code, headers, _data=model.model_validate(content))
-    return ApiResponse(
-        status_code,
-        headers,
-        error=content.get("error") or "",
-        fields=tuple(content.get("fields") or ()),
-    )

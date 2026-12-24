@@ -24,7 +24,7 @@ from tests.client.answer import Answer
 from tests.client.contract import ApiContract, api_contract
 from tests.client.framework_log import FrameworkLog
 from tests.client.redaction import Secret
-from tests.client.response import ApiResponse, parse
+from tests.client.response import ApiResponse
 
 SERVICE_UNAVAILABLE: Final = 503
 SUCCESS: Final = frozenset(range(200, 300))
@@ -177,11 +177,13 @@ class HttpTransport:
         """One request, its response parsed whatever the status. Only a 5xx raises (a
         documented 503 does not): it is a bug of the server, never what a test expects."""
         done = self._exchange(method, path, expect=SUCCESS, body=body)
-        failure = done.failure
-        if isinstance(failure, ServerError) and failure.status != SERVICE_UNAVAILABLE:
-            raise failure
-        response = done.response
-        return parse(response.status_code, self._safe_headers(response), done.data, model)
+        status, headers = done.response.status_code, self._safe_headers(done.response)
+        refusal = done.failure
+        if refusal is None:
+            return ApiResponse(status, headers, _data=model.model_validate(done.data or {}))
+        if isinstance(refusal, ServerError) and status != SERVICE_UNAVAILABLE:
+            raise refusal
+        return ApiResponse(status, headers, error=refusal.code, fields=refusal.fields)
 
     def answer[T](
         self,
@@ -288,7 +290,8 @@ class HttpTransport:
         answer = _decode(response)
         failed = response.status_code not in expect
         error = answer if failed and isinstance(answer, dict) else {}
-        code = self._log.redact(str(error.get("error", error.get("code", ""))))
+        named = error.get("error", error.get("code"))
+        code = "" if named is None else self._log.redact(str(named))
         self._record(
             method, path, correlation_id, started, status=response.status_code, error=code or None
         )
