@@ -1,10 +1,16 @@
 from collections.abc import Mapping
-from typing import Any
 
-from tests.client.answer import Request
-from tests.client.base import ApiBase, nothing, operation
-from tests.client.models import Command, Drone, DronePage, GeoPoint, TelemetryPage
-from tests.client.response import ApiResponse
+from tests.client.base import ApiBase
+from tests.client.models import (
+    Command,
+    CommandPage,
+    Drone,
+    DronePage,
+    FlyToDispatch,
+    GeoPoint,
+    TelemetryPage,
+)
+from tests.client.response import ApiResponse, NoContent
 from tests.client.routes import (
     CREATE_DRONE,
     DELETE_DRONE,
@@ -20,7 +26,6 @@ AUTOMATIC_HEADER = "X-Skyhaul-Automatic"
 
 
 class DronesApi(ApiBase):
-    @operation
     def register(
         self,
         drone_id: str,
@@ -28,21 +33,20 @@ class DronesApi(ApiBase):
         home: GeoPoint,
         *,
         body: Mapping[str, object] | None = None,
-    ) -> Request[Drone]:
+    ) -> ApiResponse[Drone]:
         """``body``, when given, is merged over the one built from the arguments: a
         validation test's invalid field (``{"home": {"lat": 0, "lon": 180}}``)."""
         sent = {"id": drone_id, "name": name, "home": home.model_dump(), **(body or {})}
-        return Request(CREATE_DRONE, Drone.model_validate, frozenset({201}), body=sent)
+        return self._call(CREATE_DRONE, Drone, body=sent)
 
-    @operation
     def list(
         self, *, limit: int | None = None, cursor: str | None = None, automatic: bool = False
-    ) -> Request[DronePage]:
+    ) -> ApiResponse[DronePage]:
         """``automatic`` marks the read as the app's own (a resync after a reconnect), which
         does not count as the caller's activity."""
         query = _query(limit=limit, cursor=cursor)
         headers = {AUTOMATIC_HEADER: "1"} if automatic else None
-        return Request(LIST_DRONES, DronePage.model_validate, query=query, headers=headers)
+        return self._call(LIST_DRONES, DronePage, query=query, headers=headers)
 
     def telemetry(
         self,
@@ -59,15 +63,12 @@ class DronesApi(ApiBase):
         query = _query(type=kind, since=since, until=until, limit=limit, cursor=cursor)
         return self._call(LIST_TELEMETRY, TelemetryPage, query=query, drone_id=drone_id)
 
-    @operation
-    def get(self, drone_id: str) -> Request[Drone]:
-        return Request(GET_DRONE, Drone.model_validate, params={"drone_id": drone_id})
+    def get(self, drone_id: str) -> ApiResponse[Drone]:
+        return self._call(GET_DRONE, Drone, drone_id=drone_id)
 
-    @operation
-    def remove(self, drone_id: str) -> Request[None]:
-        return Request(DELETE_DRONE, nothing, frozenset({204}), params={"drone_id": drone_id})
+    def remove(self, drone_id: str) -> ApiResponse[NoContent]:
+        return self._call(DELETE_DRONE, NoContent, drone_id=drone_id)
 
-    @operation
     def send(
         self,
         drone_id: str,
@@ -75,43 +76,26 @@ class DronesApi(ApiBase):
         payload: Mapping[str, object] | None = None,
         *,
         idempotency_key: str | None = None,
-    ) -> Request[Command]:
+    ) -> ApiResponse[Command]:
         """Returns once the broker has confirmed the command; the drone's reply comes later.
         A repeat with the same ``idempotency_key`` returns the first command."""
         body: dict[str, object] = {"type": command_type}
         if payload is not None:
             body["payload"] = dict(payload)
         headers = None if idempotency_key is None else {"Idempotency-Key": idempotency_key}
-        return Request(
-            SEND_COMMAND,
-            Command.model_validate,
-            frozenset({202}),
-            params={"drone_id": drone_id},
-            body=body,
-            headers=headers,
-        )
+        return self._call(SEND_COMMAND, Command, body=body, headers=headers, drone_id=drone_id)
 
-    @operation
     def fly_to(
         self, drone_id: str, target: GeoPoint, altitude_m: float
-    ) -> Request[tuple[Command, ...]]:
+    ) -> ApiResponse[FlyToDispatch]:
         """ARM, TAKEOFF and GOTO, broker-confirmed, in that order. Costs three commands of
         the minute's limit."""
         body: dict[str, object] = {**target.model_dump(), "altitude_m": altitude_m}
-        return Request(FLY_TO, _sent, frozenset({202}), params={"drone_id": drone_id}, body=body)
+        return self._call(FLY_TO, FlyToDispatch, body=body, drone_id=drone_id)
 
-    @operation
-    def commands(self, drone_id: str) -> Request[tuple[Command, ...]]:
+    def commands(self, drone_id: str) -> ApiResponse[CommandPage]:
         """The drone's commands, newest first."""
-        return Request(LIST_DRONE_COMMANDS, _listed, params={"drone_id": drone_id})
-
-
-def _sent(body: Any) -> tuple[Command, ...]:
-    return tuple(Command.model_validate(item) for item in body["commands"])
-
-
-def _listed(page: Any) -> tuple[Command, ...]:
-    return tuple(Command.model_validate(item) for item in page["items"])
+        return self._call(LIST_DRONE_COMMANDS, CommandPage, drone_id=drone_id)
 
 
 def _query(**values: str | int | None) -> dict[str, str | int]:

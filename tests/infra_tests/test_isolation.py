@@ -9,6 +9,7 @@ import psycopg
 import pytest
 
 from tests.client.redaction import Secret
+from tests.client.response import ApiResponse, NoContent
 from tests.infra.db.postgres_db import read_only_connector
 from tests.infra.namespace import (
     NAMESPACE_RE,
@@ -55,6 +56,7 @@ class FakeStack:
     def __init__(self, *broken: str) -> None:
         self.broken = broken
         self.calls: list[str] = []
+        self.refused: set[str] = set()
 
     def reset(self, namespace: str) -> None:
         self._call(f"reset {namespace}")
@@ -63,8 +65,9 @@ class FakeStack:
         self._call(f"list {namespace}")
         return (f"{namespace}-d001", f"{namespace}-d002")
 
-    def remove(self, drone_id: str) -> None:
+    def remove(self, drone_id: str) -> ApiResponse[NoContent]:
         self._call(f"remove {drone_id}")
+        return ApiResponse(404 if drone_id in self.refused else 204, {})
 
     def _call(self, call: str) -> None:
         self.calls.append(call)
@@ -88,6 +91,18 @@ def test_a_failed_cleanup_step_does_not_stop_the_others_and_all_are_reported() -
 
     assert stack.calls[-1] == "remove e1-d002"
     assert [str(e) for e in raised.value.exceptions] == ["reset e1", "remove e1-d001"]
+
+
+def test_a_drone_the_api_refuses_to_remove_fails_the_cleanup() -> None:
+    stack = FakeStack()
+    stack.refused = {"e1-d001"}
+
+    with pytest.raises(NamespaceCleanupError) as raised:
+        NamespaceCleaner(stack, stack, stack).clean(Namespace("e1"))
+
+    (failure,) = raised.value.exceptions
+    assert "e1-d001 was not removed" in str(failure)
+    assert stack.calls[-1] == "remove e1-d002"
 
 
 def test_the_database_session_is_opened_read_only(monkeypatch: pytest.MonkeyPatch) -> None:

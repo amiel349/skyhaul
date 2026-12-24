@@ -80,7 +80,7 @@ def test_a_drone_not_in_the_reviewed_state_is_409_with_no_mission_and_no_command
         dispatcher.api.missions.create(drone_id, ROUTE, start=True, expected_flight_state="ARMED")
 
     assert dispatcher.api.missions.list(drone_id=drone_id) == ()
-    fence = dispatcher.api.drones.send(drone_id, "LAND")
+    fence = dispatcher.api.drones.send(drone_id, "LAND").data
     assert [p.envelope["msg_id"] for p in broker.until(fence.id)] == [fence.id]
 
 
@@ -98,7 +98,7 @@ def test_the_launch_publishes_the_sequence_of_the_reviewed_state(
     mission = dispatcher.api.missions.create(
         drone_id, ROUTE, start=True, expected_flight_state=reviewed
     )
-    fence = dispatcher.api.drones.send(drone_id, "LAND")
+    fence = dispatcher.api.drones.send(drone_id, "LAND").data
 
     assert mission.state is MissionState.DISPATCHING
     published = broker.until(fence.id)[:-1]

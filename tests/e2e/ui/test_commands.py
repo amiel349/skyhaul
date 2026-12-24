@@ -58,12 +58,12 @@ class TestDispatcherCommands:
         expect(latest.locators.type).to_have_text("Go to")
         expect(latest.status.locators.text).to_have_attribute("data-state", "ACKED")
         skyhaul.drones.wait_for_flight(
-            lambda: dispatcher.api.drones.get(courier.id),
+            lambda: dispatcher.api.drones.get(courier.id).data,
             lambda drone: _hovering_at(drone, target),
             description=f"{courier.id} to take off and hover at the Go to point",
         )
         expect(row.locators.flight_state).to_have_attribute("data-state", "HOVERING")
-        sent = dispatcher.api.drones.commands(courier.id)
+        sent = dispatcher.api.drones.commands(courier.id).data.items
         assert [(command.type, command.status, command.requested_by) for command in sent] == [
             ("GOTO", CommandStatus.ACKED, dispatcher.user.id),
             ("TAKEOFF", CommandStatus.ACKED, dispatcher.user.id),
@@ -93,11 +93,12 @@ class TestDispatcherCommands:
         assert start_px is not None
         target = GeoPoint(lat=courier.home.lat + NORTH_DEGREES, lon=courier.home.lon)
 
-        skyhaul.api.drones.send(
+        sent = skyhaul.api.drones.send(
             courier.id,
             "GOTO",
             {**target.model_dump(), "altitude_m": 15, "speed_mps": CRUISE_MPS},
         )
+        assert sent.status_code == 202
 
         skyhaul.drones.wait_for_flight(
             lambda: live_map.pixels_north_of_home(courier.id, courier.name),

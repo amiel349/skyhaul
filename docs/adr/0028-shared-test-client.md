@@ -30,6 +30,8 @@ The client itself needs very little from the rest of `tests/infra`: `artifacts/r
 - Moving the client changes 93 import lines in 52 files outside the package, and 9 mentions in Markdown. It is mechanical, and its own PR.
 - A write method can put E2E in a state the product cannot reach. Each method states why it is needed, and a reviewer checks that the state is one the product could produce.
 
-## Amendment (2026-12-24): one method, two ways to call it
+## Amendment (2026-12-24): a call returns an `ApiResponse`
 
-A fleet domain method describes its request (`tests/client/answer.py`), and the `operation` decorator gives it two calls: `method(...)` returns the result and raises on a refusal, as before, and `method.answer(...)` returns the HTTP answer. This replaces adding a special method or result type for each thing a test wants to see. An `Answer` follows the secret rules of `ApiError`: no credential header, cookies by name only, a refusal's body only as its code, field names and `mentions()`. A 5xx other than a documented 503 raises from `answer()` too, so a rerun cannot hide a server bug. Plan: [`api-test-simplification.md`](../architecture/api-test-simplification.md).
+A domain method returns one `ApiResponse` (`tests/client/response.py`): the status code, the error, detail and invalid fields of a refusal, and the validated model of a success (`.data`). A test asserts `response.status_code == 422`, which anyone who knows an HTTP client can read. A refusal no longer raises, so a framework test fails when a response is dropped. A 5xx other than a documented 503 still raises, so a rerun cannot hide a server bug. No credential header is kept, and the data is not printed by a failed assert.
+
+This replaces a first version of the same day, in which an `operation` decorator gave each method two calls (one for the result, `.answer()` for the HTTP answer). It worked, but took too long to explain for what the tests need. The domains move over one PR at a time.

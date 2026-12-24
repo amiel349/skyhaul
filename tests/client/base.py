@@ -27,11 +27,12 @@ class ApiBase:
         *,
         body: Mapping[str, object] | None = None,
         query: Mapping[str, str | int] | None = None,
+        headers: Mapping[str, str] | None = None,
         **params: str,
     ) -> ApiResponse[T]:
         """Send the request and parse the response. ``params`` fill the route's path."""
         target = _target(route, query, params)
-        return self._transport.call(route.method, target, model, body=body)
+        return self._transport.call(route.method, target, model, body=body, headers=headers)
 
     def _answer[T](self, request: Request[T]) -> Answer[T]:
         route = request.route

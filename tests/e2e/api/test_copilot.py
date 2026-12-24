@@ -30,7 +30,7 @@ class TestCopilot:
         )
         (drone_id,) = run.drone_ids
         skyhaul.waiter.wait_until(
-            lambda: visitor.api.drones.get(drone_id),
+            lambda: visitor.api.drones.get(drone_id).data,
             lambda drone: drone.state is not None and drone.state.flight_state == "LANDED",
             description="the first landed telemetry",
         )
@@ -51,7 +51,7 @@ class TestCopilot:
         assert result.failed is None
         (launch,) = result.accepted
         command = skyhaul.waiter.wait_until(
-            lambda: visitor.api.commands.get(launch.command_ids[-1]),
+            lambda: visitor.api.commands.get(launch.command_ids[-1]).data,
             lambda command: command.status in FINAL_COMMAND_STATUSES,
             description="the drone's reply to the confirmed chat launch",
         )

@@ -132,7 +132,7 @@ class TestVisitorSimulation:
         expect(fleet_page.command_log.latest.status.locators.text).to_have_attribute(
             "data-state", "ACKED"
         )
-        (sent,) = visitor.api.drones.commands(drone_id)
+        (sent,) = visitor.api.drones.commands(drone_id).data.items
         assert (sent.type, sent.status) == ("ARM", CommandStatus.ACKED)
 
     def test_stop_ends_the_simulation_and_removes_its_rows(

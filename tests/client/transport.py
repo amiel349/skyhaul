@@ -173,17 +173,20 @@ class HttpTransport:
         model: type[T],
         *,
         body: Mapping[str, object] | None = None,
+        headers: Mapping[str, str] | None = None,
     ) -> ApiResponse[T]:
         """One request, its response parsed whatever the status. Only a 5xx raises (a
         documented 503 does not): it is a bug of the server, never what a test expects."""
-        done = self._exchange(method, path, expect=SUCCESS, body=body)
-        status, headers = done.response.status_code, self._safe_headers(done.response)
+        done = self._exchange(method, path, expect=SUCCESS, body=body, headers=headers)
+        status, safe_headers = done.response.status_code, self._safe_headers(done.response)
         refusal = done.failure
         if refusal is None:
-            return ApiResponse(status, headers, _data=model.model_validate(done.data or {}))
+            return ApiResponse(status, safe_headers, _data=model.model_validate(done.data or {}))
         if isinstance(refusal, ServerError) and status != SERVICE_UNAVAILABLE:
             raise refusal
-        return ApiResponse(status, headers, error=refusal.code, fields=refusal.fields)
+        return ApiResponse(
+            status, safe_headers, refusal.code, detail=refusal.detail, fields=refusal.fields
+        )
 
     def answer[T](
         self,

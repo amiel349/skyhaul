@@ -132,7 +132,7 @@ def test_a_start_answers_starting_and_patrols_wait_for_every_first_heartbeat(
         (patrol,) = visitor.api.missions.list(drone_id=drone_id)
         assert patrol.created_by == visitor.user.id
         # The drone was LANDED when its patrol launched, so ARM went first (newest is first).
-        assert visitor.api.drones.commands(drone_id)[-1].type == "ARM"
+        assert visitor.api.drones.commands(drone_id).data.items[-1].type == "ARM"
 
 
 def test_a_heartbeat_timeout_ends_failed_and_resets_the_namespace(
@@ -167,10 +167,11 @@ def test_a_fly_to_outside_the_demo_area_is_422_and_sends_nothing(
     visitor = skyhaul.visitor()
     (drone_id,) = _running(skyhaul, visitor.api).drone_ids
 
-    with refused(422, "validation_failed"):
-        visitor.api.drones.fly_to(drone_id, OUTSIDE_THE_DEMO_AREA, 20)
+    response = visitor.api.drones.fly_to(drone_id, OUTSIDE_THE_DEMO_AREA, 20)
 
-    assert visitor.api.drones.commands(drone_id) == ()
+    assert response.status_code == 422
+    assert response.error == "validation_failed"
+    assert visitor.api.drones.commands(drone_id).data.items == ()
 
 
 def test_stop_is_idempotent_and_clears_the_simulator_redis_and_the_rows(
@@ -182,7 +183,8 @@ def test_stop_is_idempotent_and_clears_the_simulator_redis_and_the_rows(
     run = _running(skyhaul, visitor.api, drone_count=2)
     namespace, drone_id = run.namespace, run.drone_ids[0]
     broker.listen(drone_id)  # a bound queue, so the mandatory publish is routable
-    visitor.api.drones.send(drone_id, "LAND")  # spends from the sandbox's limiter bucket
+    # Spends from the sandbox's limiter bucket.
+    assert visitor.api.drones.send(drone_id, "LAND").status_code == 202
     assert len(skyhaul.live_states(namespace)) == 2
     assert skyhaul.sandbox_limits(namespace)
 
@@ -201,7 +203,7 @@ def test_stop_is_idempotent_and_clears_the_simulator_redis_and_the_rows(
     assert skyhaul.live_states(namespace) == []
     assert skyhaul.sandbox_limits(namespace) == []
     # The visitor now sees no fleet at all.
-    assert visitor.api.drones.list().items == ()
+    assert visitor.api.drones.list().data.items == ()
 
 
 def test_capacity_is_503_above_40_drones_across_all_sandboxes(
@@ -277,7 +279,7 @@ def test_new_simulation_stops_the_running_one_and_starts_a_new_namespace(
     current = visitor.api.sandbox.current()
     assert current is not None
     assert (current.namespace, current.state) == (new.namespace, RunState.RUNNING)
-    assert {d.id for d in visitor.api.drones.list().items} == set(new.drone_ids)
+    assert {d.id for d in visitor.api.drones.list().data.items} == set(new.drone_ids)
 
 
 def test_an_idempotency_key_used_in_an_earlier_namespace_is_409_not_500(
@@ -318,13 +320,14 @@ def test_an_idempotency_key_used_in_an_earlier_namespace_is_409_not_500(
         db.commit()
     (drone_id,) = _running(skyhaul, visitor.api).drone_ids
 
-    with refused(409, "idempotency_key_reused") as command:
-        visitor.api.drones.send(drone_id, "LAND", idempotency_key=key)
+    command = visitor.api.drones.send(drone_id, "LAND", idempotency_key=key)
     with refused(409, "idempotency_key_reused") as mission:
         visitor.api.missions.create(drone_id, [Waypoint(**where)], start=False, idempotency_key=key)
 
-    for error in (command.value, mission.value):
-        assert earlier.namespace not in str(error)
+    assert command.status_code == 409
+    assert command.error == "idempotency_key_reused"
+    assert earlier.namespace not in str(command)
+    assert earlier.namespace not in str(mission.value)
 
 
 def test_activity_moves_the_idle_expiry_at_most_every_30_s(skyhaul_with_sandboxes: Skyhaul) -> None:
@@ -340,7 +343,7 @@ def test_activity_moves_the_idle_expiry_at_most_every_30_s(skyhaul_with_sandboxe
     assert current is not None
     assert current.idle_expires_at is not None
     # Within 30 s nothing is written again.
-    visitor.api.drones.list()
+    assert visitor.api.drones.list().status_code == 200
     assert _row(skyhaul, sandbox.namespace).last_activity_at == moved
 
 
@@ -354,10 +357,10 @@ def test_a_read_the_app_marks_as_automatic_does_not_count_as_activity(
     sandbox = skyhaul.add_sandbox(visitor.user.id, S.RUNNING, age=timedelta(minutes=5))
     before = _row(skyhaul, sandbox.namespace).last_activity_at
 
-    visitor.api.drones.list(automatic=True)
+    assert visitor.api.drones.list(automatic=True).status_code == 200
 
     assert _row(skyhaul, sandbox.namespace).last_activity_at == before
-    visitor.api.drones.list()
+    assert visitor.api.drones.list().status_code == 200
     assert _row(skyhaul, sandbox.namespace).last_activity_at > before + timedelta(minutes=4)
 
 
@@ -373,11 +376,11 @@ def test_an_admins_sandbox_runs_like_a_visitors_and_a_stop_clears_its_fault_coun
     namespace, drone_id = run.namespace, run.drone_ids[0]
 
     skyhaul.idle_for(namespace, timedelta(minutes=5))
-    admin.api.drones.list()  # any request is activity
+    assert admin.api.drones.list().status_code == 200  # any request is activity
     assert _idle(skyhaul, namespace) < timedelta(minutes=1)
 
     broker.listen(drone_id)  # a bound queue, so the mandatory publish is routable
-    admin.api.drones.send(drone_id, "LAND")
+    assert admin.api.drones.send(drone_id, "LAND").status_code == 202
     admin.api.sandbox.fault(drone_id, "NACK_NEXT")
     # The fault counter is the sandbox's; the command went to the admin's per-user counter.
     (limit,) = skyhaul.sandbox_limits(namespace)

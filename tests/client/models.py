@@ -182,6 +182,17 @@ class Command(ApiModel):
     requested_by: str
 
 
+class CommandPage(ApiModel):
+    items: tuple[Command, ...]
+    next_cursor: str | None
+
+
+class FlyToDispatch(ApiModel):
+    """The commands one fly-to sent, in order: ARM, TAKEOFF, GOTO."""
+
+    commands: tuple[Command, ...]
+
+
 class Waypoint(ApiModel):
     lat: float
     lon: float
