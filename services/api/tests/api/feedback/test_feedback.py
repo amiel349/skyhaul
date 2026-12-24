@@ -9,6 +9,7 @@ database is shared by the whole session, so each test finds its own rows by a un
 from __future__ import annotations
 
 import uuid
+from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 import pytest
@@ -72,7 +73,7 @@ def test_any_role_sends_feedback_and_it_is_stored(
         {"rating": 4, "message": f"  {message}\nnice  "}
     )
 
-    assert response.status_code == 201
+    assert response.status_code == HTTPStatus.CREATED
     sent = response.data
     assert (sent.rating, sent.message, sent.role) == (4, f"{message}\nnice", role.value)
     (row,) = _rows_in_database(skyhaul, message)
@@ -99,7 +100,7 @@ def test_invalid_feedback_is_a_422_and_is_not_stored(
 
     response = dispatcher.feedback.send(body)
 
-    assert response.status_code == 422
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
     assert response.error == "validation_failed"
     assert field in response.fields
     assert _newest(skyhaul) == before
@@ -130,11 +131,11 @@ def test_the_row_keeps_the_context_and_nothing_that_identifies_the_sender(
 def test_a_user_sends_at_most_three_an_hour(skyhaul_with_sandboxes: Skyhaul) -> None:
     sender = skyhaul_with_sandboxes.visitor().api
     for _ in range(PER_USER_AN_HOUR):
-        assert sender.feedback.send({"rating": 5}).status_code == 201
+        assert sender.feedback.send({"rating": 5}).status_code == HTTPStatus.CREATED
 
     response = sender.feedback.send({"rating": 5})
 
-    assert response.status_code == 429
+    assert response.status_code == HTTPStatus.TOO_MANY_REQUESTS
     assert response.error == "rate_limited"
     assert "retry-after" in response.headers
 
@@ -145,13 +146,13 @@ def test_an_address_sends_at_most_ten_a_day_whoever_sends(skyhaul: Skyhaul) -> N
     for _ in range(3):
         sender = skyhaul.actor(Role.VIEWER).api
         for _ in range(3):
-            assert sender.feedback.send({"rating": 5}).status_code == 201
+            assert sender.feedback.send({"rating": 5}).status_code == HTTPStatus.CREATED
     last = skyhaul.actor(Role.VIEWER).api
-    assert last.feedback.send({"rating": 5}).status_code == 201  # the tenth
+    assert last.feedback.send({"rating": 5}).status_code == HTTPStatus.CREATED  # the tenth
 
     response = last.feedback.send({"rating": 5})
 
-    assert response.status_code == 429
+    assert response.status_code == HTTPStatus.TOO_MANY_REQUESTS
     assert response.error == "rate_limited"
     assert "retry-after" in response.headers
 
@@ -167,9 +168,9 @@ def test_only_an_admin_may_list_or_delete_feedback(
     listed = sender.feedback.list()
     deleted = sender.feedback.delete(sent.id)
 
-    assert listed.status_code == 403
+    assert listed.status_code == HTTPStatus.FORBIDDEN
     assert listed.error == "forbidden"
-    assert deleted.status_code == 403
+    assert deleted.status_code == HTTPStatus.FORBIDDEN
     assert deleted.error == "forbidden"
     assert len(_rows_in_database(skyhaul, message)) == 1
 
@@ -179,7 +180,7 @@ def test_an_admin_lists_and_deletes_feedback(skyhaul: Skyhaul, admin: SkyhaulApi
     sent = admin.feedback.send({"message": message}).data
 
     assert sent in admin.feedback.list().data.items
-    assert admin.feedback.delete(sent.id).status_code == 204
+    assert admin.feedback.delete(sent.id).status_code == HTTPStatus.NO_CONTENT
 
-    assert admin.feedback.delete(sent.id).status_code == 404
+    assert admin.feedback.delete(sent.id).status_code == HTTPStatus.NOT_FOUND
     assert _rows_in_database(skyhaul, message) == []

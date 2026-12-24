@@ -14,6 +14,7 @@ from __future__ import annotations
 import secrets
 import uuid
 from collections.abc import Callable, Iterator
+from http import HTTPStatus
 
 import pytest
 from flask import Flask
@@ -88,4 +89,4 @@ def test_a_start_or_cancel_that_lost_to_a_removal_is_404_not_a_stale_409(
         with pytest.raises(ApiError) as lost:
             getattr(service, move)(session, caller, stale)
 
-    assert lost.value.status == 404
+    assert lost.value.status == HTTPStatus.NOT_FOUND

@@ -8,6 +8,8 @@ log lines of its requests, and all of them must pass the upload gate.
 
 from __future__ import annotations
 
+from http import HTTPStatus
+
 import pytest
 from playwright.sync_api import expect
 
@@ -27,6 +29,7 @@ class TestCanary:
         expect(fleet_page.command_log.latest.status.locators.text).to_have_attribute(
             "data-state", "ACKED"
         )
-        assert dispatcher.api.drones.send(courier.id, "RETURN_HOME").status_code == 202
+        response = dispatcher.api.drones.send(courier.id, "RETURN_HOME")
+        assert response.status_code == HTTPStatus.ACCEPTED
 
         pytest.fail("canary: this test fails on purpose; check the artifacts it leaves")

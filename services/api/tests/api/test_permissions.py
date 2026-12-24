@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 import uuid
 from collections.abc import Mapping
+from http import HTTPStatus
 from typing import Any
 
 import pytest
@@ -28,7 +29,7 @@ pytestmark = pytest.mark.integration
 
 ANY_USER = "any"
 FLEET_BASE = "/api/v1"
-FORBIDDEN = (403, "forbidden")
+FORBIDDEN = (HTTPStatus.FORBIDDEN, "forbidden")
 
 
 def gated_routes(contract: dict[str, Any]) -> list[tuple[Route, str]]:
@@ -79,7 +80,10 @@ def test_every_gated_route_is_403_for_the_roles_without_its_permission_and_each_
         for route, permission in gated:
             answer = call(person.api, route)
             if holds(contract, role, permission):
-                held = answer.status < 500 and answer.status not in (401, 403)
+                held = answer.status < HTTPStatus.INTERNAL_SERVER_ERROR and answer.status not in (
+                    HTTPStatus.UNAUTHORIZED,
+                    HTTPStatus.FORBIDDEN,
+                )
                 assert held, (role, route.operation_id, answer.status)
             else:
                 denials += 1
@@ -116,7 +120,9 @@ def test_every_gated_route_refuses_a_request_without_a_session(
 ) -> None:
     for route, _ in gated_routes(contract):
         answer = anonymous_call(skyhaul_with_sandboxes, route, authorization)
-        assert (answer.status, answer.error) == (401, "unauthorized"), route.operation_id
+        assert (answer.status, answer.error) == (HTTPStatus.UNAUTHORIZED, "unauthorized"), (
+            route.operation_id
+        )
 
 
 @pytest.mark.parametrize("authorization", NO_SESSION.values(), ids=NO_SESSION.keys())
@@ -130,5 +136,9 @@ def test_with_sandboxes_off_a_sandbox_route_is_an_unknown_path_before_any_authen
 
     for route, permission in gated:
         answer = anonymous_call(skyhaul, route, authorization)
-        expected = (404, "not_found") if permission == SANDBOX_PERMISSION else (401, "unauthorized")
+        expected = (
+            (HTTPStatus.NOT_FOUND, "not_found")
+            if permission == SANDBOX_PERMISSION
+            else (HTTPStatus.UNAUTHORIZED, "unauthorized")
+        )
         assert (answer.status, answer.error) == expected, route.operation_id

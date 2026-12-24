@@ -6,6 +6,7 @@ from __future__ import annotations
 import secrets
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager
+from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 import pytest
@@ -38,7 +39,7 @@ def failed_login_ip(skyhaul: Skyhaul, forwarded: Mapping[str, str]) -> str | Non
     email = skyhaul.add_user(Role.VIEWER)
     with skyhaul.sessions_sending(forwarded) as sessions:
         response = sessions.anonymous().auth.login(email, Secret("not-the-password"))
-    assert response.status_code == 401
+    assert response.status_code == HTTPStatus.UNAUTHORIZED
     assert response.error == "invalid_credentials"
     with skyhaul.database() as db:
         user_id = db.scalars(select(User.id).where(User.email == email)).one()

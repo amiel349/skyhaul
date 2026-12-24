@@ -9,6 +9,7 @@ Never headers, cookies or bodies.
 from __future__ import annotations
 
 from functools import partial
+from http import HTTPStatus
 from typing import Final
 
 from playwright.sync_api import ConsoleMessage, Page, Request, Response
@@ -61,7 +62,7 @@ class BrowserLog:
                 status=response.status,
                 correlation_id=correlation_id,
             )
-        if response.status >= 400:
+        if response.status >= HTTPStatus.BAD_REQUEST:
             self._add(
                 tab,
                 f"HTTP {response.status}: {method} {url} (correlation_id={correlation_id})",

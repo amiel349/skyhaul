@@ -3,6 +3,7 @@ and board on a FakeClock with dt = 0.1 s, and the control API through the Flask 
 No sleeps."""
 
 import time
+from http import HTTPStatus
 from typing import Any
 
 import pytest
@@ -231,14 +232,14 @@ def test_clearing_faults_gives_204_and_normal_behavior_from_the_next_tick() -> N
     posted = api.post(
         f"/drones/{D1}/faults", json={"kind": "LINK_LOSS", "duration_s": 3}, headers=AUTH
     )
-    assert posted.status_code == 201
+    assert posted.status_code == HTTPStatus.CREATED
     silent = flight.run(1.0)
 
     cleared = api.delete(f"/drones/{D1}/faults", headers=AUTH)
     after = flight.run(3.0)  # past the original expiry
 
     assert silent == []
-    assert cleared.status_code == 204
+    assert cleared.status_code == HTTPStatus.NO_CONTENT
     assert len(of_type(after, "HEARTBEAT")) == 3
     assert alerts(after, "LINK_RESTORED") == []  # cleared, not expired
     assert reply_type(flight.send("ARM")) is MessageType.ACK
@@ -269,7 +270,7 @@ def test_an_unknown_kind_or_a_parameter_out_of_range_gets_400(body: dict[str, An
 
     reply = api.post(f"/drones/{D1}/faults", json=body, headers=AUTH)
 
-    assert reply.status_code == 400
+    assert reply.status_code == HTTPStatus.BAD_REQUEST
     assert reply.json is not None
     assert "NOPE" not in reply.json["detail"]
     assert flight.drone.faults == {}
@@ -280,10 +281,15 @@ def test_an_unknown_drone_gets_404_and_no_token_gets_401() -> None:
     api = api_for(flight.board, flight.clock)
     body = {"kind": "NACK_NEXT", "count": 1}
 
-    assert api.post("/drones/main-d999/faults", json=body, headers=AUTH).status_code == 404
-    assert api.delete("/drones/main-d999/faults", headers=AUTH).status_code == 404
-    assert api.post(f"/drones/{D1}/faults", json=body).status_code == 401
-    assert api.delete(f"/drones/{D1}/faults").status_code == 401
+    unknown_post = api.post("/drones/main-d999/faults", json=body, headers=AUTH)
+    unknown_delete = api.delete("/drones/main-d999/faults", headers=AUTH)
+    post_without_token = api.post(f"/drones/{D1}/faults", json=body)
+    delete_without_token = api.delete(f"/drones/{D1}/faults")
+
+    assert unknown_post.status_code == HTTPStatus.NOT_FOUND
+    assert unknown_delete.status_code == HTTPStatus.NOT_FOUND
+    assert post_without_token.status_code == HTTPStatus.UNAUTHORIZED
+    assert delete_without_token.status_code == HTTPStatus.UNAUTHORIZED
     assert flight.drone.faults == {}
 
 
@@ -301,7 +307,7 @@ def test_a_fault_on_w1_d001_shows_on_that_drone_only() -> None:
     listed = api.get("/drones?namespace=w1", headers=AUTH).json
     detail = api.get("/drones/w1-d001", headers=AUTH).json
 
-    assert posted.status_code == 201
+    assert posted.status_code == HTTPStatus.CREATED
     assert posted.json == {"fault": {"kind": "GPS_DRIFT", "drift_m": 20, "expires_in_s": 60.0}}
     assert listed is not None
     assert detail is not None

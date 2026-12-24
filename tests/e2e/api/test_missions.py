@@ -3,6 +3,8 @@ drone do. What the page shows of a mission is ``tests/e2e/ui/test_missions.py``.
 
 from __future__ import annotations
 
+from http import HTTPStatus
+
 import pytest
 
 from tests.client.models import (
@@ -74,7 +76,7 @@ class TestMissionFlights:
         skyhaul.missions.wait_for(mission.id, MissionState.ACTIVE)
         skyhaul.drones.wait_until_away_from_home(courier, ABORT_BEYOND_M)
 
-        assert api.missions.abort(mission.id, "RETURN_HOME").status_code == 202
+        assert api.missions.abort(mission.id, "RETURN_HOME").status_code == HTTPStatus.ACCEPTED
 
         skyhaul.missions.wait_for(mission.id, MissionState.ABORTED)
         # The drone's reply to the abort command can arrive after its final mission status.
@@ -97,7 +99,8 @@ class TestMissionFlights:
         skyhaul.missions.wait_for(mission.id, MissionState.ACTIVE)
         skyhaul.drones.wait_until_away_from_home(courier, ABORT_BEYOND_M)
 
-        assert api.missions.abort(mission.id, "GOTO", target=elsewhere).status_code == 202
+        response = api.missions.abort(mission.id, "GOTO", target=elsewhere)
+        assert response.status_code == HTTPStatus.ACCEPTED
 
         skyhaul.missions.wait_for(mission.id, MissionState.ABORTED)
         skyhaul.drones.wait_for_flight(

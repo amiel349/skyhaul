@@ -4,6 +4,7 @@ and how little of the answer it returns."""
 from __future__ import annotations
 
 import json
+from http import HTTPStatus
 from unittest.mock import Mock
 
 import httpx
@@ -47,7 +48,9 @@ def test_the_padded_body_is_valid_json_of_exactly_the_size_asked() -> None:
 
 
 def test_each_probe_asks_its_own_origin_and_a_new_request_id_every_time() -> None:
-    probes, seen, _ = _probes(httpx.Response(200, json={"status": "ok"}), httpx.Response(404))
+    probes, seen, _ = _probes(
+        httpx.Response(HTTPStatus.OK, json={"status": "ok"}), httpx.Response(HTTPStatus.NOT_FOUND)
+    )
 
     probes.public_liveness()
     probes.public_liveness()
@@ -62,7 +65,10 @@ def test_each_probe_asks_its_own_origin_and_a_new_request_id_every_time() -> Non
 
 
 def test_the_api_listener_probes_send_the_wrong_method_and_the_request_id_they_are_given() -> None:
-    probes, seen, _ = _probes(httpx.Response(404, json={"error": "not_found"}), httpx.Response(404))
+    probes, seen, _ = _probes(
+        httpx.Response(HTTPStatus.NOT_FOUND, json={"error": "not_found"}),
+        httpx.Response(HTTPStatus.NOT_FOUND),
+    )
 
     probes.unknown_api_route()
     probes.liveness_with_a_wrong_method()
@@ -82,22 +88,24 @@ def test_the_api_listener_probes_send_the_wrong_method_and_the_request_id_they_a
 
 def test_the_web_page_probe_asks_the_web_root_and_returns_its_security_policy() -> None:
     page = httpx.Response(
-        200,
+        HTTPStatus.OK,
         text="<!doctype html>",
         headers={"Content-Type": "text/html", "Content-Security-Policy": "default-src 'self'"},
     )
-    probes, seen, _ = _probes(httpx.Response(200), page)
+    probes, seen, _ = _probes(httpx.Response(HTTPStatus.OK), page)
 
     answer = probes.web_app_page()
 
     (request,) = seen
     assert (request.url.host, request.method, request.url.path) == ("web.test", "GET", "/")
-    assert (answer.status, answer.media_type) == (200, "text/html")
+    assert (answer.status, answer.media_type) == (HTTPStatus.OK, "text/html")
     assert answer.security_policy == "default-src 'self'"
 
 
 def test_the_oversized_preview_goes_through_the_web_origin_signed_and_over_the_limit() -> None:
-    probes, seen, _ = _probes(httpx.Response(200), httpx.Response(413))
+    probes, seen, _ = _probes(
+        httpx.Response(HTTPStatus.OK), httpx.Response(HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+    )
 
     probes.oversized_alert_preview(_actor())
 
@@ -114,23 +122,23 @@ def test_the_oversized_preview_goes_through_the_web_origin_signed_and_over_the_l
 
 def test_a_probe_returns_only_the_safe_fields_and_logs_no_secret() -> None:
     answer = httpx.Response(
-        413,
+        HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
         json={"error": "payload_too_large", "detail": _canary("Detail"), "request_id": "abc"},
         headers={"X-Request-ID": "abc", "Set-Cookie": f"s={_canary('Cookie')}"},
     )
-    probes, _, log = _probes(httpx.Response(200), answer)
+    probes, _, log = _probes(httpx.Response(HTTPStatus.OK), answer)
 
     result = probes.oversized_alert_preview(_actor())
 
     assert (result.status, result.media_type, result.error) == (
-        413,
+        HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
         "application/json",
         "payload_too_large",
     )
     assert (result.body_request_id, result.header_request_id) == ("abc", "abc")
     assert "Canary" not in repr(result)
     (line,) = (json.loads(text) for text in log.text().splitlines())
-    assert (line["method"], line["status"]) == ("POST", 413)
+    assert (line["method"], line["status"]) == ("POST", HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
     assert line["correlation_id"] == result.sent_request_id
     assert "Canary" not in log.text()
     assert "uthorization" not in log.text()

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Collection, Mapping
+from http import HTTPStatus
 from typing import Final
 
 from pydantic import Field
@@ -130,7 +131,9 @@ class SimulatorApi(ApiBase):
             body["home"] = home.model_dump()
         if battery_pct is not None:
             body["battery_pct"] = battery_pct
-        answer = _SpawnAnswer.model_validate(self._post(SIMULATOR_SPAWN_DRONES, body, expect=201))
+        answer = _SpawnAnswer.model_validate(
+            self._post(SIMULATOR_SPAWN_DRONES, body, expect=HTTPStatus.CREATED)
+        )
         return tuple(drone.drone_id for drone in answer.drones)
 
     def drones(self, namespace: str) -> tuple[SimulatedDrone, ...]:
@@ -149,7 +152,7 @@ class SimulatorApi(ApiBase):
         """``kind`` with its parameters, as ``FaultRequest`` names them (``duration_s=``,
         ``count=``, ``delay_s=``, ``factor=``, ``drift_m=``)."""
         body = {"kind": kind, **parameters}
-        answer = self._post(SIMULATOR_ADD_FAULT, body, expect=201, drone_id=drone_id)
+        answer = self._post(SIMULATOR_ADD_FAULT, body, expect=HTTPStatus.CREATED, drone_id=drone_id)
         return _FaultAnswer.model_validate(answer).fault
 
     def clear_faults(self, drone_id: str) -> None:
@@ -157,7 +160,9 @@ class SimulatorApi(ApiBase):
 
     def reset(self, namespace: str) -> ResetResult:
         """One reset; a 503 ``reset_unconfirmed`` raises ``ServerError`` (the caller retries)."""
-        answer = self._post(SIMULATOR_RESET_NAMESPACE, {"namespace": namespace}, expect=200)
+        answer = self._post(
+            SIMULATOR_RESET_NAMESPACE, {"namespace": namespace}, expect=HTTPStatus.OK
+        )
         return ResetResult.model_validate(answer)
 
     def stats(self) -> Stats:
@@ -170,7 +175,7 @@ class SimulatorApi(ApiBase):
         try:
             answer = self._get(SIMULATOR_HEALTHZ)
         except ServerError as refused:
-            if refused.status == 503:
+            if refused.status == HTTPStatus.SERVICE_UNAVAILABLE:
                 return False
             raise
         if answer != {"status": "ok"}:

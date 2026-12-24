@@ -3,6 +3,7 @@
 import json
 from collections.abc import Iterator
 from dataclasses import replace
+from http import HTTPStatus
 from pathlib import Path
 from typing import Any, get_args
 from uuid import uuid4
@@ -39,7 +40,7 @@ def fleet() -> Iterator[httpx.Client]:
     """A fleet with no live mission for the drone."""
 
     def respond(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"items": []})
+        return httpx.Response(HTTPStatus.OK, json={"items": []})
 
     with httpx.Client(base_url="http://fleet/", transport=httpx.MockTransport(respond)) as client:
         yield client
@@ -52,7 +53,7 @@ def patrolling() -> Iterator[httpx.Client]:
 
     def respond(request: httpx.Request) -> httpx.Response:
         active = request.url.params.get("state") == "ACTIVE"
-        return httpx.Response(200, json={"items": [mission] if active else []})
+        return httpx.Response(HTTPStatus.OK, json={"items": [mission] if active else []})
 
     with httpx.Client(base_url="http://fleet/", transport=httpx.MockTransport(respond)) as client:
         yield client
@@ -157,10 +158,10 @@ def mission_fleet(**row: Any) -> httpx.Client:
 
     def respond(request: httpx.Request) -> httpx.Response:
         if request.url.path == f"/missions/{MISSION_ID}":
-            return httpx.Response(200, json=mission)
+            return httpx.Response(HTTPStatus.OK, json=mission)
         if request.url.path.startswith("/missions/"):
-            return httpx.Response(404, json={"error": "not_found"})
-        return httpx.Response(200, json={"items": []})
+            return httpx.Response(HTTPStatus.NOT_FOUND, json={"error": "not_found"})
+        return httpx.Response(HTTPStatus.OK, json={"items": []})
 
     return httpx.Client(base_url="http://fleet/", transport=httpx.MockTransport(respond))
 

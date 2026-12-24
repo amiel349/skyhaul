@@ -6,6 +6,7 @@ import json
 import logging
 import time
 from collections.abc import Callable
+from http import HTTPStatus
 from typing import Any
 
 import pytest
@@ -89,7 +90,11 @@ def test_no_or_wrong_token_gets_401_changes_nothing_and_never_logs_the_token(
             route, _fill(body, ns), authorization=sent, watch=watched, **_fill(params, ns)
         )
 
-    assert (answer.status, answer.error, answer.keys) == (401, "unauthorized", set(UNAUTHORIZED))
+    assert (answer.status, answer.error, answer.keys) == (
+        HTTPStatus.UNAUTHORIZED,
+        "unauthorized",
+        set(UNAUTHORIZED),
+    )
     assert answer.mentioned == {UNAUTHORIZED["detail"]}  # and never the token
     assert [drone.drone_id for drone in simulator.api().drones(ns)] == [f"{ns}-d001"]
     assert simulator.api().reset(ns).epoch == 1  # no reset happened before this one
@@ -105,7 +110,7 @@ def test_no_or_wrong_token_gets_401_changes_nothing_and_never_logs_the_token(
 def test_healthz_is_200_ok_without_a_token_while_every_part_runs(simulator: Served) -> None:
     answer = simulator.api(None).attempt(SIMULATOR_HEALTHZ)
 
-    assert (answer.status, answer.state, answer.keys) == (200, "ok", {"status"})
+    assert (answer.status, answer.state, answer.keys) == (HTTPStatus.OK, "ok", {"status"})
 
 
 def test_healthz_is_503_degraded_while_the_broker_cannot_be_reached(
@@ -113,7 +118,11 @@ def test_healthz_is_503_degraded_while_the_broker_cannot_be_reached(
 ) -> None:
     answer = simulator_without_a_broker.api(None).attempt(SIMULATOR_HEALTHZ)
 
-    assert (answer.status, answer.state, answer.keys) == (503, "degraded", {"status"})
+    assert (answer.status, answer.state, answer.keys) == (
+        HTTPStatus.SERVICE_UNAVAILABLE,
+        "degraded",
+        {"status"},
+    )
 
 
 def test_stats_count_commands_for_unknown_drones_and_have_every_counter(
@@ -166,13 +175,13 @@ def test_existing_ids_get_409_and_out_of_range_values_get_400(
 ) -> None:
     api = simulator.api()
 
-    with refused(409, "conflict"):
+    with refused(HTTPStatus.CONFLICT, "conflict"):
         api.spawn(SEEDED_NAMESPACE, count=2)  # its d001 was seeded at startup
     invalid = simulator.api(None).attempt(
         SIMULATOR_SPAWN_DRONES, body, authorization=f"Bearer {simulator.config.control_token}"
     )
 
-    assert (invalid.status, invalid.keys) == (400, {"error", "detail"})
+    assert (invalid.status, invalid.keys) == (HTTPStatus.BAD_REQUEST, {"error", "detail"})
     assert [drone.drone_id for drone in api.drones(SEEDED_NAMESPACE)] == [SEEDED]
 
 
@@ -216,7 +225,7 @@ def test_getting_a_drone_shows_its_state_and_jobs_and_an_unknown_id_is_404(
         {"type": "HEARTBEAT", "period_s": 1.0, "next_due_in_s": 1.0},
         {"type": "BATTERY", "period_s": 5.0, "next_due_in_s": 5.0},
     ]
-    with refused(404):
+    with refused(HTTPStatus.NOT_FOUND):
         api.drone(f"{ns}-d002")
 
 
@@ -231,7 +240,7 @@ def test_deleting_a_drone_removes_it_and_stops_its_telemetry_and_an_unknown_id_i
     deleted = len(listener.received)
 
     api.remove(first)
-    with refused(404):
+    with refused(HTTPStatus.NOT_FOUND):
         api.remove(first)
 
     assert [drone.drone_id for drone in api.drones(ns)] == [second]
@@ -292,4 +301,4 @@ def test_an_empty_namespace_resets_twice_and_a_missing_or_wildcard_one_is_400(
     )
 
     assert (first.epoch, second.epoch) == (1, 2)
-    assert (invalid.status, invalid.keys) == (400, {"error", "detail"})
+    assert (invalid.status, invalid.keys) == (HTTPStatus.BAD_REQUEST, {"error", "detail"})

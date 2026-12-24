@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
+from http import HTTPStatus
 from unittest.mock import Mock
 
 import httpx
@@ -37,14 +38,14 @@ class FakeFleetApi:
         if path == "/auth/login":
             return self._login(str(body["email"]))
         if path == "/users":
-            return httpx.Response(201, json=self._user(body["email"], body["role"]))
+            return httpx.Response(HTTPStatus.CREATED, json=self._user(body["email"], body["role"]))
         if path.startswith("/users/"):
             user_id = path.rpartition("/")[2]
             if user_id in self.refuse_deactivating:
-                return httpx.Response(503, json={"error": "down"})
+                return httpx.Response(HTTPStatus.SERVICE_UNAVAILABLE, json={"error": "down"})
             self.users[user_id]["is_active"] = body["is_active"]
-            return httpx.Response(200, json=self.users[user_id])
-        return httpx.Response(204)
+            return httpx.Response(HTTPStatus.OK, json=self.users[user_id])
+        return httpx.Response(HTTPStatus.NO_CONTENT)
 
     def _user(self, email: str, role: str) -> dict[str, object]:
         user_id = f"u{len(self.users) + 1}"
@@ -53,13 +54,13 @@ class FakeFleetApi:
 
     def _login(self, email: str) -> httpx.Response:
         if any(email.startswith(prefix) for prefix in self.refuse_logins_of):
-            return httpx.Response(401, json={"error": "invalid_credentials"})
+            return httpx.Response(HTTPStatus.UNAUTHORIZED, json={"error": "invalid_credentials"})
         found = [u for u in self.users.values() if u["email"] == email]
         user = found[0] if found else self._user(email, "admin")
         token = f"token-number-{len(self.tokens) + 1}"
         self.tokens[token] = email
         return httpx.Response(
-            200,
+            HTTPStatus.OK,
             json={
                 "access_token": token,
                 "token_type": "Bearer",

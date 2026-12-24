@@ -15,6 +15,7 @@ from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
+from http import HTTPStatus
 from pathlib import Path
 from typing import Final, Protocol
 
@@ -127,7 +128,9 @@ class NamespaceCleaner:
 
     def _remove(self, drone_id: str) -> None:
         response = self._drones.remove(drone_id)
-        assert response.status_code == 204, f"{drone_id} was not removed: {response}"
+        assert response.status_code == HTTPStatus.NO_CONTENT, (
+            f"{drone_id} was not removed: {response}"
+        )
 
 
 class Namespaces:

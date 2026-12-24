@@ -10,6 +10,7 @@ token to the API client, so both act as one and the same session.
 from __future__ import annotations
 
 from contextlib import suppress
+from http import HTTPStatus
 from typing import Final
 
 from playwright.sync_api import BrowserContext, Response
@@ -104,6 +105,6 @@ class VisitorAccess:
 
 
 def _issues_credentials(response: Response) -> bool:
-    return response.status in (200, 201) and any(
+    return response.status in (HTTPStatus.OK, HTTPStatus.CREATED) and any(
         response.url.endswith(path) for path in ISSUING_PATHS
     )

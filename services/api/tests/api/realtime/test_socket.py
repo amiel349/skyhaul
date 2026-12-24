@@ -20,6 +20,7 @@ import secrets
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from datetime import UTC, datetime, timedelta
+from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -187,7 +188,7 @@ def test_a_disabled_user_cannot_connect(skyhaul: Skyhaul) -> None:
     dispatcher = skyhaul.actor(Role.DISPATCHER)
 
     admin = skyhaul.actor(Role.ADMIN).api
-    assert admin.users.deactivate(dispatcher.user.id).status_code == 200
+    assert admin.users.deactivate(dispatcher.user.id).status_code == HTTPStatus.OK
 
     assert skyhaul.refusal(_token(dispatcher)) == "unauthorized"
 
@@ -303,7 +304,7 @@ def test_the_sweep_disconnects_expired_tokens_and_disabled_users(
     disabled.allow_disconnect()
     steady = skyhaul.listen(skyhaul.actor(Role.VIEWER), _drone(staff))
 
-    assert admin.api.users.deactivate(disabled_user.user.id).status_code == 200
+    assert admin.api.users.deactivate(disabled_user.user.id).status_code == HTTPStatus.OK
     skyhaul.clock.advance(timedelta(minutes=5, seconds=1).total_seconds())  # past the first
 
     short.wait_disconnected()

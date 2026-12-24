@@ -7,6 +7,7 @@ from __future__ import annotations
 import base64
 import json
 import zipfile
+from http import HTTPStatus
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote_plus
@@ -80,7 +81,7 @@ def _network_entry() -> dict[str, Any]:
                 },
             },
             "response": {
-                "status": 200,
+                "status": HTTPStatus.OK,
                 "headers": [
                     {
                         "name": "set-cookie",

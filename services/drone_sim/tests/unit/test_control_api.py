@@ -6,6 +6,7 @@ import os
 import secrets
 import subprocess
 import sys
+from http import HTTPStatus
 
 import pytest
 from sim_support.config import sim_config
@@ -70,7 +71,7 @@ def test_a_reset_whose_publisher_fence_is_not_confirmed_answers_503_and_a_retry_
     monkeypatch.setattr(sim.publisher, "wait_for_in_flight", lambda timeout_s: True)
     retried = api.post("/reset", json={"namespace": "w1"}, headers=AUTH)
 
-    assert unconfirmed.status_code == 503
+    assert unconfirmed.status_code == HTTPStatus.SERVICE_UNAVAILABLE
     assert (unconfirmed.json or {})["error"] == "reset_unconfirmed"
     # The board was reset the first time: the retry finds nothing left and a newer epoch.
     assert retried.json == {"namespace": "w1", "drones_removed": 0, "jobs_removed": 0, "epoch": 2}

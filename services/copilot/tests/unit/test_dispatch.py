@@ -3,6 +3,7 @@
 import json
 from collections.abc import Callable, Iterator
 from dataclasses import replace
+from http import HTTPStatus
 from typing import Any
 from unittest.mock import Mock
 from uuid import uuid4
@@ -52,7 +53,7 @@ def dispatch(sent: list[httpx.Request]) -> Iterator[Run]:
 
 @pytest.fixture
 def changed() -> httpx.Response:
-    return httpx.Response(409, json={"error": "flight_state_changed"})
+    return httpx.Response(HTTPStatus.CONFLICT, json={"error": "flight_state_changed"})
 
 
 def test_fleet_launch_precondition_conflict_expires_first_step(
@@ -61,13 +62,14 @@ def test_fleet_launch_precondition_conflict_expires_first_step(
     with pytest.raises(ChatError) as error:
         dispatch((LANDED,), changed)
 
-    assert (error.value.status, error.value.code) == (409, "proposal_changed")
+    assert (error.value.status, error.value.code) == (HTTPStatus.CONFLICT, "proposal_changed")
 
 
 @pytest.fixture
 def created() -> httpx.Response:
     return httpx.Response(
-        201, json={"mission": {"id": str(uuid4()), "drone_id": DRONE}, "commands": []}
+        HTTPStatus.CREATED,
+        json={"mission": {"id": str(uuid4()), "drone_id": DRONE}, "commands": []},
     )
 
 
@@ -84,7 +86,7 @@ def test_late_precondition_conflict_preserves_earlier_step(
 @pytest.fixture(params=[False, True])
 def partial(request: pytest.FixtureRequest) -> httpx.Response:
     return httpx.Response(
-        503,
+        HTTPStatus.SERVICE_UNAVAILABLE,
         headers={
             "X-Mission-Id": str(uuid4()),
             "X-Confirmed-Command-Ids": str(uuid4()),
@@ -107,7 +109,11 @@ def test_failed_launch_preserves_confirmed_command_ids(
 
 @pytest.mark.parametrize(
     "reply",
-    [httpx.ReadTimeout("test timeout"), httpx.Response(201, content=b"?"), httpx.Response(502)],
+    [
+        httpx.ReadTimeout("test timeout"),
+        httpx.Response(HTTPStatus.CREATED, content=b"?"),
+        httpx.Response(HTTPStatus.BAD_GATEWAY),
+    ],
 )
 def test_unknown_dispatch_outcome_is_marked_uncertain(
     dispatch: Run, reply: httpx.Response | httpx.RequestError
@@ -116,7 +122,10 @@ def test_unknown_dispatch_outcome_is_marked_uncertain(
 
 
 def test_validation_rejection_is_definitive(dispatch: Run) -> None:
-    assert dispatch((LANDED,), httpx.Response(422))["failed"]["uncertain"] is False
+    assert (
+        dispatch((LANDED,), httpx.Response(HTTPStatus.UNPROCESSABLE_ENTITY))["failed"]["uncertain"]
+        is False
+    )
 
 
 @pytest.fixture(params=[["START_MISSION"], ["ARM", "START_MISSION"]])
@@ -124,7 +133,7 @@ def unreviewed(request: pytest.FixtureRequest) -> tuple[Step, httpx.Response]:
     returned = request.param
     step = LANDED if len(returned) == 1 else replace(LANDED, arms_drone=False)
     return step, httpx.Response(
-        201,
+        HTTPStatus.CREATED,
         json={
             "mission": {"id": str(uuid4()), "drone_id": DRONE},
             "commands": [
@@ -147,7 +156,9 @@ START = Step("start_mission", DRONE, "Launch the planned mission", mission_id=MI
 
 
 def command(kind: str) -> httpx.Response:
-    return httpx.Response(202, json={"id": str(uuid4()), "type": kind, "drone_id": DRONE})
+    return httpx.Response(
+        HTTPStatus.ACCEPTED, json={"id": str(uuid4()), "type": kind, "drone_id": DRONE}
+    )
 
 
 def test_a_takeoff_from_the_ground_sends_arm_then_takeoff_with_their_own_keys(
@@ -168,7 +179,7 @@ def test_a_takeoff_from_the_ground_sends_arm_then_takeoff_with_their_own_keys(
 def test_a_failed_takeoff_after_arm_reports_the_arm_command(dispatch: Run) -> None:
     arm = command("ARM")
 
-    failed = dispatch((TAKEOFF,), arm, httpx.Response(503))["failed"]
+    failed = dispatch((TAKEOFF,), arm, httpx.Response(HTTPStatus.SERVICE_UNAVAILABLE))["failed"]
 
     assert (failed["command_ids"], failed["uncertain"]) == ([arm.json()["id"]], True)
 
@@ -178,7 +189,7 @@ def test_starting_a_planned_mission_accepts_the_launch_fleet_chose(
     dispatch: Run, sent: list[httpx.Request], kinds: list[str]
 ) -> None:
     started = httpx.Response(
-        202,
+        HTTPStatus.ACCEPTED,
         json={
             "mission": {"id": str(MISSION), "drone_id": DRONE},
             "commands": [{"id": str(uuid4()), "type": k, "drone_id": DRONE} for k in kinds],
@@ -195,7 +206,12 @@ def test_starting_a_planned_mission_accepts_the_launch_fleet_chose(
 def test_a_rate_limit_part_way_keeps_the_accepted_steps(dispatch: Run) -> None:
     speeds = tuple(Step("set_speed", DRONE, f"Speed {n}", speed_mps=float(n)) for n in range(1, 4))
 
-    result = dispatch(speeds, command("SET_SPEED"), command("SET_SPEED"), httpx.Response(429))
+    result = dispatch(
+        speeds,
+        command("SET_SPEED"),
+        command("SET_SPEED"),
+        httpx.Response(HTTPStatus.TOO_MANY_REQUESTS),
+    )
 
     assert len(result["accepted"]) == 2
     assert result["failed"]["reason"] == "The fleet API rate limit was reached."
@@ -214,4 +230,4 @@ def test_a_stored_point_outside_the_demo_area_is_refused_on_take() -> None:
     with pytest.raises(ChatError) as error:
         Proposals(cache).take(Owner(uuid4(), "sbaaaaaaaaaa", (DRONE,)), uuid4())
 
-    assert error.value.status == 503
+    assert error.value.status == HTTPStatus.SERVICE_UNAVAILABLE

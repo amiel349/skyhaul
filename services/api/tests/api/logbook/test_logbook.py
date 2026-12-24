@@ -14,6 +14,7 @@ import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, Literal
 
 import pytest
@@ -140,7 +141,7 @@ def _listed_ids(api: SkyhaulApi, which: Which, **query: Query) -> list[Any]:
 def test_an_unauthenticated_caller_is_401(skyhaul: Skyhaul, which: Which) -> None:
     response = _read_log(skyhaul.sessions.anonymous(), which)
 
-    assert response.status_code == 401
+    assert response.status_code == HTTPStatus.UNAUTHORIZED
     assert response.error == "unauthorized"
 
 
@@ -154,7 +155,7 @@ def test_every_role_but_admin_is_refused_with_403(
 
     response = _read_log(api, which)
 
-    assert response.status_code == 403
+    assert response.status_code == HTTPStatus.FORBIDDEN
     assert response.error == "forbidden"
 
 
@@ -253,7 +254,7 @@ def test_a_bad_query_value_is_a_400_that_does_not_echo_it(
 ) -> None:
     response = _read_log(admin, which, **query)
 
-    assert response.status_code == 400
+    assert response.status_code == HTTPStatus.BAD_REQUEST
     assert response.error in {"bad_request", "bad_cursor"}
     (sent,) = query.values()
     assert str(sent) not in " ".join((response.error, response.detail, *response.fields))
@@ -266,7 +267,7 @@ def test_a_limit_outside_1_to_200_is_400_as_on_alerts(
 ) -> None:
     response = _read_log(admin, which, limit=limit)
 
-    assert response.status_code == 400
+    assert response.status_code == HTTPStatus.BAD_REQUEST
     assert response.error == "bad_request"
 
 
@@ -301,7 +302,7 @@ def test_a_cursor_of_the_other_log_is_400(admin: SkyhaulApi, rows: Rows, which: 
 
     response = _read_log(admin, which, cursor=cursor)
 
-    assert response.status_code == 400
+    assert response.status_code == HTTPStatus.BAD_REQUEST
     assert response.error == "bad_cursor"
 
 
@@ -326,7 +327,7 @@ def test_a_removed_missions_commands_stay_in_the_command_log(
     mission = rows.mission(seeded)
     command = rows.command(seeded, at(0), mission_id=uuid.UUID(mission))
 
-    assert dispatcher.missions.remove(mission).status_code == 204
+    assert dispatcher.missions.remove(mission).status_code == HTTPStatus.NO_CONTENT
 
     (entry,) = admin.logs.commands(drone_id=seeded.drone).data.items
     assert (entry.id, entry.mission_id) == (command, mission)
@@ -432,7 +433,7 @@ def test_events_of_a_removed_mission_are_never_listed(
     wanted = rows.event(kept, at(0))
     rows.event(removed, at(1))
 
-    assert dispatcher.missions.remove(removed).status_code == 204
+    assert dispatcher.missions.remove(removed).status_code == HTTPStatus.NO_CONTENT
 
     assert _listed_ids(admin, "mission_events", drone_id=seeded.drone) == [wanted]
 

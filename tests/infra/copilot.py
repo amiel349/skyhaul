@@ -3,6 +3,7 @@
 import json
 from collections.abc import Mapping, Sequence
 from contextlib import ExitStack
+from http import HTTPStatus
 from uuid import uuid4
 
 from tests.client.transport import HttpTransport
@@ -26,10 +27,12 @@ class ScriptedChat:
         self._transport.request(
             "POST",
             "/control/replies",
-            expect=201,
-            body={"message": message, "status": 200, "body": body},
+            expect=HTTPStatus.CREATED,
+            body={"message": message, "status": HTTPStatus.OK, "body": body},
         )
         return message
 
     def _discard(self, message: str) -> None:
-        self._transport.request("DELETE", "/control/replies", expect=204, body={"message": message})
+        self._transport.request(
+            "DELETE", "/control/replies", expect=HTTPStatus.NO_CONTENT, body={"message": message}
+        )

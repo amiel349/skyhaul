@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import timedelta
+from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 import pytest
@@ -62,7 +63,7 @@ def test_each_action_injects_its_fixed_fault_counts_as_activity_and_is_audited(
     skyhaul.idle_for(run.namespace, timedelta(minutes=5))
 
     for action in ACTIONS:
-        assert visitor.api.sandbox.fault(drone_id, action).status_code == 202
+        assert visitor.api.sandbox.fault(drone_id, action).status_code == HTTPStatus.ACCEPTED
 
     assert _faults_sent(skyhaul, drone_id) == list(SENT)
     with skyhaul.database() as db:
@@ -95,7 +96,7 @@ def test_a_fault_for_another_visitors_drone_is_404(skyhaul_with_sandboxes: Skyha
 
     response = visitor.api.sandbox.fault(foreign, "NACK_NEXT")
 
-    assert response.status_code == 404
+    assert response.status_code == HTTPStatus.NOT_FOUND
     assert response.error == "not_found"
     assert foreign not in str(response)
     assert _faults_sent(skyhaul, foreign) == []
@@ -116,7 +117,7 @@ def test_a_fault_for_a_sandbox_that_is_stopping_is_404(skyhaul_with_sandboxes: S
 
     response = visitor.api.sandbox.fault(drone_id, "NACK_NEXT")
 
-    assert response.status_code == 404
+    assert response.status_code == HTTPStatus.NOT_FOUND
     assert response.error == "not_found"
     assert _faults_sent(skyhaul, drone_id) == []
 
@@ -128,7 +129,7 @@ def test_an_unknown_action_is_422_and_reaches_nothing(skyhaul_with_sandboxes: Sk
 
     response = visitor.api.sandbox.fault(drone_id, "GPS_DRIFT")
 
-    assert response.status_code == 422
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
     assert response.error == "validation_failed"
     assert "action" in response.fields
     assert _faults_sent(skyhaul, drone_id) == []
@@ -143,15 +144,15 @@ def test_six_faults_a_minute_per_sandbox_then_429_and_a_stop_clears_the_counter(
     (drone_id,) = run.drone_ids
 
     for _ in range(FAULTS_A_MINUTE):
-        assert visitor.api.sandbox.fault(drone_id, "NACK_NEXT").status_code == 202
+        assert visitor.api.sandbox.fault(drone_id, "NACK_NEXT").status_code == HTTPStatus.ACCEPTED
     limited = visitor.api.sandbox.fault(drone_id, "NACK_NEXT")
 
-    assert limited.status_code == 429
+    assert limited.status_code == HTTPStatus.TOO_MANY_REQUESTS
     assert limited.error == "rate_limited"
     assert "retry-after" in limited.headers
     assert len(_faults_sent(skyhaul, drone_id)) == FAULTS_A_MINUTE
     assert any(":faults" in key for key in skyhaul.sandbox_limits(run.namespace))
-    assert visitor.api.sandbox.stop().status_code == 202
+    assert visitor.api.sandbox.stop().status_code == HTTPStatus.ACCEPTED
     skyhaul.settle()
     assert skyhaul.sandbox_limits(run.namespace) == []
 
@@ -167,8 +168,8 @@ def test_a_sandbox_rename_is_counted_with_its_other_mission_writes_and_ends_429(
 
     # The creation spent one of the 20 writes a minute.
     for n in range(MISSION_WRITES_A_MINUTE - 1):
-        assert visitor.api.missions.rename(planned.id, f"Run {n}").status_code == 200
+        assert visitor.api.missions.rename(planned.id, f"Run {n}").status_code == HTTPStatus.OK
     for n in range(6):
         response = visitor.api.missions.rename(planned.id, f"Late {n}")
-        assert response.status_code == 429
+        assert response.status_code == HTTPStatus.TOO_MANY_REQUESTS
         assert response.error == "rate_limited"

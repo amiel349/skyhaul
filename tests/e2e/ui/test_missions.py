@@ -3,6 +3,7 @@ and where an aborted one takes the drone, is ``tests/e2e/api/test_missions.py``.
 
 from __future__ import annotations
 
+from http import HTTPStatus
 from typing import NamedTuple
 
 import pytest
@@ -106,7 +107,7 @@ class TestMissions:
         launched = api.create(courier.id, [waypoint_north_of(courier.home)], start=True)
         mission = launched.data.mission
         start = courier.wait_for_command("START_MISSION")
-        assert api.abort(mission.id).status_code == 202
+        assert api.abort(mission.id).status_code == HTTPStatus.ACCEPTED
         courier.report_mission(start, "ABORTED")
         return Finished(courier, skyhaul.missions.wait_for(mission.id, MissionState.ABORTED))
 
@@ -125,7 +126,7 @@ class TestMissions:
         missions_page.reload()
         missions_page.filter_by_drone(aborted.drone.id)
         expect(missions_page.table.locators.empty).to_be_visible()  # loaded, and nothing left
-        assert dispatcher.api.missions.get(aborted.mission.id).status_code == 404
+        assert dispatcher.api.missions.get(aborted.mission.id).status_code == HTTPStatus.NOT_FOUND
         # Soft: the row is still there, only marked.
         stored = skyhaul.db.postgres.mission(aborted.mission.id)
         assert stored is not None

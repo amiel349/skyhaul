@@ -5,6 +5,7 @@ import sys
 from contextlib import closing
 from dataclasses import replace
 from functools import partial
+from http import HTTPStatus
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, cast
 from uuid import UUID
@@ -171,8 +172,8 @@ def _missions(case: Case, request: httpx.Request) -> list[dict[str, object]]:
 def _mission_by_id(case: Case, mission_id: str) -> httpx.Response:
     for mission in _fleet_missions(case):
         if mission.id == mission_id:
-            return httpx.Response(200, json=_mission_row(case, mission))
-    return httpx.Response(404, json={"error": "not_found"})
+            return httpx.Response(HTTPStatus.OK, json=_mission_row(case, mission))
+    return httpx.Response(HTTPStatus.NOT_FOUND, json={"error": "not_found"})
 
 
 def _fleet(case: Case, request: httpx.Request) -> httpx.Response:
@@ -180,7 +181,7 @@ def _fleet(case: Case, request: httpx.Request) -> httpx.Response:
         raise AssertionError("The evaluation must never write to Fleet")
     if request.url.path == "/drones":
         return httpx.Response(
-            200,
+            HTTPStatus.OK,
             json={
                 "items": [
                     {
@@ -195,7 +196,7 @@ def _fleet(case: Case, request: httpx.Request) -> httpx.Response:
         )
     if request.url.path == "/alerts":
         return httpx.Response(
-            200,
+            HTTPStatus.OK,
             json={
                 "items": [
                     {
@@ -210,7 +211,7 @@ def _fleet(case: Case, request: httpx.Request) -> httpx.Response:
             },
         )
     if request.url.path == "/missions":
-        return httpx.Response(200, json={"items": _missions(case, request)})
+        return httpx.Response(HTTPStatus.OK, json={"items": _missions(case, request)})
     if request.url.path.startswith("/missions/"):
         return _mission_by_id(case, request.url.path.removeprefix("/missions/"))
     raise AssertionError("Unexpected Fleet read during evaluation")
@@ -230,7 +231,7 @@ def _fake_response(cases: list[Case], request: httpx.Request) -> httpx.Response:
     message = prompt["message"]
     case = next((case for case in cases if case.message == message), None)
     if case is None:
-        return httpx.Response(400)
+        return httpx.Response(HTTPStatus.BAD_REQUEST)
     wire = prompt["sandbox_data"]
     expected_turns = [
         step
@@ -258,7 +259,7 @@ def _fake_response(cases: list[Case], request: httpx.Request) -> httpx.Response:
     # The model writes actions v2 (ADR 0025); v1 actions keep their shape there.
     output = json.dumps({"schema_version": 2, "actions": case.fake_actions})
     return httpx.Response(
-        200,
+        HTTPStatus.OK,
         json={
             "status": "completed",
             "steps": [{"type": "model_output", "content": [{"type": "text", "text": output}]}],

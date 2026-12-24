@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from http import HTTPStatus
+
 import httpx
 import pytest
 from pydantic import ValidationError
@@ -43,9 +45,9 @@ def _feedback(status: int, body: object = None, redactor: Redactor | None = None
 
 
 def test_a_success_has_its_status_and_its_validated_data() -> None:
-    response = _feedback(201, FEEDBACK).send({"rating": 4})
+    response = _feedback(HTTPStatus.CREATED, FEEDBACK).send({"rating": 4})
 
-    assert response.status_code == 201
+    assert response.status_code == HTTPStatus.CREATED
     assert response.error == ""
     assert response.data.rating == 4
     assert "canary" not in repr(response)
@@ -54,9 +56,9 @@ def test_a_success_has_its_status_and_its_validated_data() -> None:
 def test_a_refusal_has_its_error_and_fields_and_reading_its_data_fails() -> None:
     body = {"error": "validation_failed", "detail": "", "fields": {"rating": ["too big"]}}
 
-    response = _feedback(422, body).send({"rating": 6})
+    response = _feedback(HTTPStatus.UNPROCESSABLE_ENTITY, body).send({"rating": 6})
 
-    assert response.status_code == 422
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
     assert response.error == "validation_failed"
     assert response.fields == ("rating",)
     with pytest.raises(AssertionError, match=r"refused.*422.*validation_failed"):
@@ -68,7 +70,7 @@ def test_a_refusal_has_the_apis_message_with_secrets_masked() -> None:
     redactor.secret("canary-password")
     body = {"error": "bad_request", "detail": "No canary-password here."}
 
-    response = _feedback(400, body, redactor).send({"rating": 4})
+    response = _feedback(HTTPStatus.BAD_REQUEST, body, redactor).send({"rating": 4})
 
     assert response.detail.startswith("No ")
     assert response.detail.endswith(" here.")
@@ -83,7 +85,7 @@ def test_no_cookie_or_credential_header_reaches_a_response() -> None:
     }
 
     def server(_: httpx.Request) -> httpx.Response:
-        return httpx.Response(409, json={"error": "conflict"}, headers=sent)
+        return httpx.Response(HTTPStatus.CONFLICT, json={"error": "conflict"}, headers=sent)
 
     client = httpx.Client(base_url="http://stack.test", transport=httpx.MockTransport(server))
     response = FeedbackApi(HttpTransport(client, FrameworkLog(Redactor()))).delete("f-1")
@@ -94,7 +96,7 @@ def test_no_cookie_or_credential_header_reaches_a_response() -> None:
     assert "canary" not in repr(response)
 
 
-@pytest.mark.parametrize("status", [200, 401])
+@pytest.mark.parametrize("status", [HTTPStatus.OK, HTTPStatus.UNAUTHORIZED])
 def test_the_cookies_a_response_sets_and_clears_are_kept_without_showing_a_value(
     status: int,
 ) -> None:
@@ -102,7 +104,7 @@ def test_the_cookies_a_response_sets_and_clears_are_kept_without_showing_a_value
         ("Set-Cookie", "skyhaul_refresh=canary-cookie; HttpOnly; Path=/api/v1/auth"),
         ("Set-Cookie", "skyhaul_csrf=; Max-Age=0; Path=/"),
     ]
-    body = SIGNED_IN if status == 200 else {"error": "session_invalid"}
+    body = SIGNED_IN if status == HTTPStatus.OK else {"error": "session_invalid"}
 
     def server(_: httpx.Request) -> httpx.Response:
         return httpx.Response(status, json=body, headers=set_cookie)
@@ -121,27 +123,27 @@ def test_the_cookies_a_response_sets_and_clears_are_kept_without_showing_a_value
 
 def test_a_success_of_the_wrong_shape_fails_even_when_only_the_status_is_read() -> None:
     with pytest.raises(ValidationError):
-        _ = _feedback(201, FEEDBACK | {"email": "x"}).send({"rating": 4}).status_code
+        _ = _feedback(HTTPStatus.CREATED, FEEDBACK | {"email": "x"}).send({"rating": 4}).status_code
 
 
 def test_a_response_without_a_body_is_a_success_without_data() -> None:
-    response = _feedback(204).delete("f-1")
+    response = _feedback(HTTPStatus.NO_CONTENT).delete("f-1")
 
-    assert response.status_code == 204
+    assert response.status_code == HTTPStatus.NO_CONTENT
     with pytest.raises(AssertionError, match=r"without a body.*204"):
         _ = response.data
 
 
 def test_a_body_where_the_contract_has_none_fails() -> None:
     with pytest.raises(ValidationError):
-        _feedback(204, {"unexpected": True}).delete("f-1")
+        _feedback(HTTPStatus.NO_CONTENT, {"unexpected": True}).delete("f-1")
 
 
 def test_a_null_error_is_no_error_code() -> None:
-    assert _feedback(409, {"error": None}).send({"rating": 4}).error == ""
+    assert _feedback(HTTPStatus.CONFLICT, {"error": None}).send({"rating": 4}).error == ""
 
 
-@pytest.mark.parametrize("status", [500, 502])
+@pytest.mark.parametrize("status", [HTTPStatus.INTERNAL_SERVER_ERROR, HTTPStatus.BAD_GATEWAY])
 def test_a_5xx_raises_because_it_is_a_bug_of_the_server(status: int) -> None:
     with pytest.raises(ServerError):
         _feedback(status, {"error": "internal"}).send({"rating": 4})
@@ -150,11 +152,14 @@ def test_a_5xx_raises_because_it_is_a_bug_of_the_server(status: int) -> None:
 def test_a_readiness_503_has_the_checks_as_its_data() -> None:
     checks = {"db": True, "redis": False, "publisher": True}
 
-    response = HealthApi(_transport(503, {"status": "not_ready", "checks": checks})).readiness()
+    response = HealthApi(
+        _transport(HTTPStatus.SERVICE_UNAVAILABLE, {"status": "not_ready", "checks": checks})
+    ).readiness()
 
-    assert response.status_code == 503
+    assert response.status_code == HTTPStatus.SERVICE_UNAVAILABLE
     assert response.data.checks.redis is False
 
 
 def test_a_503_is_returned() -> None:
-    assert _feedback(503, {"error": "busy"}).send({"rating": 4}).status_code == 503
+    response = _feedback(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "busy"}).send({"rating": 4})
+    assert response.status_code == HTTPStatus.SERVICE_UNAVAILABLE

@@ -3,6 +3,7 @@
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, time, timedelta
+from http import HTTPStatus
 from uuid import UUID, uuid4
 
 import pytest
@@ -137,7 +138,7 @@ def test_expired_proposal_returns_404(
     with pytest.raises(ChatError) as error:
         store.take(owner, proposal_id)
 
-    assert error.value.status == 404
+    assert error.value.status == HTTPStatus.NOT_FOUND
 
 
 def _consume(store: Proposals, owner: Owner, proposal_id: UUID) -> int:
@@ -145,7 +146,7 @@ def _consume(store: Proposals, owner: Owner, proposal_id: UUID) -> int:
         store.take(owner, proposal_id)
     except ChatError as exc:
         return exc.status
-    return 200
+    return HTTPStatus.OK
 
 
 def test_only_one_worker_can_consume_a_proposal(
@@ -154,7 +155,10 @@ def test_only_one_worker_can_consume_a_proposal(
     store, owner, proposal_id = scoped_proposal
     consumers = [pool.submit(_consume, store, owner, proposal_id) for _ in range(12)]
 
-    assert sorted(consumer.result() for consumer in consumers) == [200, *([404] * 11)]
+    assert sorted(consumer.result() for consumer in consumers) == [
+        HTTPStatus.OK,
+        *([HTTPStatus.NOT_FOUND] * 11),
+    ]
 
 
 def test_a_new_sandbox_cannot_consume_an_old_proposal(
@@ -166,7 +170,7 @@ def test_a_new_sandbox_cannot_consume_an_old_proposal(
     with pytest.raises(ChatError) as exc:
         store.take(restarted, proposal_id)
 
-    assert exc.value.status == 404
+    assert exc.value.status == HTTPStatus.NOT_FOUND
 
 
 def test_a_proposal_keeps_its_clicked_point_until_confirm(copilot_cache: redis.Redis) -> None:

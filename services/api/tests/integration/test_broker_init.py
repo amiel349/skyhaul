@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import secrets
 from collections.abc import Callable, Iterator
+from http import HTTPStatus
 from typing import Any
 
 import pika
@@ -27,7 +28,7 @@ from testcontainers.community.rabbitmq import RabbitMqContainer
 
 pytestmark = pytest.mark.integration
 
-ACCESS_REFUSED = 403
+ACCESS_REFUSED = HTTPStatus.FORBIDDEN
 MANAGEMENT_PORT = 15672
 
 
@@ -113,4 +114,4 @@ def test_the_ingestor_user_reads_its_queue_only(broker: BrokerInitConfig) -> Non
 
 @pytest.mark.parametrize("user", [API_USER, INGESTOR_USER])
 def test_service_users_have_no_management_access(broker: BrokerInitConfig, user: str) -> None:
-    assert whoami_status(broker, user) == 401
+    assert whoami_status(broker, user) == HTTPStatus.UNAUTHORIZED

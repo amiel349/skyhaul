@@ -17,6 +17,7 @@ import os
 import secrets
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
+from http import HTTPStatus
 
 import httpx
 import pytest
@@ -107,7 +108,7 @@ def api_sessions(
                 f"the stack at {settings.api_url} is not healthy: {exc}. Run 'make e2e-up'.",
                 pytrace=False,
             )
-        if readiness.status_code != 200:
+        if readiness.status_code != HTTPStatus.OK:
             pytest.fail(
                 f"the stack at {settings.api_url} is not ready: {readiness.data.checks}. "
                 "Run 'make e2e-up'.",

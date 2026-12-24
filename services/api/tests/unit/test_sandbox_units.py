@@ -13,6 +13,7 @@ import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -223,7 +224,7 @@ def serve(plan: list[tuple[int, dict[str, str], Any]]) -> Iterator[ThreadingHTTP
 
 @pytest.fixture
 def other() -> Iterator[ThreadingHTTPServer]:
-    with serve([(200, {}, {})]) as server:
+    with serve([(HTTPStatus.OK, {}, {})]) as server:
         yield server
 
 
@@ -234,11 +235,11 @@ def test_the_control_client_sends_fixed_bodies_and_never_leaks_the_token(
     marker = "simulator-text-that-must-not-leak"
     elsewhere = f"http://127.0.0.1:{other.server_port}/drones"
     plan = [
-        (201, {}, {"drones": [{"drone_id": "sbabcdefghij-d001"}]}),
-        (503, {}, {"error": "x", "detail": marker}),
-        (200, {}, {"namespace": "sbabcdefghij", "epoch": 2}),
-        (409, {}, {"error": "conflict", "detail": marker}),
-        (307, {"Location": elsewhere}, {}),
+        (HTTPStatus.CREATED, {}, {"drones": [{"drone_id": "sbabcdefghij-d001"}]}),
+        (HTTPStatus.SERVICE_UNAVAILABLE, {}, {"error": "x", "detail": marker}),
+        (HTTPStatus.OK, {}, {"namespace": "sbabcdefghij", "epoch": 2}),
+        (HTTPStatus.CONFLICT, {}, {"error": "conflict", "detail": marker}),
+        (HTTPStatus.TEMPORARY_REDIRECT, {"Location": elsewhere}, {}),
     ]
     home = {"lat": 32.07, "lon": 34.8}
     with serve(plan) as server:
@@ -301,7 +302,9 @@ def test_each_fault_action_sends_one_fixed_body_the_simulator_accepts() -> None:
         assert body["kind"] == "NACK_NEXT" or body["duration_s"] is not None
 
     drone = "sbabcdefghij-d002"
-    plan = [(201, {}, {"fault": {"kind": "x", "expires_in_s": None}}) for _ in expected]
+    plan = [
+        (HTTPStatus.CREATED, {}, {"fault": {"kind": "x", "expires_in_s": None}}) for _ in expected
+    ]
     with serve(plan) as server:
         client = HttpControlClient(f"http://127.0.0.1:{server.server_port}", "t" * 32)
         for action in expected:

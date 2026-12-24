@@ -13,6 +13,7 @@ from __future__ import annotations
 import secrets
 from collections.abc import Callable
 from contextlib import AbstractContextManager
+from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 import pytest
@@ -93,7 +94,7 @@ def test_a_fly_to_out_of_range_is_422_naming_the_field_and_stores_nothing(
 
     response = dispatcher.drones.fly_to(drone_id, NEARBY, altitude_m=500)
 
-    assert response.status_code == 422
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
     assert response.error == "validation_failed"
     assert response.fields == ("altitude_m",)
     assert _stored_commands(skyhaul, drone_id) == []
@@ -107,7 +108,7 @@ def test_a_fly_to_sends_arm_takeoff_and_goto_for_a_landed_drone_under_one_reques
 
     response = dispatcher.drones.fly_to(drone_id, NEARBY, altitude_m=20)
 
-    assert response.status_code == 202
+    assert response.status_code == HTTPStatus.ACCEPTED
     commands = response.data.commands
     assert [c.type for c in commands] == ["ARM", "TAKEOFF", "GOTO"]
     assert len({c.correlation_id for c in commands}) == 1
@@ -129,7 +130,7 @@ def test_a_fly_to_for_a_drone_that_is_not_landed_is_409_and_stores_nothing(
 
     response = dispatcher.drones.fly_to(drone_id, NEARBY, altitude_m=20)
 
-    assert response.status_code == 409
+    assert response.status_code == HTTPStatus.CONFLICT
     assert response.error == "drone_not_landed"
     assert _stored_commands(skyhaul, drone_id) == []
 
@@ -138,11 +139,12 @@ def test_one_fly_to_spends_three_commands_of_the_minute(dispatcher: SkyhaulApi) 
     """Thirty a minute: ten fly-to calls spend them all, even when each is a 404."""
     missing = _unknown_drone_id()
     for _ in range(10):
-        assert dispatcher.drones.fly_to(missing, NEARBY, altitude_m=20).status_code == 404
+        answer = dispatcher.drones.fly_to(missing, NEARBY, altitude_m=20)
+        assert answer.status_code == HTTPStatus.NOT_FOUND
 
     response = dispatcher.drones.send(missing, "ARM")
 
-    assert response.status_code == 429
+    assert response.status_code == HTTPStatus.TOO_MANY_REQUESTS
     assert response.error == "rate_limited"
 
 
@@ -167,7 +169,7 @@ def test_a_contract_violation_or_start_mission_is_422_and_stores_nothing(
 
     response = dispatcher.drones.send(drone_id, command_type, payload)
 
-    assert response.status_code == 422
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
     assert response.error == "validation_failed"
     assert response.fields
     assert "987654" not in str(response)  # the refused value is not repeated
@@ -181,7 +183,7 @@ def test_a_command_to_an_unknown_drone_is_404_and_stores_nothing(
 
     response = dispatcher.drones.send(missing, "ARM")
 
-    assert response.status_code == 404
+    assert response.status_code == HTTPStatus.NOT_FOUND
     assert response.error == "not_found"
     assert _stored_commands(skyhaul, missing) == []
 
@@ -191,20 +193,20 @@ def test_a_user_sends_at_most_thirty_commands_a_minute(
 ) -> None:
     missing = _unknown_drone_id()
     for _ in range(30):
-        assert dispatcher.drones.send(missing, "ARM").status_code == 404
+        assert dispatcher.drones.send(missing, "ARM").status_code == HTTPStatus.NOT_FOUND
 
     response = dispatcher.drones.send(missing, "ARM")
 
-    assert response.status_code == 429
+    assert response.status_code == HTTPStatus.TOO_MANY_REQUESTS
     assert response.error == "rate_limited"
     assert int(response.headers["retry-after"]) > 0
     # Mission launches spend from the same counter, so they cannot bypass the limit.
     launch = dispatcher.missions.create(missing, [], start=True)
-    assert launch.status_code == 429
+    assert launch.status_code == HTTPStatus.TOO_MANY_REQUESTS
     assert launch.error == "rate_limited"
     # Per user: another dispatcher is not limited.
     other = skyhaul.actor(Role.DISPATCHER).api.drones.send(missing, "ARM")
-    assert other.status_code == 404
+    assert other.status_code == HTTPStatus.NOT_FOUND
     assert other.error == "not_found"
 
 
@@ -244,7 +246,7 @@ def test_an_idempotency_key_reused_for_another_payload_is_409_and_publishes_noth
 
     response = dispatcher.drones.send(drone_id, "GOTO", {**GOTO, "lat": 32.1}, idempotency_key=key)
 
-    assert response.status_code == 409
+    assert response.status_code == HTTPStatus.CONFLICT
     assert response.error == "idempotency_key_reused"
     last = dispatcher.drones.send(drone_id, "LAND").data
     assert [p.envelope["msg_id"] for p in broker.until(last.id)] == [first.id, last.id]
@@ -268,6 +270,6 @@ def test_a_broker_that_cannot_take_the_command_is_503_and_the_command_failed(
 
         response = skyhaul.actor(Role.DISPATCHER).api.drones.send(drone_id, "ARM")
 
-        assert response.status_code == 503
+        assert response.status_code == HTTPStatus.SERVICE_UNAVAILABLE
         assert response.error == "command_not_sent"
         assert [c.status.value for c in _stored_commands(skyhaul, drone_id)] == ["FAILED"]

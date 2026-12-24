@@ -4,6 +4,7 @@ that nothing of another visitor reaches them. What each sees on the open page is
 
 from __future__ import annotations
 
+from http import HTTPStatus
 from typing import NamedTuple
 
 import pytest
@@ -72,7 +73,9 @@ class TestVisitors:
         # The drone exists and its owner is served it, so the refusal below is about who asks.
         assert b.visitor.api.drones.get(b.drone.id).data.id == b.drone.id
         response = a.visitor.api.drones.get(b.drone.id)
-        assert response.status_code == 404  # not 403: the server does not confirm it exists
+        assert (
+            response.status_code == HTTPStatus.NOT_FOUND
+        )  # not 403: the server does not confirm it exists
         assert response.error == "not_found"
 
     def test_restart_of_one_visitors_simulation_leaves_the_others_live_updates_and_fleet_untouched(
@@ -104,7 +107,7 @@ class TestVisitors:
         visitor, drone = start_visit(skyhaul)
         events = skyhaul.events.listen(visitor, drone)
 
-        assert visitor.api.sandbox.fault(drone.id, "NACK_NEXT").status_code == 202
+        assert visitor.api.sandbox.fault(drone.id, "NACK_NEXT").status_code == HTTPStatus.ACCEPTED
         sent = visitor.api.drones.send(drone.id, "SET_SPEED", {"speed_mps": 10}).data
 
         pushed = events.wait_for_command_end(sent)

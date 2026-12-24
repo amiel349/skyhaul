@@ -4,6 +4,7 @@ sent is what the fake fleet recorded."""
 
 import uuid
 from collections.abc import Callable
+from http import HTTPStatus
 
 import pytest
 from copilot_fakes.fake_fleet import Visitor, drone, mission
@@ -94,7 +95,7 @@ def test_another_user_can_neither_read_nor_use_a_proposal(copilot: Copilot) -> N
     other = copilot.visitor(namespace=owner.namespace, drones=list(owner.drones))
     proposal = _propose(copilot, owner)
 
-    with refused(404):
+    with refused(HTTPStatus.NOT_FOUND):
         copilot.as_(other).confirm(proposal)
     copilot.as_(owner).confirm_answer(proposal)
 
@@ -106,7 +107,7 @@ def test_a_used_proposal_is_gone(copilot: Copilot) -> None:
     proposal = _propose(copilot, visitor)
     copilot.as_(visitor).confirm_answer(proposal)
 
-    with refused(404):
+    with refused(HTTPStatus.NOT_FOUND):
         copilot.as_(visitor).confirm(proposal)
     assert len(visitor.writes()) == 1
 
@@ -116,7 +117,7 @@ def test_confirm_refuses_when_the_flight_steps_changed(copilot: Copilot) -> None
     proposal = _propose(copilot, visitor)
     visitor.state(visitor.own)["flight_state"] = "HOVERING"
 
-    with refused(409, "proposal_changed"):
+    with refused(HTTPStatus.CONFLICT, "proposal_changed"):
         copilot.as_(visitor).confirm(proposal)
     assert visitor.writes() == []
 
@@ -128,7 +129,7 @@ def test_confirm_refuses_when_another_mission_became_active(copilot: Copilot) ->
     visitor.missions = [other]
     visitor.state(visitor.own)["mission_id"] = other["id"]
 
-    with refused(409, "proposal_changed"):
+    with refused(HTTPStatus.CONFLICT, "proposal_changed"):
         copilot.as_(visitor).confirm(proposal)
     assert visitor.writes() == []
 
@@ -156,7 +157,9 @@ def test_confirming_a_patrol_aborts_it_before_the_goto(copilot: Copilot) -> None
 def test_a_partial_failure_keeps_the_abort_it_sent(copilot: Copilot) -> None:
     visitor = _on_patrol(copilot)
     proposal = _propose(copilot, visitor)
-    visitor.override(f"drones/{visitor.own}/commands", 503, method="POST")
+    visitor.override(
+        f"drones/{visitor.own}/commands", HTTPStatus.SERVICE_UNAVAILABLE, method="POST"
+    )
 
     reply = copilot.as_(visitor).confirm_answer(proposal)
 
@@ -170,7 +173,9 @@ def test_a_failed_first_step_reports_nothing_accepted(copilot: Copilot) -> None:
     visitor = copilot.visitor()
     visitor.state(visitor.own)["flight_state"] = "HOVERING"
     proposal = _propose(copilot, visitor)
-    visitor.override(f"drones/{visitor.own}/commands", 503, method="POST")
+    visitor.override(
+        f"drones/{visitor.own}/commands", HTTPStatus.SERVICE_UNAVAILABLE, method="POST"
+    )
 
     reply = copilot.as_(visitor).confirm_answer(proposal)
 
@@ -181,7 +186,9 @@ def test_a_failed_first_step_reports_nothing_accepted(copilot: Copilot) -> None:
 def test_a_failed_step_stops_the_ones_after_it(copilot: Copilot) -> None:
     visitor = _on_patrol(copilot)
     proposal = _propose(copilot, visitor)
-    visitor.override(f"missions/{visitor.missions[0]['id']}/abort", 503, method="POST")
+    visitor.override(
+        f"missions/{visitor.missions[0]['id']}/abort", HTTPStatus.SERVICE_UNAVAILABLE, method="POST"
+    )
 
     copilot.as_(visitor).confirm_answer(proposal)
 
@@ -268,7 +275,7 @@ def test_confirm_refuses_a_mission_that_started_since_the_card(copilot: Copilot)
     proposal = _start_harbor_loop(copilot, visitor)
     visitor.missions[0]["state"] = "ACTIVE"
 
-    with refused(409, "proposal_changed"):
+    with refused(HTTPStatus.CONFLICT, "proposal_changed"):
         copilot.as_(visitor).confirm(proposal)
     assert visitor.writes() == []
 
@@ -291,5 +298,5 @@ def test_without_redis_confirm_is_refused_and_sends_nothing(
 
     answer = without_redis.as_(visitor).ask_to_confirm(proposal)
 
-    assert (answer.status, answer.error) == (503, "chat_unavailable")
+    assert (answer.status, answer.error) == (HTTPStatus.SERVICE_UNAVAILABLE, "chat_unavailable")
     assert visitor.writes() == []

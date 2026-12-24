@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from functools import partial
+from http import HTTPStatus
 from typing import Final
 
 from tests.client.client import ApiSessions, SkyhaulApi, VisitorSession
@@ -62,12 +63,14 @@ def end_simulation(api: SkyhaulApi, waiter: Waiter, *, timeout: float) -> None:
 
     def settle() -> bool:
         response = api.sandbox.current()
-        current = None if response.status_code == 404 else response.data
+        current = None if response.status_code == HTTPStatus.NOT_FOUND else response.data
         if current is not None and current.state in LIVE:
             looks.clear()
             if current.state is not SandboxState.STOPPING:
                 stop = api.sandbox.stop()
-                assert stop.status_code in {202, 204}, f"the stop was refused: {stop}"
+                assert stop.status_code in {HTTPStatus.ACCEPTED, HTTPStatus.NO_CONTENT}, (
+                    f"the stop was refused: {stop}"
+                )
             return False
         looks.append(None if current is None else current.namespace)
         return len(looks) >= SETTLED_LOOKS and len(set(looks[-SETTLED_LOOKS:])) == 1

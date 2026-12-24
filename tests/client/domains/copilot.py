@@ -3,6 +3,7 @@ API layer asserts on whatever the status."""
 
 import json
 from collections.abc import Collection, Mapping
+from http import HTTPStatus
 from typing import Any, Final, Literal, cast
 
 from tests.client.base import ApiBase
@@ -43,11 +44,13 @@ class ConfirmReply(ApiModel):
 class CopilotApi(ApiBase):
     def propose(self, message: str, *, adult_notice_accepted: bool) -> CopilotProposal:
         body = {"text": message, "adult_notice_accepted": adult_notice_accepted}
-        return CopilotProposal.model_validate(self._post(SEND_COPILOT_MESSAGE, body, expect=200))
+        return CopilotProposal.model_validate(
+            self._post(SEND_COPILOT_MESSAGE, body, expect=HTTPStatus.OK)
+        )
 
     def confirm(self, proposal_id: str) -> ConfirmReply:
         return ConfirmReply.model_validate(
-            self._post(CONFIRM_COPILOT_PROPOSAL, expect=200, id=proposal_id)
+            self._post(CONFIRM_COPILOT_PROPOSAL, expect=HTTPStatus.OK, id=proposal_id)
         )
 
     def say(
@@ -61,7 +64,7 @@ class CopilotApi(ApiBase):
         """The reply (200), a text or a proposal, as the contract's ``MessageReply``.
         ``headers`` are what the trusted edge adds (its country and secret)."""
         body = _message(message, adult_notice_accepted, map_point)
-        reply = self._post(SEND_COPILOT_MESSAGE, body, expect=200, headers=headers)
+        reply = self._post(SEND_COPILOT_MESSAGE, body, expect=HTTPStatus.OK, headers=headers)
         return cast(dict[str, Any], reply)
 
     def ask(
@@ -96,7 +99,7 @@ class CopilotApi(ApiBase):
     def confirm_answer(self, proposal_id: str) -> dict[str, Any]:
         """The whole answer to a confirm (200): every accepted step with its card, and the
         failed one."""
-        answer = self._post(CONFIRM_COPILOT_PROPOSAL, expect=200, id=proposal_id)
+        answer = self._post(CONFIRM_COPILOT_PROPOSAL, expect=HTTPStatus.OK, id=proposal_id)
         return cast(dict[str, Any], answer)
 
     def ask_to_confirm(self, proposal_id: str) -> ProbeAnswer:

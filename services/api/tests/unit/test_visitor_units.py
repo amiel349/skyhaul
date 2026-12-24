@@ -5,6 +5,7 @@ pruning is an integration test (``integration/test_visitor_prune.py``)."""
 from __future__ import annotations
 
 import uuid
+from http import HTTPStatus
 
 import pytest
 from flask.testing import FlaskClient
@@ -33,7 +34,7 @@ def test_sandboxes_are_off_by_default_and_then_the_visitor_route_is_an_unknown_p
     # The app has no reachable Redis or Postgres: the off route touches neither.
     visitor = client.post(f"{API_PREFIX}/auth/visitor", json={})
     unknown = client.post(f"{API_PREFIX}/auth/no-such-route", json={})
-    assert visitor.status_code == unknown.status_code == 404
+    assert visitor.status_code == unknown.status_code == HTTPStatus.NOT_FOUND
     strip = lambda body: {k: v for k, v in body.items() if k != "request_id"}  # noqa: E731
     assert strip(visitor.get_json()) == strip(unknown.get_json())
     assert "Set-Cookie" not in visitor.headers

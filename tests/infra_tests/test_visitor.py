@@ -10,6 +10,7 @@ import ast
 import inspect
 import re
 from collections.abc import Callable
+from http import HTTPStatus
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, Mock
@@ -48,7 +49,9 @@ def _canary(kind: str) -> str:
     return "".join(["Canary", kind, "Vz52nQ"])
 
 
-def _answer(path: str, token: str, user_id: str = "visitor-1", status: int = 201) -> MagicMock:
+def _answer(
+    path: str, token: str, user_id: str = "visitor-1", status: int = HTTPStatus.CREATED
+) -> MagicMock:
     response = MagicMock(url=f"{WEB}{path}", status=status)
     user = {"id": user_id, "email": f"{user_id}@visitor.invalid", "role": "visitor"}
     response.json.return_value = {
@@ -66,7 +69,7 @@ class FakeFleetApi:
 
     def __init__(self) -> None:
         self.requests: list[httpx.Request] = []
-        self.stop_status = 202
+        self.stop_status = HTTPStatus.ACCEPTED
         self.simulations: list[dict[str, Any]] = []
         """What ``GET /sandbox`` shows, one by one. The last is shown from then on."""
         self.by_visitor: dict[str, list[dict[str, Any]]] = {}
@@ -76,14 +79,14 @@ class FakeFleetApi:
         self.requests.append(request)
         shown = self.by_visitor.get(request.headers.get("Authorization", ""), self.simulations)
         if request.method == "DELETE" and request.url.path.endswith("/sandbox"):
-            if self.stop_status != 202:
+            if self.stop_status != HTTPStatus.ACCEPTED:
                 return httpx.Response(self.stop_status)
             # As the API answers a stop: the run, now STOPPING.
             stopping = {**(shown[0] if shown else _simulation("sbone")), "state": "STOPPING"}
-            return httpx.Response(202, json=stopping)
+            return httpx.Response(HTTPStatus.ACCEPTED, json=stopping)
         if request.url.path.endswith("/sandbox") and shown:
-            return httpx.Response(200, json=shown.pop(0) if len(shown) > 1 else shown[0])
-        return httpx.Response(404, json={"error": "not_found"})
+            return httpx.Response(HTTPStatus.OK, json=shown.pop(0) if len(shown) > 1 else shown[0])
+        return httpx.Response(HTTPStatus.NOT_FOUND, json={"error": "not_found"})
 
     def of(self, method: str) -> list[httpx.Request]:
         return [r for r in self.requests if r.method == method]
@@ -178,7 +181,7 @@ def test_the_visitors_api_acts_with_the_session_the_app_started_and_never_signs_
     browsers.open_page(0, _canary("Access"), user_id="visitor-7")
 
     fleet.simulations.append(_simulation("sbabc"))
-    assert visitor.api.sandbox.current().status_code == 200
+    assert visitor.api.sandbox.current().status_code == HTTPStatus.OK
 
     (request,) = fleet.requests
     assert request.headers["Authorization"] == f"Bearer {_canary('Access')}"
@@ -196,7 +199,7 @@ def test_the_framework_log_of_a_visitors_calls_holds_no_token(
     browsers.open_page(0, _canary("Access"))
     fleet.simulations += [_simulation("sbabc"), _simulation("sbabc", "STOPPED")]
 
-    assert visitor.api.sandbox.current().status_code == 200
+    assert visitor.api.sandbox.current().status_code == HTTPStatus.OK
     visitor.end_simulation()
 
     assert "/api/v1/sandbox" in framework_log.text()
@@ -209,10 +212,10 @@ def test_a_refresh_by_the_page_gives_the_api_client_the_newer_token(
 ) -> None:
     visitor = visitors.new()
     browsers.open_page(0, _canary("First"))
-    browsers.listeners[0](_answer(REFRESH, _canary("Second"), status=200))
+    browsers.listeners[0](_answer(REFRESH, _canary("Second"), status=HTTPStatus.OK))
 
     fleet.simulations.append(_simulation("sbabc"))
-    assert visitor.api.sandbox.current().status_code == 200
+    assert visitor.api.sandbox.current().status_code == HTTPStatus.OK
 
     assert fleet.requests[0].headers["Authorization"] == f"Bearer {_canary('Second')}"
 
@@ -222,7 +225,7 @@ def test_a_refresh_by_the_page_gives_the_api_client_the_newer_token(
     [
         _answer("/api/v1/auth/login", "login-token"),
         _answer("/api/v1/drones", "other-token"),
-        _answer(VISIT, "refused-token", status=429),
+        _answer(VISIT, "refused-token", status=HTTPStatus.TOO_MANY_REQUESTS),
     ],
     ids=["a staff login", "another route", "a refused visit"],
 )
@@ -242,7 +245,7 @@ def test_an_answer_that_cannot_be_read_changes_nothing(
 ) -> None:
     visitor = visitors.new()
     browsers.open_page(0, _canary("Kept"))
-    unreadable = _answer(REFRESH, _canary("Lost"), status=200)
+    unreadable = _answer(REFRESH, _canary("Lost"), status=HTTPStatus.OK)
     unreadable.json.side_effect = PlaywrightError("the tab closed")
 
     browsers.listeners[0](unreadable)
@@ -272,10 +275,10 @@ def test_a_visitor_that_never_had_a_simulation_gets_a_404(
     visitor = visitors.new()
     browsers.open_page(0, _canary("Access"))
 
-    assert visitor.api.sandbox.current().status_code == 404
+    assert visitor.api.sandbox.current().status_code == HTTPStatus.NOT_FOUND
 
     fleet.simulations.append(_simulation("sbabc"))
-    assert visitor.api.sandbox.current().status_code == 200
+    assert visitor.api.sandbox.current().status_code == HTTPStatus.OK
 
 
 def test_a_restart_is_waited_for_by_its_new_namespace_not_by_the_one_it_replaced(
@@ -371,7 +374,7 @@ def test_a_start_that_was_still_on_its_way_is_found_by_the_second_look(
     fleet.simulations += [_simulation("sbnew", "STARTING")]
 
     # The first look found nothing (404), then the row appeared: the answers change from here.
-    assert visitor.api.sandbox.current().status_code == 200
+    assert visitor.api.sandbox.current().status_code == HTTPStatus.OK
     fleet.simulations[:] = [
         _simulation("sbnew", "STARTING"),
         _simulation("sbnew", "STOPPING"),
@@ -406,9 +409,11 @@ def test_a_simulation_that_never_ends_fails_the_teardown_after_its_limit(
     assert "the visitor's simulation to be over" in str(raised.value.exceptions[0])
 
 
-@pytest.mark.parametrize("status", [202, 204], ids=["stopping", "nothing to stop"])
+@pytest.mark.parametrize(
+    "status", [HTTPStatus.ACCEPTED, HTTPStatus.NO_CONTENT], ids=["stopping", "nothing to stop"]
+)
 def test_stopping_is_idempotent(
-    status: int, visitors: UiVisitors, browsers: FakeBrowsers, fleet: FakeFleetApi
+    status: HTTPStatus, visitors: UiVisitors, browsers: FakeBrowsers, fleet: FakeFleetApi
 ) -> None:
     fleet.stop_status = status
     fleet.simulations += [_simulation("sbone"), _simulation("sbone", "STOPPED")]
@@ -440,7 +445,7 @@ def test_one_visitors_failed_stop_does_not_leave_the_others_running(
     browsers.open_page(1, _canary("Two"), user_id="visitor-2")
     for kind in ("One", "Two"):
         fleet.by_visitor[_bearer(kind)] = [_simulation("sbone")]
-    fleet.stop_status = 500
+    fleet.stop_status = HTTPStatus.INTERNAL_SERVER_ERROR
 
     with pytest.raises(ExceptionGroup, match="could not stop the visitors' simulations") as raised:
         visitors.end_simulations()

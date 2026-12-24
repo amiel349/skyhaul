@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
+from http import HTTPStatus
 
 import pytest
 from flask import Flask
@@ -38,7 +39,7 @@ def test_a_fault_has_the_contract_shape_and_the_request_id_and_is_logged_without
     response = client.get(f"{API_PREFIX}/_test/fault", headers=headers)
 
     body = response.get_json()
-    assert response.status_code == 500
+    assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
     error_validator.validate(body)
     assert body["error"] == "internal_error"
     assert body["request_id"] == request_id == response.headers["X-Request-ID"]
@@ -46,7 +47,7 @@ def test_a_fault_has_the_contract_shape_and_the_request_id_and_is_logged_without
     for leak in (SENSITIVE_HEADER, "header-value", fault_secret, "Traceback"):
         assert leak not in raw
     line = _access_line(caplog)
-    assert (line["request_id"], line["status"]) == (request_id, 500)
+    assert (line["request_id"], line["status"]) == (request_id, HTTPStatus.INTERNAL_SERVER_ERROR)
     assert "header-value" not in json.dumps(line)
 
 
@@ -59,7 +60,7 @@ def test_the_access_line_has_the_request_id_the_api_made_in_place_of_an_invalid_
 
     line = _access_line(caplog)
     assert line["request_id"] == response.headers["X-Request-ID"] != "not-a-uuid"
-    assert line["status"] == 404
+    assert line["status"] == HTTPStatus.NOT_FOUND
 
 
 def test_a_log_records_own_correlation_id_is_kept_during_a_request(app: Flask) -> None:

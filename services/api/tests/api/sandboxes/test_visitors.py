@@ -14,6 +14,7 @@ import uuid
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from datetime import timedelta
+from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 import pytest
@@ -70,7 +71,7 @@ def test_a_visit_signs_in_a_new_visitor_with_a_two_hour_cookie(
 ) -> None:
     visit = _start_visit(skyhaul_with_sandboxes)
 
-    assert visit.status_code == 201
+    assert visit.status_code == HTTPStatus.CREATED
     assert visit.data.user.role == "visitor"
     assert VISITOR_EMAIL.match(visit.data.user.email)
     assert visit.data.token_type == BEARER
@@ -116,7 +117,7 @@ def test_a_visitors_token_works_and_the_visit_can_be_refreshed(
     refreshed = skyhaul.sessions.anonymous().auth.refresh(kept_session(visit))
 
     assert me.data.role == "visitor"
-    assert refreshed.status_code == 200
+    assert refreshed.status_code == HTTPStatus.OK
     assert refreshed.data.user.id == visit.data.user.id
 
 
@@ -136,12 +137,19 @@ def test_a_visit_ends_the_session_the_browser_still_holds(skyhaul_with_sandboxes
 @pytest.mark.parametrize(
     ("raw", "content_type", "status"),
     [
-        pytest.param(None, "application/json", 415, id="no body"),
-        pytest.param(b"x=1", "application/x-www-form-urlencoded", 415, id="a form"),
-        pytest.param(b"{}", "text/plain", 415, id="plain text"),
-        pytest.param(b'{"role": "admin"}', "application/json", 422, id="a field"),
-        pytest.param(b"[]", "application/json", 422, id="an array"),
-        pytest.param(b"{", "application/json", 400, id="broken json"),
+        pytest.param(None, "application/json", HTTPStatus.UNSUPPORTED_MEDIA_TYPE, id="no body"),
+        pytest.param(
+            b"x=1",
+            "application/x-www-form-urlencoded",
+            HTTPStatus.UNSUPPORTED_MEDIA_TYPE,
+            id="a form",
+        ),
+        pytest.param(b"{}", "text/plain", HTTPStatus.UNSUPPORTED_MEDIA_TYPE, id="plain text"),
+        pytest.param(
+            b'{"role": "admin"}', "application/json", HTTPStatus.UNPROCESSABLE_ENTITY, id="a field"
+        ),
+        pytest.param(b"[]", "application/json", HTTPStatus.UNPROCESSABLE_ENTITY, id="an array"),
+        pytest.param(b"{", "application/json", HTTPStatus.BAD_REQUEST, id="broken json"),
     ],
 )
 def test_the_start_takes_the_empty_json_object_and_nothing_else(
@@ -166,7 +174,7 @@ def test_a_visitor_address_never_signs_in_and_fails_like_an_unknown_email(
     as_visitor = auth.login(visitor.email, skyhaul.redactor.secret("any-password-1"))
     unknown = auth.login("nobody-at-all@example.com", skyhaul.redactor.secret("any-password-2"))
 
-    assert as_visitor.status_code == unknown.status_code == 401
+    assert as_visitor.status_code == unknown.status_code == HTTPStatus.UNAUTHORIZED
     assert as_visitor.error == unknown.error == "invalid_credentials"
     assert as_visitor.detail == unknown.detail
     assert as_visitor.cookies == {}
@@ -175,11 +183,11 @@ def test_a_visitor_address_never_signs_in_and_fails_like_an_unknown_email(
 def test_visits_are_limited_to_5_a_minute_per_address(skyhaul_with_sandboxes: Skyhaul) -> None:
     auth = skyhaul_with_sandboxes.sessions.anonymous().auth
     for _ in range(PER_MINUTE):
-        assert auth.start_visitor().status_code == 201
+        assert auth.start_visitor().status_code == HTTPStatus.CREATED
 
     limited = auth.start_visitor()
 
-    assert limited.status_code == 429
+    assert limited.status_code == HTTPStatus.TOO_MANY_REQUESTS
     assert limited.error == "rate_limited"
     assert int(limited.headers["retry-after"]) > 0
 
@@ -205,8 +213,8 @@ def test_one_address_at_its_limit_leaves_another_address_its_own(
         first = [start_from(FIRST_ADDRESS) for _ in range(PER_MINUTE + 1)]
         other = start_from(OTHER_ADDRESS)
 
-    assert first == [201] * PER_MINUTE + [429]
-    assert other == 201
+    assert first == [HTTPStatus.CREATED] * PER_MINUTE + [HTTPStatus.TOO_MANY_REQUESTS]
+    assert other == HTTPStatus.CREATED
 
 
 def test_visits_are_limited_to_30_a_day_per_address(
@@ -217,11 +225,11 @@ def test_visits_are_limited_to_30_a_day_per_address(
     with skyhaul_on(sandbox_config(visitor_limit_per_ip=PER_DAY + 1)) as skyhaul:
         auth = skyhaul.sessions.anonymous().auth
         for _ in range(PER_DAY):
-            assert auth.start_visitor().status_code == 201
+            assert auth.start_visitor().status_code == HTTPStatus.CREATED
 
         limited = auth.start_visitor()
 
-        assert limited.status_code == 429
+        assert limited.status_code == HTTPStatus.TOO_MANY_REQUESTS
         assert limited.error == "visitor_daily_limit"
     assert int(limited.headers["retry-after"]) > 60
 
@@ -241,10 +249,10 @@ def test_the_user_admin_lists_and_changes_staff_only(skyhaul_with_sandboxes: Sky
     assert admin.user.id in listed
     assert visitor_id not in listed
     promoted = admin.api.users.update(visitor_id, role=StaffRole.ADMIN)
-    assert promoted.status_code == 404
+    assert promoted.status_code == HTTPStatus.NOT_FOUND
     assert promoted.error == "not_found"
     deactivated = admin.api.users.deactivate(visitor_id)
-    assert deactivated.status_code == 404
+    assert deactivated.status_code == HTTPStatus.NOT_FOUND
     assert deactivated.error == "not_found"
     with skyhaul.database() as db:
         stored = db.get_one(User, uuid.UUID(visitor_id))

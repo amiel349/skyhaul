@@ -18,6 +18,7 @@ import threading
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
+from http import HTTPStatus
 from typing import Any
 
 import httpx
@@ -80,14 +81,14 @@ def answer(text: str) -> Reply:
 def completed(text: str) -> Reply:
     """A completed interaction whose output is ``text``, valid or not."""
     step = {"type": "model_output", "content": [{"type": "text", "text": text}]}
-    return {"status": 200, "body": {"status": "completed", "steps": [step]}}
+    return {"status": HTTPStatus.OK, "body": {"status": "completed", "steps": [step]}}
 
 
 def failure(status: int) -> Reply:
     return {"status": status, "body": {"error": {"code": status}}}
 
 
-INCOMPLETE: Reply = {"status": 200, "body": {"status": "incomplete", "steps": []}}
+INCOMPLETE: Reply = {"status": HTTPStatus.OK, "body": {"status": "incomplete", "steps": []}}
 HANG: Reply = {"hang_s": MODEL_TIMEOUT_S + 0.5}
 """Longer than copilot waits: its call times out."""
 
@@ -104,12 +105,12 @@ class FakeModel:
         """Copilot's calls for ``message`` get these replies, in order; a call after the last
         gets ``400 unscripted_message``."""
         sent = self.control.post("/control/replies", json={"message": message, "replies": replies})
-        assert sent.status_code == 201, sent.text
+        assert sent.status_code == HTTPStatus.CREATED, sent.text
 
     def calls(self, message: str) -> list[list[dict[str, Any]]]:
         """The input steps of each call copilot made for ``message``, oldest first."""
         record = self.control.get("/control/requests", params={"message": message})
-        assert record.status_code == 200, record.text
+        assert record.status_code == HTTPStatus.OK, record.text
         return [call["input"] for call in record.json()["requests"]]
 
     def sandbox_data(self, message: str) -> dict[str, Any]:
@@ -122,7 +123,7 @@ class FakeModel:
         return [_step(step) for step in self.calls(message)[-1][:-1]]
 
     def reset(self) -> None:
-        assert self.control.delete("/control/all").status_code == 204
+        assert self.control.delete("/control/all").status_code == HTTPStatus.NO_CONTENT
 
 
 def _step(step: dict[str, Any]) -> dict[str, Any]:

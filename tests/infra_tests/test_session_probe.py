@@ -3,6 +3,7 @@ session may read as refused, and the kept values never show."""
 
 from __future__ import annotations
 
+from http import HTTPStatus
 from unittest.mock import Mock
 
 import httpx
@@ -54,7 +55,9 @@ def test_the_probe_sends_the_kept_cookie_and_header_and_registers_the_new_tokens
 def test_a_refused_session_is_an_answer_with_the_id_of_the_refusal() -> None:
     redactor = Redactor()
     refusal = httpx.Response(
-        401, json={"error": "session_invalid", "detail": "Ended."}, headers={"X-Request-ID": "r-1"}
+        HTTPStatus.UNAUTHORIZED,
+        json={"error": "session_invalid", "detail": "Ended."},
+        headers={"X-Request-ID": "r-1"},
     )
 
     answer = _sessions(refusal, FrameworkLog(redactor), redactor).session_probe().refresh(_kept())
@@ -65,7 +68,12 @@ def test_a_refused_session_is_an_answer_with_the_id_of_the_refusal() -> None:
 
 @pytest.mark.parametrize(
     ("status", "code"),
-    [(401, "unauthorized"), (403, "csrf_failed"), (409, "refresh_superseded"), (429, "x")],
+    [
+        (HTTPStatus.UNAUTHORIZED, "unauthorized"),
+        (HTTPStatus.FORBIDDEN, "csrf_failed"),
+        (HTTPStatus.CONFLICT, "refresh_superseded"),
+        (HTTPStatus.TOO_MANY_REQUESTS, "x"),
+    ],
 )
 def test_any_other_refusal_says_nothing_about_the_session_and_raises(
     status: int, code: str
@@ -111,7 +119,7 @@ def _login_answer(*, cookies: list[str]) -> httpx.Response:
         "user": user,
         "csrf_token": _canary("Next"),
     }
-    return httpx.Response(200, json=body, headers=[("set-cookie", c) for c in cookies])
+    return httpx.Response(HTTPStatus.OK, json=body, headers=[("set-cookie", c) for c in cookies])
 
 
 def test_a_started_session_keeps_the_two_cookies_and_registers_them() -> None:
@@ -148,7 +156,7 @@ def test_ending_a_session_presents_its_cookie_and_header_to_the_logout_route() -
 
     def server(request: httpx.Request) -> httpx.Response:
         seen.append(request)
-        return httpx.Response(204)
+        return httpx.Response(HTTPStatus.NO_CONTENT)
 
     with httpx.Client(base_url="http://stack.test", transport=httpx.MockTransport(server)) as c:
         ApiSessions(c, FrameworkLog(redactor), redactor).session_probe().end(_kept())

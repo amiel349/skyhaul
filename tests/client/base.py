@@ -5,6 +5,7 @@ never a path."""
 from __future__ import annotations
 
 from collections.abc import Mapping
+from http import HTTPStatus
 from typing import Any
 from urllib.parse import urlencode
 
@@ -64,7 +65,7 @@ class ApiBase:
         self,
         route: Route,
         *,
-        expect: int | tuple[int, ...] = 200,
+        expect: int | tuple[int, ...] = HTTPStatus.OK,
         query: Mapping[str, str | int] | None = None,
         headers: Mapping[str, str] | None = None,
         **params: str,
@@ -85,11 +86,18 @@ class ApiBase:
         return self._send("POST", route, body, expect, None, params, headers)
 
     def _patch(
-        self, route: Route, body: Mapping[str, object], *, expect: int = 200, **params: str
+        self,
+        route: Route,
+        body: Mapping[str, object],
+        *,
+        expect: int = HTTPStatus.OK,
+        **params: str,
     ) -> Any:
         return self._send("PATCH", route, body, expect, None, params)
 
-    def _delete(self, route: Route, *, expect: int | tuple[int, ...] = 204, **params: str) -> Any:
+    def _delete(
+        self, route: Route, *, expect: int | tuple[int, ...] = HTTPStatus.NO_CONTENT, **params: str
+    ) -> Any:
         return self._send("DELETE", route, None, expect, None, params)
 
 

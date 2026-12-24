@@ -4,6 +4,7 @@ is removed with that namespace; tests never handle ids, namespaces or timeouts."
 from __future__ import annotations
 
 from collections.abc import Callable
+from http import HTTPStatus
 from typing import Final
 
 from tests.client.domains.alerts import AlertsApi
@@ -114,10 +115,10 @@ class DroneFactory:
 
     def take_off(self, drone: Drone, *, altitude_m: float = CRUISE_ALTITUDE_M) -> None:
         """Arm a landed drone and take it off, returning once it hovers."""
-        assert self._api.send(drone.id, "ARM").status_code == 202
+        assert self._api.send(drone.id, "ARM").status_code == HTTPStatus.ACCEPTED
         self._wait_for_state(drone.id, ARMED)
         takeoff = self._api.send(drone.id, "TAKEOFF", {"altitude_m": altitude_m})
-        assert takeoff.status_code == 202
+        assert takeoff.status_code == HTTPStatus.ACCEPTED
         self._wait_for_state(drone.id, HOVERING)
 
     def wait_until_away_from_home(self, drone: Drone, metres: float) -> None:

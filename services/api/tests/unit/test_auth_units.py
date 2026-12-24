@@ -9,6 +9,7 @@ import re
 import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
+from http import HTTPStatus
 from typing import Any
 
 import jwt
@@ -174,5 +175,5 @@ def test_every_route_is_marked_and_matches_the_contract_permission(
 def test_a_route_without_a_marker_is_refused(app: Flask) -> None:
     app.add_url_rule("/api/v1/_test/unmarked", "unmarked", lambda: "reachable")
     response = app.test_client().get("/api/v1/_test/unmarked")
-    assert response.status_code == 403
+    assert response.status_code == HTTPStatus.FORBIDDEN
     assert "reachable" not in response.get_data(as_text=True)

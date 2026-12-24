@@ -1,5 +1,6 @@
 """The snapshot keeps the time-to-destination inputs only when every one of them is valid."""
 
+from http import HTTPStatus
 from typing import Any
 from uuid import uuid4
 
@@ -18,7 +19,7 @@ def flight_of(home: object, state: dict[str, Any]) -> Flight | None:
     row = {"id": DRONE, "name": "Courier 1", "home": home, "state": state}
 
     def respond(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"items": [row]})
+        return httpx.Response(HTTPStatus.OK, json={"items": [row]})
 
     transport = httpx.MockTransport(respond)
     with httpx.Client(base_url="http://fleet/", transport=transport) as fleet:
@@ -70,7 +71,7 @@ def test_any_invalid_input_gives_no_flight_inputs(home: object, state: dict[str,
 
 def missions_of(rows: dict[str, list[dict[str, Any]]]) -> Any:
     def respond(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"items": rows[request.url.params["state"]]})
+        return httpx.Response(HTTPStatus.OK, json={"items": rows[request.url.params["state"]]})
 
     transport = httpx.MockTransport(respond)
     snapshot = Snapshot((Drone(DRONE, "Courier 1", {}),))

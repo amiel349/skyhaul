@@ -14,6 +14,7 @@ import time
 import uuid
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
+from http import HTTPStatus
 from typing import Any, Final, Protocol
 
 import httpx
@@ -24,9 +25,8 @@ from tests.client.framework_log import FrameworkLog
 from tests.client.redaction import Secret
 from tests.client.response import ApiResponse, Cookie
 
-NO_CONTENT: Final = 204
-SERVICE_UNAVAILABLE: Final = 503
 SUCCESS: Final = frozenset(range(200, 300))
+SERVER_ERRORS: Final = range(500, 600)
 CORRELATION_HEADER: Final = "X-Request-ID"
 """The API takes it as the request id and stamps it on the commands the request sends."""
 
@@ -180,9 +180,11 @@ class HttpTransport:
             secret_headers=secret_headers,
         )
         status, refusal = done.response.status_code, done.failure
-        if isinstance(refusal, ServerError) and status != SERVICE_UNAVAILABLE:
+        if isinstance(refusal, ServerError) and status != HTTPStatus.SERVICE_UNAVAILABLE:
             raise refusal
-        without_data = refusal is not None or (status == NO_CONTENT and done.data is None)
+        without_data = refusal is not None or (
+            status == HTTPStatus.NO_CONTENT and done.data is None
+        )
         return ApiResponse(
             status_code=status,
             headers=self._safe_headers(done.response),
@@ -239,7 +241,7 @@ class HttpTransport:
         unexpected = None
         if failed:
             detail = self._log.redact(str(error.get("detail", error.get("message", ""))))
-            error_type = ServerError if response.status_code >= 500 else ApiError
+            error_type = ServerError if response.status_code in SERVER_ERRORS else ApiError
             unexpected = error_type(
                 method,
                 path,

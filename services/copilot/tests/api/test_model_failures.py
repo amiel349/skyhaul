@@ -4,6 +4,7 @@ answers 4xx or 5xx, or sends an incomplete or invalid document."""
 
 import logging
 from collections.abc import Callable
+from http import HTTPStatus
 
 import pytest
 
@@ -26,9 +27,12 @@ COUNT = "How many drones?"
 COUNTED = "Drones in your sandbox: 1."
 FAILURES: dict[str, tuple[Reply, ...]] = {
     "timeout": (HANG, HANG),
-    "http_5xx": (failure(503), failure(500)),
-    "http_4xx": (failure(400),),
-    "rate_limited": (failure(429),),
+    "http_5xx": (
+        failure(HTTPStatus.SERVICE_UNAVAILABLE),
+        failure(HTTPStatus.INTERNAL_SERVER_ERROR),
+    ),
+    "http_4xx": (failure(HTTPStatus.BAD_REQUEST),),
+    "rate_limited": (failure(HTTPStatus.TOO_MANY_REQUESTS),),
     "incomplete": (INCOMPLETE,),
 }
 
@@ -57,7 +61,9 @@ def test_an_unreachable_model_is_retried_once_then_the_rules_say_chat_is_busy(
     assert "attempt=3" not in caplog.text
 
 
-@pytest.mark.parametrize("first", [HANG, failure(503)], ids=["timeout", "http_5xx"])
+@pytest.mark.parametrize(
+    "first", [HANG, failure(HTTPStatus.SERVICE_UNAVAILABLE)], ids=["timeout", "http_5xx"]
+)
 def test_a_call_with_no_answer_is_retried_once(copilot: Copilot, first: Reply) -> None:
     copilot.model.script("Is it landed?", first, answer("The drone is landed."))
 
@@ -69,7 +75,12 @@ def test_a_call_with_no_answer_is_retried_once(copilot: Copilot, first: Reply) -
 
 @pytest.mark.parametrize(
     "reply",
-    [failure(429), INCOMPLETE, completed("not a document"), failure(400)],
+    [
+        failure(HTTPStatus.TOO_MANY_REQUESTS),
+        INCOMPLETE,
+        completed("not a document"),
+        failure(HTTPStatus.BAD_REQUEST),
+    ],
     ids=["rate_limited", "incomplete", "invalid_output", "http_4xx"],
 )
 def test_a_call_that_got_an_answer_is_not_retried(copilot: Copilot, reply: Reply) -> None:
@@ -93,7 +104,7 @@ def test_the_retry_needs_a_global_slot(copilot_with: Callable[[Options], Copilot
 def test_each_failed_attempt_logs_its_reason(
     copilot: Copilot, caplog: pytest.LogCaptureFixture
 ) -> None:
-    copilot.model.script(COUNT, HANG, failure(503))
+    copilot.model.script(COUNT, HANG, failure(HTTPStatus.SERVICE_UNAVAILABLE))
 
     with caplog.at_level(logging.INFO, logger="skyhaul_copilot"):
         copilot.as_(copilot.visitor()).say(COUNT, adult_notice_accepted=True)
