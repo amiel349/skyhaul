@@ -7,6 +7,7 @@ import pytest
 from pydantic import ValidationError
 
 from tests.client.domains.feedback import FeedbackApi
+from tests.client.domains.health import HealthApi
 from tests.client.framework_log import FrameworkLog
 from tests.client.redaction import Redactor
 from tests.client.transport import HttpTransport, ServerError
@@ -21,12 +22,16 @@ FEEDBACK = {
 }
 
 
-def _feedback(status: int, body: object = None, redactor: Redactor | None = None) -> FeedbackApi:
+def _transport(status: int, body: object = None, redactor: Redactor | None = None) -> HttpTransport:
     def server(_: httpx.Request) -> httpx.Response:
         return httpx.Response(status, json=body) if body is not None else httpx.Response(status)
 
     client = httpx.Client(base_url="http://stack.test", transport=httpx.MockTransport(server))
-    return FeedbackApi(HttpTransport(client, FrameworkLog(redactor or Redactor())))
+    return HttpTransport(client, FrameworkLog(redactor or Redactor()))
+
+
+def _feedback(status: int, body: object = None, redactor: Redactor | None = None) -> FeedbackApi:
+    return FeedbackApi(_transport(status, body, redactor))
 
 
 def test_a_success_has_its_status_and_its_validated_data() -> None:
@@ -87,6 +92,15 @@ def test_a_null_error_is_no_error_code() -> None:
 def test_a_500_raises_because_it_is_a_bug_of_the_server() -> None:
     with pytest.raises(ServerError):
         _feedback(500, {"error": "internal"}).send({"rating": 4})
+
+
+def test_a_readiness_503_has_the_checks_as_its_data() -> None:
+    checks = {"db": True, "redis": False, "publisher": True}
+
+    response = HealthApi(_transport(503, {"status": "not_ready", "checks": checks})).readiness()
+
+    assert response.status_code == 503
+    assert response.data.checks.redis is False
 
 
 def test_a_503_is_returned() -> None:

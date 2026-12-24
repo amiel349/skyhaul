@@ -260,12 +260,13 @@ def test_the_audit_log_is_listed_newest_first(skyhaul: Skyhaul, admin: SkyhaulAp
     user = admin.users.create(_new_email(), password, StaffRole.VIEWER).data
     assert admin.users.deactivate(user.id).status_code == 200
 
-    response = admin.audit.list(limit=5)
+    response = admin.audit.list(limit=2)
 
     assert response.status_code == 200
-    assert len(response.data.items) == 5
-    newest = response.data.items[0]
-    assert (newest.action, newest.target_id) == ("user.update", user.id)
+    assert [(entry.action, entry.target_id) for entry in response.data.items] == [
+        ("user.update", user.id),
+        ("user.create", user.id),
+    ]
 
 
 def test_no_token_or_password_reaches_the_logs_or_an_error_body(
