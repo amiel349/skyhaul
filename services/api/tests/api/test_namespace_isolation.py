@@ -520,5 +520,4 @@ def test_nobody_sees_or_changes_another_users_sandbox_on_any_contract_path(
     if me.rows:
         # The caller's New simulation ended their run and deleted their rows, and only theirs.
         assert me.rows.namespace in sky.sandboxes.simulator.resets
-        with sky.db.session() as db:
-            assert db.get(Drone, me.rows.drone) is None
+        assert sky.db.count_rows(Drone, me.rows.namespace) == 0

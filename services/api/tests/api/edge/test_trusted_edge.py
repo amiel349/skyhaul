@@ -12,7 +12,7 @@ import httpx
 import pytest
 from api_environment.skyhaul import Skyhaul
 from skyhaul_api.config import Config
-from skyhaul_fleet_core.models import AuditEntry, Role, User
+from skyhaul_fleet_core.models import Role, User
 from sqlalchemy import select
 from stack_support import Stack
 
@@ -43,12 +43,9 @@ def failed_login_ip(skyhaul: Skyhaul, forwarded: Mapping[str, str]) -> str | Non
     assert response.error == "invalid_credentials"
     with skyhaul.db.session() as db:
         user_id = db.scalars(select(User.id).where(User.email == email)).one()
-        ip = db.scalars(
-            select(AuditEntry.ip).filter_by(
-                action="auth.login", outcome="failure", target_id=str(user_id)
-            )
-        ).one()
-    return None if ip is None else str(ip)  # INET reads back as an address object
+    (entry,) = skyhaul.db.audit_entries(action="auth.login", target_id=str(user_id))
+    assert entry.outcome == "failure"
+    return None if entry.ip is None else str(entry.ip)  # INET reads back as an address object
 
 
 def test_the_audit_log_keeps_the_address_nginx_vouches_for(skyhaul_at_the_edge: Skyhaul) -> None:

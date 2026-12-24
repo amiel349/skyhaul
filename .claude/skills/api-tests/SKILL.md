@@ -51,8 +51,6 @@ Some tests need a special app. Each has a fixture of its own, and only there doe
 
 **Where a new helper goes:** in the test file while one file uses it. When a second file needs it, it moves to the part it belongs to, never onto `skyhaul` itself. Name it after what it does or returns: `_planned_mission`, not `_plan`.
 
-**For now:** the fixtures `admin`, `dispatcher`, `viewer` and `anonymous` are the old style. New tests do not use them.
-
 ## Copilot and the simulator
 
 Their API tests (`services/copilot/tests/api`, `services/drone_sim/tests/api`) have no staff and no database, so they have no `skyhaul`: each has its own small fixture. The test shape, rule 4 and the helper rule apply there too.

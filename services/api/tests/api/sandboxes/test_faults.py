@@ -9,18 +9,14 @@ unit tests (``test_sandbox_units.py``)."""
 
 from __future__ import annotations
 
-import uuid
 from datetime import timedelta
 from http import HTTPStatus
 
 import pytest
 from api_environment.skyhaul import SkyhaulWithSandboxes
-from skyhaul_fleet_core.models import AuditEntry, Sandbox, SandboxState
-from sqlalchemy import func, select, update
+from skyhaul_fleet_core.models import Sandbox, SandboxState
+from sqlalchemy import update
 
-from tests.client.client import SkyhaulApi
-from tests.client.models import Sandbox as Run
-from tests.client.models import SandboxState as RunState
 from tests.client.models import Waypoint
 
 pytestmark = pytest.mark.integration
@@ -36,13 +32,12 @@ FAULTS_A_MINUTE = 6  # per sandbox
 MISSION_WRITES_A_MINUTE = 20  # per sandbox, renames included
 
 
-def _running_sandbox(skyhaul: SkyhaulWithSandboxes, api: SkyhaulApi) -> Run:
-    """The caller's new one-drone sandbox, once it is RUNNING."""
-    run = api.sandbox.start(drone_count=1).data
-    skyhaul.sandboxes.settle()
-    current = api.sandbox.current().data
-    assert (current.namespace, current.state) == (run.namespace, RunState.RUNNING)
-    return current
+def _set_stopping(skyhaul: SkyhaulWithSandboxes, namespace: str) -> None:
+    """The state a stop leaves for the moment until its worker is done."""
+    with skyhaul.db.session() as db:
+        of_the_namespace = update(Sandbox).where(Sandbox.namespace == namespace)
+        db.execute(of_the_namespace.values(state=SandboxState.STOPPING))
+        db.commit()
 
 
 def _faults_sent(skyhaul: SkyhaulWithSandboxes, drone_id: str) -> list[dict[str, object]]:
@@ -55,7 +50,7 @@ def test_each_action_injects_its_fixed_fault_counts_as_activity_and_is_audited(
 ) -> None:
     skyhaul = skyhaul_with_sandboxes
     visitor = skyhaul.new_visitor()
-    run = _running_sandbox(skyhaul, visitor.api)
+    run = skyhaul.sandboxes.start_for(visitor.api)
     (drone_id,) = run.drone_ids
     skyhaul.sandboxes.idle_for(run.namespace, timedelta(minutes=5))
 
@@ -63,19 +58,8 @@ def test_each_action_injects_its_fixed_fault_counts_as_activity_and_is_audited(
         assert visitor.api.sandbox.fault(drone_id, action).status_code == HTTPStatus.ACCEPTED
 
     assert _faults_sent(skyhaul, drone_id) == list(SENT)
-    with skyhaul.db.session() as db:
-        idle = db.scalars(
-            select(func.now() - Sandbox.last_activity_at).where(Sandbox.namespace == run.namespace)
-        ).one()
-        entries = db.scalars(
-            select(AuditEntry)
-            .where(
-                AuditEntry.action == "sandbox.fault",
-                AuditEntry.actor_user_id == uuid.UUID(visitor.user.id),
-            )
-            .order_by(AuditEntry.id)
-        ).all()
-    assert idle < timedelta(minutes=1)
+    assert skyhaul.db.sandbox_idle_time(run.namespace) < timedelta(minutes=1)
+    entries = skyhaul.db.audit_entries(action="sandbox.fault", actor_id=visitor.user.id)
     assert [(e.outcome, e.target_type, e.target_id) for e in entries] == [
         ("success", "drone", drone_id)
     ] * len(ACTIONS)
@@ -90,8 +74,8 @@ def test_a_fault_for_another_visitors_drone_is_404(
 ) -> None:
     skyhaul = skyhaul_with_sandboxes
     visitor, other = skyhaul.new_visitor(), skyhaul.new_visitor()
-    _running_sandbox(skyhaul, visitor.api)
-    (foreign,) = _running_sandbox(skyhaul, other.api).drone_ids
+    skyhaul.sandboxes.start_for(visitor.api)
+    (foreign,) = skyhaul.sandboxes.start_for(other.api).drone_ids
 
     response = visitor.api.sandbox.fault(foreign, "NACK_NEXT")
 
@@ -106,15 +90,9 @@ def test_a_fault_for_a_sandbox_that_is_stopping_is_404(
 ) -> None:
     skyhaul = skyhaul_with_sandboxes
     visitor = skyhaul.new_visitor()
-    run = _running_sandbox(skyhaul, visitor.api)
+    run = skyhaul.sandboxes.start_for(visitor.api)
     (drone_id,) = run.drone_ids
-    with skyhaul.db.session() as db:
-        db.execute(
-            update(Sandbox)
-            .where(Sandbox.namespace == run.namespace)
-            .values(state=SandboxState.STOPPING)
-        )
-        db.commit()
+    _set_stopping(skyhaul, run.namespace)
 
     response = visitor.api.sandbox.fault(drone_id, "NACK_NEXT")
 
@@ -128,7 +106,7 @@ def test_an_unknown_action_is_422_and_reaches_nothing(
 ) -> None:
     skyhaul = skyhaul_with_sandboxes
     visitor = skyhaul.new_visitor()
-    (drone_id,) = _running_sandbox(skyhaul, visitor.api).drone_ids
+    (drone_id,) = skyhaul.sandboxes.start_for(visitor.api).drone_ids
 
     response = visitor.api.sandbox.fault(drone_id, "GPS_DRIFT")
 
@@ -143,7 +121,7 @@ def test_six_faults_a_minute_per_sandbox_then_429_and_a_stop_clears_the_counter(
 ) -> None:
     skyhaul = skyhaul_with_sandboxes
     visitor = skyhaul.new_visitor()
-    run = _running_sandbox(skyhaul, visitor.api)
+    run = skyhaul.sandboxes.start_for(visitor.api)
     (drone_id,) = run.drone_ids
 
     for _ in range(FAULTS_A_MINUTE):
@@ -165,7 +143,7 @@ def test_a_sandbox_rename_is_counted_with_its_other_mission_writes_and_ends_429(
 ) -> None:
     skyhaul = skyhaul_with_sandboxes
     visitor = skyhaul.new_visitor()
-    (drone_id,) = _running_sandbox(skyhaul, visitor.api).drone_ids
+    (drone_id,) = skyhaul.sandboxes.start_for(visitor.api).drone_ids
     waypoint = Waypoint(lat=32.07, lon=34.8, altitude_m=30.0)
     planned = visitor.api.missions.create(drone_id, [waypoint], start=False).data.mission
 

@@ -47,4 +47,4 @@ Considered and not chosen:
 - **Keep both kinds of fixture.** It works and shows who acts in the arguments, but leaves two ways to get a user, and the trap.
 - **Small fixtures only** (`database`, `events`). The most usual pytest style, but a fixture cannot follow an app that a test starts itself (`skyhaul_on`).
 
-The cost: the arguments say less, and a person signs in on first use. So a test takes its people on its first line. The rules are in the `api-tests` skill. The folders move over in two PRs, missions first.
+The cost: the arguments say less, and a person signs in on first use. So a test takes its people on its first line. The rules are in the `api-tests` skill. Every folder has moved over, and the role fixtures are gone.

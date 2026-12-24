@@ -45,7 +45,7 @@ def _unique_message() -> str:
     return f"feedback-{uuid.uuid4().hex[:12]}"
 
 
-def _sender(skyhaul: Skyhaul, role: Role) -> SkyhaulApi:
+def _api_of_new_user(skyhaul: Skyhaul, role: Role) -> SkyhaulApi:
     """A new user of ``role``: a visit for a visitor, a sign-in for staff."""
     return skyhaul.new_visitor().api if role is Role.VISITOR else skyhaul.new_actor(role).api
 
@@ -55,7 +55,12 @@ def _rows_in_database(skyhaul: Skyhaul, message: str) -> list[Feedback]:
         return list(db.scalars(select(Feedback).where(Feedback.message.contains(message))))
 
 
-def _newest(skyhaul: Skyhaul) -> uuid.UUID | None:
+def _table_columns(skyhaul: Skyhaul) -> set[str]:
+    with skyhaul.db.session() as db:
+        return {column["name"] for column in inspect(db.get_bind()).get_columns("feedback")}
+
+
+def _newest_feedback_id(skyhaul: Skyhaul) -> uuid.UUID | None:
     with skyhaul.db.session() as db:
         return db.scalar(select(Feedback.id).order_by(Feedback.created_at.desc()).limit(1))
 
@@ -66,7 +71,7 @@ def test_any_role_sends_feedback_and_it_is_stored(
 ) -> None:
     skyhaul, message = skyhaul_with_sandboxes, _unique_message()
 
-    response = _sender(skyhaul, role).feedback.send(
+    response = _api_of_new_user(skyhaul, role).feedback.send(
         {"rating": 4, "message": f"  {message}\nnice  "}
     )
 
@@ -91,16 +96,17 @@ def test_any_role_sends_feedback_and_it_is_stored(
     ],
 )
 def test_invalid_feedback_is_a_422_and_is_not_stored(
-    skyhaul: Skyhaul, dispatcher: SkyhaulApi, body: dict[str, object], field: str
+    skyhaul: Skyhaul, body: dict[str, object], field: str
 ) -> None:
-    before = _newest(skyhaul)
+    dispatcher = skyhaul.dispatcher
+    before = _newest_feedback_id(skyhaul)
 
-    response = dispatcher.feedback.send(body)
+    response = dispatcher.api.feedback.send(body)
 
     assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
     assert response.error == "validation_failed"
     assert field in response.fields
-    assert _newest(skyhaul) == before
+    assert _newest_feedback_id(skyhaul) == before
 
 
 def test_the_row_keeps_the_context_and_nothing_that_identifies_the_sender(
@@ -120,9 +126,7 @@ def test_the_row_keeps_the_context_and_nothing_that_identifies_the_sender(
     assert (row.route, row.app_version, row.copilot_mode, row.sandbox_state) == tuple(
         CONTEXT.values()
     )
-    with skyhaul.db.session() as db:
-        columns = {column["name"] for column in inspect(db.get_bind()).get_columns("feedback")}
-    assert columns == COLUMNS
+    assert _table_columns(skyhaul) == COLUMNS
 
 
 def test_a_user_sends_at_most_three_an_hour(skyhaul_with_sandboxes: SkyhaulWithSandboxes) -> None:
@@ -159,7 +163,7 @@ def test_only_an_admin_may_list_or_delete_feedback(
     skyhaul_with_sandboxes: SkyhaulWithSandboxes, role: Role
 ) -> None:
     skyhaul, message = skyhaul_with_sandboxes, _unique_message()
-    sender = _sender(skyhaul, role)
+    sender = _api_of_new_user(skyhaul, role)
     sent = sender.feedback.send({"message": message}).data
 
     listed = sender.feedback.list()
@@ -172,12 +176,13 @@ def test_only_an_admin_may_list_or_delete_feedback(
     assert len(_rows_in_database(skyhaul, message)) == 1
 
 
-def test_an_admin_lists_and_deletes_feedback(skyhaul: Skyhaul, admin: SkyhaulApi) -> None:
+def test_an_admin_lists_and_deletes_feedback(skyhaul: Skyhaul) -> None:
+    admin = skyhaul.admin
     message = _unique_message()
-    sent = admin.feedback.send({"message": message}).data
+    sent = admin.api.feedback.send({"message": message}).data
 
-    assert sent in admin.feedback.list().data.items
-    assert admin.feedback.delete(sent.id).status_code == HTTPStatus.NO_CONTENT
+    assert sent in admin.api.feedback.list().data.items
+    assert admin.api.feedback.delete(sent.id).status_code == HTTPStatus.NO_CONTENT
 
-    assert admin.feedback.delete(sent.id).status_code == HTTPStatus.NOT_FOUND
+    assert admin.api.feedback.delete(sent.id).status_code == HTTPStatus.NOT_FOUND
     assert _rows_in_database(skyhaul, message) == []

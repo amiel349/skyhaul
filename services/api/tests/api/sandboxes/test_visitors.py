@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import re
 import secrets
-import uuid
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from datetime import timedelta
@@ -18,8 +17,7 @@ from http import HTTPStatus
 
 import pytest
 from api_environment.skyhaul import Skyhaul, SkyhaulWithSandboxes
-from skyhaul_fleet_core.models import AuditEntry, RefreshToken, Role, User
-from sqlalchemy import select
+from skyhaul_fleet_core.models import Role
 
 from tests.client.domains.auth import REFRESH_COOKIE, KeptSession, kept_session
 from tests.client.models import SessionResult, StaffRole
@@ -56,12 +54,6 @@ def _start_visit(
     return visit
 
 
-def _stored_sessions(skyhaul: Skyhaul, user_id: str) -> list[RefreshToken]:
-    with skyhaul.db.session() as db:
-        statement = select(RefreshToken).where(RefreshToken.user_id == uuid.UUID(user_id))
-        return list(db.scalars(statement))
-
-
 def test_a_visit_signs_in_a_new_visitor_with_a_two_hour_cookie(
     skyhaul_with_sandboxes: SkyhaulWithSandboxes,
 ) -> None:
@@ -87,15 +79,10 @@ def test_a_visitor_is_stored_without_a_password_and_audited(
     visit = _start_visit(skyhaul)
     user_id = visit.data.user.id
 
-    with skyhaul.db.session() as db:
-        user = db.get_one(User, uuid.UUID(user_id))
-        (audit,) = db.scalars(
-            select(AuditEntry).where(
-                AuditEntry.action == "auth.visitor", AuditEntry.actor_user_id == user.id
-            )
-        )
+    user = skyhaul.db.user(user_id)
+    (audit,) = skyhaul.db.audit_entries(action="auth.visitor", actor_id=user_id)
     assert (user.role, user.password_hash) == (Role.VISITOR, None)
-    (stored,) = _stored_sessions(skyhaul, user_id)
+    (stored,) = skyhaul.db.stored_sessions(user_id)
     assert stored.expires_at - stored.issued_at == timedelta(seconds=VISIT_S)
     assert audit.outcome == "success"
     refresh_token_logged = kept_session(visit).refresh_token.reveal() in repr(audit.data)
@@ -128,7 +115,7 @@ def test_a_visit_ends_the_session_the_browser_still_holds(
 
     _start_visit(skyhaul, earlier)
 
-    (stored,) = _stored_sessions(skyhaul, login.data.user.id)
+    (stored,) = skyhaul.db.stored_sessions(login.data.user.id)
     assert stored.revoked_at is not None
 
 
@@ -236,7 +223,7 @@ def test_the_user_admin_lists_and_changes_staff_only(
     skyhaul_with_sandboxes: SkyhaulWithSandboxes,
 ) -> None:
     skyhaul = skyhaul_with_sandboxes
-    admin = skyhaul.new_actor(Role.ADMIN)
+    admin = skyhaul.admin
     visitor_id = _start_visit(skyhaul).data.user.id
 
     listed: set[str] = set()
@@ -254,6 +241,5 @@ def test_the_user_admin_lists_and_changes_staff_only(
     deactivated = admin.api.users.deactivate(visitor_id)
     assert deactivated.status_code == HTTPStatus.NOT_FOUND
     assert deactivated.error == "not_found"
-    with skyhaul.db.session() as db:
-        stored = db.get_one(User, uuid.UUID(visitor_id))
+    stored = skyhaul.db.user(visitor_id)
     assert (stored.role, stored.is_active) == (Role.VISITOR, True)
