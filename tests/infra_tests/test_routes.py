@@ -88,20 +88,41 @@ def test_a_simulator_route_is_only_its_path_since_the_client_carries_the_host() 
 
 
 CLIENT = REPOSITORY / "tests" / "client"
+API_LAYERS = tuple(
+    folder.relative_to(REPOSITORY).as_posix()
+    for folder in sorted(REPOSITORY.glob("services/*/tests/api"))
+)
 VERBS = {"_get", "_post", "_patch", "_delete"}
 
 
 def client_calls() -> list[tuple[str, ast.Call]]:
+    """Every place a domain method names a route: ``Request(ROUTE, ...)`` of an operation, and
+    the ``self._get(ROUTE, ...)`` calls of the clients not converted yet."""
     found: list[tuple[str, ast.Call]] = []
     for path in sorted((CLIENT / "domains").glob("*.py")):
         for node in ast.walk(ast.parse(path.read_text())):
-            if (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and node.func.attr in VERBS
-            ):
+            if isinstance(node, ast.Call) and _called(node) in VERBS | {"Request", "_call"}:
                 found.append((path.name, node))
     return found
+
+
+def _called(call: ast.Call) -> str:
+    if isinstance(call.func, ast.Attribute):
+        return call.func.attr
+    return call.func.id if isinstance(call.func, ast.Name) else ""
+
+
+def _parameters(call: ast.Call) -> set[str]:
+    """The path parameters a call gives: the keywords of a ``self._get``, or the keys of a
+    ``Request``'s ``params``, which must be written out so they can be read here."""
+    if _called(call) != "Request":
+        reserved = {"expect", "query", "headers", "body"}
+        return {k.arg for k in call.keywords if k.arg and k.arg not in reserved}
+    for keyword in call.keywords:
+        if keyword.arg == "params":
+            assert isinstance(keyword.value, ast.Dict), f"line {call.lineno}: write params out"
+            return {str(cast(ast.Constant, key).value) for key in keyword.value.keys}
+    return set()
 
 
 def test_the_domain_clients_call_the_api_only_through_routes() -> None:
@@ -115,18 +136,18 @@ def test_the_domain_clients_call_the_api_only_through_routes() -> None:
 
 
 def test_a_domain_call_passes_exactly_the_parameters_of_its_route() -> None:
-    reserved = {"expect", "query", "headers"}
     for name, call in client_calls():
         route = getattr(routes, cast(ast.Name, call.args[0]).id)
-        given = {k.arg for k in call.keywords if k.arg and k.arg not in reserved}
+        given = _parameters(call)
         wanted = set(re.findall(r"\{(\w+)\}", route.path))
         assert given == wanted, f"{name}:{call.lineno} {route.operation_id}: {given} != {wanted}"
-        assert call.func.attr == "_" + route.method.lower(), f"{name}:{call.lineno} verb"  # type: ignore[attr-defined]
+        if _called(call) in VERBS:  # the others take their verb from the route
+            assert _called(call) == "_" + route.method.lower(), f"{name}:{call.lineno} verb"
 
 
 def test_no_test_or_framework_code_spells_an_api_path() -> None:
     spelled = []
-    for folder in ("tests", "tools"):
+    for folder in ("tests", "tools", *API_LAYERS):
         for path in (REPOSITORY / folder).rglob("*.py"):
             relative = path.relative_to(REPOSITORY).as_posix()
             if relative in ALLOWED_PATH_LITERALS or "infra_tests" in relative:
@@ -136,6 +157,7 @@ def test_no_test_or_framework_code_spells_an_api_path() -> None:
                     isinstance(node, ast.Constant)
                     and isinstance(node.value, str)
                     and node.value.startswith("/api/v1")
+                    and (relative, node.value) not in ALLOWED_LITERALS
                 ):
                     spelled.append(f"{relative}:{node.lineno}")
 
@@ -146,4 +168,10 @@ ALLOWED_PATH_LITERALS = {
     "tests/client/routes.py",
     # a path that is deliberately no route of the API
     "tests/client/edge.py",
+}
+ALLOWED_LITERALS = {
+    # the base path the permission matrix removes from a route
+    ("services/api/tests/api/test_permissions.py", "/api/v1"),
+    # the end of the base URL copilot is given for the fleet API
+    ("services/copilot/tests/api/conftest.py", "/api/v1/"),
 }

@@ -1,6 +1,8 @@
 from collections.abc import Mapping, Sequence
+from typing import Any
 
-from tests.client.base import ApiBase
+from tests.client.answer import Request
+from tests.client.base import ApiBase, nothing, operation
 from tests.client.models import GeoPoint, Sandbox
 from tests.client.routes import (
     GET_SANDBOX,
@@ -9,14 +11,12 @@ from tests.client.routes import (
     START_SANDBOX,
     STOP_SANDBOX,
 )
-from tests.client.transport import ApiError
-
-NOT_FOUND = 404
 
 
 class SandboxApi(ApiBase):
     """Start, read or stop the caller's own simulation."""
 
+    @operation
     def start(
         self,
         *,
@@ -25,7 +25,7 @@ class SandboxApi(ApiBase):
         patrols: bool = False,
         challenge_token: str | None = None,
         body: Mapping[str, object] | None = None,
-    ) -> Sandbox:
+    ) -> Request[Sandbox]:
         """Ask the server to allocate a simulation: one drone at each of ``positions``, or
         ``drone_count`` drones at random points, or the server's default with neither.
         ``challenge_token`` is the human check's token. ``body`` is merged over the rest: a
@@ -39,32 +39,37 @@ class SandboxApi(ApiBase):
         if challenge_token is not None:
             sent["challenge_token"] = challenge_token
         sent.update(body or {})
-        return Sandbox.model_validate(self._post(START_SANDBOX, sent, expect=202))
+        return Request(START_SANDBOX, Sandbox.model_validate, frozenset({202}), body=sent)
 
-    def current(self) -> Sandbox | None:
+    @operation
+    def current(self) -> Request[Sandbox | None]:
         """The caller's most recent simulation in any state, or None if there never was one."""
-        try:
-            return Sandbox.model_validate(self._get(GET_SANDBOX))
-        except ApiError as exc:
-            if exc.status != NOT_FOUND:
-                raise
-            return None
+        return Request(GET_SANDBOX, _sandbox_or_none, none_on=frozenset({404}))
 
-    def stop(self) -> Sandbox | None:
+    @operation
+    def stop(self) -> Request[Sandbox | None]:
         """End the caller's live simulation. Idempotent: None (204) when there is none to end,
         the simulation (202) when it is now stopping. Returns at once; the state follows in
         ``current``."""
-        answer = self._delete(STOP_SANDBOX, expect=(202, 204))
-        return None if answer is None else Sandbox.model_validate(answer)
+        return Request(STOP_SANDBOX, _sandbox_or_none, frozenset({202, 204}))
 
-    def fault(self, drone_id: str, action: str) -> None:
+    @operation
+    def fault(self, drone_id: str, action: str) -> Request[None]:
         """A fault (``NACK_NEXT``) for one drone of the caller's own running simulation. The
         202 has no body (the contract defines none)."""
-        body = {"drone_id": drone_id, "action": action}
-        answer = self._post(INJECT_SANDBOX_FAULT, body, expect=202)
-        assert answer is None, "a fault's 202 carried a body"
+        body: dict[str, object] = {"drone_id": drone_id, "action": action}
+        return Request(INJECT_SANDBOX_FAULT, nothing, frozenset({202}), body=body)
 
-    def challenge(self) -> str:
+    @operation
+    def challenge(self) -> Request[str]:
         """The human check's public site key; 404 when the check is off."""
-        site_key: str = self._get(GET_SANDBOX_CHALLENGE)["site_key"]
-        return site_key
+        return Request(GET_SANDBOX_CHALLENGE, _site_key)
+
+
+def _sandbox_or_none(body: Any) -> Sandbox | None:
+    return None if body is None else Sandbox.model_validate(body)
+
+
+def _site_key(body: Any) -> str:
+    site_key: str = body["site_key"]
+    return site_key

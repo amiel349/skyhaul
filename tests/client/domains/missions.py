@@ -1,6 +1,8 @@
 from collections.abc import Sequence
+from typing import Any
 
-from tests.client.base import ApiBase
+from tests.client.answer import Request
+from tests.client.base import ApiBase, operation
 from tests.client.models import Mission, MissionDispatch, MissionEvent, MissionPage, Waypoint
 from tests.client.routes import (
     ABORT_MISSION,
@@ -16,6 +18,7 @@ from tests.client.routes import (
 
 
 class MissionsApi(ApiBase):
+    @operation
     def create(
         self,
         drone_id: str,
@@ -25,7 +28,7 @@ class MissionsApi(ApiBase):
         name: str | None = None,
         idempotency_key: str | None = None,
         expected_flight_state: str | None = None,
-    ) -> Mission:
+    ) -> Request[Mission]:
         """With ``start`` it is launched too: DISPATCHING here, ACTIVE once the drone says. A
         repeat with the same ``idempotency_key`` returns the first mission. With
         ``expected_flight_state`` (``LANDED`` or ``ARMED``) it launches only if the drone is
@@ -40,63 +43,102 @@ class MissionsApi(ApiBase):
         if expected_flight_state is not None:
             body["expected_flight_state"] = expected_flight_state
         headers = None if idempotency_key is None else {"Idempotency-Key": idempotency_key}
-        answer = self._post(CREATE_MISSION, body, expect=201, headers=headers)
-        return MissionDispatch.model_validate(answer).mission
+        return Request(CREATE_MISSION, _dispatched, frozenset({201}), body=body, headers=headers)
 
-    def start(self, mission_id: str) -> Mission:
+    @operation
+    def start(self, mission_id: str) -> Request[Mission]:
         """A PLANNED mission is launched: DISPATCHING here, ACTIVE once the drone says."""
-        answer = self._post(START_MISSION, expect=202, mission_id=mission_id)
-        return MissionDispatch.model_validate(answer).mission
+        return Request(
+            START_MISSION, _dispatched, frozenset({202}), params={"mission_id": mission_id}
+        )
 
-    def rename(self, mission_id: str, name: str | None) -> Mission:
+    @operation
+    def rename(self, mission_id: str, name: str | None) -> Request[Mission]:
         """``None`` clears the name."""
-        answer = self._patch(UPDATE_MISSION, {"name": name}, mission_id=mission_id)
-        return Mission.model_validate(answer)
+        return Request(
+            UPDATE_MISSION,
+            Mission.model_validate,
+            params={"mission_id": mission_id},
+            body={"name": name},
+        )
 
-    def get(self, mission_id: str) -> Mission:
-        return Mission.model_validate(self._get(GET_MISSION, mission_id=mission_id))
+    @operation
+    def get(self, mission_id: str) -> Request[Mission]:
+        return Request(GET_MISSION, Mission.model_validate, params={"mission_id": mission_id})
 
-    def list(self, *, drone_id: str) -> tuple[Mission, ...]:
+    @operation
+    def list(self, *, drone_id: str) -> Request[tuple[Mission, ...]]:
         """The drone's missions, newest first. Always filtered to one drone."""
-        page = self._get(LIST_MISSIONS, query={"drone_id": drone_id, "limit": 200})
-        return tuple(Mission.model_validate(item) for item in page["items"])
+        query: dict[str, str | int] = {"drone_id": drone_id, "limit": 200}
+        return Request(LIST_MISSIONS, _missions, query=query)
 
+    @operation
     def page(
         self, *, drone_id: str | None = None, limit: int | None = None, cursor: str | None = None
-    ) -> MissionPage:
+    ) -> Request[MissionPage]:
         """One page of the missions the caller can see, newest first. Without ``drone_id`` it
         holds every drone's: only a test that owns the whole view (the isolation walk) asks
         for that, as the tests beside it make missions of their own."""
         given = {"drone_id": drone_id, "limit": limit, "cursor": cursor}
         query = {name: value for name, value in given.items() if value is not None}
-        return MissionPage.model_validate(self._get(LIST_MISSIONS, query=query))
+        return Request(LIST_MISSIONS, MissionPage.model_validate, query=query)
 
-    def cancel(self, mission_id: str) -> Mission:
+    @operation
+    def cancel(self, mission_id: str) -> Request[Mission]:
         """A PLANNED mission becomes CANCELLED at once: a finished mission without a flight."""
-        return Mission.model_validate(self._post(CANCEL_MISSION, expect=200, mission_id=mission_id))
+        return Request(CANCEL_MISSION, Mission.model_validate, params={"mission_id": mission_id})
 
+    @operation
     def abort(
         self, mission_id: str, action: str = "RETURN_HOME", *, target: Waypoint | None = None
-    ) -> Mission:
+    ) -> Request[Mission]:
         """Sends the abort command with a destination for GOTO."""
         body: dict[str, object] = {"action": action}
         if target is not None:
             body["target"] = target.model_dump()
-        answer = self._post(ABORT_MISSION, body, expect=202, mission_id=mission_id)
-        return MissionDispatch.model_validate(answer).mission
+        return Request(
+            ABORT_MISSION,
+            _dispatched,
+            frozenset({202}),
+            params={"mission_id": mission_id},
+            body=body,
+        )
 
-    def events(self, mission_id: str, *, limit: int = 200) -> tuple[MissionEvent, ...]:
+    @operation
+    def events(self, mission_id: str, *, limit: int = 200) -> Request[tuple[MissionEvent, ...]]:
         """The mission's history, oldest first, at most ``limit`` events."""
-        page = self._get(LIST_MISSION_EVENTS, query={"limit": limit}, mission_id=mission_id)
-        return tuple(MissionEvent.model_validate(item) for item in page["items"])
+        return Request(
+            LIST_MISSION_EVENTS,
+            _events,
+            params={"mission_id": mission_id},
+            query={"limit": limit},
+        )
 
-    def remove(self, mission_id: str, *, missing_ok: bool = True) -> None:
+    @operation
+    def remove(self, mission_id: str, *, missing_ok: bool = True) -> Request[None]:
         """Soft delete. Already removed counts as done, so a fixture can always clean up;
         ``missing_ok=False`` refuses that (a test of the second delete)."""
-        expect = (204, 404) if missing_ok else 204
-        self._delete(REMOVE_MISSION, expect=expect, mission_id=mission_id)
+        success = frozenset({204, 404} if missing_ok else {204})
+        return Request(REMOVE_MISSION, _ignored, success, params={"mission_id": mission_id})
 
-    def read_removed(self, mission_id: str) -> None:
+    @operation
+    def read_removed(self, mission_id: str) -> Request[None]:
         """Asks for a removed mission, which the server answers with 404 (``ApiError`` for any
         other answer)."""
-        self._get(GET_MISSION, expect=404, mission_id=mission_id)
+        return Request(GET_MISSION, _ignored, frozenset({404}), params={"mission_id": mission_id})
+
+
+def _dispatched(body: Any) -> Mission:
+    return MissionDispatch.model_validate(body).mission
+
+
+def _missions(page: Any) -> tuple[Mission, ...]:
+    return tuple(Mission.model_validate(item) for item in page["items"])
+
+
+def _events(page: Any) -> tuple[MissionEvent, ...]:
+    return tuple(MissionEvent.model_validate(item) for item in page["items"])
+
+
+def _ignored(body: Any) -> None:
+    return None
