@@ -349,3 +349,8 @@ class Feedback(ApiModel):
     message: str | None
     role: str
     context: FeedbackContext
+
+
+class FeedbackPage(ApiModel):
+    items: tuple[Feedback, ...]
+    next_cursor: str | None

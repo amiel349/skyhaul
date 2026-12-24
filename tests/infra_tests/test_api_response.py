@@ -1,0 +1,63 @@
+"""``ApiResponse`` against a fake server: a success has data, a refusal has an error."""
+
+from __future__ import annotations
+
+import httpx
+import pytest
+from pydantic import ValidationError
+
+from tests.client.domains.feedback import FeedbackApi
+from tests.client.framework_log import FrameworkLog
+from tests.client.redaction import Redactor
+from tests.client.transport import HttpTransport, ServerError
+
+FEEDBACK = {
+    "id": "f-1",
+    "created_at": "2026-12-24T10:00:00Z",
+    "rating": 4,
+    "message": "canary",
+    "role": "viewer",
+    "context": {"route": None, "app_version": None, "copilot_mode": None, "sandbox_state": None},
+}
+
+
+def _feedback(status: int, body: object = None) -> FeedbackApi:
+    def server(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(status, json=body) if body is not None else httpx.Response(status)
+
+    client = httpx.Client(base_url="http://stack.test", transport=httpx.MockTransport(server))
+    return FeedbackApi(HttpTransport(client, FrameworkLog(Redactor())))
+
+
+def test_a_success_has_its_status_and_its_validated_data() -> None:
+    response = _feedback(201, FEEDBACK).send({"rating": 4})
+
+    assert (response.status_code, response.error, response.data.rating) == (201, "", 4)
+    assert "canary" not in repr(response)
+
+
+def test_a_refusal_has_its_error_and_fields_and_reading_its_data_fails() -> None:
+    body = {"error": "validation_failed", "detail": "", "fields": {"rating": ["too big"]}}
+
+    response = _feedback(422, body).send({"rating": 6})
+
+    assert (response.status_code, response.error) == (422, "validation_failed")
+    assert response.fields == ("rating",)
+    with pytest.raises(AssertionError, match="no data: 422 validation_failed"):
+        _ = response.data
+
+
+def test_a_success_of_the_wrong_shape_fails_even_when_only_the_status_is_read() -> None:
+    with pytest.raises(ValidationError):
+        _ = _feedback(201, FEEDBACK | {"email": "x"}).send({"rating": 4}).status_code
+
+
+def test_a_response_without_a_body_is_a_success() -> None:
+    assert _feedback(204).delete("f-1").status_code == 204
+
+
+def test_a_500_raises_and_a_503_is_returned() -> None:
+    with pytest.raises(ServerError):
+        _feedback(500, {"error": "internal"}).send({"rating": 4})
+
+    assert _feedback(503, {"error": "busy"}).send({"rating": 4}).status_code == 503

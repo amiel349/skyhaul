@@ -106,31 +106,63 @@ def test_an_unknown_drone_is_404_to_read_and_to_delete(skyhaul: Skyhaul) -> None
         admin.api.drones.remove("no-such-drone")
 
 
-def test_telemetry_history_pages_newest_first_filters_and_404s_an_unknown_drone(
-    skyhaul: Skyhaul,
-) -> None:
+@pytest.mark.parametrize("role", [Role.VIEWER, Role.DISPATCHER, Role.ADMIN])
+def test_every_role_reads_telemetry_newest_first(skyhaul: Skyhaul, role: Role) -> None:
+    drone_id = _drone_with_telemetry(skyhaul, 3)
+
+    response = skyhaul.actor(role).api.drones.telemetry(drone_id)
+
+    assert response.status_code == 200
+    assert [item.payload["i"] for item in response.data.items] == [2, 1, 0]
+
+
+def test_telemetry_has_pages_of_50_without_gaps(skyhaul: Skyhaul) -> None:
     drone_id = _drone_with_telemetry(skyhaul, 60)
-    for role in (Role.DISPATCHER, Role.ADMIN):
-        assert skyhaul.actor(role).api.drones.telemetry(drone_id).items
-    viewer = skyhaul.actor(Role.VIEWER).api.drones
+    drones = skyhaul.actor(Role.VIEWER).api.drones
 
-    first = viewer.telemetry(drone_id)
-    assert first.next_cursor is not None
-    second = viewer.telemetry(drone_id, cursor=first.next_cursor)
-    seen = [item.payload["i"] for item in first.items + second.items]
-    assert seen == list(range(59, -1, -1))  # default page 50, newest first, no gaps
+    first = drones.telemetry(drone_id).data
+    second = drones.telemetry(drone_id, cursor=first.next_cursor).data
+
+    assert (len(first.items), len(second.items)) == (50, 10)
+    assert [item.payload["i"] for item in first.items + second.items] == list(range(59, -1, -1))
     assert second.next_cursor is None
+    assert len(drones.telemetry(drone_id, limit=200).data.items) == 60
 
+
+def test_telemetry_is_filtered_by_type_and_time(skyhaul: Skyhaul) -> None:
+    drone_id = _drone_with_telemetry(skyhaul, 30)
     since, until = ((T0 + timedelta(seconds=s)).isoformat() for s in (10, 20))
-    window = viewer.telemetry(drone_id, kind="POSITION", since=since, until=until)
-    assert [item.payload["i"] for item in window.items] == [19, 17, 15, 13, 11]
-    assert len(viewer.telemetry(drone_id, limit=200).items) == 60
-    with refused(400, "bad_request"):
-        viewer.telemetry(drone_id, limit=201)
-    with refused(400, "bad_request"):
-        viewer.telemetry(drone_id, kind="HEARTBEAT")
-    with refused(404, "not_found"):
-        viewer.telemetry("no-such-drone")
+
+    response = skyhaul.actor(Role.VIEWER).api.drones.telemetry(
+        drone_id, kind="POSITION", since=since, until=until
+    )
+
+    assert [item.payload["i"] for item in response.data.items] == [19, 17, 15, 13, 11]
+
+
+@pytest.mark.parametrize(
+    ("limit", "kind"),
+    [
+        pytest.param(201, None, id="limit over 200"),
+        pytest.param(None, "HEARTBEAT", id="type that is not stored"),
+    ],
+)
+def test_a_bad_telemetry_query_is_a_400(
+    skyhaul: Skyhaul, limit: int | None, kind: str | None
+) -> None:
+    drone_id = _drone_with_telemetry(skyhaul, 1)
+
+    response = skyhaul.actor(Role.VIEWER).api.drones.telemetry(drone_id, limit=limit, kind=kind)
+
+    assert response.status_code == 400
+    assert response.error == "bad_request"
+
+
+def test_telemetry_of_an_unknown_drone_is_a_404(skyhaul: Skyhaul) -> None:
+    response = skyhaul.actor(Role.VIEWER).api.drones.telemetry("no-such-drone")
+
+    assert response.status_code == 404
+    assert response.error == "not_found"
 
 
 def test_the_drone_list_and_detail_carry_the_redis_latest_state(skyhaul: Skyhaul) -> None:

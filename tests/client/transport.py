@@ -18,13 +18,16 @@ from http.cookies import CookieError, SimpleCookie
 from typing import Any, Final, Protocol
 
 import httpx
+from pydantic import BaseModel
 
 from tests.client.answer import Answer
 from tests.client.contract import ApiContract, api_contract
 from tests.client.framework_log import FrameworkLog
 from tests.client.redaction import Secret
+from tests.client.response import ApiResponse, parse
 
 SERVICE_UNAVAILABLE: Final = 503
+SUCCESS: Final = frozenset(range(200, 300))
 CORRELATION_HEADER: Final = "X-Request-ID"
 """The API takes it as the request id and stamps it on the commands the request sends."""
 
@@ -162,6 +165,23 @@ class HttpTransport:
             secret_headers=secret_headers,
         )
         return done.checked()
+
+    def call[T: BaseModel](
+        self,
+        method: str,
+        path: str,
+        model: type[T],
+        *,
+        body: Mapping[str, object] | None = None,
+    ) -> ApiResponse[T]:
+        """One request, its response parsed whatever the status. Only a 5xx raises (a
+        documented 503 does not): it is a bug of the server, never what a test expects."""
+        done = self._exchange(method, path, expect=SUCCESS, body=body)
+        failure = done.failure
+        if isinstance(failure, ServerError) and failure.status != SERVICE_UNAVAILABLE:
+            raise failure
+        response = done.response
+        return parse(response.status_code, self._safe_headers(response), done.data, model)
 
     def answer[T](
         self,

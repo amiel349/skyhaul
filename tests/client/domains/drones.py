@@ -4,6 +4,7 @@ from typing import Any
 from tests.client.answer import Request
 from tests.client.base import ApiBase, nothing, operation
 from tests.client.models import Command, Drone, DronePage, GeoPoint, TelemetryPage
+from tests.client.response import ApiResponse
 from tests.client.routes import (
     CREATE_DRONE,
     DELETE_DRONE,
@@ -43,7 +44,6 @@ class DronesApi(ApiBase):
         headers = {AUTOMATIC_HEADER: "1"} if automatic else None
         return Request(LIST_DRONES, DronePage.model_validate, query=query, headers=headers)
 
-    @operation
     def telemetry(
         self,
         drone_id: str,
@@ -53,16 +53,11 @@ class DronesApi(ApiBase):
         until: str | None = None,
         limit: int | None = None,
         cursor: str | None = None,
-    ) -> Request[TelemetryPage]:
+    ) -> ApiResponse[TelemetryPage]:
         """One page of the drone's stored telemetry, newest first. ``kind`` is the message
         type (``POSITION``); ``since`` and ``until`` are RFC 3339 times, sent as given."""
         query = _query(type=kind, since=since, until=until, limit=limit, cursor=cursor)
-        return Request(
-            LIST_TELEMETRY,
-            TelemetryPage.model_validate,
-            params={"drone_id": drone_id},
-            query=query,
-        )
+        return self._call(LIST_TELEMETRY, TelemetryPage, query=query, drone_id=drone_id)
 
     @operation
     def get(self, drone_id: str) -> Request[Drone]:
