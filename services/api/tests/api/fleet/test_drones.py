@@ -79,7 +79,9 @@ def test_a_removed_drone_is_gone_and_its_id_is_never_reused(
 
     assert admin.drones.remove(drone_id).status_code == 204
 
-    assert viewer.drones.get(drone_id).status_code == 404
+    removed = viewer.drones.get(drone_id)
+    assert removed.status_code == 404
+    assert removed.error == "not_found"
     assert drone_id not in {d.id for d in viewer.drones.list(limit=200).data.items}
     again = admin.drones.register(drone_id, "Test drone", HOME)
     assert again.status_code == 409
@@ -109,16 +111,19 @@ def test_registration_refuses_a_trailing_newline_id_and_lon_180(
     assert field in response.fields
 
 
-def test_an_unknown_drone_is_404_to_read_and_to_delete(
-    admin: SkyhaulApi, viewer: SkyhaulApi
-) -> None:
-    for response in (
-        admin.drones.get("no-such-drone"),
-        viewer.drones.get("no-such-drone"),
-        admin.drones.remove("no-such-drone"),
-    ):
-        assert response.status_code == 404
-        assert response.error == "not_found"
+@pytest.mark.parametrize("role", [Role.VIEWER, Role.ADMIN])
+def test_reading_an_unknown_drone_is_a_404(skyhaul: Skyhaul, role: Role) -> None:
+    response = skyhaul.actor(role).api.drones.get("no-such-drone")
+
+    assert response.status_code == 404
+    assert response.error == "not_found"
+
+
+def test_removing_an_unknown_drone_is_a_404(admin: SkyhaulApi) -> None:
+    response = admin.drones.remove("no-such-drone")
+
+    assert response.status_code == 404
+    assert response.error == "not_found"
 
 
 @pytest.mark.parametrize("role", [Role.VIEWER, Role.DISPATCHER, Role.ADMIN])

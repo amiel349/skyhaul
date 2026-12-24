@@ -202,8 +202,9 @@ def test_a_user_sends_at_most_thirty_commands_a_minute(
     with refused(429, "rate_limited"):
         dispatcher.missions.create(missing, [], start=True)
     # Per user: another dispatcher is not limited.
-    other = skyhaul.actor(Role.DISPATCHER).api
-    assert other.drones.send(missing, "ARM").status_code == 404
+    other = skyhaul.actor(Role.DISPATCHER).api.drones.send(missing, "ARM")
+    assert other.status_code == 404
+    assert other.error == "not_found"
 
 
 def test_the_same_idempotency_key_returns_the_first_command_and_publishes_once(

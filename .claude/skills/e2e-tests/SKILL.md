@@ -125,11 +125,11 @@ class TestCommands:
         dispatcher = skyhaul.dispatcher
         events = skyhaul.events.listen(dispatcher, courier)  # before the action it waits for
 
-        sent = dispatcher.api.drones.send(courier.id, "ARM")
+        sent = dispatcher.api.drones.send(courier.id, "ARM").data
 
         pushed = events.wait_for_command_end(sent)
         assert (pushed.status, pushed.nack_reason) == (CommandStatus.NACKED, "INVALID_STATE")
-        stored = dispatcher.api.commands.get(sent.id)
+        stored = dispatcher.api.commands.get(sent.id).data
         assert (stored.status, stored.nack_reason) == (CommandStatus.NACKED, "INVALID_STATE")
 ```
 
@@ -151,7 +151,7 @@ For what is pushed and has no UI, mostly in API tests. In a UI test, `expect` th
 
 ```python
 events = skyhaul.events.listen(skyhaul.dispatcher, courier)  # first: then act
-sent = skyhaul.dispatcher.api.drones.send(courier.id, "ARM")
+sent = skyhaul.dispatcher.api.drones.send(courier.id, "ARM").data
 
 assert events.wait_for_command_end(sent).status is CommandStatus.ACKED
 ```
@@ -288,7 +288,7 @@ visitor.wait_until_patrolling(first.drone_ids[0])
 
 ```python
 answered = skyhaul.waiter.wait_until(
-    lambda: skyhaul.api.commands.get(sent.id),
+    lambda: skyhaul.api.commands.get(sent.id).data,
     lambda command: command.status in FINAL_COMMAND_STATUSES,
     description=f"the drone's reply to ARM {sent.id}",
 )
@@ -317,8 +317,8 @@ Never CSS classes, tags, structure or XPath. A hook that is missing is the front
 `tests/client` is the one client for every test that sends a request: the API layer (`services/*/tests/api/`) and both E2E suites (ADR 0028). It imports nothing from `tests/infra`, `tests/e2e/ui`, Playwright or a service. The API layer builds its own `skyhaul` fixture in `services/<svc>/tests/api/conftest.py` (served app on `127.0.0.1:0`, actors, its database access, the `broker` listener that reads the commands the app publishes, `skyhaul.listen(actor, drone_id)` for what the app pushes on Socket.IO, and `skyhaul_on(config)` for an app with its own config) and never imports `tests/infra`; E2E points the same client at the stack through its own `skyhaul`. The tests read the same way in both.
 
 1. **No endpoint is written in a test.** A test calls domain methods (`dispatcher.api.missions.create(...)`) and never holds a path, a URL or an HTTP verb. The only path literals outside the route table are the probes in `tests/client/edge.py` (an unknown route, a trailing slash, an oversized body).
-2. **One domain method per route.** A fleet method is an `@operation`: it describes a `Request`, `api.drones.send(...)` gives the result and `api.drones.send.answer(...)` the HTTP answer. Routes and Socket.IO event names are generated from the OpenAPI spec (`operationId`, `x-socketio`) by `make contracts`; a domain method uses the route constant, never a string (`test_routes.py` fails on a path literal, a wrong keyword or a wrong verb). A new endpoint gets its method in the same PR.
-3. **Success returns a model; a refusal raises `ApiError`** with its status, error code, detail, correlation id and response headers (no credential header, values redacted). A negative test asserts the refusal with `with refused(403, "forbidden"):` from `tests.client.refusal` (a 5xx is never a refusal), and passes headers as named parameters (`idempotency_key=`). A method that must send an invalid body takes `body=`; it is added to a domain method when a validation test needs it. A test about the HTTP answer itself (status, headers, error code, fields, cookie names) calls `.answer(...)`: its `.body` raises on a refusal, `.mentions(text)` searches the raw body, and a 5xx other than 503 raises `ServerError` even there.
+2. **One domain method per route.** It returns an `ApiResponse` (rule 3): `return self._call(GET_COMMAND, Command, command_id=command_id)`. Routes and Socket.IO event names are generated from the OpenAPI spec (`operationId`, `x-socketio`) by `make contracts`; a domain method uses the route constant, never a string (`test_routes.py` fails on a path literal, a wrong keyword or a wrong verb). A new endpoint gets its method in the same PR.
+3. **A call returns an `ApiResponse`** (`tests/client/response.py`): `status_code`, `headers`, `error`, `detail`, `fields`, and `data`, the validated model of a success. A test of a refusal asserts them one per line: `assert response.status_code == 422`, `assert response.error == "validation_failed"`. A refusal does not raise, so setup reads `.data` (which fails on a refusal) or asserts the status; `test_responses_are_read.py` fails on a dropped response. A 5xx other than a documented 503 raises `ServerError`, so a rerun cannot hide it. Headers are parameters with a name (`idempotency_key=`), and a method that must send an invalid body takes `body=`. In the API layer the caller is a fixture (`admin`, `dispatcher`, `viewer`); use `skyhaul.actor(role)` for a test parametrized by role or one that needs the user's id. **Being converted:** feedback, drones and commands work this way. The other domains still return the model and raise `ApiError` (`with refused(403, "forbidden"):`, `.answer(...)`) until their PR; write new methods the new way.
 4. **Auth goes through the API.** Staff sign in with `/auth/login`, a visitor starts with `/auth/visitor`. No test mints a token or imports `skyhaul_api.auth`.
 5. **The API layer's limits.** From a service package a test file imports only `create_app`, `Config` and the models as data (`test_layers.py` enforces it); the `skyhaul` fixtures in `conftest.py` also take what starts and stops the app (the lifecycle keys, `stop_realtime`, `stop_sandboxes`), the fakes of the seams (`seam_fakes`: the simulator's control API for `sandbox_control`, a scripted publisher for `publisher`, in `skyhaul_on_script`), the `FakeClock` of the `clock` seam (`skyhaul_with_clock`) and `hash_password` for the users it seeds. A fault is a product seam: a `create_app` argument (`publisher`, `sandbox_control`) or a `Config` value; if the seam is missing, the PR adds it to the product. No `monkeypatch` of production code, no Flask test client, no `app.extensions`. It runs no other Skyhaul service: the command it publishes is read with the `broker` listener, and drone replies are the ingestor's integration tests and E2E's business.
 6. **Expected answers come from the test or from a contract.** The permission matrix reads each route's `x-permission` and the roles' `x-role-permissions` from the checked-in OpenAPI spec, never `has_permission`.
@@ -529,31 +529,22 @@ self.missions = MissionsPanel(
 
 ### API domain client method
 
-One class per domain in `tests/client/domains/`, added to `SkyhaulApi` in `tests/client/client.py`. Response models are in `tests/client/models.py`, with only the fields tests read. A list is always filtered to the test's own data. A method names a route constant of `tests/client/routes.py` (generated by `make contracts`), never a path: path parameters go in `params=` with the keys written out (`test_routes.py` reads them), a query in `query=`. `success` is `{200}` unless given.
+One class per domain in `tests/client/domains/`, added to `SkyhaulApi` in `tests/client/client.py`. Response models are in `tests/client/models.py`, with only the fields tests read. A list is always filtered to the test's own data. A method names a route constant of `tests/client/routes.py` (generated by `make contracts`), never a path: path parameters are keywords (`test_routes.py` checks them), a query goes in `query=`. A list returns the page model (`.data.items`), and a response without a body is `NoContent`.
 
 ```python
-from typing import Any
-
-from tests.client.answer import Request
-from tests.client.base import ApiBase, operation
-from tests.client.models import Mission
-from tests.client.routes import GET_MISSION, LIST_MISSIONS
+from tests.client.base import ApiBase
+from tests.client.models import Command, CommandPage
+from tests.client.response import ApiResponse
+from tests.client.routes import LIST_DRONE_COMMANDS, SEND_COMMAND
 
 
-class MissionsApi(ApiBase):
-    @operation
-    def get(self, mission_id: str) -> Request[Mission]:
-        return Request(GET_MISSION, Mission.model_validate, params={"mission_id": mission_id})
+class DronesApi(ApiBase):
+    def send(self, drone_id: str, command_type: str) -> ApiResponse[Command]:
+        return self._call(SEND_COMMAND, Command, body={"type": command_type}, drone_id=drone_id)
 
-    @operation
-    def list(self, *, drone_id: str) -> Request[tuple[Mission, ...]]:
-        """The drone's missions, newest first. Always filtered to one drone."""
-        query: dict[str, str | int] = {"drone_id": drone_id, "limit": 200}
-        return Request(LIST_MISSIONS, _missions, query=query)
-
-
-def _missions(page: Any) -> tuple[Mission, ...]:
-    return tuple(Mission.model_validate(item) for item in page["items"])
+    def commands(self, drone_id: str) -> ApiResponse[CommandPage]:
+        """The drone's commands, newest first."""
+        return self._call(LIST_DRONE_COMMANDS, CommandPage, drone_id=drone_id)
 ```
 
 ### Named database query

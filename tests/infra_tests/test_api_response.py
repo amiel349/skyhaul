@@ -21,12 +21,12 @@ FEEDBACK = {
 }
 
 
-def _feedback(status: int, body: object = None) -> FeedbackApi:
+def _feedback(status: int, body: object = None, redactor: Redactor | None = None) -> FeedbackApi:
     def server(_: httpx.Request) -> httpx.Response:
         return httpx.Response(status, json=body) if body is not None else httpx.Response(status)
 
     client = httpx.Client(base_url="http://stack.test", transport=httpx.MockTransport(server))
-    return FeedbackApi(HttpTransport(client, FrameworkLog(Redactor())))
+    return FeedbackApi(HttpTransport(client, FrameworkLog(redactor or Redactor())))
 
 
 def test_a_success_has_its_status_and_its_validated_data() -> None:
@@ -48,6 +48,18 @@ def test_a_refusal_has_its_error_and_fields_and_reading_its_data_fails() -> None
     assert response.fields == ("rating",)
     with pytest.raises(AssertionError, match=r"refused.*422.*validation_failed"):
         _ = response.data
+
+
+def test_a_refusal_has_the_apis_message_with_secrets_masked() -> None:
+    redactor = Redactor()
+    redactor.secret("canary-password")
+    body = {"error": "bad_request", "detail": "No canary-password here."}
+
+    response = _feedback(400, body, redactor).send({"rating": 4})
+
+    assert response.detail.startswith("No ")
+    assert response.detail.endswith(" here.")
+    assert "canary-password" not in repr(response)
 
 
 def test_a_success_of_the_wrong_shape_fails_even_when_only_the_status_is_read() -> None:
