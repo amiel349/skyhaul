@@ -159,20 +159,22 @@ def test_every_role_but_admin_is_refused_with_403(
 # The command log.
 
 
-def test_the_command_log_is_newest_first_and_pages_by_cursor(admin: SkyhaulApi, rows: Rows) -> None:
+def test_the_command_log_is_newest_first_and_pages_by_cursor(skyhaul: Skyhaul, rows: Rows) -> None:
+    admin = skyhaul.admin
     seeded = rows.drone()
     old, middle, new = (rows.command(seeded, at(s)) for s in (0, 1, 2))
 
-    first = admin.logs.commands(drone_id=seeded.drone, limit=2).data
-    rest = admin.logs.commands(drone_id=seeded.drone, limit=2, cursor=first.next_cursor).data
+    first = admin.api.logs.commands(drone_id=seeded.drone, limit=2).data
+    rest = admin.api.logs.commands(drone_id=seeded.drone, limit=2, cursor=first.next_cursor).data
 
     assert [item.id for item in first.items] == [new, middle]
     assert ([item.id for item in rest.items], rest.next_cursor) == ([old], None)
 
 
 def test_a_command_log_entry_is_the_contract_entry_with_namespace_and_duration(
-    admin: SkyhaulApi, rows: Rows
+    skyhaul: Skyhaul, rows: Rows
 ) -> None:
+    admin = skyhaul.admin
     seeded = rows.drone()
     rows.command(
         seeded,
@@ -186,7 +188,7 @@ def test_a_command_log_entry_is_the_contract_entry_with_namespace_and_duration(
     )
 
     # The page's model allows no field the contract does not name, a payload included.
-    (entry,) = admin.logs.commands(drone_id=seeded.drone).data.items
+    (entry,) = admin.api.logs.commands(drone_id=seeded.drone).data.items
 
     assert entry.namespace == seeded.namespace
     assert (entry.status.value, entry.nack_reason) == ("NACKED", "OUT_OF_BOUNDS")
@@ -206,8 +208,9 @@ COMMAND_FILTERS: list[tuple[str, dict[str, str], list[int]]] = [
     ("case", "query", "expected"), COMMAND_FILTERS, ids=[c[0] for c in COMMAND_FILTERS]
 )
 def test_the_command_log_narrows_by_each_filter(
-    admin: SkyhaulApi, rows: Rows, case: str, query: dict[str, str], expected: list[int]
+    skyhaul: Skyhaul, rows: Rows, case: str, query: dict[str, str], expected: list[int]
 ) -> None:
+    admin = skyhaul.admin
     seeded = rows.drone()
     made = [
         rows.command(seeded, at(0)),
@@ -215,17 +218,18 @@ def test_the_command_log_narrows_by_each_filter(
         rows.command(seeded, at(2), status=CommandStatus.ACKED),
     ]
 
-    found = _listed_ids(admin, "commands", drone_id=seeded.drone, **query)
+    found = _listed_ids(admin.api, "commands", drone_id=seeded.drone, **query)
 
     assert found == [made[i] for i in expected], case
 
 
-def test_the_command_log_narrows_by_drone(admin: SkyhaulApi, rows: Rows) -> None:
+def test_the_command_log_narrows_by_drone(skyhaul: Skyhaul, rows: Rows) -> None:
+    admin = skyhaul.admin
     mine, other = rows.drone(), rows.drone()
     wanted = rows.command(mine, at(0))
     rows.command(other, at(0))
 
-    assert _listed_ids(admin, "commands", drone_id=mine.drone) == [wanted]
+    assert _listed_ids(admin.api, "commands", drone_id=mine.drone) == [wanted]
 
 
 BAD_QUERIES: list[tuple[Which, dict[str, Query]]] = [
@@ -247,9 +251,10 @@ BAD_QUERIES: list[tuple[Which, dict[str, Query]]] = [
     ("which", "query"), BAD_QUERIES, ids=[f"{w}-{next(iter(q))}" for w, q in BAD_QUERIES]
 )
 def test_a_bad_query_value_is_a_400_that_does_not_echo_it(
-    admin: SkyhaulApi, which: Which, query: dict[str, Query]
+    skyhaul: Skyhaul, which: Which, query: dict[str, Query]
 ) -> None:
-    response = _read_log(admin, which, **query)
+    admin = skyhaul.admin
+    response = _read_log(admin.api, which, **query)
 
     assert response.status_code == HTTPStatus.BAD_REQUEST
     assert response.error in {"bad_request", "bad_cursor"}
@@ -260,16 +265,18 @@ def test_a_bad_query_value_is_a_400_that_does_not_echo_it(
 @pytest.mark.parametrize("limit", [0, 201])
 @pytest.mark.parametrize("which", LISTS)
 def test_a_limit_outside_1_to_200_is_400_as_on_alerts(
-    admin: SkyhaulApi, which: Which, limit: int
+    skyhaul: Skyhaul, which: Which, limit: int
 ) -> None:
-    response = _read_log(admin, which, limit=limit)
+    admin = skyhaul.admin
+    response = _read_log(admin.api, which, limit=limit)
 
     assert response.status_code == HTTPStatus.BAD_REQUEST
     assert response.error == "bad_request"
 
 
 @pytest.mark.parametrize("which", LISTS)
-def test_since_after_until_is_an_empty_page(admin: SkyhaulApi, rows: Rows, which: Which) -> None:
+def test_since_after_until_is_an_empty_page(skyhaul: Skyhaul, rows: Rows, which: Which) -> None:
+    admin = skyhaul.admin
     seeded = rows.drone()
     rows.command(seeded, at(1))
     rows.event(rows.mission(seeded), at(1))
@@ -279,7 +286,7 @@ def test_since_after_until_is_an_empty_page(admin: SkyhaulApi, rows: Rows, which
         "until": at(0).isoformat(),
     }
 
-    page = _read_log(admin, which, **query).data
+    page = _read_log(admin.api, which, **query).data
 
     assert page.items == ()
     assert page.next_cursor is None
@@ -289,44 +296,46 @@ OTHER: dict[Which, Which] = {"commands": "mission_events", "mission_events": "co
 
 
 @pytest.mark.parametrize("which", LISTS)
-def test_a_cursor_of_the_other_log_is_400(admin: SkyhaulApi, rows: Rows, which: Which) -> None:
+def test_a_cursor_of_the_other_log_is_400(skyhaul: Skyhaul, rows: Rows, which: Which) -> None:
+    admin = skyhaul.admin
     seeded = rows.drone()
     mission = rows.mission(seeded)
     for second in (0, 1):
         rows.command(seeded, at(second))
         rows.event(mission, at(second))
-    cursor = _read_log(admin, OTHER[which], drone_id=seeded.drone, limit=1).data.next_cursor
+    cursor = _read_log(admin.api, OTHER[which], drone_id=seeded.drone, limit=1).data.next_cursor
 
-    response = _read_log(admin, which, cursor=cursor)
+    response = _read_log(admin.api, which, cursor=cursor)
 
     assert response.status_code == HTTPStatus.BAD_REQUEST
     assert response.error == "bad_cursor"
 
 
 def test_commands_with_the_same_timestamp_page_by_id_across_the_boundary(
-    admin: SkyhaulApi, rows: Rows
+    skyhaul: Skyhaul, rows: Rows
 ) -> None:
+    admin = skyhaul.admin
     seeded = rows.drone()
     made = [uuid.UUID(rows.command(seeded, at(0))) for _ in range(3)]
     expected = [str(i) for i in sorted(made, reverse=True)]  # Postgres orders uuids as bytes
 
-    first = admin.logs.commands(drone_id=seeded.drone, limit=2).data
-    rest = admin.logs.commands(drone_id=seeded.drone, limit=2, cursor=first.next_cursor).data
+    first = admin.api.logs.commands(drone_id=seeded.drone, limit=2).data
+    rest = admin.api.logs.commands(drone_id=seeded.drone, limit=2, cursor=first.next_cursor).data
 
     assert [item.id for item in first.items + rest.items] == expected
     assert rest.next_cursor is None
 
 
-def test_a_removed_missions_commands_stay_in_the_command_log(
-    dispatcher: SkyhaulApi, admin: SkyhaulApi, rows: Rows
-) -> None:
+def test_a_removed_missions_commands_stay_in_the_command_log(skyhaul: Skyhaul, rows: Rows) -> None:
+    dispatcher = skyhaul.dispatcher
+    admin = skyhaul.admin
     seeded = rows.drone()
     mission = rows.mission(seeded)
     command = rows.command(seeded, at(0), mission_id=uuid.UUID(mission))
 
-    assert dispatcher.missions.remove(mission).status_code == HTTPStatus.NO_CONTENT
+    assert dispatcher.api.missions.remove(mission).status_code == HTTPStatus.NO_CONTENT
 
-    (entry,) = admin.logs.commands(drone_id=seeded.drone).data.items
+    (entry,) = admin.api.logs.commands(drone_id=seeded.drone).data.items
     assert (entry.id, entry.mission_id) == (command, mission)
 
 
@@ -334,40 +343,43 @@ def test_a_removed_missions_commands_stay_in_the_command_log(
 
 
 def test_the_mission_event_log_is_newest_first_and_pages_by_cursor(
-    admin: SkyhaulApi, rows: Rows
+    skyhaul: Skyhaul, rows: Rows
 ) -> None:
+    admin = skyhaul.admin
     mission = rows.mission(rows.drone())
     old, middle, new = (rows.event(mission, at(s)) for s in (0, 1, 2))
 
-    first = admin.logs.mission_events(mission_id=mission, limit=2).data
-    rest = admin.logs.mission_events(mission_id=mission, limit=2, cursor=first.next_cursor).data
+    first = admin.api.logs.mission_events(mission_id=mission, limit=2).data
+    rest = admin.api.logs.mission_events(mission_id=mission, limit=2, cursor=first.next_cursor).data
 
     assert [item.id for item in first.items] == [new, middle]
     assert ([item.id for item in rest.items], rest.next_cursor) == ([old], None)
 
 
 def test_events_with_the_same_timestamp_page_by_id_across_the_boundary(
-    admin: SkyhaulApi, rows: Rows
+    skyhaul: Skyhaul, rows: Rows
 ) -> None:
+    admin = skyhaul.admin
     mission = rows.mission(rows.drone())
     made = [rows.event(mission, at(0)) for _ in range(3)]
 
-    first = admin.logs.mission_events(mission_id=mission, limit=2).data
-    rest = admin.logs.mission_events(mission_id=mission, limit=2, cursor=first.next_cursor).data
+    first = admin.api.logs.mission_events(mission_id=mission, limit=2).data
+    rest = admin.api.logs.mission_events(mission_id=mission, limit=2, cursor=first.next_cursor).data
 
     assert [item.id for item in first.items + rest.items] == sorted(made, reverse=True)
     assert rest.next_cursor is None
 
 
 def test_a_mission_event_entry_carries_its_missions_name_drone_and_namespace(
-    admin: SkyhaulApi, rows: Rows
+    skyhaul: Skyhaul, rows: Rows
 ) -> None:
+    admin = skyhaul.admin
     seeded = rows.drone()
     mission = rows.mission(seeded, name="Harbour run")
     rows.event(mission, at(0), kind="created")
 
     # The page's model allows no field the contract does not name.
-    (entry,) = admin.logs.mission_events(mission_id=mission).data.items
+    (entry,) = admin.api.logs.mission_events(mission_id=mission).data.items
 
     assert (entry.mission_name, entry.drone_id, entry.namespace, entry.kind) == (
         "Harbour run",
@@ -390,8 +402,9 @@ EVENT_FILTERS: list[tuple[str, dict[str, str], list[int]]] = [
     ("case", "query", "expected"), EVENT_FILTERS, ids=[c[0] for c in EVENT_FILTERS]
 )
 def test_the_mission_event_log_narrows_by_each_filter(
-    admin: SkyhaulApi, rows: Rows, case: str, query: dict[str, str], expected: list[int]
+    skyhaul: Skyhaul, rows: Rows, case: str, query: dict[str, str], expected: list[int]
 ) -> None:
+    admin = skyhaul.admin
     seeded = rows.drone()
     mission = rows.mission(seeded)
     events = [
@@ -400,39 +413,41 @@ def test_the_mission_event_log_narrows_by_each_filter(
         rows.event(mission, at(2)),
     ]
 
-    found = _listed_ids(admin, "mission_events", drone_id=seeded.drone, **query)
+    found = _listed_ids(admin.api, "mission_events", drone_id=seeded.drone, **query)
 
     assert found == [events[i] for i in expected], case
 
 
-def test_the_mission_event_log_narrows_by_mission(admin: SkyhaulApi, rows: Rows) -> None:
+def test_the_mission_event_log_narrows_by_mission(skyhaul: Skyhaul, rows: Rows) -> None:
+    admin = skyhaul.admin
     seeded = rows.drone()
     mission, other = rows.mission(seeded), rows.mission(seeded)
     wanted = rows.event(mission, at(0))
     rows.event(other, at(0))
 
-    assert _listed_ids(admin, "mission_events", mission_id=mission) == [wanted]
+    assert _listed_ids(admin.api, "mission_events", mission_id=mission) == [wanted]
 
 
-def test_the_mission_event_log_narrows_by_drone(admin: SkyhaulApi, rows: Rows) -> None:
+def test_the_mission_event_log_narrows_by_drone(skyhaul: Skyhaul, rows: Rows) -> None:
+    admin = skyhaul.admin
     mine, other = rows.drone(), rows.drone()
     wanted = rows.event(rows.mission(mine), at(0))
     rows.event(rows.mission(other), at(0))
 
-    assert _listed_ids(admin, "mission_events", drone_id=mine.drone) == [wanted]
+    assert _listed_ids(admin.api, "mission_events", drone_id=mine.drone) == [wanted]
 
 
-def test_events_of_a_removed_mission_are_never_listed(
-    dispatcher: SkyhaulApi, admin: SkyhaulApi, rows: Rows
-) -> None:
+def test_events_of_a_removed_mission_are_never_listed(skyhaul: Skyhaul, rows: Rows) -> None:
+    dispatcher = skyhaul.dispatcher
+    admin = skyhaul.admin
     seeded = rows.drone()
     kept, removed = rows.mission(seeded), rows.mission(seeded)
     wanted = rows.event(kept, at(0))
     rows.event(removed, at(1))
 
-    assert dispatcher.missions.remove(removed).status_code == HTTPStatus.NO_CONTENT
+    assert dispatcher.api.missions.remove(removed).status_code == HTTPStatus.NO_CONTENT
 
-    assert _listed_ids(admin, "mission_events", drone_id=seeded.drone) == [wanted]
+    assert _listed_ids(admin.api, "mission_events", drone_id=seeded.drone) == [wanted]
 
 
 # Namespaces.
@@ -442,7 +457,7 @@ def test_events_of_a_removed_mission_are_never_listed(
 def own_sandbox(skyhaul: Skyhaul) -> Iterator[tuple[SkyhaulApi, str]]:
     """An admin with a RUNNING sandbox row of their own (no simulator: only tenancy reads
     it), stopped again after the test."""
-    admin = skyhaul.new_actor(Role.ADMIN)
+    admin = skyhaul.admin
     namespace = skyhaul.seed.add_sandbox(admin.user.id, SandboxState.RUNNING).namespace
     yield admin.api, namespace
     with skyhaul.db.session() as db:
@@ -465,14 +480,15 @@ def test_an_admin_sees_their_own_sandbox_in_both_logs(
 
 
 def test_another_users_sandbox_matches_nothing_even_when_asked_for_by_name(
-    skyhaul: Skyhaul, admin: SkyhaulApi, rows: Rows
+    skyhaul: Skyhaul, rows: Rows
 ) -> None:
+    admin = skyhaul.admin
     # A sandbox namespace whose row names someone else as owner: not the admin's.
-    other = skyhaul.seed.add_sandbox(skyhaul.new_actor(Role.VIEWER).user.id, SandboxState.STOPPED)
+    other = skyhaul.seed.add_sandbox(skyhaul.viewer.user.id, SandboxState.STOPPED)
     seeded = rows.drone(other.namespace)
     rows.command(seeded, at(0))
     mission = rows.mission(seeded)
     rows.event(mission, at(0))
 
-    assert _listed_ids(admin, "commands", drone_id=seeded.drone) == []
-    assert _listed_ids(admin, "mission_events", mission_id=mission) == []
+    assert _listed_ids(admin.api, "commands", drone_id=seeded.drone) == []
+    assert _listed_ids(admin.api, "mission_events", mission_id=mission) == []

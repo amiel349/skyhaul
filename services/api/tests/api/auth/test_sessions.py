@@ -15,10 +15,9 @@ from http import HTTPStatus
 
 import pytest
 from api_environment.skyhaul import Skyhaul, SkyhaulWithClock
-from skyhaul_fleet_core.models import AuditEntry, RefreshToken, Role, User
-from sqlalchemy import func, select, update
+from skyhaul_fleet_core.models import RefreshToken, Role
+from sqlalchemy import update
 
-from tests.client.client import SkyhaulApi
 from tests.client.domains.auth import CSRF_COOKIE, REFRESH_COOKIE, KeptSession, kept_session
 from tests.client.models import SessionResult
 from tests.client.redaction import Secret
@@ -68,25 +67,17 @@ def _revealed_body(response: ApiResponse[SessionResult]) -> str:
     return f"{data.model_dump_json()} {tokens}"
 
 
+def _set_to_a_second_ago(skyhaul: Skyhaul, user_id: str, column: str) -> None:
+    """Set a time of the user's stored sessions (``expires_at``, ``revoked_at``) to the past."""
+    a_second_ago = datetime.now(UTC) - timedelta(seconds=1)
+    with skyhaul.db.session() as db:
+        of_the_user = update(RefreshToken).where(RefreshToken.user_id == uuid.UUID(user_id))
+        db.execute(of_the_user.values({column: a_second_ago}))
+        db.commit()
+
+
 def _with_csrf(session: KeptSession, csrf: str) -> KeptSession:
     return KeptSession(session.refresh_token, Secret(csrf))
-
-
-def _stored_sessions(skyhaul: Skyhaul, user_id: str) -> list[RefreshToken]:
-    with skyhaul.db.session() as db:
-        statement = select(RefreshToken).where(RefreshToken.user_id == uuid.UUID(user_id))
-        return list(db.scalars(statement))
-
-
-def _last_audit_id(skyhaul: Skyhaul) -> int:
-    with skyhaul.db.session() as db:
-        return db.scalar(select(func.coalesce(func.max(AuditEntry.id), 0))) or 0
-
-
-def _audit_since(skyhaul: Skyhaul, first_id: int) -> list[AuditEntry]:
-    with skyhaul.db.session() as db:
-        statement = select(AuditEntry).where(AuditEntry.id > first_id).order_by(AuditEntry.id)
-        return list(db.scalars(statement))
 
 
 def test_a_sign_in_sets_the_refresh_and_csrf_cookies(skyhaul: Skyhaul) -> None:
@@ -133,9 +124,8 @@ def test_a_refresh_gives_a_working_token_and_new_cookies(skyhaul: Skyhaul) -> No
     assert skyhaul.sessions.acting_with(token).users.me().data == login.data.user
 
 
-def test_a_refresh_token_used_twice_within_the_grace_window_is_409(
-    skyhaul: Skyhaul, anonymous: SkyhaulApi
-) -> None:
+def test_a_refresh_token_used_twice_within_the_grace_window_is_409(skyhaul: Skyhaul) -> None:
+    anonymous = skyhaul.anonymous_api
     session = kept_session(_sign_in_new_user(skyhaul))
     _refresh(skyhaul, session)
 
@@ -156,26 +146,27 @@ def test_a_replay_after_the_grace_window_revokes_every_token_of_the_session(
     stolen = kept_session(login)
     current = kept_session(_refresh(skyhaul, stolen))
     skyhaul.clock.advance(GRACE_S + 1)
-    first_id = _last_audit_id(skyhaul)
+    first_id = skyhaul.db.last_audit_id()
     anonymous = skyhaul.sessions.anonymous()
 
     replay = anonymous.auth.refresh(stolen)
 
     assert replay.status_code == HTTPStatus.UNAUTHORIZED
     assert replay.error == "session_invalid"
-    assert all(row.revoked_at is not None for row in _stored_sessions(skyhaul, user_id))
+    assert all(row.revoked_at is not None for row in skyhaul.db.stored_sessions(user_id))
     # The session's current token is dead too.
     refreshed = anonymous.auth.refresh(current)
     assert refreshed.status_code == HTTPStatus.UNAUTHORIZED
     assert refreshed.error == "session_invalid"
-    reuse = [e for e in _audit_since(skyhaul, first_id) if e.action == "auth.refresh.reuse"]
+    reuse = skyhaul.db.audit_entries(action="auth.refresh.reuse", after_id=first_id)
     assert [(e.outcome, str(e.actor_user_id)) for e in reuse] == [("denied", user_id)]
 
 
 @pytest.mark.parametrize("csrf", ["", "x" * 43], ids=["missing", "wrong"])
 def test_a_refresh_with_a_missing_or_wrong_csrf_token_is_403_and_spends_nothing(
-    skyhaul: Skyhaul, anonymous: SkyhaulApi, csrf: str
+    skyhaul: Skyhaul, csrf: str
 ) -> None:
+    anonymous = skyhaul.anonymous_api
     login = _sign_in_new_user(skyhaul)
     session = kept_session(login)
 
@@ -183,7 +174,7 @@ def test_a_refresh_with_a_missing_or_wrong_csrf_token_is_403_and_spends_nothing(
 
     assert response.status_code == HTTPStatus.FORBIDDEN
     assert response.error == "csrf_failed"
-    (stored,) = _stored_sessions(skyhaul, login.data.user.id)
+    (stored,) = skyhaul.db.stored_sessions(login.data.user.id)
     assert stored.used_at is None
     assert anonymous.auth.refresh(session).status_code == HTTPStatus.OK
 
@@ -207,8 +198,9 @@ def test_an_access_token_stops_working_when_the_apps_clock_passes_its_expiry(
 
 @pytest.mark.parametrize("refresh_token", ["", "never-issued"], ids=["missing", "unknown"])
 def test_a_missing_or_unknown_cookie_is_401_and_clears_both_cookies(
-    skyhaul: Skyhaul, anonymous: SkyhaulApi, refresh_token: str
+    skyhaul: Skyhaul, refresh_token: str
 ) -> None:
+    anonymous = skyhaul.anonymous_api
     session = kept_session(_sign_in_new_user(skyhaul))
 
     response = anonymous.auth.refresh(KeptSession(Secret(refresh_token), session.csrf_token))
@@ -220,15 +212,11 @@ def test_a_missing_or_unknown_cookie_is_401_and_clears_both_cookies(
 
 @pytest.mark.parametrize("column", ["expires_at", "revoked_at"])
 def test_an_expired_or_revoked_session_is_401_and_clears_both_cookies(
-    skyhaul: Skyhaul, anonymous: SkyhaulApi, column: str
+    skyhaul: Skyhaul, column: str
 ) -> None:
+    anonymous = skyhaul.anonymous_api
     login = _sign_in_new_user(skyhaul)
-    user_id = uuid.UUID(login.data.user.id)
-    a_second_ago = datetime.now(UTC) - timedelta(seconds=1)
-    with skyhaul.db.session() as db:
-        of_the_user = update(RefreshToken).where(RefreshToken.user_id == user_id)
-        db.execute(of_the_user.values({column: a_second_ago}))
-        db.commit()
+    _set_to_a_second_ago(skyhaul, login.data.user.id, column)
 
     response = anonymous.auth.refresh(kept_session(login))
 
@@ -237,26 +225,22 @@ def test_an_expired_or_revoked_session_is_401_and_clears_both_cookies(
     assert response.cleared_cookies == {REFRESH_COOKIE, CSRF_COOKIE}
 
 
-def test_a_refresh_of_an_inactive_user_is_401_and_revokes_the_session(
-    skyhaul: Skyhaul, anonymous: SkyhaulApi
-) -> None:
+def test_a_refresh_of_an_inactive_user_is_401_and_revokes_the_session(skyhaul: Skyhaul) -> None:
+    anonymous = skyhaul.anonymous_api
     login = _sign_in_new_user(skyhaul)
     user_id = login.data.user.id
-    with skyhaul.db.session() as db:
-        db.get_one(User, uuid.UUID(user_id)).is_active = False
-        db.commit()
+    skyhaul.db.update_user(user_id, is_active=False)
 
     response = anonymous.auth.refresh(kept_session(login))
 
     assert response.status_code == HTTPStatus.UNAUTHORIZED
     assert response.error == "session_invalid"
     assert response.cleared_cookies == {REFRESH_COOKIE, CSRF_COOKIE}
-    assert all(row.revoked_at is not None for row in _stored_sessions(skyhaul, user_id))
+    assert all(row.revoked_at is not None for row in skyhaul.db.stored_sessions(user_id))
 
 
-def test_a_sign_out_ends_the_session_and_clears_both_cookies(
-    skyhaul: Skyhaul, anonymous: SkyhaulApi
-) -> None:
+def test_a_sign_out_ends_the_session_and_clears_both_cookies(skyhaul: Skyhaul) -> None:
+    anonymous = skyhaul.anonymous_api
     login = _sign_in_new_user(skyhaul)
     session = kept_session(login)
 
@@ -264,16 +248,15 @@ def test_a_sign_out_ends_the_session_and_clears_both_cookies(
 
     assert response.status_code == HTTPStatus.NO_CONTENT
     assert response.cleared_cookies == {REFRESH_COOKIE, CSRF_COOKIE}
-    (stored,) = _stored_sessions(skyhaul, login.data.user.id)
+    (stored,) = skyhaul.db.stored_sessions(login.data.user.id)
     assert stored.revoked_at is not None
     refreshed = anonymous.auth.refresh(session)
     assert refreshed.status_code == HTTPStatus.UNAUTHORIZED
     assert refreshed.error == "session_invalid"
 
 
-def test_a_sign_out_can_be_repeated_also_without_the_refresh_cookie(
-    skyhaul: Skyhaul, anonymous: SkyhaulApi
-) -> None:
+def test_a_sign_out_can_be_repeated_also_without_the_refresh_cookie(skyhaul: Skyhaul) -> None:
+    anonymous = skyhaul.anonymous_api
     session = kept_session(_sign_in_new_user(skyhaul))
     assert anonymous.auth.logout(session).status_code == HTTPStatus.NO_CONTENT
 
@@ -287,21 +270,23 @@ def test_a_sign_out_can_be_repeated_also_without_the_refresh_cookie(
 
 
 def test_a_sign_out_with_a_wrong_csrf_token_is_403_and_the_session_lives_on(
-    skyhaul: Skyhaul, anonymous: SkyhaulApi
+    skyhaul: Skyhaul,
 ) -> None:
+    anonymous = skyhaul.anonymous_api
     login = _sign_in_new_user(skyhaul)
 
     response = anonymous.auth.logout(_with_csrf(kept_session(login), "y" * 43))
 
     assert response.status_code == HTTPStatus.FORBIDDEN
     assert response.error == "csrf_failed"
-    (stored,) = _stored_sessions(skyhaul, login.data.user.id)
+    (stored,) = skyhaul.db.stored_sessions(login.data.user.id)
     assert stored.revoked_at is None
 
 
 def test_refresh_and_sign_out_each_answer_429_after_30_calls_a_minute_from_one_address(
-    anonymous: SkyhaulApi,
+    skyhaul: Skyhaul,
 ) -> None:
+    anonymous = skyhaul.anonymous_api
     for _ in range(SESSION_LIMIT):
         refused = anonymous.auth.refresh(NO_SESSION)
         assert refused.status_code == HTTPStatus.UNAUTHORIZED
@@ -321,10 +306,9 @@ def test_refresh_and_sign_out_each_answer_429_after_30_calls_a_minute_from_one_a
     assert int(logout.headers["retry-after"]) > 0
 
 
-def test_no_audit_entry_holds_a_token_a_csrf_token_or_a_cookie_header(
-    skyhaul: Skyhaul, anonymous: SkyhaulApi
-) -> None:
-    first_id = _last_audit_id(skyhaul)
+def test_no_audit_entry_holds_a_token_a_csrf_token_or_a_cookie_header(skyhaul: Skyhaul) -> None:
+    anonymous = skyhaul.anonymous_api
+    first_id = skyhaul.db.last_audit_id()
     first = kept_session(_sign_in_new_user(skyhaul))
     wrong_csrf = anonymous.auth.refresh(_with_csrf(first, "z" * 43))
     assert wrong_csrf.status_code == HTTPStatus.FORBIDDEN
@@ -335,7 +319,7 @@ def test_no_audit_entry_holds_a_token_a_csrf_token_or_a_cookie_header(
     assert signed_out.status_code == HTTPStatus.UNAUTHORIZED
     assert signed_out.error == "session_invalid"
 
-    entries = _audit_since(skyhaul, first_id)
+    entries = skyhaul.db.audit_entries(after_id=first_id)
     assert {e.action for e in entries} >= {"auth.login", "auth.refresh", "auth.logout"}
     text = repr([(e.action, e.target_id, e.data) for e in entries])
     for session in (first, second):
@@ -349,8 +333,9 @@ def test_no_audit_entry_holds_a_token_a_csrf_token_or_a_cookie_header(
 
 
 def test_two_refreshes_of_one_cookie_at_once_give_one_new_session_and_one_409(
-    skyhaul: Skyhaul, anonymous: SkyhaulApi
+    skyhaul: Skyhaul,
 ) -> None:
+    anonymous = skyhaul.anonymous_api
     session = kept_session(_sign_in_new_user(skyhaul))
     barrier = threading.Barrier(2)
 

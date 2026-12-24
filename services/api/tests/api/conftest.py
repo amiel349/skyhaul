@@ -37,7 +37,7 @@ from skyhaul_contracts.topology import COMMAND_EXCHANGE
 from skyhaul_fleet_core.clock import FakeClock
 from stack_support import AMQP_USER, Stack
 
-from tests.client.client import ApiSessions, SkyhaulApi
+from tests.client.client import ApiSessions
 from tests.client.framework_log import FrameworkLog
 from tests.client.redaction import Redactor
 
@@ -63,28 +63,6 @@ def skyhaul(served: Served, stack: Stack) -> Iterator[Skyhaul]:
     """One test's view of the system: ``skyhaul.dispatcher.api.missions.start(...)``."""
     with skyhaul_at(served, stack) as skyhaul:
         yield skyhaul
-
-
-@pytest.fixture
-def anonymous(skyhaul: Skyhaul) -> SkyhaulApi:
-    """The API as somebody who is not signed in."""
-    return skyhaul.anonymous_api
-
-
-@pytest.fixture
-def admin(skyhaul: Skyhaul) -> SkyhaulApi:
-    """The API as a new admin, signed in: ``admin.drones.get(drone_id)``."""
-    return skyhaul.admin.api
-
-
-@pytest.fixture
-def dispatcher(skyhaul: Skyhaul) -> SkyhaulApi:
-    return skyhaul.dispatcher.api
-
-
-@pytest.fixture
-def viewer(skyhaul: Skyhaul) -> SkyhaulApi:
-    return skyhaul.viewer.api
 
 
 @pytest.fixture

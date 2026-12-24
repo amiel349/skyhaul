@@ -16,13 +16,20 @@ from contextlib import AbstractContextManager
 from http import HTTPStatus
 
 import pytest
-from api_environment.skyhaul import SkyhaulWithSandboxes
+from api_environment.skyhaul import Skyhaul, SkyhaulWithSandboxes
 from skyhaul_fleet_core.models import Drone, Sandbox, SandboxState
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from tests.client.models import SandboxState as RunState
 
 pytestmark = pytest.mark.integration
+
+
+def _sandbox_states(skyhaul: Skyhaul, user_id: str) -> list[SandboxState]:
+    """The state of every sandbox the user ever had."""
+    with skyhaul.db.session() as db:
+        owned = select(Sandbox.state).where(Sandbox.user_id == uuid.UUID(user_id))
+        return list(db.scalars(owned))
 
 
 def test_concurrent_starts_by_one_visitor_give_one_202_and_one_409(
@@ -45,9 +52,7 @@ def test_concurrent_starts_by_one_visitor_give_one_202_and_one_409(
         skyhaul.sandboxes.settle()
 
         assert statuses == [HTTPStatus.ACCEPTED, HTTPStatus.CONFLICT]
-        with skyhaul.db.session() as db:
-            owned = select(Sandbox.state).where(Sandbox.user_id == uuid.UUID(visitor.user.id))
-            assert list(db.scalars(owned)) == [SandboxState.RUNNING]
+        assert _sandbox_states(skyhaul, visitor.user.id) == [SandboxState.RUNNING]
         assert len(skyhaul.sandboxes.simulator.spawns) == 1
 
 
@@ -74,6 +79,4 @@ def test_a_stop_during_a_start_wins_and_leaves_nothing_in_the_simulator(
         # The starter saw it lost, spawned nothing more and reset after its late spawn.
         assert [spawned_in for spawned_in, _ in simulator.spawns] == [namespace, namespace]
         assert simulator.drones.get(namespace) is None
-        with skyhaul.db.session() as db:
-            drones = select(func.count()).select_from(Drone).where(Drone.namespace == namespace)
-            assert db.scalar(drones) == 0
+        assert skyhaul.db.count_rows(Drone, namespace) == 0

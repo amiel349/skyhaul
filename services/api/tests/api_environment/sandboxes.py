@@ -8,6 +8,10 @@ from skyhaul_api.sandbox import SANDBOX_KEY
 from skyhaul_fleet_core.models import LIVE_SANDBOX_STATES, Sandbox, SandboxState
 from sqlalchemy import func, update
 
+from tests.client.client import SkyhaulApi
+from tests.client.models import Sandbox as Run
+from tests.client.models import SandboxState as RunState
+
 from .database import Database
 
 WORKER_DRAIN_S = 20.0
@@ -23,6 +27,14 @@ class Sandboxes:
         """The fake of the simulator's control API (the ``sandbox_control`` seam): what it was
         asked (``spawns``, ``resets``, ``faults``), and the drones' first heartbeats
         (``heartbeats = False``: the test plays them with ``heartbeat(drone_id)``)."""
+
+    def start_for(self, api: SkyhaulApi, drone_count: int = 1) -> Run:
+        """The caller's new sandbox, once it is RUNNING (the fake plays the first heartbeats)."""
+        started = api.sandbox.start(drone_count=drone_count).data
+        self.settle()
+        current = api.sandbox.current().data
+        assert (current.namespace, current.state) == (started.namespace, RunState.RUNNING)
+        return current
 
     def settle(self) -> None:
         """Wait until every sandbox start and stop begun so far has finished: the app's queue

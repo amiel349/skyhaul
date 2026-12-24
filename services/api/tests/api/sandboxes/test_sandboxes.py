@@ -32,15 +32,12 @@ from skyhaul_fleet_core.models import (
     Drone,
     Mission,
     MissionState,
-    Role,
     Sandbox,
     SandboxState,
 )
-from sqlalchemy import func, select
+from sqlalchemy import select
 
-from tests.client.client import SkyhaulApi
 from tests.client.models import GeoPoint, Waypoint
-from tests.client.models import Sandbox as Run
 from tests.client.models import SandboxState as RunState
 
 pytestmark = pytest.mark.integration
@@ -58,33 +55,9 @@ def _no_live_sandboxes(skyhaul_with_sandboxes: SkyhaulWithSandboxes) -> Iterator
     skyhaul_with_sandboxes.sandboxes.end_live()
 
 
-def _running_sandbox(skyhaul: SkyhaulWithSandboxes, api: SkyhaulApi, drone_count: int = 1) -> Run:
-    """The caller's new sandbox, once it is RUNNING (the fake plays the first heartbeats)."""
-    run = api.sandbox.start(drone_count=drone_count).data
-    skyhaul.sandboxes.settle()
-    current = api.sandbox.current().data
-    assert (current.namespace, current.state) == (run.namespace, RunState.RUNNING)
-    return current
-
-
 def _sandbox_row(skyhaul: Skyhaul, namespace: str) -> Sandbox:
     with skyhaul.db.session() as db:
         return db.scalars(select(Sandbox).where(Sandbox.namespace == namespace)).one()
-
-
-def _count_rows(skyhaul: Skyhaul, model: type[Drone] | type[Command], namespace: str) -> int:
-    """The namespace's rows of ``model``: what a stop or a failed start must leave none of."""
-    with skyhaul.db.session() as db:
-        query = select(func.count()).select_from(model).where(model.namespace == namespace)
-        return db.scalar(query) or 0
-
-
-def _idle_time(skyhaul: Skyhaul, namespace: str) -> timedelta:
-    """How long ago the sandbox's last activity was, by the database's clock."""
-    with skyhaul.db.session() as db:
-        query = select(func.now() - Sandbox.last_activity_at).where(Sandbox.namespace == namespace)
-        idle: timedelta = db.scalars(query).one()
-        return idle
 
 
 def test_a_start_answers_starting_and_patrols_wait_for_every_first_heartbeat(
@@ -112,7 +85,7 @@ def test_a_start_answers_starting_and_patrols_wait_for_every_first_heartbeat(
     # Spawned where asked and registered, and no patrol before a heartbeat.
     spawned = [home for spawned_in, home in simulator.spawns if spawned_in == namespace]
     assert spawned == [point.model_dump() for point in points]
-    assert _count_rows(skyhaul, Drone, namespace) == 2
+    assert skyhaul.db.count_rows(Drone, namespace) == 2
     assert visitor.api.sandbox.current().data.state is RunState.STARTING
     assert all(visitor.api.missions.list(drone_id=d).data.items == () for d in run.drone_ids)
 
@@ -149,7 +122,7 @@ def test_a_heartbeat_timeout_ends_failed_and_resets_the_namespace(
         )
         assert namespace in simulator.resets
         assert simulator.drones.get(namespace) is None
-        assert _count_rows(skyhaul, Drone, namespace) == 0
+        assert skyhaul.db.count_rows(Drone, namespace) == 0
 
 
 def test_a_fly_to_outside_the_demo_area_is_422_and_sends_nothing(
@@ -158,7 +131,7 @@ def test_a_fly_to_outside_the_demo_area_is_422_and_sends_nothing(
     # #273: refused before the drone would arm and take off for a GOTO it cannot fly.
     skyhaul = skyhaul_with_sandboxes
     visitor = skyhaul.new_visitor()
-    (drone_id,) = _running_sandbox(skyhaul, visitor.api).drone_ids
+    (drone_id,) = skyhaul.sandboxes.start_for(visitor.api).drone_ids
 
     response = visitor.api.drones.fly_to(drone_id, OUTSIDE_THE_DEMO_AREA, 20)
 
@@ -173,7 +146,7 @@ def test_stop_is_idempotent_and_clears_the_simulator_redis_and_the_rows(
     skyhaul = skyhaul_with_sandboxes
     simulator = skyhaul.sandboxes.simulator
     visitor = skyhaul.new_visitor()
-    run = _running_sandbox(skyhaul, visitor.api, drone_count=2)
+    run = skyhaul.sandboxes.start_for(visitor.api, drone_count=2)
     namespace, drone_id = run.namespace, run.drone_ids[0]
     broker.listen(drone_id)  # a bound queue, so the mandatory publish is routable
     # Spends from the sandbox's limiter bucket.
@@ -192,8 +165,8 @@ def test_stop_is_idempotent_and_clears_the_simulator_redis_and_the_rows(
     stopped = visitor.api.sandbox.current().data
     assert (stopped.state, stopped.error) == (RunState.STOPPED, None)
     assert simulator.drones.get(namespace) is None
-    assert _count_rows(skyhaul, Drone, namespace) == 0
-    assert _count_rows(skyhaul, Command, namespace) == 0
+    assert skyhaul.db.count_rows(Drone, namespace) == 0
+    assert skyhaul.db.count_rows(Command, namespace) == 0
     assert skyhaul.redis.live_states(namespace) == []
     assert skyhaul.redis.sandbox_limits(namespace) == []
     # The visitor now sees no fleet at all.
@@ -241,7 +214,7 @@ def test_an_admin_starts_sandboxes_past_the_daily_and_hourly_allowance(
 ) -> None:
     with skyhaul_with_sandboxes_on(sandbox_daily_per_ip=1) as skyhaul:
         visitor, other = skyhaul.new_visitor(), skyhaul.new_visitor()
-        admin = skyhaul.new_actor(Role.ADMIN)
+        admin = skyhaul.admin
         assert visitor.api.sandbox.start(drone_count=1).status_code == HTTPStatus.ACCEPTED
         capped = other.api.sandbox.start(drone_count=1)
         assert capped.status_code == HTTPStatus.TOO_MANY_REQUESTS
@@ -259,7 +232,7 @@ def test_new_simulation_stops_the_running_one_and_starts_a_new_namespace(
 ) -> None:
     skyhaul = skyhaul_with_sandboxes
     visitor = skyhaul.new_visitor()
-    old = _running_sandbox(skyhaul, visitor.api).namespace
+    old = skyhaul.sandboxes.start_for(visitor.api).namespace
 
     # 409 while it is still starting is the race tests'; a RUNNING one restarts.
     new = visitor.api.sandbox.start(drone_count=2).data
@@ -268,29 +241,23 @@ def test_new_simulation_stops_the_running_one_and_starts_a_new_namespace(
     assert new.state is RunState.STARTING
     assert _sandbox_row(skyhaul, old).state is S.STOPPED
     assert old in skyhaul.sandboxes.simulator.resets
-    assert _count_rows(skyhaul, Drone, old) == 0
+    assert skyhaul.db.count_rows(Drone, old) == 0
     skyhaul.sandboxes.settle()
     current = visitor.api.sandbox.current().data
     assert (current.namespace, current.state) == (new.namespace, RunState.RUNNING)
     assert {d.id for d in visitor.api.drones.list().data.items} == set(new.drone_ids)
 
 
-def test_an_idempotency_key_used_in_an_earlier_namespace_is_409_not_500(
-    skyhaul_with_sandboxes: SkyhaulWithSandboxes,
+def _add_command_and_mission(
+    skyhaul: Skyhaul, drone_id: str, owner_id: str, waypoint: dict[str, float], key: str
 ) -> None:
-    """#82: rows of the visitor's earlier namespace keep their (user, key) pair; the scoped
-    lookup cannot see them."""
-    skyhaul = skyhaul_with_sandboxes
-    visitor = skyhaul.new_visitor()
-    earlier = skyhaul.seed.add_sandbox(visitor.user.id, S.FAILED)
-    leftover, owner, key = f"{earlier.namespace}-d001", uuid.UUID(visitor.user.id), "reused-key"
-    where = {"lat": 32.07, "lon": 34.8, "altitude_m": 30.0}
-    skyhaul.seed.add_drone(leftover)
+    """A command and a mission that ``owner_id`` once sent with the idempotency key ``key``."""
+    owner = uuid.UUID(owner_id)
     with skyhaul.db.session() as db:
         db.add(
             Command(
                 id=uuid.uuid4(),
-                drone_id=leftover,
+                drone_id=drone_id,
                 type="LAND",
                 payload={},
                 correlation_id=uuid.uuid4(),
@@ -301,16 +268,30 @@ def test_an_idempotency_key_used_in_an_earlier_namespace_is_409_not_500(
         )
         db.add(
             Mission(
-                drone_id=leftover,
+                drone_id=drone_id,
                 state=MissionState.PLANNED,
-                waypoints=[where],
+                waypoints=[waypoint],
                 correlation_id=uuid.uuid4(),
                 created_by=owner,
                 idempotency_key=key,
             )
         )
         db.commit()
-    (drone_id,) = _running_sandbox(skyhaul, visitor.api).drone_ids
+
+
+def test_an_idempotency_key_used_in_an_earlier_namespace_is_409_not_500(
+    skyhaul_with_sandboxes: SkyhaulWithSandboxes,
+) -> None:
+    """#82: rows of the visitor's earlier namespace keep their (user, key) pair; the scoped
+    lookup cannot see them."""
+    skyhaul = skyhaul_with_sandboxes
+    visitor = skyhaul.new_visitor()
+    earlier = skyhaul.seed.add_sandbox(visitor.user.id, S.FAILED)
+    leftover, key = f"{earlier.namespace}-d001", "reused-key"
+    where = {"lat": 32.07, "lon": 34.8, "altitude_m": 30.0}
+    skyhaul.seed.add_drone(leftover)
+    _add_command_and_mission(skyhaul, leftover, visitor.user.id, where, key)
+    (drone_id,) = skyhaul.sandboxes.start_for(visitor.api).drone_ids
 
     command = visitor.api.drones.send(drone_id, "LAND", idempotency_key=key)
     mission = visitor.api.missions.create(
@@ -367,13 +348,13 @@ def test_an_admins_sandbox_runs_like_a_visitors_and_a_stop_clears_its_fault_coun
     an admin as for a visitor. Their commands keep the staff counter. The reaper expiring an
     idle admin's sandbox is in ``test_sandbox_reaper.py``."""
     skyhaul = skyhaul_with_sandboxes
-    admin = skyhaul.new_actor(Role.ADMIN)
-    run = _running_sandbox(skyhaul, admin.api)
+    admin = skyhaul.admin
+    run = skyhaul.sandboxes.start_for(admin.api)
     namespace, drone_id = run.namespace, run.drone_ids[0]
 
     skyhaul.sandboxes.idle_for(namespace, timedelta(minutes=5))
     assert admin.api.drones.list().status_code == HTTPStatus.OK  # any request is activity
-    assert _idle_time(skyhaul, namespace) < timedelta(minutes=1)
+    assert skyhaul.db.sandbox_idle_time(namespace) < timedelta(minutes=1)
 
     broker.listen(drone_id)  # a bound queue, so the mandatory publish is routable
     assert admin.api.drones.send(drone_id, "LAND").status_code == HTTPStatus.ACCEPTED
@@ -468,7 +449,7 @@ def test_the_admin_is_not_checked_and_no_keys_means_no_check(
     siteverify: str,
 ) -> None:
     with skyhaul_with_sandboxes_on(**_human_check(siteverify)) as skyhaul:
-        admin = skyhaul.new_actor(Role.ADMIN)
+        admin = skyhaul.admin
         assert admin.api.sandbox.start(drone_count=1).status_code == HTTPStatus.ACCEPTED
         skyhaul.sandboxes.settle()
     with skyhaul_with_sandboxes_on(turnstile_site_key="", turnstile_secret_key="") as skyhaul:

@@ -15,11 +15,10 @@ from typing import Any
 
 import pytest
 from api_environment.skyhaul import Skyhaul, SkyhaulWithSandboxes
-from skyhaul_fleet_core.models import AuditEntry, Role
-from sqlalchemy import select
 
 from tests.client import routes
-from tests.client.client import SkyhaulApi
+from tests.client.actor import Actor
+from tests.client.client import SkyhaulApi, VisitorSession
 from tests.client.redaction import Secret
 from tests.client.route import Route
 from tests.client.transport import ProbeAnswer
@@ -66,10 +65,10 @@ def test_every_gated_route_is_403_for_the_roles_without_its_permission_and_each_
     sky = skyhaul_with_sandboxes
     gated = gated_routes(contract)
     visit = sky.new_visitor()
-    people = {
-        "admin": sky.new_actor(Role.ADMIN),
-        "dispatcher": sky.new_actor(Role.DISPATCHER),
-        "viewer": sky.new_actor(Role.VIEWER),
+    people: dict[str, Actor | VisitorSession] = {
+        "admin": sky.admin,
+        "dispatcher": sky.dispatcher,
+        "viewer": sky.viewer,
         "visitor": visit,
     }
     assert set(people) == set(contract["x-role-permissions"])
@@ -87,14 +86,7 @@ def test_every_gated_route_is_403_for_the_roles_without_its_permission_and_each_
             else:
                 denials += 1
                 assert (answer.status, answer.error) == FORBIDDEN, (role, route.operation_id)
-        with sky.db.session() as db:
-            audited = list(
-                db.scalars(
-                    select(AuditEntry)
-                    .where(AuditEntry.actor_user_id == uuid.UUID(person.user.id))
-                    .where(AuditEntry.action == "permission.denied")
-                )
-            )
+        audited = sky.db.audit_entries(action="permission.denied", actor_id=person.user.id)
         for entry in audited:
             assert entry.outcome == "denied"
             assert entry.data["route"]

@@ -11,7 +11,6 @@ import pytest
 from api_environment.skyhaul import Skyhaul
 from skyhaul_fleet_core.models import Role
 
-from tests.client.client import SkyhaulApi
 from tests.client.redaction import Secret
 
 pytestmark = pytest.mark.integration
@@ -26,9 +25,8 @@ def test_a_staff_user_signs_in_through_the_api_with_their_role(
     assert actor.user.role == role.value
 
 
-def test_a_wrong_password_is_refused_with_invalid_credentials(
-    skyhaul: Skyhaul, anonymous: SkyhaulApi
-) -> None:
+def test_a_wrong_password_is_refused_with_invalid_credentials(skyhaul: Skyhaul) -> None:
+    anonymous = skyhaul.anonymous_api
     email = skyhaul.seed.add_user(Role.VIEWER).email
 
     response = anonymous.auth.login(email, Secret("not-the-password-0"))

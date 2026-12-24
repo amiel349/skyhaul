@@ -11,10 +11,8 @@ from http import HTTPStatus
 
 import pytest
 from api_environment.skyhaul import Skyhaul
-from skyhaul_fleet_core.models import AuditEntry, Role, Telemetry
-from sqlalchemy import select
+from skyhaul_fleet_core.models import Role, Telemetry
 
-from tests.client.client import SkyhaulApi
 from tests.client.models import GeoPoint
 
 pytestmark = pytest.mark.integration
@@ -47,48 +45,46 @@ def _drone_with_telemetry(skyhaul: Skyhaul, count: int) -> str:
     return drone_id
 
 
-def test_a_registered_drone_can_be_read(admin: SkyhaulApi, viewer: SkyhaulApi) -> None:
+def test_a_registered_drone_can_be_read(skyhaul: Skyhaul) -> None:
+    admin = skyhaul.admin
+    viewer = skyhaul.viewer
     drone_id = _new_id("reg")
 
-    response = admin.drones.register(drone_id, "Test drone", HOME)
+    response = admin.api.drones.register(drone_id, "Test drone", HOME)
 
     assert response.status_code == HTTPStatus.CREATED
     assert response.data.home == HOME
-    assert viewer.drones.get(drone_id).data.id == drone_id
+    assert viewer.api.drones.get(drone_id).data.id == drone_id
 
 
-def test_a_drone_id_that_is_taken_is_a_409(admin: SkyhaulApi) -> None:
+def test_a_drone_id_that_is_taken_is_a_409(skyhaul: Skyhaul) -> None:
+    admin = skyhaul.admin
     drone_id = _new_id("reg")
-    assert admin.drones.register(drone_id, "Test drone", HOME).status_code == HTTPStatus.CREATED
+    assert admin.api.drones.register(drone_id, "Test drone", HOME).status_code == HTTPStatus.CREATED
 
-    response = admin.drones.register(drone_id, "Test drone", HOME)
+    response = admin.api.drones.register(drone_id, "Test drone", HOME)
 
     assert response.status_code == HTTPStatus.CONFLICT
     assert response.error == "drone_id_taken"
 
 
-def test_a_removed_drone_is_gone_and_its_id_is_never_reused(
-    skyhaul: Skyhaul, admin: SkyhaulApi, viewer: SkyhaulApi
-) -> None:
+def test_a_removed_drone_is_gone_and_its_id_is_never_reused(skyhaul: Skyhaul) -> None:
+    admin = skyhaul.admin
+    viewer = skyhaul.viewer
     drone_id = _new_id("reg")
-    assert admin.drones.register(drone_id, "Test drone", HOME).status_code == HTTPStatus.CREATED
+    assert admin.api.drones.register(drone_id, "Test drone", HOME).status_code == HTTPStatus.CREATED
 
-    assert admin.drones.remove(drone_id).status_code == HTTPStatus.NO_CONTENT
+    assert admin.api.drones.remove(drone_id).status_code == HTTPStatus.NO_CONTENT
 
-    removed = viewer.drones.get(drone_id)
+    removed = viewer.api.drones.get(drone_id)
     assert removed.status_code == HTTPStatus.NOT_FOUND
     assert removed.error == "not_found"
-    assert drone_id not in {d.id for d in viewer.drones.list(limit=200).data.items}
-    again = admin.drones.register(drone_id, "Test drone", HOME)
+    assert drone_id not in {d.id for d in viewer.api.drones.list(limit=200).data.items}
+    again = admin.api.drones.register(drone_id, "Test drone", HOME)
     assert again.status_code == HTTPStatus.CONFLICT
     assert again.error == "drone_id_taken"
-    with skyhaul.db.session() as db:
-        audited = db.scalars(
-            select(AuditEntry.action)
-            .where(AuditEntry.target_id == drone_id)
-            .order_by(AuditEntry.id)
-        )
-        assert list(audited) == ["drone.create", "drone.delete"]
+    audited = skyhaul.db.audit_entries(target_id=drone_id)
+    assert [entry.action for entry in audited] == ["drone.create", "drone.delete"]
 
 
 @pytest.mark.parametrize(
@@ -99,9 +95,10 @@ def test_a_removed_drone_is_gone_and_its_id_is_never_reused(
     ],
 )
 def test_registration_refuses_a_trailing_newline_id_and_lon_180(
-    admin: SkyhaulApi, change: dict[str, object], field: str
+    skyhaul: Skyhaul, change: dict[str, object], field: str
 ) -> None:
-    response = admin.drones.register(_new_id("edge"), "Test drone", HOME, body=change)
+    admin = skyhaul.admin
+    response = admin.api.drones.register(_new_id("edge"), "Test drone", HOME, body=change)
 
     assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
     assert field in response.fields
@@ -115,8 +112,9 @@ def test_reading_an_unknown_drone_is_a_404(skyhaul: Skyhaul, role: Role) -> None
     assert response.error == "not_found"
 
 
-def test_removing_an_unknown_drone_is_a_404(admin: SkyhaulApi) -> None:
-    response = admin.drones.remove("no-such-drone")
+def test_removing_an_unknown_drone_is_a_404(skyhaul: Skyhaul) -> None:
+    admin = skyhaul.admin
+    response = admin.api.drones.remove("no-such-drone")
 
     assert response.status_code == HTTPStatus.NOT_FOUND
     assert response.error == "not_found"
@@ -132,23 +130,25 @@ def test_every_role_reads_telemetry_newest_first(skyhaul: Skyhaul, role: Role) -
     assert [item.payload["i"] for item in response.data.items] == [2, 1, 0]
 
 
-def test_telemetry_has_pages_of_50_without_gaps(skyhaul: Skyhaul, viewer: SkyhaulApi) -> None:
+def test_telemetry_has_pages_of_50_without_gaps(skyhaul: Skyhaul) -> None:
+    viewer = skyhaul.viewer
     drone_id = _drone_with_telemetry(skyhaul, 60)
 
-    first = viewer.drones.telemetry(drone_id).data
-    second = viewer.drones.telemetry(drone_id, cursor=first.next_cursor).data
+    first = viewer.api.drones.telemetry(drone_id).data
+    second = viewer.api.drones.telemetry(drone_id, cursor=first.next_cursor).data
 
     assert (len(first.items), len(second.items)) == (50, 10)
     assert [item.payload["i"] for item in first.items + second.items] == list(range(59, -1, -1))
     assert second.next_cursor is None
-    assert len(viewer.drones.telemetry(drone_id, limit=200).data.items) == 60
+    assert len(viewer.api.drones.telemetry(drone_id, limit=200).data.items) == 60
 
 
-def test_telemetry_is_filtered_by_type_and_time(skyhaul: Skyhaul, viewer: SkyhaulApi) -> None:
+def test_telemetry_is_filtered_by_type_and_time(skyhaul: Skyhaul) -> None:
+    viewer = skyhaul.viewer
     drone_id = _drone_with_telemetry(skyhaul, 30)
     since, until = ((T0 + timedelta(seconds=s)).isoformat() for s in (10, 20))
 
-    response = viewer.drones.telemetry(drone_id, kind="POSITION", since=since, until=until)
+    response = viewer.api.drones.telemetry(drone_id, kind="POSITION", since=since, until=until)
 
     assert [item.payload["i"] for item in response.data.items] == [19, 17, 15, 13, 11]
 
@@ -161,26 +161,27 @@ def test_telemetry_is_filtered_by_type_and_time(skyhaul: Skyhaul, viewer: Skyhau
     ],
 )
 def test_a_bad_telemetry_query_is_a_400(
-    skyhaul: Skyhaul, viewer: SkyhaulApi, limit: int | None, kind: str | None
+    skyhaul: Skyhaul, limit: int | None, kind: str | None
 ) -> None:
+    viewer = skyhaul.viewer
     drone_id = _drone_with_telemetry(skyhaul, 1)
 
-    response = viewer.drones.telemetry(drone_id, limit=limit, kind=kind)
+    response = viewer.api.drones.telemetry(drone_id, limit=limit, kind=kind)
 
     assert response.status_code == HTTPStatus.BAD_REQUEST
     assert response.error == "bad_request"
 
 
-def test_telemetry_of_an_unknown_drone_is_a_404(viewer: SkyhaulApi) -> None:
-    response = viewer.drones.telemetry("no-such-drone")
+def test_telemetry_of_an_unknown_drone_is_a_404(skyhaul: Skyhaul) -> None:
+    viewer = skyhaul.viewer
+    response = viewer.api.drones.telemetry("no-such-drone")
 
     assert response.status_code == HTTPStatus.NOT_FOUND
     assert response.error == "not_found"
 
 
-def test_the_drone_list_and_detail_carry_the_redis_latest_state(
-    skyhaul: Skyhaul, viewer: SkyhaulApi
-) -> None:
+def test_the_drone_list_and_detail_carry_the_redis_latest_state(skyhaul: Skyhaul) -> None:
+    viewer = skyhaul.viewer
     with_state, without = _drone_with_telemetry(skyhaul, 0), _drone_with_telemetry(skyhaul, 0)
     fields = {
         "flight_state": "HOVERING",
@@ -196,8 +197,8 @@ def test_the_drone_list_and_detail_carry_the_redis_latest_state(
     }
     skyhaul.redis.set_live_state(with_state, fields)
 
-    states = {d.id: d.state for d in viewer.drones.list(limit=200).data.items}
-    detail = viewer.drones.get(with_state).data
+    states = {d.id: d.state for d in viewer.api.drones.list(limit=200).data.items}
+    detail = viewer.api.drones.get(with_state).data
 
     assert states[without] is None
     state = states[with_state]
