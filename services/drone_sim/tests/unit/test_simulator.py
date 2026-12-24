@@ -42,24 +42,27 @@ def test_running_simulator_has_exactly_four_threads() -> None:
         consumer_connect=consumers.connect,
         publisher_connect=publishers.connect,
     )
-    seen: list[set[str]] = []
+    seen: list[list[str]] = []
+
+    def started() -> list[str]:
+        """The simulator's own threads: other tests' threads may still be ending."""
+        return sorted(thread.name for thread in set(threading.enumerate()) - before)
 
     def prepare(connection: FakeConnection) -> None:
         def poll() -> None:
-            seen.append({t.name for t in threading.enumerate()})
+            seen.append(started())
             sim.stop()
 
         connection.on_poll = poll
 
     consumers.prepare = prepare
     before = set(threading.enumerate())
-    before_names = {t.name for t in before}
     assert sim.run() == EXIT_OK
 
     (during,) = seen
-    assert during == before_names | {"scheduler", "publisher", "control-http"}
-    assert len(during) == len(before) + 3  # the calling thread is the consumer
-    assert set(threading.enumerate()) == before
+    # The calling thread is the consumer, the fourth.
+    assert during == ["control-http", "publisher", "scheduler"]
+    assert started() == []
 
 
 def test_commands_are_answered_from_the_publisher_thread_only_and_drained_on_stop() -> None:
