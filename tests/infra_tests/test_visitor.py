@@ -177,7 +177,7 @@ def test_the_visitors_api_acts_with_the_session_the_app_started_and_never_signs_
     browsers.open_page(0, _canary("Access"), user_id="visitor-7")
 
     fleet.simulations.append(_simulation("sbabc"))
-    visitor.api.sandbox.current()
+    assert visitor.api.sandbox.current().status_code == 200
 
     (request,) = fleet.requests
     assert request.headers["Authorization"] == f"Bearer {_canary('Access')}"
@@ -195,7 +195,7 @@ def test_the_framework_log_of_a_visitors_calls_holds_no_token(
     browsers.open_page(0, _canary("Access"))
     fleet.simulations += [_simulation("sbabc"), _simulation("sbabc", "STOPPED")]
 
-    visitor.api.sandbox.current()
+    assert visitor.api.sandbox.current().status_code == 200
     visitor.end_simulation()
 
     assert "/api/v1/sandbox" in framework_log.text()
@@ -211,7 +211,7 @@ def test_a_refresh_by_the_page_gives_the_api_client_the_newer_token(
     browsers.listeners[0](_answer(REFRESH, _canary("Second"), status=200))
 
     fleet.simulations.append(_simulation("sbabc"))
-    visitor.api.sandbox.current()
+    assert visitor.api.sandbox.current().status_code == 200
 
     assert fleet.requests[0].headers["Authorization"] == f"Bearer {_canary('Second')}"
 
@@ -265,7 +265,7 @@ def test_every_visitor_is_new_and_has_a_session_of_its_own(
 # --- waiting for the simulation -----------------------------------------------------------
 
 
-def test_a_visitor_that_never_had_a_simulation_reads_none(
+def test_a_visitor_that_never_had_a_simulation_gets_a_404(
     visitors: UiVisitors, browsers: FakeBrowsers, fleet: FakeFleetApi
 ) -> None:
     visitor = visitors.new()
