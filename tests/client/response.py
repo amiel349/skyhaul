@@ -23,8 +23,9 @@ class ApiResponse[T]:
 
     @property
     def data(self) -> T:
-        """The model of a successful response. Fails the test when the request was refused."""
-        assert self._data is not None, f"the request was refused: {self}"
+        """The model of a successful response. Fails the test when the request was refused,
+        or answered without a body (204)."""
+        assert self._data is not None, f"refused, or a response without a body: {self}"
         return self._data
 
 

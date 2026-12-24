@@ -1,6 +1,8 @@
 # Simpler API tests: findings and plan
 
-Status: steps 1 to 9 accepted by the owner on 2026-12-24; steps 10 and 11 are not planned. Based on `main` at `4cbeff4`. Nothing here is built yet.
+Status: steps 1 to 9 accepted by the owner on 2026-12-24; steps 10 and 11 are not planned. Based on `main` at `4cbeff4`.
+
+**Replaced in part (2026-12-24):** the owner found the design of analysis 1 (`method.answer()`, the `operation` decorator, `Answer`) too complex to explain. What is built is simpler: every client method returns one `ApiResponse` with `status_code`, `headers`, `error`, `detail`, `fields` and `data` (ADR 0028, amendment). Read that part below as history.
 
 Scope: the shared client (`tests/client`) and the 271 API tests that use it: 248 in `services/*/tests/api` and 23 in `tests/e2e/api`. The tests keep running over HTTP against the real running service.
 

@@ -22,10 +22,10 @@ class TestCopilot:
         visitor = skyhaul.new_api_visitor()
         # Close to Azrieli Towers and within the demo area. With no patrol the launch
         # starts from a stable landed state throughout proposal and confirmation.
-        run = visitor.api.sandbox.start(positions=[GeoPoint(lat=32.0745, lon=34.7912)])
+        run = visitor.api.sandbox.start(positions=[GeoPoint(lat=32.0745, lon=34.7912)]).data
         skyhaul.waiter.wait_until(
-            visitor.api.sandbox.current,
-            lambda sandbox: sandbox is not None and sandbox.state is SandboxState.RUNNING,
+            lambda: visitor.api.sandbox.current().data,
+            lambda sandbox: sandbox.state is SandboxState.RUNNING,
             description="the visitor's sandbox to start",
         )
         (drone_id,) = run.drone_ids

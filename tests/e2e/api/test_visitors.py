@@ -31,13 +31,10 @@ def start_visit(skyhaul: Skyhaul) -> Visit:
 def start_simulation(skyhaul: Skyhaul, visitor: VisitorSession) -> Drone:
     """Starts a one-drone simulation, in place of the one that runs if there is one, and
     returns its drone once it is RUNNING."""
-    run = visitor.api.sandbox.start(drone_count=1)
+    run = visitor.api.sandbox.start(drone_count=1).data
     skyhaul.waiter.wait_until(
-        visitor.api.sandbox.current,
-        lambda sandbox: (
-            sandbox is not None
-            and (sandbox.namespace, sandbox.state) == (run.namespace, SandboxState.RUNNING)
-        ),
+        lambda: visitor.api.sandbox.current().data,
+        lambda sandbox: (sandbox.namespace, sandbox.state) == (run.namespace, SandboxState.RUNNING),
         description="the visitor's sandbox to start",
     )
     (drone_id,) = run.drone_ids
@@ -107,7 +104,7 @@ class TestVisitors:
         visitor, drone = start_visit(skyhaul)
         events = skyhaul.events.listen(visitor, drone)
 
-        visitor.api.sandbox.fault(drone.id, "NACK_NEXT")
+        assert visitor.api.sandbox.fault(drone.id, "NACK_NEXT").status_code == 202
         sent = visitor.api.drones.send(drone.id, "SET_SPEED", {"speed_mps": 10}).data
 
         pushed = events.wait_for_command_end(sent)

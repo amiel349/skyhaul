@@ -67,22 +67,51 @@ def test_a_refusal_has_the_apis_message_with_secrets_masked() -> None:
     assert "canary-password" not in repr(response)
 
 
+def test_no_cookie_or_credential_header_reaches_a_response() -> None:
+    sent = {
+        "Set-Cookie": "skyhaul_refresh=canary-cookie",
+        "Authentication-Info": "canary-credential",
+        "X-Request-ID": "r-1",
+    }
+
+    def server(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(409, json={"error": "conflict"}, headers=sent)
+
+    client = httpx.Client(base_url="http://stack.test", transport=httpx.MockTransport(server))
+    response = FeedbackApi(HttpTransport(client, FrameworkLog(Redactor()))).delete("f-1")
+
+    assert response.headers["x-request-id"] == "r-1"
+    assert "set-cookie" not in response.headers
+    assert "authentication-info" not in response.headers
+    assert "canary" not in repr(response)
+
+
 def test_a_success_of_the_wrong_shape_fails_even_when_only_the_status_is_read() -> None:
     with pytest.raises(ValidationError):
         _ = _feedback(201, FEEDBACK | {"email": "x"}).send({"rating": 4}).status_code
 
 
-def test_a_response_without_a_body_is_a_success() -> None:
-    assert _feedback(204).delete("f-1").status_code == 204
+def test_a_response_without_a_body_is_a_success_without_data() -> None:
+    response = _feedback(204).delete("f-1")
+
+    assert response.status_code == 204
+    with pytest.raises(AssertionError, match=r"without a body.*204"):
+        _ = response.data
+
+
+def test_a_body_where_the_contract_has_none_fails() -> None:
+    with pytest.raises(ValidationError):
+        _feedback(204, {"unexpected": True}).delete("f-1")
 
 
 def test_a_null_error_is_no_error_code() -> None:
     assert _feedback(409, {"error": None}).send({"rating": 4}).error == ""
 
 
-def test_a_500_raises_because_it_is_a_bug_of_the_server() -> None:
+@pytest.mark.parametrize("status", [500, 502])
+def test_a_5xx_raises_because_it_is_a_bug_of_the_server(status: int) -> None:
     with pytest.raises(ServerError):
-        _feedback(500, {"error": "internal"}).send({"rating": 4})
+        _feedback(status, {"error": "internal"}).send({"rating": 4})
 
 
 def test_a_readiness_503_has_the_checks_as_its_data() -> None:

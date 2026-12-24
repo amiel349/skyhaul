@@ -313,8 +313,7 @@ def get_sandbox(w: World) -> None:
     route = routes.GET_SANDBOX
     answers(w, route, OK if w.me.rows else MISSING)
     if w.may(route) and w.me.rows:
-        current = w.me.api.sandbox.current()
-        assert current is not None
+        current = w.me.api.sandbox.current().data
         assert current.namespace == w.me.rows.namespace
 
 
@@ -324,8 +323,7 @@ def start_sandbox(w: World) -> None:
     answers(w, route, (202, ""), {"drone_count": 1})
     if not w.may(route):
         return
-    started = w.me.api.sandbox.current()
-    assert started is not None
+    started = w.me.api.sandbox.current().data
     # The run goes on by itself, so by this read it may have started already.
     assert started.state in ("STARTING", "RUNNING")
     assert started.namespace not in {w.me.own(lambda rows: rows.namespace), w.b.namespace}
@@ -336,8 +334,7 @@ def stop_sandbox(w: World) -> None:
     answers(w, route, (202, ""))
     if not w.may(route):
         return
-    stopped = w.me.api.sandbox.current()
-    assert stopped is not None
+    stopped = w.me.api.sandbox.current().data
     assert stopped.namespace != w.b.namespace
 
 

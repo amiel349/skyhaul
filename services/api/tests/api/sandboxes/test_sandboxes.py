@@ -40,8 +40,6 @@ from tests.client.client import SkyhaulApi
 from tests.client.models import GeoPoint, Waypoint
 from tests.client.models import Sandbox as Run
 from tests.client.models import SandboxState as RunState
-from tests.client.refusal import refused
-from tests.client.transport import ServerError
 
 if TYPE_CHECKING:  # the fixtures' types; pytest finds the fixtures by name
     from ..conftest import BrokerListener, Skyhaul
@@ -61,29 +59,28 @@ def _no_live_sandboxes(skyhaul_with_sandboxes: Skyhaul) -> Iterator[None]:
     skyhaul_with_sandboxes.end_live_sandboxes()
 
 
-def _running(skyhaul: Skyhaul, api: SkyhaulApi, drone_count: int = 1) -> Run:
+def _running_sandbox(skyhaul: Skyhaul, api: SkyhaulApi, drone_count: int = 1) -> Run:
     """The caller's new sandbox, once it is RUNNING (the fake plays the first heartbeats)."""
-    run = api.sandbox.start(drone_count=drone_count)
+    run = api.sandbox.start(drone_count=drone_count).data
     skyhaul.settle()
-    current = api.sandbox.current()
-    assert current is not None
+    current = api.sandbox.current().data
     assert (current.namespace, current.state) == (run.namespace, RunState.RUNNING)
     return current
 
 
-def _row(skyhaul: Skyhaul, namespace: str) -> Sandbox:
+def _sandbox_row(skyhaul: Skyhaul, namespace: str) -> Sandbox:
     with skyhaul.database() as db:
         return db.scalars(select(Sandbox).where(Sandbox.namespace == namespace)).one()
 
 
-def _count(skyhaul: Skyhaul, model: type[Drone] | type[Command], namespace: str) -> int:
+def _count_rows(skyhaul: Skyhaul, model: type[Drone] | type[Command], namespace: str) -> int:
     """The namespace's rows of ``model``: what a stop or a failed start must leave none of."""
     with skyhaul.database() as db:
         query = select(func.count()).select_from(model).where(model.namespace == namespace)
         return db.scalar(query) or 0
 
 
-def _idle(skyhaul: Skyhaul, namespace: str) -> timedelta:
+def _idle_time(skyhaul: Skyhaul, namespace: str) -> timedelta:
     """How long ago the sandbox's last activity was, by the database's clock."""
     with skyhaul.database() as db:
         query = select(func.now() - Sandbox.last_activity_at).where(Sandbox.namespace == namespace)
@@ -100,8 +97,10 @@ def test_a_start_answers_starting_and_patrols_wait_for_every_first_heartbeat(
     visitor = skyhaul.visitor()
     points = (GeoPoint(lat=32.05, lon=34.79), GeoPoint(lat=32.1, lon=34.82))
 
-    run = visitor.api.sandbox.start(positions=points, patrols=True)
+    started = visitor.api.sandbox.start(positions=points, patrols=True)
 
+    assert started.status_code == 202
+    run = started.data
     namespace = run.namespace
     assert (run.state, run.drone_ids, run.error) == (
         RunState.STARTING,
@@ -114,18 +113,15 @@ def test_a_start_answers_starting_and_patrols_wait_for_every_first_heartbeat(
     # Spawned where asked and registered, and no patrol before a heartbeat.
     spawned = [home for spawned_in, home in simulator.spawns if spawned_in == namespace]
     assert spawned == [point.model_dump() for point in points]
-    assert _count(skyhaul, Drone, namespace) == 2
-    starting = visitor.api.sandbox.current()
-    assert starting is not None
-    assert starting.state is RunState.STARTING
+    assert _count_rows(skyhaul, Drone, namespace) == 2
+    assert visitor.api.sandbox.current().data.state is RunState.STARTING
     assert all(visitor.api.missions.list(drone_id=d).data.items == () for d in run.drone_ids)
 
     for drone_id in run.drone_ids:
         simulator.heartbeat(drone_id)
     skyhaul.settle()
 
-    current = visitor.api.sandbox.current()
-    assert current is not None
+    current = visitor.api.sandbox.current().data
     assert (current.state, current.patrols) == (RunState.RUNNING, True)
     assert current.idle_expires_at is not None
     for drone_id in run.drone_ids:
@@ -144,11 +140,10 @@ def test_a_heartbeat_timeout_ends_failed_and_resets_the_namespace(
         simulator.heartbeats = False  # the drones never report
         visitor = skyhaul.visitor()
 
-        namespace = visitor.api.sandbox.start(drone_count=1).namespace
+        namespace = visitor.api.sandbox.start(drone_count=1).data.namespace
         skyhaul.settle()
 
-        failed = visitor.api.sandbox.current()
-        assert failed is not None
+        failed = visitor.api.sandbox.current().data
         assert (failed.state, failed.error, failed.idle_expires_at) == (
             RunState.FAILED,
             "heartbeat_timeout",
@@ -156,7 +151,7 @@ def test_a_heartbeat_timeout_ends_failed_and_resets_the_namespace(
         )
         assert namespace in simulator.resets
         assert simulator.drones.get(namespace) is None
-        assert _count(skyhaul, Drone, namespace) == 0
+        assert _count_rows(skyhaul, Drone, namespace) == 0
 
 
 def test_a_fly_to_outside_the_demo_area_is_422_and_sends_nothing(
@@ -165,7 +160,7 @@ def test_a_fly_to_outside_the_demo_area_is_422_and_sends_nothing(
     # #273: refused before the drone would arm and take off for a GOTO it cannot fly.
     skyhaul = skyhaul_with_sandboxes
     visitor = skyhaul.visitor()
-    (drone_id,) = _running(skyhaul, visitor.api).drone_ids
+    (drone_id,) = _running_sandbox(skyhaul, visitor.api).drone_ids
 
     response = visitor.api.drones.fly_to(drone_id, OUTSIDE_THE_DEMO_AREA, 20)
 
@@ -180,7 +175,7 @@ def test_stop_is_idempotent_and_clears_the_simulator_redis_and_the_rows(
     skyhaul = skyhaul_with_sandboxes
     simulator = skyhaul.simulator
     visitor = skyhaul.visitor()
-    run = _running(skyhaul, visitor.api, drone_count=2)
+    run = _running_sandbox(skyhaul, visitor.api, drone_count=2)
     namespace, drone_id = run.namespace, run.drone_ids[0]
     broker.listen(drone_id)  # a bound queue, so the mandatory publish is routable
     # Spends from the sandbox's limiter bucket.
@@ -189,17 +184,18 @@ def test_stop_is_idempotent_and_clears_the_simulator_redis_and_the_rows(
     assert skyhaul.sandbox_limits(namespace)
 
     first = visitor.api.sandbox.stop()
-    assert first is not None
-    assert first.state is RunState.STOPPING
-    visitor.api.sandbox.stop()  # again: 202 while it stops, or 204 once it has
+    assert first.status_code == 202
+    assert first.data.state is RunState.STOPPING
+    # Again: 202 while it stops, or 204 once it has.
+    assert visitor.api.sandbox.stop().status_code in {202, 204}
     skyhaul.settle()
-    assert visitor.api.sandbox.stop() is None  # 204: nothing left to stop
+    assert visitor.api.sandbox.stop().status_code == 204  # nothing left to stop
 
-    stopped = visitor.api.sandbox.current()
-    assert stopped is not None
+    stopped = visitor.api.sandbox.current().data
     assert (stopped.state, stopped.error) == (RunState.STOPPED, None)
     assert simulator.drones.get(namespace) is None
-    assert (_count(skyhaul, Drone, namespace), _count(skyhaul, Command, namespace)) == (0, 0)
+    assert _count_rows(skyhaul, Drone, namespace) == 0
+    assert _count_rows(skyhaul, Command, namespace) == 0
     assert skyhaul.live_states(namespace) == []
     assert skyhaul.sandbox_limits(namespace) == []
     # The visitor now sees no fleet at all.
@@ -214,13 +210,12 @@ def test_capacity_is_503_above_40_drones_across_all_sandboxes(
         skyhaul.add_sandbox(skyhaul.visitor().user.id, S.RUNNING, drone_count=9)  # 36
     visitor = skyhaul.visitor()
 
-    # The one 5xx a test expects: ``refused`` never accepts one, so the error is read here.
-    with pytest.raises(ServerError) as full:
-        visitor.api.sandbox.start(drone_count=5)  # 41
+    full = visitor.api.sandbox.start(drone_count=5)  # 41
 
-    assert (full.value.status, full.value.code) == (503, "sandbox_capacity")
-    assert visitor.api.sandbox.current() is None
-    assert visitor.api.sandbox.start(drone_count=4).drone_count == 4  # 40
+    assert full.status_code == 503
+    assert full.error == "sandbox_capacity"
+    assert visitor.api.sandbox.current().status_code == 404
+    assert visitor.api.sandbox.start(drone_count=4).data.drone_count == 4  # 40
     skyhaul.settle()
 
 
@@ -230,15 +225,17 @@ def test_the_daily_cap_per_client_ip_is_429_and_counts_only_started_sandboxes(
 ) -> None:
     with skyhaul_on(sandbox_config(sandbox_daily_per_ip=2)) as skyhaul:
         first, second, third = (skyhaul.visitor() for _ in range(3))
-        with refused(422, "validation_failed"):  # a refused start does not count
-            first.api.sandbox.start(body={"drone_count": 0})
-        first.api.sandbox.start(drone_count=1)
-        second.api.sandbox.start(drone_count=1)
+        invalid = first.api.sandbox.start(body={"drone_count": 0})  # does not count
+        assert invalid.status_code == 422
+        assert invalid.error == "validation_failed"
+        assert first.api.sandbox.start(drone_count=1).status_code == 202
+        assert second.api.sandbox.start(drone_count=1).status_code == 202
 
-        with refused(429, "sandbox_daily_limit") as capped:
-            third.api.sandbox.start(drone_count=1)
+        capped = third.api.sandbox.start(drone_count=1)
 
-        assert "retry-after" in capped.value.headers
+        assert capped.status_code == 429
+        assert capped.error == "sandbox_daily_limit"
+        assert "retry-after" in capped.headers
         skyhaul.settle()
 
 
@@ -249,14 +246,15 @@ def test_an_admin_starts_sandboxes_past_the_daily_and_hourly_allowance(
     with skyhaul_on(sandbox_config(sandbox_daily_per_ip=1)) as skyhaul:
         visitor, other = skyhaul.visitor(), skyhaul.visitor()
         admin = skyhaul.actor(Role.ADMIN)
-        visitor.api.sandbox.start(drone_count=1)
-        with refused(429, "sandbox_daily_limit"):
-            other.api.sandbox.start(drone_count=1)
+        assert visitor.api.sandbox.start(drone_count=1).status_code == 202
+        capped = other.api.sandbox.start(drone_count=1)
+        assert capped.status_code == 429
+        assert capped.error == "sandbox_daily_limit"
         skyhaul.settle()
 
         # Same address, past the day's allowance, and more starts than the hourly one.
         for _ in range(STARTS_PER_HOUR + 1):
-            admin.api.sandbox.start(drone_count=1)
+            assert admin.api.sandbox.start(drone_count=1).status_code == 202
             skyhaul.settle()
 
 
@@ -265,19 +263,18 @@ def test_new_simulation_stops_the_running_one_and_starts_a_new_namespace(
 ) -> None:
     skyhaul = skyhaul_with_sandboxes
     visitor = skyhaul.visitor()
-    old = _running(skyhaul, visitor.api).namespace
+    old = _running_sandbox(skyhaul, visitor.api).namespace
 
     # 409 while it is still starting is the race tests'; a RUNNING one restarts.
-    new = visitor.api.sandbox.start(drone_count=2)
+    new = visitor.api.sandbox.start(drone_count=2).data
 
     assert new.namespace != old
     assert new.state is RunState.STARTING
-    assert _row(skyhaul, old).state is S.STOPPED
+    assert _sandbox_row(skyhaul, old).state is S.STOPPED
     assert old in skyhaul.simulator.resets
-    assert _count(skyhaul, Drone, old) == 0
+    assert _count_rows(skyhaul, Drone, old) == 0
     skyhaul.settle()
-    current = visitor.api.sandbox.current()
-    assert current is not None
+    current = visitor.api.sandbox.current().data
     assert (current.namespace, current.state) == (new.namespace, RunState.RUNNING)
     assert {d.id for d in visitor.api.drones.list().data.items} == set(new.drone_ids)
 
@@ -318,7 +315,7 @@ def test_an_idempotency_key_used_in_an_earlier_namespace_is_409_not_500(
             )
         )
         db.commit()
-    (drone_id,) = _running(skyhaul, visitor.api).drone_ids
+    (drone_id,) = _running_sandbox(skyhaul, visitor.api).drone_ids
 
     command = visitor.api.drones.send(drone_id, "LAND", idempotency_key=key)
     mission = visitor.api.missions.create(
@@ -337,17 +334,16 @@ def test_activity_moves_the_idle_expiry_at_most_every_30_s(skyhaul_with_sandboxe
     skyhaul = skyhaul_with_sandboxes
     visitor = skyhaul.visitor()
     sandbox = skyhaul.add_sandbox(visitor.user.id, S.RUNNING, age=timedelta(minutes=5))
-    before = _row(skyhaul, sandbox.namespace).last_activity_at
+    before = _sandbox_row(skyhaul, sandbox.namespace).last_activity_at
 
-    current = visitor.api.sandbox.current()
+    current = visitor.api.sandbox.current().data
 
-    moved = _row(skyhaul, sandbox.namespace).last_activity_at
+    moved = _sandbox_row(skyhaul, sandbox.namespace).last_activity_at
     assert moved > before + timedelta(minutes=4)
-    assert current is not None
     assert current.idle_expires_at is not None
     # Within 30 s nothing is written again.
     assert visitor.api.drones.list().status_code == 200
-    assert _row(skyhaul, sandbox.namespace).last_activity_at == moved
+    assert _sandbox_row(skyhaul, sandbox.namespace).last_activity_at == moved
 
 
 def test_a_read_the_app_marks_as_automatic_does_not_count_as_activity(
@@ -358,13 +354,13 @@ def test_a_read_the_app_marks_as_automatic_does_not_count_as_activity(
     skyhaul = skyhaul_with_sandboxes
     visitor = skyhaul.visitor()
     sandbox = skyhaul.add_sandbox(visitor.user.id, S.RUNNING, age=timedelta(minutes=5))
-    before = _row(skyhaul, sandbox.namespace).last_activity_at
+    before = _sandbox_row(skyhaul, sandbox.namespace).last_activity_at
 
     assert visitor.api.drones.list(automatic=True).status_code == 200
 
-    assert _row(skyhaul, sandbox.namespace).last_activity_at == before
+    assert _sandbox_row(skyhaul, sandbox.namespace).last_activity_at == before
     assert visitor.api.drones.list().status_code == 200
-    assert _row(skyhaul, sandbox.namespace).last_activity_at > before + timedelta(minutes=4)
+    assert _sandbox_row(skyhaul, sandbox.namespace).last_activity_at > before + timedelta(minutes=4)
 
 
 def test_an_admins_sandbox_runs_like_a_visitors_and_a_stop_clears_its_fault_counter(
@@ -375,22 +371,22 @@ def test_an_admins_sandbox_runs_like_a_visitors_and_a_stop_clears_its_fault_coun
     idle admin's sandbox is in ``test_sandbox_reaper.py``."""
     skyhaul = skyhaul_with_sandboxes
     admin = skyhaul.actor(Role.ADMIN)
-    run = _running(skyhaul, admin.api)
+    run = _running_sandbox(skyhaul, admin.api)
     namespace, drone_id = run.namespace, run.drone_ids[0]
 
     skyhaul.idle_for(namespace, timedelta(minutes=5))
     assert admin.api.drones.list().status_code == 200  # any request is activity
-    assert _idle(skyhaul, namespace) < timedelta(minutes=1)
+    assert _idle_time(skyhaul, namespace) < timedelta(minutes=1)
 
     broker.listen(drone_id)  # a bound queue, so the mandatory publish is routable
     assert admin.api.drones.send(drone_id, "LAND").status_code == 202
-    admin.api.sandbox.fault(drone_id, "NACK_NEXT")
+    assert admin.api.sandbox.fault(drone_id, "NACK_NEXT").status_code == 202
     # The fault counter is the sandbox's; the command went to the admin's per-user counter.
     (limit,) = skyhaul.sandbox_limits(namespace)
     assert f"rl:sbx:{namespace}:faults" in limit
     assert (drone_id, {"kind": "NACK_NEXT", "count": 1}) in skyhaul.simulator.faults
 
-    admin.api.sandbox.stop()
+    assert admin.api.sandbox.stop().status_code == 202
     skyhaul.settle()
 
     assert namespace in skyhaul.simulator.resets
@@ -438,7 +434,7 @@ def siteverify() -> Iterator[str]:
     server.server_close()
 
 
-def checked(sandbox_config: Callable[..., Config], verify_url: str) -> Config:
+def _config_with_human_check(sandbox_config: Callable[..., Config], verify_url: str) -> Config:
     """Sandboxes with the human check on, asking ``verify_url``."""
     return sandbox_config(
         turnstile_site_key=SITE_KEY,
@@ -452,17 +448,20 @@ def test_with_the_human_check_on_a_visitor_starts_only_with_a_token_cloudflare_a
     sandbox_config: Callable[..., Config],
     siteverify: str,
 ) -> None:
-    with skyhaul_on(checked(sandbox_config, siteverify)) as skyhaul:
+    with skyhaul_on(_config_with_human_check(sandbox_config, siteverify)) as skyhaul:
         visitor = skyhaul.visitor()
-        assert visitor.api.sandbox.challenge() == SITE_KEY
+        assert visitor.api.sandbox.challenge().data.site_key == SITE_KEY
 
-        with refused(403):
-            visitor.api.sandbox.start(drone_count=1)
-        with refused(403, "challenge_failed"):
-            visitor.api.sandbox.start(drone_count=1, challenge_token=FORGED)
-        assert visitor.api.sandbox.current() is None
+        without_token = visitor.api.sandbox.start(drone_count=1)
+        forged = visitor.api.sandbox.start(drone_count=1, challenge_token=FORGED)
 
-        visitor.api.sandbox.start(drone_count=1, challenge_token=GOOD_TOKEN)
+        assert without_token.status_code == 403
+        assert forged.status_code == 403
+        assert forged.error == "challenge_failed"
+        assert visitor.api.sandbox.current().status_code == 404
+
+        accepted = visitor.api.sandbox.start(drone_count=1, challenge_token=GOOD_TOKEN)
+        assert accepted.status_code == 202
         # Cloudflare was asked with the token and the server's secret: the fake refuses others.
         assert [form["response"] for form in FakeSiteverify.seen] == [[FORGED], [GOOD_TOKEN]]
         skyhaul.settle()
@@ -473,14 +472,14 @@ def test_the_admin_is_not_checked_and_no_keys_means_no_check(
     sandbox_config: Callable[..., Config],
     siteverify: str,
 ) -> None:
-    with skyhaul_on(checked(sandbox_config, siteverify)) as skyhaul:
-        skyhaul.actor(Role.ADMIN).api.sandbox.start(drone_count=1)
+    with skyhaul_on(_config_with_human_check(sandbox_config, siteverify)) as skyhaul:
+        admin = skyhaul.actor(Role.ADMIN)
+        assert admin.api.sandbox.start(drone_count=1).status_code == 202
         skyhaul.settle()
     with skyhaul_on(sandbox_config(turnstile_site_key="", turnstile_secret_key="")) as skyhaul:
         visitor = skyhaul.visitor()
-        with refused(404):
-            visitor.api.sandbox.challenge()
-        visitor.api.sandbox.start(drone_count=1)
+        assert visitor.api.sandbox.challenge().status_code == 404
+        assert visitor.api.sandbox.start(drone_count=1).status_code == 202
         skyhaul.settle()
     assert FakeSiteverify.seen == []
 
@@ -489,15 +488,14 @@ def test_an_unreachable_siteverify_is_503_and_starts_nothing(
     skyhaul_on: Callable[[Config], AbstractContextManager[Skyhaul]],
     sandbox_config: Callable[..., Config],
 ) -> None:
-    with skyhaul_on(checked(sandbox_config, NOBODY)) as skyhaul:
+    with skyhaul_on(_config_with_human_check(sandbox_config, NOBODY)) as skyhaul:
         visitor = skyhaul.visitor()
 
-        # The one 5xx a test expects: ``refused`` never accepts one, so the error is read here.
-        with pytest.raises(ServerError) as down:
-            visitor.api.sandbox.start(drone_count=1, challenge_token=GOOD_TOKEN)
+        response = visitor.api.sandbox.start(drone_count=1, challenge_token=GOOD_TOKEN)
 
-        assert (down.value.status, down.value.code) == (503, "challenge_unavailable")
-        assert visitor.api.sandbox.current() is None
+        assert response.status_code == 503
+        assert response.error == "challenge_unavailable"
+        assert visitor.api.sandbox.current().status_code == 404
 
 
 def test_after_ten_refused_checks_a_minute_the_address_is_429_before_cloudflare_is_asked(
@@ -505,14 +503,17 @@ def test_after_ten_refused_checks_a_minute_the_address_is_429_before_cloudflare_
     sandbox_config: Callable[..., Config],
     siteverify: str,
 ) -> None:
-    with skyhaul_on(checked(sandbox_config, siteverify)) as skyhaul:
+    with skyhaul_on(_config_with_human_check(sandbox_config, siteverify)) as skyhaul:
         visitor = skyhaul.visitor()
         for _ in range(REFUSED_CHECKS_A_MINUTE):
-            with refused(403, "challenge_failed"):
-                visitor.api.sandbox.start(drone_count=1, challenge_token=FORGED)
+            forged = visitor.api.sandbox.start(drone_count=1, challenge_token=FORGED)
+            assert forged.status_code == 403
+            assert forged.error == "challenge_failed"
 
         # A new visitor session from the same address is counted too.
-        with refused(429, "rate_limited"):
-            skyhaul.visitor().api.sandbox.start(drone_count=1, challenge_token=FORGED)
+        newcomer = skyhaul.visitor()
+        limited = newcomer.api.sandbox.start(drone_count=1, challenge_token=FORGED)
 
+        assert limited.status_code == 429
+        assert limited.error == "rate_limited"
         assert len(FakeSiteverify.seen) == REFUSED_CHECKS_A_MINUTE
