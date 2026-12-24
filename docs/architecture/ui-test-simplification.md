@@ -57,9 +57,13 @@ def test_removed_alert_disappears_from_a_colleagues_open_page(
 
 `skyhaul.ui`, `skyhaul.api`, `skyhaul.dispatcher` and the like are removed, so there is one way to do it. `skyhaul` then needs no browser, and the `UiSkyhaul` subclass goes away.
 
-This changes [ADR 0021](../adr/0021-e2e-framework.md), decision 8, which rejected "a fixture per role" without giving a reason. The rest of that decision stays: one actor class, no base class per role. I tried the fixture order in a throwaway file: only a used role opens a tab, and tabs close before the test's data is removed. It was not tried on the real framework.
+**Clean-up order.** Today `skyhaul` stops the visitors' simulations before their tabs close. That job moves to `people`, which depends on the browser fixture; `visitor` and the role fixtures come from `people`. So visitors still stop first, then tabs close, then the test's data is removed.
 
-The API tests should use the same names: `dispatcher` in place of `skyhaul.actor(Role.DISPATCHER)`. That fits in step 5 of the API plan.
+**No browser in an API test.** This stays a type error: `dispatcher` is a `UiActor` in the UI suites and a plain `Actor`, without `.ui`, everywhere else.
+
+This changes [ADR 0021](../adr/0021-e2e-framework.md) twice. Decision 8 rejected "a fixture per role" without giving a reason; the rest of it stays (no base class per role). Decision 20 names `UiSkyhaul`, and needs the new wording above. I tried the fixture order in a throwaway file: only a used role opens a tab, and tabs close before the test's data is removed. It was not tried on the real framework.
+
+The API layer is not part of this. There, `skyhaul.actor(role)` makes a new user on every call, and tests may disable that user. The E2E `dispatcher` is shared and must never be changed, so the same name would mislead.
 
 ---
 
@@ -69,7 +73,7 @@ The API tests should use the same names: `dispatcher` in place of `skyhaul.actor
 
 **2. States are checked through an HTML attribute.** `to_have_attribute("data-state", "ACKED")` appears 11 times. It is the right thing to check, but it should read as `expect_state(command.status, "ACKED")`.
 
-**3. Four tests prove several things.**
+**3. Four tests are over 20 lines, and three of them prove several things.**
 
 | Test | Lines | What it proves |
 |---|---|---|
@@ -84,7 +88,7 @@ The API tests should use the same names: `dispatcher` in place of `skyhaul.actor
 
 **6. Fixtures return tuples that are unpacked by position**, such as `visitor, page, drone_id, message = chat_flight`. `chat_flight.drone_id` is easier to follow. Two fixtures also sit in the middle of `TestMissions`, between the tests.
 
-**7. Names are long:** a median of 65 characters.
+**7. Names are long:** a median of 63 characters.
 
 **8. One test clicks a locator directly** (`test_commands.py:74`), which the skill's own rules forbid.
 
@@ -122,6 +126,7 @@ colleague_alerts = admin.ui.fleet.open().alerts
 expect(colleague_alerts.row(alert.id).root).to_be_visible()
 alerts_page = dispatcher.ui.alerts.open()
 alerts_page.filter_by_drone(drone.id)
+expect(alerts_page.table.rows).to_have_count(1)
 
 alerts_page.remove_filtered()
 
@@ -141,6 +146,7 @@ target = north_of(drone.home, metres=110)
 fleet_page = dispatcher.ui.fleet.open()
 row = fleet_page.fleet_list.row(drone.id)
 row.select()
+expect_state(row.flight_state, "LANDED")
 
 fleet_page.command_form.go_to(target, altitude_m=8)
 
@@ -150,7 +156,7 @@ expect_state(row.flight_state, "HOVERING")
 expect(row.outcome).to_have_text(re.compile(r"^Arrived"))
 ```
 
-The three commands, their order and their shared id are already proven by `services/api/tests/api/commands/test_commands.py:98`. The notification bell gets a component test.
+The three commands, their order and their shared id are already proven by `services/api/tests/api/commands/test_commands.py:98`. Who requested them is not, so that check is added there first. The notification bell gets an arrival case in `web/src/components/FlightNotifications.test.ts`, which has none today.
 
 ---
 
@@ -172,18 +178,19 @@ One PR each, every suite green. S is under 200 changed lines, M is 200 to 600.
 
 | # | PR | Size | Risk | Improves |
 |---|---|---|---|---|
-| U1 | Role fixtures and `people`; move both E2E suites and the framework's own tests; remove `UiSkyhaul`; amend ADR 0021 and the skill | M | Medium: sign-in and clean-up order. The browser lifecycle tests cover it. | Tests start with the person |
+| U1 | Role fixtures and `people`; move both E2E suites, `tests/canary` and the framework's own tests; add a lifecycle test for a visitor made only through `people`; remove `UiSkyhaul`; amend ADR 0021 and the skill | M | Medium: sign-in and clean-up order. The browser lifecycle tests cover it. | Tests start with the person |
 | U2 | Move locators onto the page objects; add `expect_state`; change the guard so that tests still cannot build or click a locator | M | Low: mechanical | Removes 29 classes and `.locators.` |
 | U3 | Helpers that name a step: `go_to`, `wait_until_hovering_at`, `north_of`, `open_notifications` | S | Low | Shorter flight tests |
-| U4 | Move the database checks to tests without a browser, adding what is missing there first | S | Medium: do not lose issue #149 | Browser tests check what a user sees |
+| U4 | Move the database checks to tests without a browser, adding what is missing there first | S | Medium: a check could get lost on the way | Browser tests check what a user sees |
 | U5 | Split the restart test, trim the go-to test, use named fields, shorter names | S | Low. The split starts one more simulation, so the suite gets a little slower. | One reason to fail per test |
 
 **What U4 must add before it removes anything:**
 
-- Stop: the API test (`sandboxes/test_sandboxes.py:176`) checks drones, commands and live state, but not missions and alerts. Issue #149 (late telemetry bringing a stopped drone back) needs the real ingestor, so that check moves to `tests/e2e/api/test_visitors.py`.
+- Stop: the API test (`sandboxes/test_sandboxes.py:176`) checks drones, commands and live state, but not missions and alerts. Add those two.
+- Stop and restart, issue #149 (late telemetry bringing a stopped drone back): nothing to add. Two integration tests already prove the two halves: `test_state_still_queued_when_a_sandbox_stops_does_not_come_back` (ingestor, `test_ingestor.py:213`) and `test_a_stop_marks_the_namespace_before_it_looks_for_the_drone_state` (API, `test_sandbox_reaper.py:247`). What we give up is seeing both halves together on the deployed stack.
 - Delete: the API test (`missions/test_missions.py:295`) checks the 404s and the audit entry, but not that the row is still stored.
 
-**Order with the API plan:** U1 before API step 5, so that both use the same role names. The rest is independent.
+**Order with the API plan:** independent, but do not run U1 and API step 2 at the same time: both change the E2E framework.
 
 ## Questions for you
 
