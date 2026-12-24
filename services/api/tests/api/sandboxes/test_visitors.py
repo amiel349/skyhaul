@@ -22,7 +22,7 @@ from skyhaul_fleet_core.models import AuditEntry, RefreshToken, Role, User
 from sqlalchemy import select
 
 from tests.client.domains.auth import REFRESH_COOKIE, KeptSession, kept_session
-from tests.client.models import LoginResult, StaffRole
+from tests.client.models import SessionResult, StaffRole
 from tests.client.redaction import Secret
 from tests.client.response import ApiResponse
 from tests.client.routes import START_VISITOR_SESSION
@@ -46,7 +46,9 @@ CLIENT_IP_HEADER = "X-Skyhaul-Client-IP"
 FIRST_ADDRESS, OTHER_ADDRESS = "203.0.113.7", "203.0.113.8"
 
 
-def _start_visit(skyhaul: Skyhaul, earlier: KeptSession | None = None) -> ApiResponse[LoginResult]:
+def _start_visit(
+    skyhaul: Skyhaul, earlier: KeptSession | None = None
+) -> ApiResponse[SessionResult]:
     visit = skyhaul.sessions.anonymous().auth.start_visitor(earlier)
     session = kept_session(visit)
     skyhaul.redactor.register(
@@ -74,7 +76,8 @@ def test_a_visit_signs_in_a_new_visitor_with_a_two_hour_cookie(
     assert visit.data.token_type == BEARER
     assert visit.data.expires_in == 900
     session = kept_session(visit)
-    assert session.csrf_token.reveal() == visit.data.csrf_token.get_secret_value()
+    same_csrf_token = session.csrf_token.reveal() == visit.data.csrf_token.get_secret_value()
+    assert same_csrf_token  # compared first, so that a failure does not print the tokens
     assert {"HttpOnly", "SameSite=Strict", "Path=/api/v1/auth", f"Max-Age={VISIT_S}"} <= (
         visit.cookies[REFRESH_COOKIE].attributes
     )
@@ -98,7 +101,8 @@ def test_a_visitor_is_stored_without_a_password_and_audited(
     (stored,) = _stored_sessions(skyhaul, user_id)
     assert stored.expires_at - stored.issued_at == timedelta(seconds=VISIT_S)
     assert audit.outcome == "success"
-    assert kept_session(visit).refresh_token.reveal() not in repr(audit.data)
+    refresh_token_logged = kept_session(visit).refresh_token.reveal() in repr(audit.data)
+    assert not refresh_token_logged
 
 
 def test_a_visitors_token_works_and_the_visit_can_be_refreshed(

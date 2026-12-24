@@ -112,7 +112,7 @@ class AuditPage(ApiModel):
     next_cursor: str | None
 
 
-class LoginResult(ApiModel):
+class SessionResult(ApiModel):
     """What a sign-in, a visitor's start and a refresh answer with. No other field is allowed:
     the refresh token travels only in its cookie."""
 

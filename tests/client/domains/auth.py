@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 from typing import Final
 
 from tests.client.base import ApiBase
-from tests.client.models import LoginResult
+from tests.client.models import SessionResult
 from tests.client.redaction import Secret
 from tests.client.response import ApiResponse, NoContent
 from tests.client.routes import LOGIN, LOGOUT, REFRESH_SESSION, START_VISITOR_SESSION
@@ -26,25 +26,25 @@ class MissingSessionCookieError(Exception):
 
 
 class AuthApi(ApiBase):
-    def login(self, email: str, password: Secret) -> ApiResponse[LoginResult]:
-        return self._call(LOGIN, LoginResult, body={"email": email, "password": password})
+    def login(self, email: str, password: Secret) -> ApiResponse[SessionResult]:
+        return self._call(LOGIN, SessionResult, body={"email": email, "password": password})
 
-    def start_visitor(self, earlier: KeptSession | None = None) -> ApiResponse[LoginResult]:
+    def start_visitor(self, earlier: KeptSession | None = None) -> ApiResponse[SessionResult]:
         """``earlier`` is a session the browser still holds, which the server ends first."""
         headers = None if earlier is None else _session_headers(earlier)
-        return self._call(START_VISITOR_SESSION, LoginResult, body={}, secret_headers=headers)
+        return self._call(START_VISITOR_SESSION, SessionResult, body={}, secret_headers=headers)
 
-    def refresh(self, session: KeptSession) -> ApiResponse[LoginResult]:
+    def refresh(self, session: KeptSession) -> ApiResponse[SessionResult]:
         """A new access token and new cookies. The old refresh token is spent."""
         headers = _session_headers(session)
-        return self._call(REFRESH_SESSION, LoginResult, secret_headers=headers)
+        return self._call(REFRESH_SESSION, SessionResult, secret_headers=headers)
 
     def logout(self, session: KeptSession) -> ApiResponse[NoContent]:
         """204, also for a session the server has already forgotten."""
         return self._call(LOGOUT, NoContent, secret_headers=_session_headers(session))
 
 
-def kept_session(response: ApiResponse[LoginResult]) -> KeptSession:
+def kept_session(response: ApiResponse[SessionResult]) -> KeptSession:
     """The session the response started, as a browser would keep it."""
     cookies = response.cookies
     if REFRESH_COOKIE not in cookies or CSRF_COOKIE not in cookies:

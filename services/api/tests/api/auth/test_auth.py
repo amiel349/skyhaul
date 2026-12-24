@@ -79,7 +79,8 @@ def test_login_returns_a_15_minute_token_for_the_user_and_me_returns_the_caller(
         stored = db.scalar(select(User.password_hash).where(User.id == uuid.UUID(me.id)))
     assert stored is not None
     assert stored.startswith("$argon2id$")
-    assert credentials.password.reveal() not in stored
+    password_stored = credentials.password.reveal() in stored
+    assert not password_stored  # compared first, so that a failure does not print it
 
 
 def test_a_wrong_password_and_an_unknown_email_get_the_same_401(
@@ -129,8 +130,10 @@ def test_login_answers_429_with_retry_after_after_5_tries_of_one_email_and_audit
     entries = _audit_since(skyhaul, first_id, "auth.login")
     assert [entry.outcome for entry in entries] == ["failure"] * PER_EMAIL + ["denied"]
     text = repr([(entry.data, entry.target_id) for entry in entries])
-    assert credentials.password.reveal() not in text
-    assert wrong.reveal() not in text
+    password_logged = credentials.password.reveal() in text
+    wrong_password_logged = wrong.reveal() in text
+    assert not password_logged
+    assert not wrong_password_logged
     assert all(entry.data.get("request_id") for entry in entries)
 
 
@@ -151,7 +154,8 @@ def test_login_answers_429_after_20_tries_from_one_address_across_emails(
     assert int(limited.headers["retry-after"]) > 0
     entries = _audit_since(skyhaul, first_id, "auth.login")
     assert [entry.outcome for entry in entries] == ["failure"] * PER_ADDRESS + ["denied"]
-    assert wrong.reveal() not in repr([entry.data for entry in entries])
+    wrong_password_logged = wrong.reveal() in repr([entry.data for entry in entries])
+    assert not wrong_password_logged
 
 
 def test_a_tampered_token_is_401(skyhaul: Skyhaul) -> None:
@@ -257,7 +261,8 @@ def test_creating_and_updating_a_user_is_audited_with_the_request(skyhaul: Skyha
     assert {str(entry.actor_user_id) for entry in entries.values()} == {admin.user.id}
     assert entries["user.create"].data["request_id"] == create_request
     assert entries["user.update"].data["request_id"] == update_request
-    assert password.reveal() not in repr(entries["user.create"].data)
+    password_logged = password.reveal() in repr(entries["user.create"].data)
+    assert not password_logged
 
 
 def test_the_audit_log_is_listed_newest_first(skyhaul: Skyhaul, admin: SkyhaulApi) -> None:
@@ -298,9 +303,12 @@ def test_no_token_or_password_reaches_the_logs_or_an_error_body(
     assert not [body for body in bodies if PLACEHOLDER in body]
     logged = caplog.text + "".join(r.getMessage() + repr(r.__dict__) for r in caplog.records)
     for text in (logged, *bodies):
-        assert token not in text
-        assert viewer.credentials.password.reveal() not in text
-        assert wrong.reveal() not in text
+        token_leaked = token in text
+        password_leaked = viewer.credentials.password.reveal() in text
+        wrong_password_leaked = wrong.reveal() in text
+        assert not token_leaked
+        assert not password_leaked
+        assert not wrong_password_leaked
         assert "Bearer " not in text
         assert "Authorization" not in text
 
