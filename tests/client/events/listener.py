@@ -116,10 +116,17 @@ class _QuickClose(websocket.WebSocket):
 
 class _InOrderEngine(engineio.Client):  # type: ignore[misc]  # no type information
     """The library handles each message in a thread of its own, so a small event can overtake a
-    big one. This handles them one by one, in the thread that reads the socket."""
+    big one. This handles them one by one, in the thread that reads the socket: a handler must
+    be quick, because nothing is read while it runs."""
 
     def _trigger_event(self, event: str, *args: Any, **kwargs: Any) -> Any:
         return super()._trigger_event(event, *args, **{**kwargs, "run_async": False})
+
+    def disconnect(self, abort: bool = False, reason: Any = None) -> None:
+        # When the server disconnects, this runs in the reading thread, which cannot wait for
+        # itself to end. ``abort`` skips that wait.
+        in_reading_thread = threading.current_thread() is self.read_loop_task
+        super().disconnect(abort=abort or in_reading_thread, reason=reason)
 
 
 class _InOrderClient(socketio.Client):  # type: ignore[misc]  # no type information
