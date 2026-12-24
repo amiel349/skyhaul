@@ -175,7 +175,7 @@ class Command(ApiModel):
     nack_reason: str | None
     correlation_id: str
     requested_by: str
-    mission_id: str | None = None
+    mission_id: str | None
 
 
 class CommandPage(ApiModel):
@@ -203,8 +203,9 @@ class Mission(ApiModel):
     progress_pct: float | None
     failure_reason: str | None
     created_by: str
+    created_at: datetime
+    correlation_id: str
     name: str | None = None
-    correlation_id: str | None = None
 
 
 class MissionEvent(ApiModel):

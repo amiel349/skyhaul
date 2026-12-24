@@ -36,7 +36,7 @@ def skyhaul_at_the_edge(
 def failed_login_ip(skyhaul: Skyhaul, forwarded: Mapping[str, str]) -> str | None:
     """The address the audit log keeps for a wrong password sent with the ``forwarded`` headers."""
     email = skyhaul.seed.add_user(Role.VIEWER).email
-    with httpx.Client(base_url=skyhaul.url, headers=dict(forwarded)) as client:
+    with httpx.Client(base_url=skyhaul.url, headers=dict(forwarded), timeout=10.0) as client:
         behind_nginx = ApiSessions(client, skyhaul.log, skyhaul.redactor).anonymous()
         response = behind_nginx.auth.login(email, Secret("not-the-password"))
     assert response.status_code == HTTPStatus.UNAUTHORIZED

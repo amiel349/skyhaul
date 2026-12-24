@@ -347,7 +347,7 @@ def test_a_removed_mission_is_not_listed_and_audited_once(skyhaul: Skyhaul, dron
     assert dispatcher.api.missions.remove(mission.id).status_code == HTTPStatus.NOT_FOUND
 
     assert dispatcher.api.missions.list(drone_id=drone_id).data.items == ()
-    entries = admin.api.audit.list(limit=50).data.items
+    entries = admin.api.audit.list(since=mission.created_at).data.items
     audited = [entry.action for entry in entries if entry.target_id == mission.id]
     assert audited.count("mission.remove") == 1
 
