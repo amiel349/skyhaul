@@ -19,7 +19,7 @@ In file references, `api/` is short for `services/api/tests/api/`.
 My recommendation:
 
 1. **Every client method can be called in two ways.** `drones.send(...)` gives the model. `drones.send.answer(...)` gives the HTTP answer: status, headers, body. All the other result types go away.
-2. **One shared set of setup helpers**, in place of the copies in each file.
+2. **One shared set of setup helpers**, grouped into small parts that `skyhaul` holds, in place of the copies in each file.
 3. *Not planned (step 10):* test classes in `tests/e2e/api` only where they share expensive setup.
 
 Expect fewer concepts more than fewer lines. I estimate 500 to 700 lines less out of 8,209.
@@ -155,6 +155,31 @@ The second option is the serious rival. I prefer the last one because most calls
 
 **4. The fixture file is big.** `api/conftest.py` has 624 lines, and its `Skyhaul` class has 20 methods.
 
+### Where shared setup lives
+
+`skyhaul` only holds parts. Each part is a small class in its own file and has its own methods, so `skyhaul` does not grow. A part that would replace nothing is not created.
+
+| Part | Methods | Replaces |
+|---|---|---|
+| `skyhaul.drones` | `add()`, `set_live_state()` | 6 copied drone helpers |
+| `skyhaul.commands` | `add()` | command rows inserted by hand |
+| `skyhaul.missions` | `add()` | mission rows inserted by hand |
+| `skyhaul.sandboxes` | `add()`, `start_running()`, `settle()` | 2 copies of `_running` |
+| `skyhaul.users` | `new(role)`, `new_visitor()` | `skyhaul.actor(role)`, `skyhaul.visitor()` |
+| `skyhaul.audit` | `entries(...)` | audit queries written out in 10 files |
+
+A part prepares data or reads it, directly. What a user does still goes over HTTP through `.api`. `users.new(role)` makes a new user on every call, as `actor(role)` does today.
+
+**Fixtures live as close as possible to the tests that use them.**
+
+| Who uses it | Where it goes |
+|---|---|
+| One test file | that file (`skyhaul_with_sweep`, `skyhaul_on_script`) |
+| Several files in one folder | that folder's `conftest.py` (today only `sandboxes/`: `sandbox_config`) |
+| Several folders | `api/conftest.py` (`skyhaul`, `skyhaul_on`, `broker`, `skyhaul_with_clock`) |
+
+An inner `conftest.py` never redefines a fixture of an outer one. Helpers are not fixtures: they are methods of a part.
+
 ### What to change
 
 **Simplify or merge**
@@ -163,9 +188,9 @@ The second option is the serious rival. I prefer the last one because most calls
 |---|---|
 | `skyhaul` and `skyhaul_with_sandboxes` | One `skyhaul`, with sandboxes on, as the public demo runs. The one test that needs them off (`test_permissions.py`, last test) asks for that. |
 | `skyhaul_on(config)` | Returns the app directly and cleans up by itself, as `copilot_with` already does. No `with`, no extra indentation. |
-| `api/conftest.py` | Split into plain modules (serving, seeding, broker). Tests import the types normally, so `TYPE_CHECKING` goes. |
-| Six drone helpers, `Rows` and `Seeded` (`logbook/test_logbook.py:54,62`) | `skyhaul.add_drone()`, `add_command()`, `add_mission()` |
-| Audit helpers | `skyhaul.audit(action=..., actor=..., target=...)` |
+| `api/conftest.py` | Split into plain modules under `support/` (serving, broker, the parts below). Tests import the types normally, so `TYPE_CHECKING` goes. |
+| Six drone helpers, `Rows` and `Seeded` (`logbook/test_logbook.py:54,62`) | `skyhaul.drones.add()`, `skyhaul.commands.add()`, `skyhaul.missions.add()` |
+| Audit helpers | `skyhaul.audit.entries(action=..., actor=..., target=...)` |
 | Four thread setups | `at_once(call, call)`, which returns the answers |
 | `Options` (copilot conftest) | Keyword arguments: `copilot_with(gemini_limits=(1, 300))` |
 | `Scripted` (`api/conftest.py:453`) | Used by one test: return the pair |
@@ -229,8 +254,8 @@ assert sorted(statuses) == [201, 409, 409, 409, 409]
 
 ```python
 # after
-missions = skyhaul.actor(Role.DISPATCHER).api.missions
-drone_id = skyhaul.add_drone()
+missions = skyhaul.users.new(Role.DISPATCHER).api.missions
+drone_id = skyhaul.drones.add().id
 
 def launch() -> Answer[Mission]:
     return missions.create.answer(drone_id, [waypoint(30)], start=True)
@@ -269,12 +294,12 @@ with refused(409, "idempotency_key_reused") as command:
 
 ```python
 # after: the whole test
-visitor = skyhaul.visitor()
-earlier = skyhaul.add_sandbox(visitor.user.id, S.FAILED).namespace
-leftover = skyhaul.add_drone(namespace=earlier)
-skyhaul.add_command(leftover, by=visitor, idempotency_key="reused")
-skyhaul.add_mission(leftover, by=visitor, idempotency_key="reused")
-drone_id = skyhaul.running_sandbox(visitor).drone_ids[0]
+visitor = skyhaul.users.new_visitor()
+earlier = skyhaul.sandboxes.add(visitor.user.id, S.FAILED).namespace
+leftover = skyhaul.drones.add(namespace=earlier).id
+skyhaul.commands.add(leftover, by=visitor, idempotency_key="reused")
+skyhaul.missions.add(leftover, by=visitor, idempotency_key="reused")
+drone_id = skyhaul.sandboxes.start_running(visitor).drone_ids[0]
 
 with refused(409, "idempotency_key_reused") as command:
     visitor.api.drones.send(drone_id, "LAND", idempotency_key="reused")
@@ -325,8 +350,8 @@ Each step is one PR, keeps every suite green and updates the skills it affects. 
 | 2 | Move copilot, simulator, `edge` and `api.call` to `Answer`; delete `ProbeAnswer` and the duplicate methods. Also touches the framework's own tests. | M | Medium: it rewrites the permission matrix, the isolation walk and the leak checks. Plant a leak and a wrong role, and see them fail. | One method per endpoint |
 | 3 | Sign-in: one method each for login, visit and refresh; the client registers secrets | M | Medium: secrets. Needs the security review. | Shorter auth and visitor tests |
 | 4 | `refused(503, code)`, `sandbox.current()`, drop repeated shape checks | S | Low | Fewer special cases |
-| 5 | Split `api/conftest.py`; one `skyhaul` with sandboxes on; `skyhaul_on` without `with` | M | **Highest:** changes the app most tests run on. Do it alone, with a stress run. One test (`test_sandboxes.py:465`) runs two apps in turn and must stop the first one itself. | Removes most boilerplate |
-| 6 | Shared `add_*`, `audit`, `running_sandbox`, `at_once`; delete the copies | M | Low | Short setup |
+| 5 | Split `api/conftest.py` into `support/` parts and place each fixture by the rule above; `skyhaul.users`; one `skyhaul` with sandboxes on; `skyhaul_on` without `with` | M | **Highest:** changes the app most tests run on. Do it alone, with a stress run. One test (`test_sandboxes.py:465`) runs two apps in turn and must stop the first one itself. | Removes most boilerplate |
+| 6 | Fill the parts (`add`, `audit.entries`, `start_running`) and `at_once`; delete the copies | M | Low | Short setup |
 | 7 | Remove the tests proven elsewhere | S | Low: break the rule on purpose first and see the other test fail | Less to read and run |
 | 8 | Split the tests over 20 lines, where they prove several things | M, two PRs | Low: list each assertion before and after | One reason to fail per test |
 | 9 | Copilot tests: `visitor.chat`, `ask_model`, keyword options, one reply model | M | Low: mechanical | Removes the biggest repetition |
@@ -346,7 +371,7 @@ Steps 1, 2, 5 and 6 bring most of the benefit. If you want only a small part, do
 
 ## Questions for you
 
-Choosing steps 1 to 9 answers 1, 2 and 3 (yes to each recommendation), 4 (the class rule stays) and 6. Question 5 is still open: until it is answered, step 7 leaves `TestCommands` and `TestRegisteredDrone` alone.
+Question 5 does not block the other steps. Choosing steps 1 to 9 answers 1, 2 and 3 (yes to each recommendation), 4 (the class rule stays) and 6. Question 5 is still open: until it is answered, step 7 leaves `TestCommands` and `TestRegisteredDrone` alone.
 
 1. **`.answer()`, or an `Answer` from every call?** I recommend `.answer()`. The other is more uniform, but changes about 400 calls and lengthens setup.
 2. **May `refused` accept a 503 when the test names its code?** I recommend yes.
