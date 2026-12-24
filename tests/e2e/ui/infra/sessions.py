@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable
+from http import HTTPStatus
 from pathlib import Path
 from typing import Final
 
@@ -237,7 +238,7 @@ class SessionFactory:
         except PlaywrightError as exc:
             # `from None`: Playwright's frames hold the request body.
             raise SignInError(f"the browser's sign-in failed: {type(exc).__name__}") from None
-        if response.status != 200:
+        if response.status != HTTPStatus.OK:
             raise SignInError(f"the browser's sign-in was refused with {response.status}")
         self._secrets.register_body(response.json())
         session.register_cookies()

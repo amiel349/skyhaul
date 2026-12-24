@@ -3,6 +3,7 @@ can be removed, and whether a password was typed, so nothing recorded of it is k
 
 from __future__ import annotations
 
+from http import HTTPStatus
 from typing import Final
 
 from playwright.sync_api import BrowserContext, Page, Response
@@ -96,7 +97,7 @@ class BrowserSecrets:
         # A tab may close while this reads. The trace scrubber and the final cookie read do
         # not depend on it, so a miss here is not a leak.
         try:
-            if response.status in (200, 201):
+            if response.status in (HTTPStatus.OK, HTTPStatus.CREATED):
                 self.register_body(response.json())
             self.register_cookies(response.frame.page.context)
         except (PlaywrightError, ValueError):

@@ -7,6 +7,7 @@ import datetime
 import subprocess
 import sys
 from collections.abc import Callable
+from http import HTTPStatus
 from typing import Any
 
 import httpx
@@ -53,7 +54,7 @@ def _paged(total: int, *pages: list[int]) -> Handler:
         page = int(request.url.params["page"])
         found = pages[page - 1] if page <= len(pages) else []
         body = {"total_count": total, "artifacts": [_artifact(n) for n in found]}
-        return httpx.Response(200, json=body)
+        return httpx.Response(HTTPStatus.OK, json=body)
 
     return answer
 
@@ -70,7 +71,9 @@ def _totals(*totals: int) -> Handler:
     def answer(request: httpx.Request) -> httpx.Response:
         page = int(request.url.params["page"])
         found = [_artifact(2 * page - 1), _artifact(2 * page)]
-        return httpx.Response(200, json={"total_count": totals[page - 1], "artifacts": found})
+        return httpx.Response(
+            HTTPStatus.OK, json={"total_count": totals[page - 1], "artifacts": found}
+        )
 
     return answer
 
@@ -89,10 +92,12 @@ def test_pages_of_a_list_that_changed_while_it_was_read_raise(answer: Handler) -
     "answer",
     [
         _paged(3, [1, 2]),
-        lambda request: httpx.Response(502),
-        lambda request: httpx.Response(200, text="<html>"),
-        lambda request: httpx.Response(200, json={"artifacts": []}),
-        lambda request: httpx.Response(200, json={"total_count": 1, "artifacts": [{"id": 1}]}),
+        lambda request: httpx.Response(HTTPStatus.BAD_GATEWAY),
+        lambda request: httpx.Response(HTTPStatus.OK, text="<html>"),
+        lambda request: httpx.Response(HTTPStatus.OK, json={"artifacts": []}),
+        lambda request: httpx.Response(
+            HTTPStatus.OK, json={"total_count": 1, "artifacts": [{"id": 1}]}
+        ),
     ],
     ids=["a-page-is-missing", "error", "not-json", "no-total", "unknown-shape"],
 )
@@ -103,7 +108,9 @@ def test_a_list_that_is_incomplete_or_unreadable_raises(answer: Handler) -> None
 
 def test_more_runs_than_a_filtered_list_can_return_raises() -> None:
     client = _client(
-        lambda request: httpx.Response(200, json={"total_count": 1001, "workflow_runs": []})
+        lambda request: httpx.Response(
+            HTTPStatus.OK, json={"total_count": 1001, "workflow_runs": []}
+        )
     )
 
     with pytest.raises(GitHubError, match="incomplete"):
@@ -117,10 +124,12 @@ def test_the_token_never_goes_to_the_storage_and_its_address_is_never_in_an_erro
     def storage(request: httpx.Request) -> httpx.Response:
         seen.append(request)
         if len(seen) == 1:
-            return httpx.Response(200, content=b"zip")
+            return httpx.Response(HTTPStatus.OK, content=b"zip")
         raise httpx.ConnectError(f"cannot reach {request.url}")
 
-    client = _client(lambda r: httpx.Response(302, headers={"location": signed}), storage)
+    client = _client(
+        lambda r: httpx.Response(HTTPStatus.FOUND, headers={"location": signed}), storage
+    )
 
     assert client.download_artifact(1, max_bytes=3) == b"zip"
     assert "authorization" not in seen[0].headers
@@ -132,8 +141,10 @@ def test_the_token_never_goes_to_the_storage_and_its_address_is_never_in_an_erro
 
 def test_a_download_stops_at_its_limit() -> None:
     client = _client(
-        lambda r: httpx.Response(302, headers={"location": "https://storage.example/z"}),
-        lambda r: httpx.Response(200, content=b"x" * 11),
+        lambda r: httpx.Response(
+            HTTPStatus.FOUND, headers={"location": "https://storage.example/z"}
+        ),
+        lambda r: httpx.Response(HTTPStatus.OK, content=b"x" * 11),
     )
 
     with pytest.raises(ArtifactTooLarge):
@@ -154,7 +165,7 @@ def test_only_issues_a_workflow_created_are_found_on_every_page() -> None:
 
     def answer(request: httpx.Request) -> httpx.Response:
         if "page" in request.url.params:
-            return httpx.Response(200, json=[issue(4, "github-actions[bot]")])
+            return httpx.Response(HTTPStatus.OK, json=[issue(4, "github-actions[bot]")])
         assert request.url.params["state"] == "all"
         assert request.url.params["creator"] == "github-actions[bot]"
         first = [
@@ -163,14 +174,14 @@ def test_only_issues_a_workflow_created_are_found_on_every_page() -> None:
             issue(3, "github-actions[bot]", pull_request={}),
         ]
         link = f'<{API}/repos/o/r/issues?page=2>; rel="next"'
-        return httpx.Response(200, json=first, headers={"link": link})
+        return httpx.Response(HTTPStatus.OK, json=first, headers={"link": link})
 
     assert [i.number for i in _client(answer).bot_issues()] == [1, 4]
 
 
 def test_a_next_page_on_another_host_is_not_followed() -> None:
     elsewhere = '<https://elsewhere.example/pulls?page=2>; rel="next"'
-    client = _client(lambda r: httpx.Response(200, json=[], headers={"link": elsewhere}))
+    client = _client(lambda r: httpx.Response(HTTPStatus.OK, json=[], headers={"link": elsewhere}))
 
     with pytest.raises(GitHubError, match="another host"):
         client.open_pull_requests()
@@ -181,7 +192,7 @@ def test_a_pull_request_is_looked_up_open_or_closed_by_its_head_and_base() -> No
 
     def answer(request: httpx.Request) -> httpx.Response:
         asked.append(dict(request.url.params))
-        return httpx.Response(200, json=[])
+        return httpx.Response(HTTPStatus.OK, json=[])
 
     assert _client(answer).pull_requests_for(head="o:bot/x", base="main") == []
     assert asked == [{"state": "all", "head": "o:bot/x", "base": "main", "per_page": "100"}]
@@ -189,7 +200,7 @@ def test_a_pull_request_is_looked_up_open_or_closed_by_its_head_and_base() -> No
 
 def test_the_refusal_of_pull_requests_is_told_apart_and_the_answer_is_not_repeated() -> None:
     message = "GitHub Actions is not permitted to create or approve pull requests."
-    client = _client(lambda r: httpx.Response(403, json={"message": message}))
+    client = _client(lambda r: httpx.Response(HTTPStatus.FORBIDDEN, json={"message": message}))
 
     with pytest.raises(PullRequestsNotAllowed, match=r"HTTP 403\)$"):
         client.create_pull_request(title="t", head="h", base="main", body="b")

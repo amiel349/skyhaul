@@ -22,6 +22,7 @@ import re
 from collections.abc import Iterator, Mapping
 from datetime import datetime
 from functools import cache
+from http import HTTPStatus
 from pathlib import Path
 from typing import Any, Final, NamedTuple
 
@@ -100,12 +101,12 @@ class ApiContract:
         if operation is None:
             if not path.startswith(self._base):
                 return ""
-            if status < 400:
+            if status < HTTPStatus.BAD_REQUEST:
                 return "the contract has no such operation"
             return self._body_problem(FLEET, ERROR, content_type, content)
         described = operation.responses.get(str(status))
         if described is None:
-            if status < 500:
+            if status < HTTPStatus.INTERNAL_SERVER_ERROR:
                 return "the operation does not document this status"
             return self._body_problem(operation.spec, ERROR, content_type, content)
         if "content" not in self._at(operation.spec, described):

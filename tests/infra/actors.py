@@ -20,6 +20,7 @@ from __future__ import annotations
 import itertools
 import secrets
 from collections.abc import Callable, Iterable
+from http import HTTPStatus
 
 from tests.client.client import Account, ApiSessions, Credentials
 from tests.client.domains.users import UsersApi
@@ -74,7 +75,7 @@ class ActorFactory:
 
     def _deactivate(self, user_id: str) -> None:
         response = self._users.deactivate(user_id)
-        assert response.status_code == 200, f"user {user_id} stays active: {response}"
+        assert response.status_code == HTTPStatus.OK, f"user {user_id} stays active: {response}"
 
 
 class SharedActors:

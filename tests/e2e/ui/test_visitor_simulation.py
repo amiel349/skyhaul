@@ -15,6 +15,7 @@ from a trace or a video. A failure leaves the redacted browser log and service l
 from __future__ import annotations
 
 import re
+from http import HTTPStatus
 from typing import NamedTuple
 
 import pytest
@@ -189,7 +190,7 @@ class TestVisitorSimulation:
         page = visitor.ui.fleet.open()
         first = visitor.wait_for_simulation(SandboxState.RUNNING)
         # Start close enough to the destination to fly the entire route during the test.
-        assert visitor.api.sandbox.start(positions=[HOME]).status_code == 202
+        assert visitor.api.sandbox.start(positions=[HOME]).status_code == HTTPStatus.ACCEPTED
         sandbox = visitor.wait_for_simulation(SandboxState.RUNNING, other_than=first.namespace)
         (drone_id,) = sandbox.drone_ids
         page.reload()

@@ -2,6 +2,7 @@
 recorded, and the fleet reads behind them."""
 
 import json
+from http import HTTPStatus
 
 import pytest
 from copilot_fakes.fake_fleet import Visitor, alert, drone
@@ -116,7 +117,7 @@ def test_the_snapshot_reads_use_the_callers_token(copilot: Copilot) -> None:
 def test_an_admin_finds_its_drone_beyond_the_first_page(copilot: Copilot) -> None:
     visitor = copilot.visitor(role="admin")
     staff = [drone(f"staff-d{n:03}") for n in range(1, 4)]
-    visitor.override("drones", 200, {"items": staff, "next_cursor": "more"})
+    visitor.override("drones", HTTPStatus.OK, {"items": staff, "next_cursor": "more"})
 
     reply = copilot.as_(visitor).say("How many drones?")
 

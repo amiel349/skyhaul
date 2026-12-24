@@ -7,6 +7,7 @@ import json
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from http import HTTPStatus
 from types import SimpleNamespace
 from typing import Any
 
@@ -39,7 +40,7 @@ type Handler = Callable[[httpx.Request], httpx.Response]
 class ControlMock:
     """Answers every request with `handler`; remembers the requests."""
 
-    handler: Handler = lambda request: httpx.Response(200, json={})
+    handler: Handler = lambda request: httpx.Response(HTTPStatus.OK, json={})
     requests: list[httpx.Request] = field(default_factory=list)
 
     def transport(self) -> httpx.MockTransport:

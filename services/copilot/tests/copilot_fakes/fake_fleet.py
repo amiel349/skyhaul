@@ -16,6 +16,7 @@ import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from http import HTTPStatus
 from typing import Any
 
 from flask import Flask, Response, jsonify, request
@@ -254,7 +255,7 @@ def _page(items: list[dict[str, object]]) -> dict[str, object]:
 def answer(visitor: Visitor, path: str, query: Mapping[str, str]) -> tuple[int, Any]:
     """The fake's own answer to GET ``path`` for ``visitor``: what the contract test checks."""
     if path == "auth/me":
-        return 200, {
+        return HTTPStatus.OK, {
             "id": visitor.user_id,
             "email": f"visitor-{visitor.user_id[:8]}@example.invalid",
             "role": visitor.role,
@@ -262,7 +263,7 @@ def answer(visitor: Visitor, path: str, query: Mapping[str, str]) -> tuple[int, 
             "created_at": NOW,
         }
     if path == "sandbox":
-        return 200, {
+        return HTTPStatus.OK, {
             "namespace": visitor.namespace,
             "state": visitor.sandbox_state,
             "drone_count": len(visitor.drones),
@@ -272,23 +273,31 @@ def answer(visitor: Visitor, path: str, query: Mapping[str, str]) -> tuple[int, 
             "error": None,
         }
     if path == "drones":
-        return 200, _page(visitor.drones)
+        return HTTPStatus.OK, _page(visitor.drones)
     if path.startswith("drones/"):
         found = [row for row in visitor.drones if row["id"] == path.removeprefix("drones/")]
-        return (200, found[0]) if found else (404, _error("not_found", "No drone."))
+        return (
+            (HTTPStatus.OK, found[0])
+            if found
+            else (HTTPStatus.NOT_FOUND, _error("not_found", "No drone."))
+        )
     if path == "missions":
         rows = [
             row
             for row in visitor.missions
             if all(str(row.get(name)) == value for name, value in query.items() if name in row)
         ]
-        return 200, _page(rows)
+        return HTTPStatus.OK, _page(rows)
     if path.startswith("missions/"):
         found = [row for row in visitor.missions if row["id"] == path.removeprefix("missions/")]
-        return (200, found[0]) if found else (404, _error("not_found", "No mission."))
+        return (
+            (HTTPStatus.OK, found[0])
+            if found
+            else (HTTPStatus.NOT_FOUND, _error("not_found", "No mission."))
+        )
     if path == "alerts":
-        return 200, _page(visitor.alerts)
-    return 404, _error("not_found", "The fake fleet has no such route.")
+        return HTTPStatus.OK, _page(visitor.alerts)
+    return HTTPStatus.NOT_FOUND, _error("not_found", "The fake fleet has no such route.")
 
 
 def answer_write(visitor: Visitor, path: str, body: Any) -> tuple[int, Any]:
@@ -298,36 +307,42 @@ def answer_write(visitor: Visitor, path: str, body: Any) -> tuple[int, Any]:
     parts = path.split("/")
     if len(parts) == 3 and parts[0] == "drones" and parts[2] == "commands":
         if parts[1] not in visitor.drone_ids:
-            return 404, _error("not_found", "No drone.")
-        return 202, command(parts[1], str(body["type"]))
+            return HTTPStatus.NOT_FOUND, _error("not_found", "No drone.")
+        return HTTPStatus.ACCEPTED, command(parts[1], str(body["type"]))
     if len(parts) == 3 and parts[0] == "missions" and parts[2] in ("start", "abort"):
         found = [row for row in visitor.missions if row["id"] == parts[1]]
         if not found:
-            return 404, _error("not_found", "No mission.")
+            return HTTPStatus.NOT_FOUND, _error("not_found", "No mission.")
         row = found[0]
         drone_id = str(row["drone_id"])
         if parts[2] == "start":
             if row["state"] != "PLANNED":
-                return 409, _error("mission_not_planned", "Only a planned mission starts.")
+                return HTTPStatus.CONFLICT, _error(
+                    "mission_not_planned", "Only a planned mission starts."
+                )
             launch = ["ARM"] if visitor.state(drone_id)["flight_state"] == "LANDED" else []
             kinds = [*launch, "START_MISSION"]
         else:
             if row["state"] not in ("DISPATCHING", "ACTIVE"):
-                return 409, _error("mission_not_live", "Only a live mission aborts.")
+                return HTTPStatus.CONFLICT, _error(
+                    "mission_not_live", "Only a live mission aborts."
+                )
             kinds = ["RETURN_HOME"]
         commands = [command(drone_id, kind, row["id"]) for kind in kinds]
-        return 202, {"mission": row, "commands": commands}
-    return 404, _error("not_found", "The fake fleet has no such route.")
+        return HTTPStatus.ACCEPTED, {"mission": row, "commands": commands}
+    return HTTPStatus.NOT_FOUND, _error("not_found", "The fake fleet has no such route.")
 
 
 def _create_mission(visitor: Visitor, body: Any) -> tuple[int, Any]:
     drone_id = str(body["drone_id"])
     if drone_id not in visitor.drone_ids:
-        return 404, _error("not_found", "No drone.")
+        return HTTPStatus.NOT_FOUND, _error("not_found", "No drone.")
     live = visitor.state(drone_id)["flight_state"]
     expected = body.get("expected_flight_state")
     if body.get("start") and expected is not None and expected != live:
-        return 409, _error("flight_state_changed", "The drone's flight state changed.")
+        return HTTPStatus.CONFLICT, _error(
+            "flight_state_changed", "The drone's flight state changed."
+        )
     row = mission(
         drone_id,
         "DISPATCHING" if body.get("start") else "PLANNED",
@@ -337,7 +352,10 @@ def _create_mission(visitor: Visitor, body: Any) -> tuple[int, Any]:
     kinds: list[str] = []
     if body.get("start"):
         kinds = ["ARM", "START_MISSION"] if live == "LANDED" else ["START_MISSION"]
-    return 201, {"mission": row, "commands": [command(drone_id, k, row["id"]) for k in kinds]}
+    return HTTPStatus.CREATED, {
+        "mission": row,
+        "commands": [command(drone_id, k, row["id"]) for k in kinds],
+    }
 
 
 def _create_app(fleet: FakeFleet) -> Flask:
@@ -348,7 +366,7 @@ def _create_app(fleet: FakeFleet) -> Flask:
         authorization = request.headers.get("Authorization", "")
         visitor = fleet.visitor(authorization)
         if visitor is None:
-            return jsonify(_error("unauthorized", "Unknown token.")), 401
+            return jsonify(_error("unauthorized", "Unknown token.")), HTTPStatus.UNAUTHORIZED
         query = dict(request.args)
         sent = request.get_json(silent=True) if request.method == "POST" else None
         key = request.headers.get("Idempotency-Key")

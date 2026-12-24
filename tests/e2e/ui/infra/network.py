@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import re
+from http import HTTPStatus
 from typing import Final
 
 from playwright.sync_api import BrowserContext, Route
@@ -24,9 +25,9 @@ def other_origins(web_url: str) -> re.Pattern[str]:
 
 def _answer_locally(route: Route) -> None:
     if route.request.resource_type == "image":
-        route.fulfill(status=200, content_type="image/png", body=_PIXEL)
+        route.fulfill(status=HTTPStatus.OK, content_type="image/png", body=_PIXEL)
     else:
-        route.fulfill(status=204)
+        route.fulfill(status=HTTPStatus.NO_CONTENT)
 
 
 def stay_on_origin(context: BrowserContext, web_url: str) -> None:

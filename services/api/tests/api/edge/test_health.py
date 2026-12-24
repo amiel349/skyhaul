@@ -11,6 +11,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
+from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 import pytest
@@ -55,7 +56,11 @@ def test_liveness_is_ok_without_a_session_at_both_paths(skyhaul: Skyhaul) -> Non
     """The unversioned path is what the container's health check and nginx ask."""
     assert skyhaul.sessions.health().liveness().data.status == "ok"
     unversioned = skyhaul.edge.public_liveness()
-    assert (unversioned.status, unversioned.state, unversioned.keys) == (200, "ok", {"status"})
+    assert (unversioned.status, unversioned.state, unversioned.keys) == (
+        HTTPStatus.OK,
+        "ok",
+        {"status"},
+    )
 
 
 def test_readiness_is_ready_without_a_session_when_every_dependency_answers(
@@ -63,7 +68,7 @@ def test_readiness_is_ready_without_a_session_when_every_dependency_answers(
 ) -> None:
     response = wait_for_checks(skyhaul.sessions.health(), ALL_UP)
 
-    assert response.status_code == 200
+    assert response.status_code == HTTPStatus.OK
     assert response.data.status == "ready"
 
 
@@ -104,7 +109,7 @@ def dependencies(
 def assert_not_ready(sessions: ApiSessions, checks: ReadinessChecks) -> None:
     """503 with ``not_ready``, what an orchestrator reads, and the checks that failed."""
     response = sessions.health().readiness()
-    assert response.status_code == 503
+    assert response.status_code == HTTPStatus.SERVICE_UNAVAILABLE
     assert response.data.status == "not_ready"
     assert response.data.checks == checks
 
@@ -127,7 +132,7 @@ def test_readiness_is_503_naming_each_dependency_that_stops_answering(
     assert_not_ready(sessions, ReadinessChecks(db=True, redis=False, publisher=False))
     password = secrets.token_urlsafe(12)
     login = sessions.anonymous().auth.login("a@example.com", Secret(password))
-    assert login.status_code == 503
+    assert login.status_code == HTTPStatus.SERVICE_UNAVAILABLE
     assert login.error == "rate_limit_unavailable"
     assert password not in str(login)
 

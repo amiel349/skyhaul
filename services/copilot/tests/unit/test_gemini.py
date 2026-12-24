@@ -6,6 +6,7 @@ import socket
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
+from http import HTTPStatus
 from threading import Event
 from typing import Any
 
@@ -29,13 +30,13 @@ class Harness:
     provider: GeminiProvider
     requests: list[httpx.Request]
 
-    def register(self, body: dict[str, Any], status: int = 200) -> None:
+    def register(self, body: dict[str, Any], status: int = HTTPStatus.OK) -> None:
         result = self.client.post(
             "/control/replies",
             headers=self.control,
             json={"message": MESSAGE, "body": body, "status": status},
         )
-        assert result.status_code == 201
+        assert result.status_code == HTTPStatus.CREATED
 
 
 @pytest.fixture
@@ -153,7 +154,12 @@ def test_provider_rejects_coordinates_in_model_output(harness: Harness) -> None:
 
 
 @pytest.mark.parametrize(
-    ("status", "code"), [(429, "rate_limited"), (503, "http_5xx"), (400, "http_4xx")]
+    ("status", "code"),
+    [
+        (HTTPStatus.TOO_MANY_REQUESTS, "rate_limited"),
+        (HTTPStatus.SERVICE_UNAVAILABLE, "http_5xx"),
+        (HTTPStatus.BAD_REQUEST, "http_4xx"),
+    ],
 )
 def test_provider_reports_upstream_errors(harness: Harness, status: int, code: str) -> None:
     harness.register({"error": "upstream error"}, status)
@@ -163,7 +169,7 @@ def test_provider_reports_upstream_errors(harness: Harness, status: int, code: s
 
 
 def test_provider_never_retries(harness: Harness) -> None:
-    harness.register({"error": "upstream error"}, 503)
+    harness.register({"error": "upstream error"}, HTTPStatus.SERVICE_UNAVAILABLE)
 
     with pytest.raises(ProviderError):
         harness.provider.parse(MESSAGE, {})
@@ -193,7 +199,7 @@ def test_no_key_disables_gemini(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_fake_control_rejects_anonymous_registration(harness: Harness) -> None:
     response = harness.client.post("/control/replies", json={})
 
-    assert response.status_code == 401
+    assert response.status_code == HTTPStatus.UNAUTHORIZED
 
 
 def test_unscripted_messages_are_refused(harness: Harness) -> None:

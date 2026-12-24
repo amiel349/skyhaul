@@ -8,12 +8,13 @@ proves that the server ended it is that the old refresh credentials no longer wo
 from __future__ import annotations
 
 from dataclasses import dataclass
+from http import HTTPStatus
 from typing import Final
 
 from tests.client.domains.auth import AuthApi, KeptSession, kept_session
 from tests.client.redaction import Redactor, Secret
 
-REFUSED: Final = (401, "session_invalid")
+REFUSED: Final = (HTTPStatus.UNAUTHORIZED, "session_invalid")
 
 
 @dataclass(frozen=True)
@@ -39,7 +40,9 @@ class SessionProbe:
     def end(self, kept: KeptSession) -> None:
         """Sign that session out. The server revokes it, and only it."""
         response = self._auth.logout(kept)
-        assert response.status_code == 204, f"the sign-out was refused: {response}"
+        assert response.status_code == HTTPStatus.NO_CONTENT, (
+            f"the sign-out was refused: {response}"
+        )
 
     def refresh(self, kept: KeptSession) -> RefreshAnswer:
         """Present the kept credentials once. Accepted spends them, so the browser they

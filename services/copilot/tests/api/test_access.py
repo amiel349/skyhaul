@@ -1,6 +1,8 @@
 """Chat authorization, against the copilot served over HTTP. The fleet API owns the identity and
 the sandbox (ADR 0022): what copilot asked the fake fleet, and with which token, is the proof."""
 
+from http import HTTPStatus
+
 import pytest
 
 from tests.client.domains.copilot import CopilotApi
@@ -19,17 +21,17 @@ def _send(client: CopilotApi, operation: str) -> int:
 
 @pytest.mark.parametrize("operation", ["message", "confirm"])
 def test_chat_requires_bearer_login(copilot: Copilot, operation: str) -> None:
-    assert _send(copilot.anonymous(), operation) == 401
+    assert _send(copilot.anonymous(), operation) == HTTPStatus.UNAUTHORIZED
 
 
 @pytest.mark.parametrize("role", ["visitor", "admin"])
 def test_the_owners_drones_come_from_the_fleets_sandbox(copilot: Copilot, role: str) -> None:
     visitor = copilot.visitor(role=role)
-    visitor.override("drones", 200, {"items": [], "next_cursor": None})
+    visitor.override("drones", HTTPStatus.OK, {"items": [], "next_cursor": None})
 
     answer = copilot.as_(visitor).ask("hello")
 
-    assert answer.status == 200
+    assert answer.status == HTTPStatus.OK
     owned = [f"drones/{drone_id}" for drone_id in visitor.drone_ids]
     assert visitor.paths() == ["auth/me", "sandbox", "drones", *owned]
 
@@ -50,7 +52,7 @@ def test_staff_without_sandbox_permission_are_denied(copilot: Copilot, role: str
 
     answer = copilot.as_(visitor).ask("hello")
 
-    assert (answer.status, answer.error) == (403, "sandbox_required")
+    assert (answer.status, answer.error) == (HTTPStatus.FORBIDDEN, "sandbox_required")
     assert visitor.paths() == ["auth/me"]
 
 
@@ -59,7 +61,7 @@ def test_a_disabled_user_is_denied(copilot: Copilot) -> None:
 
     answer = copilot.as_(visitor).ask("hello")
 
-    assert (answer.status, answer.error) == (403, "sandbox_required")
+    assert (answer.status, answer.error) == (HTTPStatus.FORBIDDEN, "sandbox_required")
 
 
 @pytest.mark.parametrize("state", ["STARTING", "STOPPING", "STOPPED", "FAILED"])
@@ -68,19 +70,24 @@ def test_the_sandbox_must_be_running(copilot: Copilot, state: str) -> None:
 
     answer = copilot.as_(visitor).ask("hello")
 
-    assert (answer.status, answer.error) == (403, "sandbox_required")
+    assert (answer.status, answer.error) == (HTTPStatus.FORBIDDEN, "sandbox_required")
     assert visitor.paths() == ["auth/me", "sandbox"]
 
 
 @pytest.mark.parametrize(
     ("path", "upstream", "status", "error"),
     [
-        ("auth/me", 401, 401, "unauthorized"),
-        ("sandbox", 401, 401, "unauthorized"),
-        ("sandbox", 403, 403, "sandbox_required"),
-        ("sandbox", 404, 403, "sandbox_required"),
-        ("auth/me", 500, 503, "chat_unavailable"),
-        ("auth/me", 302, 503, "chat_unavailable"),
+        ("auth/me", HTTPStatus.UNAUTHORIZED, HTTPStatus.UNAUTHORIZED, "unauthorized"),
+        ("sandbox", HTTPStatus.UNAUTHORIZED, HTTPStatus.UNAUTHORIZED, "unauthorized"),
+        ("sandbox", HTTPStatus.FORBIDDEN, HTTPStatus.FORBIDDEN, "sandbox_required"),
+        ("sandbox", HTTPStatus.NOT_FOUND, HTTPStatus.FORBIDDEN, "sandbox_required"),
+        (
+            "auth/me",
+            HTTPStatus.INTERNAL_SERVER_ERROR,
+            HTTPStatus.SERVICE_UNAVAILABLE,
+            "chat_unavailable",
+        ),
+        ("auth/me", HTTPStatus.FOUND, HTTPStatus.SERVICE_UNAVAILABLE, "chat_unavailable"),
     ],
 )
 def test_a_fleet_denial_or_outage(
@@ -99,18 +106,18 @@ def test_an_invalid_namespace_cannot_authorize_chat(copilot: Copilot) -> None:
 
     answer = copilot.as_(visitor).ask("hello")
 
-    assert (answer.status, answer.error) == (503, "chat_unavailable")
+    assert (answer.status, answer.error) == (HTTPStatus.SERVICE_UNAVAILABLE, "chat_unavailable")
     assert visitor.paths() == ["auth/me", "sandbox"]
 
 
 def test_ready_when_redis_answers(copilot: Copilot) -> None:
-    assert copilot.anonymous().readiness().status == 200
+    assert copilot.anonymous().readiness().status == HTTPStatus.OK
 
 
 def test_not_ready_without_redis(copilot_without_redis: Copilot) -> None:
     answer = copilot_without_redis.anonymous().readiness()
 
-    assert (answer.status, answer.error) == (503, "chat_unavailable")
+    assert (answer.status, answer.error) == (HTTPStatus.SERVICE_UNAVAILABLE, "chat_unavailable")
 
 
 def test_a_malformed_bearer_is_refused_before_forwarding(copilot: Copilot) -> None:
@@ -118,5 +125,5 @@ def test_a_malformed_bearer_is_refused_before_forwarding(copilot: Copilot) -> No
 
     answer = copilot.as_(visitor).ask("hello")
 
-    assert (answer.status, answer.error) == (401, "unauthorized")
+    assert (answer.status, answer.error) == (HTTPStatus.UNAUTHORIZED, "unauthorized")
     assert visitor.requests == []

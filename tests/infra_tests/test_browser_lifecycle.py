@@ -4,6 +4,7 @@ and what is closed when. No browser runs."""
 from __future__ import annotations
 
 from collections.abc import Iterator
+from http import HTTPStatus
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, Mock
@@ -40,7 +41,7 @@ class FakeBrowser:
         self.contexts: list[MagicMock] = []
         self.options: list[dict[str, Any]] = []
         self.connected = True
-        self.sign_in_status = 200
+        self.sign_in_status = HTTPStatus.OK
         self.closed = False
 
     def new_context(self, **options: Any) -> MagicMock:
@@ -222,7 +223,7 @@ def test_a_refused_sign_in_closes_the_context_and_names_only_the_status(
     playwright: FakePlaywright, host: BrowserHost, factory: SessionFactory
 ) -> None:
     host.browser()
-    playwright.launched[0].sign_in_status = 401
+    playwright.launched[0].sign_in_status = HTTPStatus.UNAUTHORIZED
 
     with pytest.raises(SignInError, match="refused with 401") as raised:
         factory.signed_in(_account("clerk").credentials)

@@ -3,6 +3,7 @@ model call carries, and new chat, which forgets it. The stored row's TTL stays i
 test_redis_acl.py."""
 
 from collections.abc import Callable
+from http import HTTPStatus
 
 import pytest
 
@@ -101,7 +102,7 @@ def test_new_chat_can_be_repeated(copilot: Copilot) -> None:
 
 
 def test_new_chat_needs_a_signed_in_owner(copilot: Copilot) -> None:
-    assert copilot.anonymous().ask_for_new_chat().status == 401
+    assert copilot.anonymous().ask_for_new_chat().status == HTTPStatus.UNAUTHORIZED
 
 
 def test_new_chat_needs_a_running_sandbox_and_then_forgets_nothing(copilot: Copilot) -> None:
@@ -115,7 +116,7 @@ def test_new_chat_needs_a_running_sandbox_and_then_forgets_nothing(copilot: Copi
     visitor.sandbox_state = "RUNNING"
     copilot.as_(visitor).say("And now?", adult_notice_accepted=True)
 
-    assert (refusal.status, refusal.error) == (403, "sandbox_required")
+    assert (refusal.status, refusal.error) == (HTTPStatus.FORBIDDEN, "sandbox_required")
     assert copilot.model.history("And now?") == _turn("Is it landed?", "Yes.")
 
 
@@ -124,12 +125,12 @@ def test_without_redis_new_chat_is_refused(copilot_without_redis: Copilot) -> No
 
     answer_ = copilot.as_(copilot.visitor()).ask_for_new_chat()
 
-    assert (answer_.status, answer_.error) == (503, "chat_unavailable")
+    assert (answer_.status, answer_.error) == (HTTPStatus.SERVICE_UNAVAILABLE, "chat_unavailable")
 
 
 def test_a_busy_fallback_proposal_is_remembered_with_its_actions(copilot: Copilot) -> None:
     visitor = copilot.visitor()
-    copilot.model.script("Send drone 1 to Azrieli", failure(429))
+    copilot.model.script("Send drone 1 to Azrieli", failure(HTTPStatus.TOO_MANY_REQUESTS))
     copilot.model.script("Same for drone 2", answer("OK."))
     copilot.as_(visitor).say("Send drone 1 to Azrieli", adult_notice_accepted=True)
 

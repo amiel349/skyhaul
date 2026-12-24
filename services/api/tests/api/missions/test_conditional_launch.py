@@ -17,6 +17,7 @@ import secrets
 import uuid
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
+from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 import pytest
@@ -79,7 +80,7 @@ def test_a_drone_not_in_the_reviewed_state_is_409_with_no_mission_and_no_command
         drone_id, ROUTE, start=True, expected_flight_state="ARMED"
     )
 
-    assert response.status_code == 409
+    assert response.status_code == HTTPStatus.CONFLICT
     assert response.error == "flight_state_changed"
     assert dispatcher.missions.list(drone_id=drone_id).data.items == ()
     fence = dispatcher.drones.send(drone_id, "LAND").data
@@ -105,7 +106,7 @@ def test_the_launch_publishes_the_sequence_of_the_reviewed_state(
     )
     fence = dispatcher.drones.send(drone_id, "LAND").data
 
-    assert launched.status_code == 201
+    assert launched.status_code == HTTPStatus.CREATED
     mission = launched.data.mission
     assert mission.state is MissionState.DISPATCHING
     published = broker.until(fence.id)[:-1]
@@ -131,7 +132,7 @@ def test_a_start_mission_the_broker_returned_is_503_naming_the_confirmed_arm(
             drone_id, ROUTE, start=True, expected_flight_state="LANDED"
         )
 
-        assert response.status_code == 503
+        assert response.status_code == HTTPStatus.SERVICE_UNAVAILABLE
         assert response.error == "command_not_sent"
         (mission,) = dispatcher.missions.list(drone_id=drone_id).data.items
         arm = broker_without_queues.next()
@@ -164,7 +165,7 @@ def test_a_replay_of_a_partial_launch_answers_the_same_503_and_sends_nothing_aga
         original, replay = launch(), launch()
 
         for response in (original, replay):
-            assert response.status_code == 503
+            assert response.status_code == HTTPStatus.SERVICE_UNAVAILABLE
             assert response.error == "command_not_sent"
         mission_id, confirmed, uncertain = _partial_launch_headers(original.headers)
         assert uncertain == "false"  # the broker returned START_MISSION: it was never sent
@@ -184,7 +185,7 @@ def test_a_start_mission_whose_deadline_passed_is_503_and_marked_uncertain(
             drone_id, ROUTE, start=True, expected_flight_state="LANDED"
         )
 
-        assert response.status_code == 503
+        assert response.status_code == HTTPStatus.SERVICE_UNAVAILABLE
         assert response.error == "command_not_sent"
         (mission,) = dispatcher.missions.list(drone_id=drone_id).data.items
         assert [kind for kind, _ in scripted.sent] == ["ARM", "START_MISSION"]

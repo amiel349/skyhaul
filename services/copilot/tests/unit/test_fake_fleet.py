@@ -6,6 +6,7 @@ contract on purpose and are not checked here."""
 import json
 import re
 from collections.abc import Callable
+from http import HTTPStatus
 from pathlib import Path
 from typing import Any
 
@@ -156,8 +157,8 @@ def test_an_unknown_token_is_a_401_with_the_contracts_error_shape() -> None:
 
     reply = fleet.app.test_client().get("/api/v1/auth/me", headers={"Authorization": "Bearer x"})
 
-    assert reply.status_code == 401
-    _check("auth/me", 401, reply.json)
+    assert reply.status_code == HTTPStatus.UNAUTHORIZED
+    _check("auth/me", HTTPStatus.UNAUTHORIZED, reply.json)
 
 
 def test_the_fake_records_each_request_with_its_token() -> None:

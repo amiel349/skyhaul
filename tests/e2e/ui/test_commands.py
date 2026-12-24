@@ -7,6 +7,7 @@ How a command ends (ACKED, NACKED, TIMED_OUT) across the stack is
 from __future__ import annotations
 
 import re
+from http import HTTPStatus
 
 import pytest
 from playwright.sync_api import expect
@@ -98,7 +99,7 @@ class TestDispatcherCommands:
             "GOTO",
             {**target.model_dump(), "altitude_m": 15, "speed_mps": CRUISE_MPS},
         )
-        assert sent.status_code == 202
+        assert sent.status_code == HTTPStatus.ACCEPTED
 
         skyhaul.drones.wait_for_flight(
             lambda: live_map.pixels_north_of_home(courier.id, courier.name),

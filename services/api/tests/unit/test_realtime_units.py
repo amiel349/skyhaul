@@ -9,6 +9,7 @@ import json
 import logging
 import uuid
 from datetime import UTC, datetime, timedelta
+from http import HTTPStatus
 from typing import Any
 
 import pytest
@@ -235,4 +236,4 @@ def test_the_socket_handshake_accepts_the_pages_own_origin_with_the_scheme_nginx
         "/socket.io/?EIO=4&transport=polling", base_url="http://demo.example", headers=headers
     )
 
-    assert (answer.status_code == 200) is accepted
+    assert (answer.status_code == HTTPStatus.OK) is accepted

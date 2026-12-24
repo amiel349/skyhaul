@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime, timedelta
+from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 import pytest
@@ -56,18 +57,18 @@ def test_a_registered_drone_can_be_read(admin: SkyhaulApi, viewer: SkyhaulApi) -
 
     response = admin.drones.register(drone_id, "Test drone", HOME)
 
-    assert response.status_code == 201
+    assert response.status_code == HTTPStatus.CREATED
     assert response.data.home == HOME
     assert viewer.drones.get(drone_id).data.id == drone_id
 
 
 def test_a_drone_id_that_is_taken_is_a_409(admin: SkyhaulApi) -> None:
     drone_id = _new_id("reg")
-    assert admin.drones.register(drone_id, "Test drone", HOME).status_code == 201
+    assert admin.drones.register(drone_id, "Test drone", HOME).status_code == HTTPStatus.CREATED
 
     response = admin.drones.register(drone_id, "Test drone", HOME)
 
-    assert response.status_code == 409
+    assert response.status_code == HTTPStatus.CONFLICT
     assert response.error == "drone_id_taken"
 
 
@@ -75,16 +76,16 @@ def test_a_removed_drone_is_gone_and_its_id_is_never_reused(
     skyhaul: Skyhaul, admin: SkyhaulApi, viewer: SkyhaulApi
 ) -> None:
     drone_id = _new_id("reg")
-    assert admin.drones.register(drone_id, "Test drone", HOME).status_code == 201
+    assert admin.drones.register(drone_id, "Test drone", HOME).status_code == HTTPStatus.CREATED
 
-    assert admin.drones.remove(drone_id).status_code == 204
+    assert admin.drones.remove(drone_id).status_code == HTTPStatus.NO_CONTENT
 
     removed = viewer.drones.get(drone_id)
-    assert removed.status_code == 404
+    assert removed.status_code == HTTPStatus.NOT_FOUND
     assert removed.error == "not_found"
     assert drone_id not in {d.id for d in viewer.drones.list(limit=200).data.items}
     again = admin.drones.register(drone_id, "Test drone", HOME)
-    assert again.status_code == 409
+    assert again.status_code == HTTPStatus.CONFLICT
     assert again.error == "drone_id_taken"
     with skyhaul.database() as db:
         audited = db.scalars(
@@ -107,7 +108,7 @@ def test_registration_refuses_a_trailing_newline_id_and_lon_180(
 ) -> None:
     response = admin.drones.register(_new_id("edge"), "Test drone", HOME, body=change)
 
-    assert response.status_code == 422
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
     assert field in response.fields
 
 
@@ -115,14 +116,14 @@ def test_registration_refuses_a_trailing_newline_id_and_lon_180(
 def test_reading_an_unknown_drone_is_a_404(skyhaul: Skyhaul, role: Role) -> None:
     response = skyhaul.actor(role).api.drones.get("no-such-drone")
 
-    assert response.status_code == 404
+    assert response.status_code == HTTPStatus.NOT_FOUND
     assert response.error == "not_found"
 
 
 def test_removing_an_unknown_drone_is_a_404(admin: SkyhaulApi) -> None:
     response = admin.drones.remove("no-such-drone")
 
-    assert response.status_code == 404
+    assert response.status_code == HTTPStatus.NOT_FOUND
     assert response.error == "not_found"
 
 
@@ -132,7 +133,7 @@ def test_every_role_reads_telemetry_newest_first(skyhaul: Skyhaul, role: Role) -
 
     response = skyhaul.actor(role).api.drones.telemetry(drone_id)
 
-    assert response.status_code == 200
+    assert response.status_code == HTTPStatus.OK
     assert [item.payload["i"] for item in response.data.items] == [2, 1, 0]
 
 
@@ -171,14 +172,14 @@ def test_a_bad_telemetry_query_is_a_400(
 
     response = viewer.drones.telemetry(drone_id, limit=limit, kind=kind)
 
-    assert response.status_code == 400
+    assert response.status_code == HTTPStatus.BAD_REQUEST
     assert response.error == "bad_request"
 
 
 def test_telemetry_of_an_unknown_drone_is_a_404(viewer: SkyhaulApi) -> None:
     response = viewer.drones.telemetry("no-such-drone")
 
-    assert response.status_code == 404
+    assert response.status_code == HTTPStatus.NOT_FOUND
     assert response.error == "not_found"
 
 

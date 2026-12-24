@@ -5,6 +5,8 @@ The permission matrix and the domains follow in phase 4; these are what that wor
 
 from __future__ import annotations
 
+from http import HTTPStatus
+
 import pytest
 from skyhaul_fleet_core.models import Role
 
@@ -32,5 +34,5 @@ def test_a_wrong_password_is_refused_with_invalid_credentials(
 
     response = anonymous.auth.login(email, Secret("not-the-password-0"))
 
-    assert response.status_code == 401
+    assert response.status_code == HTTPStatus.UNAUTHORIZED
     assert response.error == "invalid_credentials"

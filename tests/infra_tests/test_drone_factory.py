@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from http import HTTPStatus
 from unittest.mock import Mock
 
 import pytest
@@ -19,7 +20,7 @@ def _drone(drone_id: str, flight_state: str | None) -> Drone:
 
 
 def _answer(drone: Drone) -> ApiResponse[Drone]:
-    return ApiResponse(200, {}, _data=drone)
+    return ApiResponse(HTTPStatus.OK, {}, _data=drone)
 
 
 def _drones_api() -> Mock:

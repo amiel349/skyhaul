@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
+from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 import pytest
@@ -48,11 +49,23 @@ def sent_to_login(
 
 
 PROBES: list[tuple[Callable[[Skyhaul], ProbeAnswer], int, str]] = [
-    (lambda skyhaul: skyhaul.edge.unknown_api_route(), 404, "not_found"),
-    (lambda skyhaul: skyhaul.edge.liveness_with_a_wrong_method(), 405, "method_not_allowed"),
-    (sent_to_login(b'{"x": "' + INPUT.encode()), 400, "bad_request"),
-    (sent_to_login(INPUT.encode(), "text/plain"), 415, "unsupported_media_type"),
-    (sent_to_login(padded_json({"x": INPUT}, API_BODY_LIMIT_BYTES + 1)), 413, "payload_too_large"),
+    (lambda skyhaul: skyhaul.edge.unknown_api_route(), HTTPStatus.NOT_FOUND, "not_found"),
+    (
+        lambda skyhaul: skyhaul.edge.liveness_with_a_wrong_method(),
+        HTTPStatus.METHOD_NOT_ALLOWED,
+        "method_not_allowed",
+    ),
+    (sent_to_login(b'{"x": "' + INPUT.encode()), HTTPStatus.BAD_REQUEST, "bad_request"),
+    (
+        sent_to_login(INPUT.encode(), "text/plain"),
+        HTTPStatus.UNSUPPORTED_MEDIA_TYPE,
+        "unsupported_media_type",
+    ),
+    (
+        sent_to_login(padded_json({"x": INPUT}, API_BODY_LIMIT_BYTES + 1)),
+        HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+        "payload_too_large",
+    ),
 ]
 
 

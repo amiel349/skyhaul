@@ -3,6 +3,7 @@ the model only as the place map-pin, and flown to with its own coordinates (ADR 
 
 import json
 from collections.abc import Callable
+from http import HTTPStatus
 from pathlib import Path
 
 import pytest
@@ -42,7 +43,11 @@ def test_a_map_point_must_be_a_lat_lon_pair_inside_the_demo_area(
 
     answer_ = copilot.as_(copilot.visitor()).send_raw(content, watch=[OUTSIDE])
 
-    assert (answer_.status, answer_.error, answer_.mentioned) == (422, "invalid_message", {OUTSIDE})
+    assert (answer_.status, answer_.error, answer_.mentioned) == (
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+        "invalid_message",
+        {OUTSIDE},
+    )
 
 
 def test_a_refused_map_point_uses_none_of_the_visitors_budget(
@@ -55,7 +60,10 @@ def test_a_refused_map_point_uses_none_of_the_visitors_budget(
 
     reply = client.say("Is it landed?")
 
-    assert (refusals, reply["kind"]) == ([422, 422], "text")
+    assert (refusals, reply["kind"]) == (
+        [HTTPStatus.UNPROCESSABLE_ENTITY, HTTPStatus.UNPROCESSABLE_ENTITY],
+        "text",
+    )
 
 
 @pytest.mark.parametrize(
@@ -66,7 +74,7 @@ def test_a_map_point_coordinate_must_be_a_finite_number(copilot: Copilot, number
 
     answer_ = copilot.as_(copilot.visitor()).send_raw(content)
 
-    assert answer_.status == 422
+    assert answer_.status == HTTPStatus.UNPROCESSABLE_ENTITY
 
 
 def test_a_point_on_the_demo_area_edge_is_accepted(copilot: Copilot) -> None:

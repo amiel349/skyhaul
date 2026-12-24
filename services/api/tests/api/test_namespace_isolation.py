@@ -24,6 +24,7 @@ import secrets
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from http import HTTPStatus
 from typing import Any, Protocol
 
 import pytest
@@ -57,11 +58,11 @@ PAGE = 200
 
 Expected = tuple[int, str | None]
 """A status and the error code (``None``: any code)."""
-FORBIDDEN: Expected = (403, "forbidden")
-MISSING: Expected = (404, "not_found")
-INVALID: Expected = (422, "validation_failed")
-OK: Expected = (200, "")
-STORED: Expected = (201, "")
+FORBIDDEN: Expected = (HTTPStatus.FORBIDDEN, "forbidden")
+MISSING: Expected = (HTTPStatus.NOT_FOUND, "not_found")
+INVALID: Expected = (HTTPStatus.UNPROCESSABLE_ENTITY, "validation_failed")
+OK: Expected = (HTTPStatus.OK, "")
+STORED: Expected = (HTTPStatus.CREATED, "")
 
 
 @dataclass(frozen=True)
@@ -129,7 +130,9 @@ def probe(
     in the raw body."""
     answer = w.me.api.call(route, body=body, watch=w.watched(), query=query, **params)
     assert not answer.mentioned, f"{route.operation_id} mentions B: {sorted(answer.mentioned)}"
-    assert answer.status < 500, f"{route.operation_id} failed: {answer.status}"
+    assert answer.status < HTTPStatus.INTERNAL_SERVER_ERROR, (
+        f"{route.operation_id} failed: {answer.status}"
+    )
     return answer
 
 
@@ -320,7 +323,7 @@ def get_sandbox(w: World) -> None:
 def start_sandbox(w: World) -> None:
     """A new namespace of the caller's own (their earlier run ends; B's never)."""
     route = routes.START_SANDBOX
-    answers(w, route, (202, ""), {"drone_count": 1})
+    answers(w, route, (HTTPStatus.ACCEPTED, ""), {"drone_count": 1})
     if not w.may(route):
         return
     started = w.me.api.sandbox.current().data
@@ -331,7 +334,7 @@ def start_sandbox(w: World) -> None:
 
 def stop_sandbox(w: World) -> None:
     route = routes.STOP_SANDBOX
-    answers(w, route, (202, ""))
+    answers(w, route, (HTTPStatus.ACCEPTED, ""))
     if not w.may(route):
         return
     stopped = w.me.api.sandbox.current().data
@@ -427,7 +430,7 @@ WALK: dict[Route, Check] = {
     ),
     # Last: these change the caller's own sandbox.
     R.GET_SANDBOX: get_sandbox,
-    R.GET_SANDBOX_CHALLENGE: entry(R.GET_SANDBOX_CHALLENGE, (404, None)),
+    R.GET_SANDBOX_CHALLENGE: entry(R.GET_SANDBOX_CHALLENGE, (HTTPStatus.NOT_FOUND, None)),
     R.START_SANDBOX: start_sandbox,
     R.STOP_SANDBOX: stop_sandbox,
 }

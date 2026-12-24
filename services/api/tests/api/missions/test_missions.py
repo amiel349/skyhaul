@@ -15,6 +15,7 @@ import threading
 import uuid
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
+from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 import pytest
@@ -80,7 +81,7 @@ def test_a_planned_mission_can_be_cancelled(
 
     response = dispatcher.missions.cancel(mission.id)
 
-    assert response.status_code == 200
+    assert response.status_code == HTTPStatus.OK
     assert response.data.state is MissionState.CANCELLED
     assert _command_types(skyhaul, drone_id) == []
 
@@ -96,11 +97,11 @@ def test_a_cancelled_mission_cannot_be_started_or_cancelled(
     skyhaul: Skyhaul, dispatcher: SkyhaulApi, call: MissionCall, drone_id: str
 ) -> None:
     mission = _planned_mission(dispatcher, drone_id)
-    assert dispatcher.missions.cancel(mission.id).status_code == 200
+    assert dispatcher.missions.cancel(mission.id).status_code == HTTPStatus.OK
 
     response = call(dispatcher.missions, mission.id)
 
-    assert response.status_code == 409
+    assert response.status_code == HTTPStatus.CONFLICT
     assert response.error == "illegal_transition"
     assert _command_types(skyhaul, drone_id) == []
 
@@ -113,9 +114,9 @@ def test_a_mission_is_started_only_once(
     started = dispatcher.missions.start(mission.id)
     again = dispatcher.missions.start(mission.id)
 
-    assert started.status_code == 202
+    assert started.status_code == HTTPStatus.ACCEPTED
     assert started.data.mission.state is MissionState.DISPATCHING
-    assert again.status_code == 409
+    assert again.status_code == HTTPStatus.CONFLICT
     assert again.error == "illegal_transition"
     assert _command_types(skyhaul, drone_id) == ["START_MISSION"]
 
@@ -129,7 +130,7 @@ def test_a_launch_of_a_landed_drone_sends_arm_then_start_mission_under_the_missi
     launched = dispatcher.missions.create(drone_id, [waypoint(40), waypoint(60)], start=True)
     fence = dispatcher.drones.send(drone_id, "LAND").data
 
-    assert launched.status_code == 201
+    assert launched.status_code == HTTPStatus.CREATED
     mission = launched.data.mission
     arm, start = broker.until(fence.id)[:-1]
     assert [arm.routing_key, start.routing_key] == [
@@ -174,7 +175,8 @@ def _abort_and_read_command(
     launched = dispatcher.missions.create(drone_id, [waypoint(3000, 50)], start=True)
     mission = launched.data.mission
 
-    assert dispatcher.missions.abort(mission.id, action, target=target).status_code == 202
+    response = dispatcher.missions.abort(mission.id, action, target=target)
+    assert response.status_code == HTTPStatus.ACCEPTED
     fence = dispatcher.drones.send(drone_id, "LAND").data
 
     start, abort = broker.until(fence.id)[:-1]
@@ -219,7 +221,7 @@ def test_an_abort_go_to_needs_a_target_and_the_other_actions_refuse_one(
 
     response = dispatcher.missions.abort(mission.id, action, target=target)
 
-    assert response.status_code == 422
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
     assert response.error == "validation_failed"
     assert dispatcher.missions.get(mission.id).data.state is MissionState.DISPATCHING
     assert _command_types(skyhaul, drone_id) == ["START_MISSION"]
@@ -241,7 +243,13 @@ def test_concurrent_launches_for_one_drone_give_one_201_and_the_rest_409(
         thread.start()
     for thread in threads:
         thread.join(30)
-    assert sorted(statuses) == [201, 409, 409, 409, 409]
+    assert sorted(statuses) == [
+        HTTPStatus.CREATED,
+        HTTPStatus.CONFLICT,
+        HTTPStatus.CONFLICT,
+        HTTPStatus.CONFLICT,
+        HTTPStatus.CONFLICT,
+    ]
 
 
 @pytest.mark.parametrize(
@@ -257,21 +265,21 @@ def test_bad_or_too_many_waypoints_are_422(
 ) -> None:
     response = dispatcher.missions.create(drone_id, waypoints, start=False)
 
-    assert response.status_code == 422
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
     assert response.error == "validation_failed"
 
 
 def test_a_mission_for_an_unknown_drone_is_404(dispatcher: SkyhaulApi) -> None:
     response = dispatcher.missions.create("nobody-d001", [waypoint(10)], start=False)
 
-    assert response.status_code == 404
+    assert response.status_code == HTTPStatus.NOT_FOUND
     assert response.error == "not_found"
 
 
 def test_an_unknown_mission_is_404(dispatcher: SkyhaulApi) -> None:
     response = dispatcher.missions.get(str(uuid.uuid4()))
 
-    assert response.status_code == 404
+    assert response.status_code == HTTPStatus.NOT_FOUND
     assert response.error == "not_found"
 
 
@@ -283,8 +291,8 @@ def test_an_idempotency_key_replays_the_mission_and_sends_nothing(
     first = dispatcher.missions.create(drone_id, [waypoint(20)], start=False, idempotency_key=key)
     again = dispatcher.missions.create(drone_id, [waypoint(20)], start=False, idempotency_key=key)
 
-    assert first.status_code == 201
-    assert again.status_code == 201
+    assert first.status_code == HTTPStatus.CREATED
+    assert again.status_code == HTTPStatus.CREATED
     mission = first.data.mission
     assert again.data.mission.id == mission.id
     stored = dispatcher.missions.list(drone_id=drone_id).data.items
@@ -337,9 +345,9 @@ def test_a_blank_long_or_control_character_name_is_422_and_nothing_changes(
     renamed = dispatcher.missions.rename(mission.id, name)
     created = dispatcher.missions.create(drone_id, [waypoint(30)], start=False, name=name)
 
-    assert renamed.status_code == 422
+    assert renamed.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
     assert renamed.error == "validation_failed"
-    assert created.status_code == 422
+    assert created.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
     assert created.error == "validation_failed"
     assert dispatcher.missions.get(mission.id).data.name == "Keep"
 
@@ -349,8 +357,8 @@ def test_a_removed_mission_is_not_listed_and_audited_once(
 ) -> None:
     mission = _planned_mission(dispatcher, drone_id)
 
-    assert dispatcher.missions.remove(mission.id).status_code == 204
-    assert dispatcher.missions.remove(mission.id).status_code == 404
+    assert dispatcher.missions.remove(mission.id).status_code == HTTPStatus.NO_CONTENT
+    assert dispatcher.missions.remove(mission.id).status_code == HTTPStatus.NOT_FOUND
 
     assert dispatcher.missions.list(drone_id=drone_id).data.items == ()
     with skyhaul.database() as db:
@@ -377,21 +385,21 @@ def test_every_call_to_a_removed_mission_is_404(
     dispatcher: SkyhaulApi, call: MissionCall, drone_id: str
 ) -> None:
     mission = _planned_mission(dispatcher, drone_id)
-    assert dispatcher.missions.remove(mission.id).status_code == 204
+    assert dispatcher.missions.remove(mission.id).status_code == HTTPStatus.NO_CONTENT
 
     response = call(dispatcher.missions, mission.id)
 
-    assert response.status_code == 404
+    assert response.status_code == HTTPStatus.NOT_FOUND
     assert response.error == "not_found"
 
 
 def test_a_finished_mission_can_be_removed(dispatcher: SkyhaulApi, drone_id: str) -> None:
     mission = _planned_mission(dispatcher, drone_id)
-    assert dispatcher.missions.cancel(mission.id).status_code == 200
+    assert dispatcher.missions.cancel(mission.id).status_code == HTTPStatus.OK
 
-    assert dispatcher.missions.remove(mission.id).status_code == 204
+    assert dispatcher.missions.remove(mission.id).status_code == HTTPStatus.NO_CONTENT
 
-    assert dispatcher.missions.get(mission.id).status_code == 404
+    assert dispatcher.missions.get(mission.id).status_code == HTTPStatus.NOT_FOUND
 
 
 def test_a_live_mission_cannot_be_removed_and_stays_live(
@@ -399,11 +407,11 @@ def test_a_live_mission_cannot_be_removed_and_stays_live(
 ) -> None:
     """Nothing answers START_MISSION, so the mission stays DISPATCHING (live)."""
     mission = _planned_mission(dispatcher, drone_id)
-    assert dispatcher.missions.start(mission.id).status_code == 202
+    assert dispatcher.missions.start(mission.id).status_code == HTTPStatus.ACCEPTED
 
     response = dispatcher.missions.remove(mission.id)
 
-    assert response.status_code == 409
+    assert response.status_code == HTTPStatus.CONFLICT
     assert response.error == "mission_live"
     assert dispatcher.missions.get(mission.id).data.state is MissionState.DISPATCHING
 
@@ -429,7 +437,11 @@ def test_a_delete_racing_a_start_has_one_winner(dispatcher: SkyhaulApi, drone_id
 
     # The delete won (the start finds nothing, or loses its transition) or the start won (the
     # delete sees a live mission). Never both: no 204 with a 202.
-    assert (results["remove"], results["start"]) in {(204, 404), (204, 409), (409, 202)}
+    assert (results["remove"], results["start"]) in {
+        (HTTPStatus.NO_CONTENT, HTTPStatus.NOT_FOUND),
+        (HTTPStatus.NO_CONTENT, HTTPStatus.CONFLICT),
+        (HTTPStatus.CONFLICT, HTTPStatus.ACCEPTED),
+    }
 
 
 def test_an_idempotency_key_of_a_removed_mission_is_409_key_reused(
@@ -439,13 +451,13 @@ def test_an_idempotency_key_of_a_removed_mission_is_409_key_reused(
     first = dispatcher.missions.create(
         drone_id, [waypoint(30)], start=False, idempotency_key=key
     ).data.mission
-    assert dispatcher.missions.remove(first.id).status_code == 204
+    assert dispatcher.missions.remove(first.id).status_code == HTTPStatus.NO_CONTENT
 
     response = dispatcher.missions.create(
         drone_id, [waypoint(30)], start=False, idempotency_key=key
     )
 
-    assert response.status_code == 409
+    assert response.status_code == HTTPStatus.CONFLICT
     assert response.error == "idempotency_key_reused"
 
 
@@ -454,7 +466,7 @@ def _wait_for_earlier_events(listener: EventListener, api: SkyhaulApi, drone_id:
     pushed before it has then arrived, or never will (the API pushes in order, and the socket
     delivers in order)."""
     fence = _planned_mission(api, drone_id)
-    assert api.missions.rename(fence.id, "Fence").status_code == 200
+    assert api.missions.rename(fence.id, "Fence").status_code == HTTPStatus.OK
     listener.wait_for(
         "mission.updated", drone_id, lambda data: data["id"] == fence.id, description="the fence"
     )
@@ -471,8 +483,8 @@ def test_a_rename_pushes_mission_updated_once_and_the_same_name_pushes_nothing(
     mission = _planned_mission(dispatcher.api, drone_id)
     listener = skyhaul.listen(dispatcher, drone_id)
 
-    assert dispatcher.api.missions.rename(mission.id, "Pier 4").status_code == 200
-    assert dispatcher.api.missions.rename(mission.id, "Pier 4").status_code == 200
+    assert dispatcher.api.missions.rename(mission.id, "Pier 4").status_code == HTTPStatus.OK
+    assert dispatcher.api.missions.rename(mission.id, "Pier 4").status_code == HTTPStatus.OK
     _wait_for_earlier_events(listener, dispatcher.api, drone_id)
 
     updated = listener.arrived("mission.updated", drone_id, _is_mission(mission.id))
@@ -485,8 +497,8 @@ def test_a_removal_pushes_mission_removed_exactly_once(skyhaul: Skyhaul, drone_i
     mission = _planned_mission(dispatcher.api, drone_id)
     listener = skyhaul.listen(dispatcher, drone_id)
 
-    assert dispatcher.api.missions.remove(mission.id).status_code == 204
-    assert dispatcher.api.missions.remove(mission.id).status_code == 404
+    assert dispatcher.api.missions.remove(mission.id).status_code == HTTPStatus.NO_CONTENT
+    assert dispatcher.api.missions.remove(mission.id).status_code == HTTPStatus.NOT_FOUND
     _wait_for_earlier_events(listener, dispatcher.api, drone_id)
 
     removed = listener.arrived("mission.removed", drone_id, _is_mission(mission.id))
@@ -509,7 +521,7 @@ def test_a_start_that_never_reached_the_broker_fails_the_mission_with_a_pushed_a
             drone_id, [waypoint(30)], start=True, name="Pier 9"
         )
 
-        assert response.status_code == 503
+        assert response.status_code == HTTPStatus.SERVICE_UNAVAILABLE
         assert response.error == "command_not_sent"
         (mission,) = dispatcher.api.missions.list(drone_id=drone_id).data.items
         assert (mission.state, mission.failure_reason) == (MissionState.FAILED, "command_not_sent")
@@ -519,7 +531,7 @@ def test_a_start_that_never_reached_the_broker_fails_the_mission_with_a_pushed_a
             "WARNING",
             "Mission Pier 9 failed: command_not_sent",
         )
-        assert dispatcher.api.alerts.acknowledge(alert.id).status_code == 200
+        assert dispatcher.api.alerts.acknowledge(alert.id).status_code == HTTPStatus.OK
         listener.wait_for(
             "alert.updated", drone_id, _is_mission(alert.id), description="the acknowledgement"
         )

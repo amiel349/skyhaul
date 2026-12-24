@@ -13,6 +13,7 @@ import uuid
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager
+from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 import pytest
@@ -26,8 +27,6 @@ if TYPE_CHECKING:  # the fixtures' types; pytest finds the fixtures by name
     from ..conftest import Skyhaul
 
 pytestmark = pytest.mark.integration
-
-ACCEPTED, CONFLICT = 202, 409
 
 
 def test_concurrent_starts_by_one_visitor_give_one_202_and_one_409(
@@ -50,7 +49,7 @@ def test_concurrent_starts_by_one_visitor_give_one_202_and_one_409(
         skyhaul.simulator.release()
         skyhaul.settle()
 
-        assert statuses == [ACCEPTED, CONFLICT]
+        assert statuses == [HTTPStatus.ACCEPTED, HTTPStatus.CONFLICT]
         with skyhaul.database() as db:
             owned = select(Sandbox.state).where(Sandbox.user_id == uuid.UUID(visitor.user.id))
             assert list(db.scalars(owned)) == [SandboxState.RUNNING]
@@ -70,7 +69,7 @@ def test_a_stop_during_a_start_wins_and_leaves_nothing_in_the_simulator(
 
         stopping = visitor.api.sandbox.stop()
 
-        assert stopping.status_code == 202
+        assert stopping.status_code == HTTPStatus.ACCEPTED
         assert stopping.data.state is RunState.STOPPING
         # Let the stop reset the namespace first, then let the late spawn land after it.
         simulator.wait_for(lambda fake: namespace in fake.resets)

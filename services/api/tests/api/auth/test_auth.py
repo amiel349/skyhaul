@@ -12,6 +12,7 @@ import logging
 import secrets
 import uuid
 from collections.abc import Iterator
+from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 import jwt
@@ -65,7 +66,7 @@ def test_login_returns_a_15_minute_token_for_the_user_and_me_returns_the_caller(
 
     response = anonymous.auth.login(credentials.email, credentials.password)
 
-    assert response.status_code == 200
+    assert response.status_code == HTTPStatus.OK
     result = response.data
     token = skyhaul.redactor.secret(result.access_token.get_secret_value())
     # Read, not verified: the signature and the claims' rules are the unit tests'.
@@ -92,8 +93,8 @@ def test_a_wrong_password_and_an_unknown_email_get_the_same_401(
     wrong_password = anonymous.auth.login(email, skyhaul.redactor.secret("not-the-password"))
     unknown_email = anonymous.auth.login(_new_email(), skyhaul.redactor.secret("whatever-x"))
 
-    assert wrong_password.status_code == 401
-    assert unknown_email.status_code == 401
+    assert wrong_password.status_code == HTTPStatus.UNAUTHORIZED
+    assert unknown_email.status_code == HTTPStatus.UNAUTHORIZED
     assert wrong_password.error == unknown_email.error == "invalid_credentials"
     assert wrong_password.detail == unknown_email.detail
 
@@ -106,7 +107,7 @@ def test_an_empty_or_too_long_password_is_422(
 
     response = anonymous.auth.login(email, Secret(password))
 
-    assert response.status_code == 422
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
     assert response.error == "validation_failed"
     assert response.fields == ("password",)
 
@@ -120,11 +121,11 @@ def test_login_answers_429_with_retry_after_after_5_tries_of_one_email_and_audit
 
     for _ in range(PER_EMAIL):
         refused = anonymous.auth.login(credentials.email, wrong)
-        assert refused.status_code == 401
+        assert refused.status_code == HTTPStatus.UNAUTHORIZED
         assert refused.error == "invalid_credentials"
     limited = anonymous.auth.login(credentials.email, credentials.password)
 
-    assert limited.status_code == 429
+    assert limited.status_code == HTTPStatus.TOO_MANY_REQUESTS
     assert limited.error == "rate_limited"
     assert int(limited.headers["retry-after"]) > 0
     entries = _audit_since(skyhaul, first_id, "auth.login")
@@ -145,11 +146,11 @@ def test_login_answers_429_after_20_tries_from_one_address_across_emails(
 
     for _ in range(PER_ADDRESS):
         refused = anonymous.auth.login(_new_email(), wrong)
-        assert refused.status_code == 401
+        assert refused.status_code == HTTPStatus.UNAUTHORIZED
         assert refused.error == "invalid_credentials"
     limited = anonymous.auth.login(_new_email(), wrong)
 
-    assert limited.status_code == 429
+    assert limited.status_code == HTTPStatus.TOO_MANY_REQUESTS
     assert limited.error == "rate_limited"
     assert int(limited.headers["retry-after"]) > 0
     entries = _audit_since(skyhaul, first_id, "auth.login")
@@ -165,41 +166,41 @@ def test_a_tampered_token_is_401(skyhaul: Skyhaul) -> None:
 
     response = stranger.users.list()
 
-    assert response.status_code == 401
+    assert response.status_code == HTTPStatus.UNAUTHORIZED
     assert response.error == "unauthorized"
 
 
 def test_a_demotion_applies_to_the_next_request(skyhaul: Skyhaul) -> None:
     admin = skyhaul.actor(Role.ADMIN)
-    assert admin.api.users.list().status_code == 200
+    assert admin.api.users.list().status_code == HTTPStatus.OK
 
     with skyhaul.database() as db:
         db.get_one(User, uuid.UUID(admin.user.id)).role = Role.VIEWER
         db.commit()
 
     response = admin.api.users.list()
-    assert response.status_code == 403
+    assert response.status_code == HTTPStatus.FORBIDDEN
     assert response.error == "forbidden"
-    assert admin.api.drones.list().status_code == 200  # what a viewer may still read
+    assert admin.api.drones.list().status_code == HTTPStatus.OK  # what a viewer may still read
 
 
 def test_a_deactivation_applies_to_the_next_request(skyhaul: Skyhaul) -> None:
     viewer = skyhaul.actor(Role.VIEWER)
-    assert viewer.api.drones.list().status_code == 200
+    assert viewer.api.drones.list().status_code == HTTPStatus.OK
 
     with skyhaul.database() as db:
         db.get_one(User, uuid.UUID(viewer.user.id)).is_active = False
         db.commit()
 
     response = viewer.api.drones.list()
-    assert response.status_code == 401
+    assert response.status_code == HTTPStatus.UNAUTHORIZED
     assert response.error == "unauthorized"
 
 
 def test_updating_an_unknown_user_is_404(admin: SkyhaulApi) -> None:
     response = admin.users.update(str(uuid.uuid4()), role=StaffRole.VIEWER)
 
-    assert response.status_code == 404
+    assert response.status_code == HTTPStatus.NOT_FOUND
     assert response.error == "not_found"
 
 
@@ -213,7 +214,7 @@ def test_a_user_cannot_be_created_as_a_visitor(skyhaul: Skyhaul, admin: SkyhaulA
         _new_email(), password, StaffRole.VIEWER, body={"role": "visitor"}
     )
 
-    assert response.status_code == 422
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
     assert response.error == "validation_failed"
     assert "role" in response.fields
 
@@ -223,7 +224,7 @@ def test_a_user_cannot_be_changed_into_a_visitor(skyhaul: Skyhaul, admin: Skyhau
 
     response = admin.users.update(viewer.user.id, body={"role": "visitor"})
 
-    assert response.status_code == 422
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
     assert response.error == "validation_failed"
     assert "role" in response.fields
     assert viewer.api.users.me().data.role == "viewer"
@@ -232,11 +233,11 @@ def test_a_user_cannot_be_changed_into_a_visitor(skyhaul: Skyhaul, admin: Skyhau
 def test_an_email_can_be_used_only_once(skyhaul: Skyhaul, admin: SkyhaulApi) -> None:
     email = _new_email()
     password = skyhaul.redactor.secret(secrets.token_urlsafe(16))
-    assert admin.users.create(email, password, StaffRole.VIEWER).status_code == 201
+    assert admin.users.create(email, password, StaffRole.VIEWER).status_code == HTTPStatus.CREATED
 
     response = admin.users.create(email, password, StaffRole.VIEWER)
 
-    assert response.status_code == 409
+    assert response.status_code == HTTPStatus.CONFLICT
     assert response.error == "email_taken"
 
 
@@ -252,8 +253,8 @@ def test_creating_and_updating_a_user_is_audited_with_the_request(skyhaul: Skyha
     updated = admin.api.users.update(user_id, role=StaffRole.DISPATCHER, is_active=False)
     (update_request,) = skyhaul.log.correlation_ids
 
-    assert created.status_code == 201
-    assert updated.status_code == 200
+    assert created.status_code == HTTPStatus.CREATED
+    assert updated.status_code == HTTPStatus.OK
     assert (updated.data.role, updated.data.is_active) == ("dispatcher", False)
     with skyhaul.database() as db:
         statement = select(AuditEntry).where(AuditEntry.target_id == user_id)
@@ -268,11 +269,11 @@ def test_creating_and_updating_a_user_is_audited_with_the_request(skyhaul: Skyha
 def test_the_audit_log_is_listed_newest_first(skyhaul: Skyhaul, admin: SkyhaulApi) -> None:
     password = skyhaul.redactor.secret(secrets.token_urlsafe(16))
     user = admin.users.create(_new_email(), password, StaffRole.VIEWER).data
-    assert admin.users.deactivate(user.id).status_code == 200
+    assert admin.users.deactivate(user.id).status_code == HTTPStatus.OK
 
     response = admin.audit.list(limit=2)
 
-    assert response.status_code == 200
+    assert response.status_code == HTTPStatus.OK
     assert [(entry.action, entry.target_id) for entry in response.data.items] == [
         ("user.update", user.id),
         ("user.create", user.id),
@@ -289,14 +290,14 @@ def test_no_token_or_password_reaches_the_logs_or_an_error_body(
     bad_token = StaticToken(skyhaul.redactor.secret(token + "x"))
 
     login = anonymous.auth.login(viewer.credentials.email, wrong)
-    assert login.status_code == 401
+    assert login.status_code == HTTPStatus.UNAUTHORIZED
     audit = viewer.api.audit.list()
-    assert audit.status_code == 403
+    assert audit.status_code == HTTPStatus.FORBIDDEN
     tampered = skyhaul.sessions.acting_with(bad_token).users.list()
-    assert tampered.status_code == 401
+    assert tampered.status_code == HTTPStatus.UNAUTHORIZED
     register = viewer.api.drones.register("ab-d001", "Test drone", GeoPoint(lat=0, lon=0))
-    assert register.status_code == 403
-    assert viewer.api.drones.list().status_code == 200
+    assert register.status_code == HTTPStatus.FORBIDDEN
+    assert viewer.api.drones.list().status_code == HTTPStatus.OK
 
     # An ApiResponse prints its error, detail, fields and headers.
     bodies = [str(login), str(audit), str(tampered), str(register)]
@@ -344,12 +345,12 @@ def test_the_last_active_admin_cannot_be_demoted_or_deactivated(
     demoted = admin.api.users.update(admin.user.id, role=StaffRole.DISPATCHER)
     deactivated = admin.api.users.deactivate(admin.user.id)
 
-    assert demoted.status_code == 409
+    assert demoted.status_code == HTTPStatus.CONFLICT
     assert demoted.error == "last_admin"
-    assert deactivated.status_code == 409
+    assert deactivated.status_code == HTTPStatus.CONFLICT
     assert deactivated.error == "last_admin"
 
     skyhaul.add_user(Role.ADMIN)  # no longer the last one
     response = admin.api.users.update(admin.user.id, role=StaffRole.VIEWER)
-    assert response.status_code == 200
+    assert response.status_code == HTTPStatus.OK
     assert response.data.role == "viewer"

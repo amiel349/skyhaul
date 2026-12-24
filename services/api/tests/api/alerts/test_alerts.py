@@ -13,6 +13,7 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 import pytest
@@ -112,7 +113,7 @@ def test_an_alert_is_acknowledged_once_with_one_audit_entry(skyhaul: Skyhaul) ->
 
     response = dispatcher.api.alerts.acknowledge(alert_id)
 
-    assert response.status_code == 200
+    assert response.status_code == HTTPStatus.OK
     assert response.data.acknowledged_by == dispatcher.user.id
     assert response.data.acknowledged_at is not None
     # The one entry carries the id of the acknowledging request.
@@ -131,12 +132,13 @@ def test_a_removed_alert_is_gone_for_everyone_and_audited_once(
     drone = _new_drone(skyhaul)
     alert_id, other = _add_alerts(skyhaul, drone, [("WARNING", False), ("WARNING", False)])
 
-    assert dispatcher.api.alerts.remove(alert_id).status_code == 204
-    assert dispatcher.api.alerts.remove(alert_id).status_code == 204  # a repeat is the same
+    assert dispatcher.api.alerts.remove(alert_id).status_code == HTTPStatus.NO_CONTENT
+    response = dispatcher.api.alerts.remove(alert_id)
+    assert response.status_code == HTTPStatus.NO_CONTENT  # a repeat is the same
 
     assert _listed_alert_ids(viewer, drone) == [other]
     acknowledged = dispatcher.api.alerts.acknowledge(alert_id)
-    assert acknowledged.status_code == 404
+    assert acknowledged.status_code == HTTPStatus.NOT_FOUND
     assert acknowledged.error == "not_found"
     (entry,) = _audit_entries(skyhaul, dispatcher, "alert.remove")
     assert (entry.target_type, entry.target_id, entry.outcome) == ("alert", alert_id, "success")
@@ -146,14 +148,14 @@ def test_a_removed_alert_is_gone_for_everyone_and_audited_once(
 def test_acknowledging_an_unknown_alert_is_a_404(dispatcher: SkyhaulApi) -> None:
     response = dispatcher.alerts.acknowledge(str(uuid.uuid4()))
 
-    assert response.status_code == 404
+    assert response.status_code == HTTPStatus.NOT_FOUND
     assert response.error == "not_found"
 
 
 def test_removing_an_unknown_alert_is_a_404(dispatcher: SkyhaulApi) -> None:
     response = dispatcher.alerts.remove(str(uuid.uuid4()))
 
-    assert response.status_code == 404
+    assert response.status_code == HTTPStatus.NOT_FOUND
     assert response.error == "not_found"
 
 
@@ -198,7 +200,7 @@ def test_a_dry_run_counts_and_changes_nothing_and_a_stale_confirmation_is_409(
 
     assert (preview.matched, preview.capped) == (3, False)
     stale = dispatcher.api.alerts.remove_matching(drone_id=drone, expected=2)
-    assert stale.status_code == 409
+    assert stale.status_code == HTTPStatus.CONFLICT
     assert stale.error == "alerts_changed"
     assert _listed_alert_ids(dispatcher.api, drone) == ids
     assert _audit_entries(skyhaul, dispatcher, "alert.remove_bulk") == []
@@ -236,7 +238,7 @@ def test_the_list_filters_by_severity_with_open_drone_and_a_cursor_taken_before_
 
     first = dispatcher.alerts.list(drone_id=drone, severity="CRITICAL", open=True, limit=1).data
     # The row the cursor points at is removed before the next page is read.
-    assert dispatcher.alerts.remove(newest).status_code == 204
+    assert dispatcher.alerts.remove(newest).status_code == HTTPStatus.NO_CONTENT
     second = dispatcher.alerts.list(
         drone_id=drone, severity="CRITICAL", open=True, limit=1, cursor=first.next_cursor
     ).data
@@ -248,7 +250,7 @@ def test_the_list_filters_by_severity_with_open_drone_and_a_cursor_taken_before_
 def test_an_unknown_severity_is_a_400(dispatcher: SkyhaulApi) -> None:
     response = dispatcher.alerts.list(drone_id=None, severity="LOUD")
 
-    assert response.status_code == 400
+    assert response.status_code == HTTPStatus.BAD_REQUEST
     assert response.error == "bad_request"
 
 
@@ -261,7 +263,7 @@ def test_bulk_removal_answers_429_after_20_calls_a_minute_per_user(
 
     response = dispatcher.alerts.count_matching(drone_id=drone)
 
-    assert response.status_code == 429
+    assert response.status_code == HTTPStatus.TOO_MANY_REQUESTS
     assert response.error == "rate_limited"
 
 
@@ -272,7 +274,7 @@ def _wait_for_earlier_events(
     pushed before it has then arrived, or never will (the API pushes in order, and the socket
     delivers in order)."""
     (fence,) = _add_alerts(skyhaul, drone_id, [("INFO", False)])
-    assert dispatcher.api.alerts.acknowledge(fence).status_code == 200
+    assert dispatcher.api.alerts.acknowledge(fence).status_code == HTTPStatus.OK
     listener.wait_for(
         "alert.updated", drone_id, lambda data: data["id"] == fence, description="the fence"
     )
@@ -289,11 +291,11 @@ def test_each_removal_pushes_one_alert_removed_and_a_removal_that_takes_nothing_
     listener = skyhaul.listen(dispatcher, drone, neighbour)
     alerts = dispatcher.api.alerts
 
-    assert alerts.remove(single).status_code == 204
-    assert alerts.remove(single).status_code == 204
+    assert alerts.remove(single).status_code == HTTPStatus.NO_CONTENT
+    assert alerts.remove(single).status_code == HTTPStatus.NO_CONTENT
     assert alerts.count_matching(drone_id=drone).data.matched == 2
     stale = alerts.remove_matching(drone_id=drone, expected=3)
-    assert stale.status_code == 409
+    assert stale.status_code == HTTPStatus.CONFLICT
     assert stale.error == "alerts_changed"
     assert alerts.remove_matching(drone_id=drone, expected=2).data.removed == 2
     assert alerts.remove_matching(drone_id=drone).data.removed == 0
@@ -348,7 +350,7 @@ def test_two_removals_of_one_alert_at_once_write_one_audit_entry_and_push_one_ev
         _wait_for_lock_waiters(holder, 2)
         holder.rollback()
         for removal in removals:
-            assert removal.result(timeout=10).status_code == 204
+            assert removal.result(timeout=10).status_code == HTTPStatus.NO_CONTENT
     _wait_for_earlier_events(skyhaul, dispatcher, listener, neighbour)
 
     assert len(_audit_entries(skyhaul, dispatcher, "alert.remove")) == 1

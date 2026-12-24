@@ -6,6 +6,7 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
+from http import HTTPStatus
 from typing import Any
 
 
@@ -40,12 +41,12 @@ class ControlClient:
 
     def spawn(self, namespace: str, count: int, **extra: Any) -> list[str]:
         reply = self.call("POST", "/drones", {"namespace": namespace, "count": count, **extra})
-        assert reply.status == 201, reply
+        assert reply.status == HTTPStatus.CREATED, reply
         return [drone["drone_id"] for drone in reply.body["drones"]]
 
     def reset(self, namespace: str) -> dict[str, Any]:
         reply = self.call("POST", "/reset", {"namespace": namespace})
-        assert reply.status == 200, reply
+        assert reply.status == HTTPStatus.OK, reply
         result: dict[str, Any] = reply.body
         return result
 
@@ -54,7 +55,7 @@ class ControlClient:
 
     def stats(self) -> dict[str, Any]:
         reply = self.call("GET", "/stats")
-        assert reply.status == 200, reply
+        assert reply.status == HTTPStatus.OK, reply
         result: dict[str, Any] = reply.body
         return result
 
@@ -62,7 +63,7 @@ class ControlClient:
         deadline = time.monotonic() + timeout_s
         while True:
             try:
-                if self.call("GET", "/healthz", token="").status == 200:
+                if self.call("GET", "/healthz", token="").status == HTTPStatus.OK:
                     return
             except (urllib.error.URLError, ConnectionError):
                 pass

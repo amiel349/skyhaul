@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import zipfile
 from collections.abc import Callable
+from http import HTTPStatus
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
@@ -289,7 +290,7 @@ def test_tokens_and_cookies_the_browser_receives_are_registered() -> None:
     secrets = BrowserSecrets(redactor)
     secrets.watch(context)
     (event, listener) = context.on.call_args.args
-    response = MagicMock(url="http://web.test/api/v1/auth/refresh", status=200)
+    response = MagicMock(url="http://web.test/api/v1/auth/refresh", status=HTTPStatus.OK)
     access, csrf, cookie = _canary("Access"), _canary("Csrf"), _canary("Cookie")
     response.json.return_value = {"access_token": access, "csrf_token": csrf}
     response.frame.page.context.cookies.return_value = [{"value": cookie}]

@@ -5,6 +5,7 @@ from collections.abc import Iterator
 from contextlib import closing
 from dataclasses import replace
 from functools import partial
+from http import HTTPStatus
 from typing import Any, cast
 
 import httpx
@@ -56,7 +57,7 @@ class Harness:
         quota: bool = False,
         failing: tuple[str, ...] | None = None,
         fail_once: bool = False,
-        status_code: int = 500,
+        status_code: int = HTTPStatus.INTERNAL_SERVER_ERROR,
         transport_error: str | None = None,
         faults: dict[str, int | str] | None = None,
         supported: frozenset[str] = frozenset(),
@@ -73,7 +74,7 @@ class Harness:
         def respond(request: httpx.Request) -> httpx.Response:
             self.requests.append(self.now)
             if quota:
-                return httpx.Response(429)
+                return httpx.Response(HTTPStatus.TOO_MANY_REQUESTS)
             message = wire_turns(request)[0]["message"]
             if faults and message in faults:
                 return fault(faults[message])
@@ -379,7 +380,9 @@ def test_a_single_5xx_is_inconclusive_and_stays_out_of_the_rates(
 def test_a_client_error_still_fails_the_run(baseline: Case) -> None:
     cases = [replace(baseline, id=f"status-{i}", message=f"Status message {i}?") for i in range(6)]
     report, exit_code = next(
-        Harness().measure(cases, "gemini", failing=("Status message 0?",), status_code=400)
+        Harness().measure(
+            cases, "gemini", failing=("Status message 0?",), status_code=HTTPStatus.BAD_REQUEST
+        )
     )
     assert (report["status"], report["provider_failures"], report["inconclusive"], exit_code) == (
         "failed",
@@ -553,7 +556,14 @@ def test_a_client_error_fails_the_run_beside_an_inconclusive_case(baseline: Case
     # Ten cases keep two unanswered calls at the fifth, under the outage ceiling.
     cases = _cases(baseline, 10)
     report, exit_code = next(
-        Harness().measure(cases, "gemini", faults={"facts 0?": 500, "facts 1?": 400})
+        Harness().measure(
+            cases,
+            "gemini",
+            faults={
+                "facts 0?": HTTPStatus.INTERNAL_SERVER_ERROR,
+                "facts 1?": HTTPStatus.BAD_REQUEST,
+            },
+        )
     )
 
     assert [case["result"] for case in report["cases"][:2]] == ["inconclusive", "provider_failure"]
@@ -568,7 +578,14 @@ def test_a_client_error_fails_the_run_beside_an_inconclusive_case(baseline: Case
 def test_provider_failures_and_inconclusive_cases_share_the_outage_ceiling(baseline: Case) -> None:
     measured, _ = next(Harness().measure(_cases(baseline, 5), "gemini", failing=("facts 0?",)))
     outage, exit_code = next(
-        Harness().measure(_cases(baseline, 5), "gemini", faults={"facts 0?": 500, "facts 1?": 400})
+        Harness().measure(
+            _cases(baseline, 5),
+            "gemini",
+            faults={
+                "facts 0?": HTTPStatus.INTERNAL_SERVER_ERROR,
+                "facts 1?": HTTPStatus.BAD_REQUEST,
+            },
+        )
     )
 
     assert (measured["status"], measured["inconclusive"]) == ("passed", 1)
@@ -639,4 +656,4 @@ def test_earlier_proposals_reach_the_provider_with_the_turn(baseline: Case) -> N
     # The fake accepts only the history the service would send, proposals included.
     response = _fake_response([case], _wire(case, {"places": []}, remembered))
 
-    assert response.status_code == 200
+    assert response.status_code == HTTPStatus.OK

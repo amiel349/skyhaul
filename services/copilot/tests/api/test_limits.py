@@ -4,6 +4,7 @@ limit is reached by using it up. The minute and day windows stay in test_redis_a
 
 import json
 from collections.abc import Callable
+from http import HTTPStatus
 
 import pytest
 
@@ -36,7 +37,7 @@ def test_the_visitor_limit_says_when_to_retry(copilot_with: Callable[[Options], 
     visitor = copilot.visitor()
     copilot.as_(visitor).say(COUNT)
 
-    with refused(429, "chat_limit_reached") as refusal:
+    with refused(HTTPStatus.TOO_MANY_REQUESTS, "chat_limit_reached") as refusal:
         copilot.as_(visitor).say(COUNT)
 
     assert 1 <= int(refusal.value.headers["retry-after"]) <= 60
@@ -87,7 +88,7 @@ def test_without_redis_a_message_is_refused(copilot_without_redis: Copilot) -> N
 
     answer_ = copilot.as_(copilot.visitor()).ask(COUNT)
 
-    assert (answer_.status, answer_.error) == (503, "chat_unavailable")
+    assert (answer_.status, answer_.error) == (HTTPStatus.SERVICE_UNAVAILABLE, "chat_unavailable")
 
 
 @pytest.mark.parametrize(
@@ -118,4 +119,4 @@ def test_without_redis_a_message_is_refused(copilot_without_redis: Copilot) -> N
 def test_an_invalid_message_is_refused(copilot: Copilot, content: bytes) -> None:
     answer_ = copilot.as_(copilot.visitor()).send_raw(content)
 
-    assert (answer_.status, answer_.error) == (422, "invalid_message")
+    assert (answer_.status, answer_.error) == (HTTPStatus.UNPROCESSABLE_ENTITY, "invalid_message")

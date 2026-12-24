@@ -2,6 +2,7 @@
 
 import json
 import re
+from http import HTTPStatus
 from pathlib import Path
 
 import httpx
@@ -44,7 +45,7 @@ def test_lists_exactly_the_eight_tools(harness: Harness) -> None:
 
 
 def test_spawn_defaults_to_dev_and_reset_needs_a_namespace(harness: Harness) -> None:
-    harness.control.handler = lambda r: httpx.Response(201, json={"drones": []})
+    harness.control.handler = lambda r: httpx.Response(HTTPStatus.CREATED, json={"drones": []})
 
     spawned = harness.call("spawn_drones", {"count": 2})
     refused = harness.call("reset_namespace", {})
@@ -115,11 +116,13 @@ def test_failures_are_clear_error_results_and_the_server_keeps_running(
             case "api_down":
                 raise httpx.ConnectError("refused")
             case "api_400" | "api_404":
-                code = 400 if failure == "api_400" else 404
+                code = HTTPStatus.BAD_REQUEST if failure == "api_400" else HTTPStatus.NOT_FOUND
                 return httpx.Response(code, json={"error": error, "detail": "nope"})
             case "api_401":
-                return httpx.Response(401, json={"error": "unauthorized", "detail": "token"})
-        return httpx.Response(200, json={"drones": []})
+                return httpx.Response(
+                    HTTPStatus.UNAUTHORIZED, json={"error": "unauthorized", "detail": "token"}
+                )
+        return httpx.Response(HTTPStatus.OK, json={"drones": []})
 
     harness.control.handler = api
     harness.broker.down = failure == "broker_down"
@@ -136,7 +139,8 @@ def test_failures_are_clear_error_results_and_the_server_keeps_running(
 def test_errors_never_contain_the_token_or_the_password(harness: Harness) -> None:
     # A control API that (wrongly) echoes the token must not leak it through the tool.
     harness.control.handler = lambda r: httpx.Response(
-        400, json={"error": "invalid_body", "detail": f"bad {r.headers['authorization']}"}
+        HTTPStatus.BAD_REQUEST,
+        json={"error": "invalid_body", "detail": f"bad {r.headers['authorization']}"},
     )
     harness.broker.down = True
     results = harness.calls(

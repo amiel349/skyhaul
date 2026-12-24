@@ -11,6 +11,7 @@ It has **no** simulator control handle (``tests/infra/visitor.py``).
 
 from __future__ import annotations
 
+from http import HTTPStatus
 from typing import Protocol
 
 from tests.client.client import ApiSessions, SkyhaulApi
@@ -127,7 +128,7 @@ class UiVisitors(Visitors):
 
 
 def _is(response: ApiResponse[Sandbox], state: SandboxState, other_than: str | None) -> bool:
-    if response.status_code == 404:  # no simulation yet
+    if response.status_code == HTTPStatus.NOT_FOUND:  # no simulation yet
         return False
     sandbox = response.data
     return sandbox.state is state and sandbox.namespace != other_than

@@ -8,6 +8,7 @@ import time
 import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from http import HTTPStatus
 from typing import Any
 
 import pika
@@ -215,7 +216,7 @@ def test_contract_violations_are_422_with_field_paths_and_no_input_values(
     with pytest.raises(ApiError) as raised:
         build_message(codec, type_name, DRONE, payload, str(uuid.uuid4()))
     error = raised.value
-    assert (error.status, error.error) == (422, "validation_failed")
+    assert (error.status, error.error) == (HTTPStatus.UNPROCESSABLE_ENTITY, "validation_failed")
     assert error.fields is not None
     assert field in error.fields
     text = repr(error.fields)

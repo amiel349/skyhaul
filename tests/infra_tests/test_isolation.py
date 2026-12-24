@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from http import HTTPStatus
 from typing import Any
 
 import psycopg
@@ -67,7 +68,9 @@ class FakeStack:
 
     def remove(self, drone_id: str) -> ApiResponse[NoContent]:
         self._call(f"remove {drone_id}")
-        return ApiResponse(404 if drone_id in self.refused else 204, {})
+        return ApiResponse(
+            HTTPStatus.NOT_FOUND if drone_id in self.refused else HTTPStatus.NO_CONTENT, {}
+        )
 
     def _call(self, call: str) -> None:
         self.calls.append(call)

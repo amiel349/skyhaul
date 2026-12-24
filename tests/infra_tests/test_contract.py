@@ -4,6 +4,7 @@ committed contract, then in the transport and the event listener that every test
 from __future__ import annotations
 
 import json
+from http import HTTPStatus
 from typing import Any
 
 import httpx
@@ -51,14 +52,24 @@ def _check(
 @pytest.mark.parametrize(
     ("method", "target", "status", "body"),
     [
-        ("POST", ACK, 200, ALERT),
-        ("GET", "/api/v1/alerts?limit=1", 200, {"items": [ALERT], "next_cursor": None}),
-        ("DELETE", f"/api/v1/alerts/{UUID}", 204, None),
-        ("POST", ACK, 404, ERROR),
-        ("POST", ACK, 500, ERROR),  # a fault: left to the test, as long as it is an Error
-        ("GET", "/api/v1/no-such-route", 404, ERROR),
-        ("DELETE", "/api/v1/healthz", 405, ERROR),
-        ("GET", "/namespaces/x/drones", 200, {"any": "thing"}),  # the simulator's control API
+        ("POST", ACK, HTTPStatus.OK, ALERT),
+        ("GET", "/api/v1/alerts?limit=1", HTTPStatus.OK, {"items": [ALERT], "next_cursor": None}),
+        ("DELETE", f"/api/v1/alerts/{UUID}", HTTPStatus.NO_CONTENT, None),
+        ("POST", ACK, HTTPStatus.NOT_FOUND, ERROR),
+        (
+            "POST",
+            ACK,
+            HTTPStatus.INTERNAL_SERVER_ERROR,
+            ERROR,
+        ),  # a fault: left to the test, as long as it is an Error
+        ("GET", "/api/v1/no-such-route", HTTPStatus.NOT_FOUND, ERROR),
+        ("DELETE", "/api/v1/healthz", HTTPStatus.METHOD_NOT_ALLOWED, ERROR),
+        (
+            "GET",
+            "/namespaces/x/drones",
+            HTTPStatus.OK,
+            {"any": "thing"},
+        ),  # the simulator's control API
     ],
 )
 def test_an_answer_of_the_contract_passes(
@@ -70,16 +81,20 @@ def test_an_answer_of_the_contract_passes(
 @pytest.mark.parametrize(
     ("status", "body", "problem"),
     [
-        (200, _without(ALERT, "raised_at"), "the body: no raised_at"),
-        (200, {**ALERT, "extra": CANARY}, "the body: extra not in the contract"),
-        (200, {**ALERT, "value": CANARY}, "value: "),
-        (200, {**ALERT, "code": CANARY}, "code: breaks enum"),
-        (200, {**ALERT, "raised_at": "2026-12-22T08:00:00"}, "raised_at: breaks format"),
-        (200, {**ALERT, "raised_at": "2026-12-22 08:00:00+00:00"}, "raised_at: breaks format"),
-        (200, None, "the body is not JSON"),
-        (201, ALERT, "the operation does not document this status"),
-        (404, _without(ERROR, "error"), "the body: no error"),
-        (500, _without(ERROR, "detail"), "the body: no detail"),
+        (HTTPStatus.OK, _without(ALERT, "raised_at"), "the body: no raised_at"),
+        (HTTPStatus.OK, {**ALERT, "extra": CANARY}, "the body: extra not in the contract"),
+        (HTTPStatus.OK, {**ALERT, "value": CANARY}, "value: "),
+        (HTTPStatus.OK, {**ALERT, "code": CANARY}, "code: breaks enum"),
+        (HTTPStatus.OK, {**ALERT, "raised_at": "2026-12-22T08:00:00"}, "raised_at: breaks format"),
+        (
+            HTTPStatus.OK,
+            {**ALERT, "raised_at": "2026-12-22 08:00:00+00:00"},
+            "raised_at: breaks format",
+        ),
+        (HTTPStatus.OK, None, "the body is not JSON"),
+        (HTTPStatus.CREATED, ALERT, "the operation does not document this status"),
+        (HTTPStatus.NOT_FOUND, _without(ERROR, "error"), "the body: no error"),
+        (HTTPStatus.INTERNAL_SERVER_ERROR, _without(ERROR, "detail"), "the body: no detail"),
     ],
 )
 def test_an_answer_that_breaks_the_contract_fails_by_name_and_quotes_no_value(
@@ -96,17 +111,38 @@ def test_a_mistake_inside_a_page_is_named_by_its_place() -> None:
     page = {"items": [ALERT, _without(ALERT, "raised_at")], "next_cursor": None}
 
     with pytest.raises(ContractError, match=r"items\.1: no raised_at"):
-        _check("GET", "/api/v1/alerts", 200, page)
+        _check("GET", "/api/v1/alerts", HTTPStatus.OK, page)
 
 
 @pytest.mark.parametrize(
     ("method", "target", "status", "body", "media", "problem"),
     [
-        ("DELETE", f"/api/v1/alerts/{UUID}", 204, {}, "application/json", "a body where"),
-        ("POST", ACK, 200, ALERT, "text/html; charset=utf-8", "the body is text/html"),
-        ("GET", "/api/v1/no-such-route", 200, {}, "application/json", "no such operation"),
-        ("GET", "/api/v1/no-such-route", 404, {}, "application/json", "the body: no "),
-        ("POST", "/api/v1/copilot/messages", 200, {}, "application/json", "the body: "),
+        (
+            "DELETE",
+            f"/api/v1/alerts/{UUID}",
+            HTTPStatus.NO_CONTENT,
+            {},
+            "application/json",
+            "a body where",
+        ),
+        ("POST", ACK, HTTPStatus.OK, ALERT, "text/html; charset=utf-8", "the body is text/html"),
+        (
+            "GET",
+            "/api/v1/no-such-route",
+            HTTPStatus.OK,
+            {},
+            "application/json",
+            "no such operation",
+        ),
+        (
+            "GET",
+            "/api/v1/no-such-route",
+            HTTPStatus.NOT_FOUND,
+            {},
+            "application/json",
+            "the body: no ",
+        ),
+        ("POST", "/api/v1/copilot/messages", HTTPStatus.OK, {}, "application/json", "the body: "),
     ],
 )
 def test_a_body_a_type_or_a_path_the_contract_does_not_have_fails(
@@ -121,9 +157,9 @@ def test_a_fixed_path_is_not_taken_for_one_with_a_parameter() -> None:
     preview = {"matched": 1, "dry_run": True}
 
     with pytest.raises(ContractError):
-        _check("POST", "/api/v1/alerts/remove", 200, {**preview, "extra": 1})
+        _check("POST", "/api/v1/alerts/remove", HTTPStatus.OK, {**preview, "extra": 1})
     with pytest.raises(ContractError, match="does not document"):
-        _check("DELETE", "/api/v1/alerts/remove", 202, None)
+        _check("DELETE", "/api/v1/alerts/remove", HTTPStatus.ACCEPTED, None)
 
 
 @pytest.mark.parametrize(
@@ -158,20 +194,22 @@ def _transport(log: FrameworkLog, status: int, body: object) -> HttpTransport:
 
 
 def test_a_request_and_a_probe_check_the_answer_whatever_they_expect(log: FrameworkLog) -> None:
-    dropped = _transport(log, 200, _without(ALERT, "raised_at"))
-    refused = _transport(log, 409, ERROR)
+    dropped = _transport(log, HTTPStatus.OK, _without(ALERT, "raised_at"))
+    refused = _transport(log, HTTPStatus.CONFLICT, ERROR)
 
     with pytest.raises(ContractError, match="no raised_at"):
-        dropped.request("POST", ACK, expect=200)
+        dropped.request("POST", ACK, expect=HTTPStatus.OK)
     with pytest.raises(ContractError, match="no raised_at"):
         dropped.probe("POST", ACK)
     with pytest.raises(ContractError, match="does not document"):  # not an ApiError
-        refused.request("POST", ACK, expect=200)
+        refused.request("POST", ACK, expect=HTTPStatus.OK)
 
 
 def test_a_fault_of_the_server_stays_a_server_error(log: FrameworkLog) -> None:
     with pytest.raises(ServerError):
-        _transport(log, 500, ERROR).request("POST", ACK, expect=200)
+        _transport(log, HTTPStatus.INTERNAL_SERVER_ERROR, ERROR).request(
+            "POST", ACK, expect=HTTPStatus.OK
+        )
 
 
 def _listener(socket: FakeSocket) -> EventListener:
