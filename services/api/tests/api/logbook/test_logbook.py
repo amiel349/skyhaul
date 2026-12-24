@@ -484,7 +484,7 @@ def test_another_users_sandbox_matches_nothing_even_when_asked_for_by_name(
 ) -> None:
     admin = skyhaul.admin
     # A sandbox namespace whose row names someone else as owner: not the admin's.
-    other = skyhaul.seed.add_sandbox(skyhaul.new_actor(Role.VIEWER).user.id, SandboxState.STOPPED)
+    other = skyhaul.seed.add_sandbox(skyhaul.viewer.user.id, SandboxState.STOPPED)
     seeded = rows.drone(other.namespace)
     rows.command(seeded, at(0))
     mission = rows.mission(seeded)

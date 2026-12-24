@@ -275,7 +275,7 @@ def test_client_events_are_ignored_and_a_viewer_cannot_join_the_command_rooms(
     skyhaul: Skyhaul,
 ) -> None:
     staff = _staff_namespace()
-    viewer = skyhaul.events.listen(skyhaul.new_actor(Role.VIEWER), _drone_in(staff))
+    viewer = skyhaul.events.listen(skyhaul.viewer, _drone_in(staff))
     for room in ("role:dispatcher", "role:admin", "ns:sbother"):
         viewer.emit("join", {"room": room})
         viewer.emit("join_room", room)

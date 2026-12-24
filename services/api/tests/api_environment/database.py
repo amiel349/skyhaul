@@ -66,6 +66,7 @@ class Database:
             return list(db.scalars(statement))
 
     def count_rows(self, model: type[Drone] | type[Command], namespace: str) -> int:
+        """The rows of ``model`` in the namespace: a stop or a failed start must leave none."""
         with self.session() as db:
             query = select(func.count()).select_from(model).where(model.namespace == namespace)
             return db.scalar(query) or 0

@@ -158,9 +158,7 @@ def test_a_replay_after_the_grace_window_revokes_every_token_of_the_session(
     refreshed = anonymous.auth.refresh(current)
     assert refreshed.status_code == HTTPStatus.UNAUTHORIZED
     assert refreshed.error == "session_invalid"
-    reuse = [
-        e for e in skyhaul.db.audit_entries(after_id=first_id) if e.action == "auth.refresh.reuse"
-    ]
+    reuse = skyhaul.db.audit_entries(action="auth.refresh.reuse", after_id=first_id)
     assert [(e.outcome, str(e.actor_user_id)) for e in reuse] == [("denied", user_id)]
 
 
