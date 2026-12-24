@@ -20,6 +20,7 @@ from skyhaul_fleet_core.models import AuditEntry, Role, User
 from sqlalchemy import func, select
 
 from tests.client.actor import Actor
+from tests.client.client import SkyhaulApi
 from tests.client.models import GeoPoint, StaffRole
 from tests.client.redaction import PLACEHOLDER
 from tests.client.refusal import refused
@@ -78,7 +79,7 @@ def test_login_returns_a_15_minute_token_for_the_user_and_me_returns_the_caller(
     assert set(claims) == CLAIMS
     assert (claims["sub"], claims["role"]) == (result.user.id, "dispatcher")
     assert claims["exp"] - claims["iat"] == result.expires_in == TOKEN_TTL_S
-    me = skyhaul.sessions.acting_with(StaticToken(token)).users.me()
+    me = skyhaul.sessions.acting_with(StaticToken(token)).users.me().data
     assert me == result.user
     with skyhaul.database() as db:
         stored = db.scalar(select(User.password_hash).where(User.id == uuid.UUID(me.id)))
@@ -148,74 +149,123 @@ def test_login_answers_429_after_20_tries_from_one_address_across_emails(
     assert wrong.reveal() not in repr([entry.data for entry in entries])
 
 
-def test_a_tampered_token_is_401_and_a_demotion_or_deactivation_applies_to_the_next_request(
-    skyhaul: Skyhaul,
-) -> None:
-    admin = skyhaul.actor(Role.ADMIN)
-    token = admin.token.bearer().reveal()
+def test_a_tampered_token_is_401(skyhaul: Skyhaul) -> None:
+    token = skyhaul.actor(Role.ADMIN).token.bearer().reveal()
     tampered = token[:-2] + ("BB" if token.endswith("AA") else "AA")
+    stranger = skyhaul.sessions.acting_with(StaticToken(skyhaul.redactor.secret(tampered)))
 
-    with refused(401, "unauthorized"):
-        skyhaul.sessions.acting_with(StaticToken(skyhaul.redactor.secret(tampered))).users.list()
-    admin.api.users.list()
+    response = stranger.users.list()
+
+    assert response.status_code == 401
+    assert response.error == "unauthorized"
+
+
+def test_a_demotion_applies_to_the_next_request(skyhaul: Skyhaul) -> None:
+    admin = skyhaul.actor(Role.ADMIN)
+    assert admin.api.users.list().status_code == 200
+
     with skyhaul.database() as db:
         db.get_one(User, uuid.UUID(admin.user.id)).role = Role.VIEWER
         db.commit()
-    with refused(403, "forbidden"):
-        admin.api.users.list()
-    assert admin.api.drones.list().status_code == 200
+
+    response = admin.api.users.list()
+    assert response.status_code == 403
+    assert response.error == "forbidden"
+    assert admin.api.drones.list().status_code == 200  # what a viewer may still read
+
+
+def test_a_deactivation_applies_to_the_next_request(skyhaul: Skyhaul) -> None:
+    viewer = skyhaul.actor(Role.VIEWER)
+    assert viewer.api.drones.list().status_code == 200
+
     with skyhaul.database() as db:
-        db.get_one(User, uuid.UUID(admin.user.id)).is_active = False
+        db.get_one(User, uuid.UUID(viewer.user.id)).is_active = False
         db.commit()
-    deactivated = admin.api.drones.list()
-    assert deactivated.status_code == 401
-    assert deactivated.error == "unauthorized"
+
+    response = viewer.api.drones.list()
+    assert response.status_code == 401
+    assert response.error == "unauthorized"
 
 
-def test_an_unknown_user_is_404_and_the_visitor_role_is_never_assigned(skyhaul: Skyhaul) -> None:
-    # ADR 0019: visitor users come only from POST /auth/visitor; /users takes a StaffRole.
-    admin, viewer = skyhaul.actor(Role.ADMIN), skyhaul.actor(Role.VIEWER)
+def test_updating_an_unknown_user_is_404(admin: SkyhaulApi) -> None:
+    response = admin.users.update(str(uuid.uuid4()), role=StaffRole.VIEWER)
+
+    assert response.status_code == 404
+    assert response.error == "not_found"
+
+
+# ADR 0019: visitor users come only from POST /auth/visitor; /users takes a StaffRole.
+
+
+def test_a_user_cannot_be_created_as_a_visitor(skyhaul: Skyhaul, admin: SkyhaulApi) -> None:
     password = skyhaul.redactor.secret(secrets.token_urlsafe(16))
 
-    with refused(404, "not_found"):
-        admin.api.users.update(str(uuid.uuid4()), role=StaffRole.VIEWER)
-    with refused(422, "validation_failed") as created:
-        admin.api.users.create(_new_email(), password, StaffRole.VIEWER, body={"role": "visitor"})
-    with refused(422, "validation_failed") as updated:
-        admin.api.users.update(viewer.user.id, body={"role": "visitor"})
+    response = admin.users.create(
+        _new_email(), password, StaffRole.VIEWER, body={"role": "visitor"}
+    )
 
-    assert "role" in created.value.fields
-    assert "role" in updated.value.fields
-    assert viewer.api.users.me().role == "viewer"
+    assert response.status_code == 422
+    assert response.error == "validation_failed"
+    assert "role" in response.fields
 
 
-def test_user_admin_actions_are_audited_with_their_request_and_listed_newest_first(
-    skyhaul: Skyhaul,
-) -> None:
-    admin = skyhaul.actor(Role.ADMIN)
+def test_a_user_cannot_be_changed_into_a_visitor(skyhaul: Skyhaul, admin: SkyhaulApi) -> None:
+    viewer = skyhaul.actor(Role.VIEWER)
+
+    response = admin.users.update(viewer.user.id, body={"role": "visitor"})
+
+    assert response.status_code == 422
+    assert response.error == "validation_failed"
+    assert "role" in response.fields
+    assert viewer.api.users.me().data.role == "viewer"
+
+
+def test_an_email_can_be_used_only_once(skyhaul: Skyhaul, admin: SkyhaulApi) -> None:
     email = _new_email()
     password = skyhaul.redactor.secret(secrets.token_urlsafe(16))
+    assert admin.users.create(email, password, StaffRole.VIEWER).status_code == 201
+
+    response = admin.users.create(email, password, StaffRole.VIEWER)
+
+    assert response.status_code == 409
+    assert response.error == "email_taken"
+
+
+def test_creating_and_updating_a_user_is_audited_with_the_request(skyhaul: Skyhaul) -> None:
+    admin = skyhaul.actor(Role.ADMIN)
+    password = skyhaul.redactor.secret(secrets.token_urlsafe(16))
 
     skyhaul.log.clear()
-    created = admin.api.users.create(email, password, StaffRole.VIEWER)
+    created = admin.api.users.create(_new_email(), password, StaffRole.VIEWER)
     (create_request,) = skyhaul.log.correlation_ids
-    with refused(409, "email_taken"):
-        admin.api.users.create(email, password, StaffRole.VIEWER)
+    user_id = created.data.id
     skyhaul.log.clear()
-    updated = admin.api.users.update(created.id, role=StaffRole.DISPATCHER, is_active=False)
+    updated = admin.api.users.update(user_id, role=StaffRole.DISPATCHER, is_active=False)
     (update_request,) = skyhaul.log.correlation_ids
 
-    assert (updated.role, updated.is_active) == ("dispatcher", False)
+    assert created.status_code == 201
+    assert updated.status_code == 200
+    assert (updated.data.role, updated.data.is_active) == ("dispatcher", False)
     with skyhaul.database() as db:
-        statement = select(AuditEntry).where(AuditEntry.target_id == created.id)
+        statement = select(AuditEntry).where(AuditEntry.target_id == user_id)
         entries = {entry.action: entry for entry in db.scalars(statement)}
     assert {str(entry.actor_user_id) for entry in entries.values()} == {admin.user.id}
     assert entries["user.create"].data["request_id"] == create_request
     assert entries["user.update"].data["request_id"] == update_request
     assert password.reveal() not in repr(entries["user.create"].data)
-    page = admin.api.audit.list(limit=5)
-    assert len(page.items) == 5
-    assert (page.items[0].action, page.items[0].target_id) == ("user.update", created.id)
+
+
+def test_the_audit_log_is_listed_newest_first(skyhaul: Skyhaul, admin: SkyhaulApi) -> None:
+    password = skyhaul.redactor.secret(secrets.token_urlsafe(16))
+    user = admin.users.create(_new_email(), password, StaffRole.VIEWER).data
+    assert admin.users.deactivate(user.id).status_code == 200
+
+    response = admin.audit.list(limit=5)
+
+    assert response.status_code == 200
+    assert len(response.data.items) == 5
+    newest = response.data.items[0]
+    assert (newest.action, newest.target_id) == ("user.update", user.id)
 
 
 def test_no_token_or_password_reaches_the_logs_or_an_error_body(
@@ -229,16 +279,16 @@ def test_no_token_or_password_reaches_the_logs_or_an_error_body(
 
     with refused(401) as login:
         skyhaul.sessions.anonymous().auth.login(viewer.credentials.email, wrong)
-    with refused(403) as audit:
-        viewer.api.audit.list()
-    with refused(401) as tampered:
-        skyhaul.sessions.acting_with(bad_token).users.list()
+    audit = viewer.api.audit.list()
+    assert audit.status_code == 403
+    tampered = skyhaul.sessions.acting_with(bad_token).users.list()
+    assert tampered.status_code == 401
     register = viewer.api.drones.register("ab-d001", "Test drone", GeoPoint(lat=0, lon=0))
     assert register.status_code == 403
     assert viewer.api.drones.list().status_code == 200
 
-    bodies = [_error_text(caught.value) for caught in (login, audit, tampered)]
-    bodies.append(str(register))  # its error, detail and headers
+    # An ApiResponse prints its error, detail, fields and headers.
+    bodies = [_error_text(login.value), str(audit), str(tampered), str(register)]
     assert not [body for body in bodies if PLACEHOLDER in body]
     logged = caplog.text + "".join(r.getMessage() + repr(r.__dict__) for r in caplog.records)
     for text in (logged, *bodies):
@@ -277,10 +327,15 @@ def test_the_last_active_admin_cannot_be_demoted_or_deactivated(
 ) -> None:
     admin = only_active_admin
 
-    with refused(409, "last_admin"):
-        admin.api.users.update(admin.user.id, role=StaffRole.DISPATCHER)
-    with refused(409, "last_admin"):
-        admin.api.users.update(admin.user.id, is_active=False)
-    skyhaul.add_user(Role.ADMIN)
+    demoted = admin.api.users.update(admin.user.id, role=StaffRole.DISPATCHER)
+    deactivated = admin.api.users.deactivate(admin.user.id)
 
-    assert admin.api.users.update(admin.user.id, role=StaffRole.VIEWER).role == "viewer"
+    assert demoted.status_code == 409
+    assert demoted.error == "last_admin"
+    assert deactivated.status_code == 409
+    assert deactivated.error == "last_admin"
+
+    skyhaul.add_user(Role.ADMIN)  # no longer the last one
+    response = admin.api.users.update(admin.user.id, role=StaffRole.VIEWER)
+    assert response.status_code == 200
+    assert response.data.role == "viewer"

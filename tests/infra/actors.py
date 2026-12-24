@@ -53,12 +53,12 @@ class ActorFactory:
         """A new user of ``role``, signed in."""
         email = f"{role.value}-{self._tag}-{next(self._numbers)}@e2e.example.com"
         password = self._redactor.secret(self._new_password())
-        user = self._users.create(email, password, role)
+        user = self._users.create(email, password, role).data
         try:
             return self._sessions.sign_in(Credentials(email, password))
         except Exception:
             # Nobody gets this actor, so nobody else would retire its user.
-            self._users.deactivate(user.id)
+            self._deactivate(user.id)
             raise
 
     def retire(self, accounts: Iterable[Account]) -> None:
@@ -66,11 +66,15 @@ class ActorFactory:
         failures: list[Exception] = []
         for account in accounts:
             try:
-                self._users.deactivate(account.user.id)
+                self._deactivate(account.user.id)
             except Exception as exc:
                 failures.append(exc)
         if failures:
             raise ExceptionGroup("could not retire test users", failures)
+
+    def _deactivate(self, user_id: str) -> None:
+        response = self._users.deactivate(user_id)
+        assert response.status_code == 200, f"user {user_id} stays active: {response}"
 
 
 class SharedActors:

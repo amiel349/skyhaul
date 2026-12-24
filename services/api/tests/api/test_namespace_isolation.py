@@ -208,7 +208,7 @@ def start_visitor_session(w: World) -> None:
 
 def get_me(w: World) -> None:
     answers(w, routes.GET_ME, OK)
-    assert w.me.api.users.me().id == w.me.user_id
+    assert w.me.api.users.me().data.id == w.me.user_id
 
 
 def register_into_b(w: World) -> None:
@@ -257,9 +257,9 @@ def list_command_log(w: World) -> None:
         answers(w, route, FORBIDDEN)
         return
     logs = w.me.api.logs
-    rows = every(w, route, lambda cursor: logs.commands(limit=PAGE, cursor=cursor))
+    rows = every(w, route, lambda cursor: logs.commands(limit=PAGE, cursor=cursor).data)
     listed(w, route, rows, w.me.own(lambda own: own.command), lambda row: row.drone_id)
-    filtered_to_b(w, route, lambda: logs.commands(drone_id=w.b.drone), drone_id=w.b.drone)
+    filtered_to_b(w, route, lambda: logs.commands(drone_id=w.b.drone).data, drone_id=w.b.drone)
 
 
 def list_mission_event_log(w: World) -> None:
@@ -269,7 +269,7 @@ def list_mission_event_log(w: World) -> None:
         answers(w, route, FORBIDDEN)
         return
     logs = w.me.api.logs
-    events = every(w, route, lambda cursor: logs.mission_events(limit=PAGE, cursor=cursor))
+    events = every(w, route, lambda cursor: logs.mission_events(limit=PAGE, cursor=cursor).data)
     mine = w.me.own(lambda rows: rows.mission)
     for event in events:
         if event.mission_id != mine:
@@ -277,9 +277,11 @@ def list_mission_event_log(w: World) -> None:
     if mine is not None:
         assert mine in {event.mission_id for event in events}
     filtered_to_b(
-        w, route, lambda: logs.mission_events(mission_id=w.b.mission), mission_id=w.b.mission
+        w, route, lambda: logs.mission_events(mission_id=w.b.mission).data, mission_id=w.b.mission
     )
-    filtered_to_b(w, route, lambda: logs.mission_events(drone_id=w.b.drone), drone_id=w.b.drone)
+    filtered_to_b(
+        w, route, lambda: logs.mission_events(drone_id=w.b.drone).data, drone_id=w.b.drone
+    )
 
 
 def remove_b_alerts(w: World) -> None:

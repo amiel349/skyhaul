@@ -7,7 +7,6 @@ import httpx
 import pytest
 
 from tests.client.domains.sandbox import SandboxApi
-from tests.client.domains.users import UsersApi
 from tests.client.framework_log import FrameworkLog
 from tests.client.redaction import Redactor, Secret
 from tests.client.transport import ApiError, HttpTransport, ServerError
@@ -39,16 +38,6 @@ def test_an_answer_to_a_refusal_gives_status_headers_and_code_and_its_body_raise
         _ = answer.body
     with pytest.raises(ApiError):
         sandbox.start()
-
-
-def test_an_answer_to_a_success_gives_status_headers_and_the_typed_body() -> None:
-    page: dict[str, object] = {"items": [], "next_cursor": None}
-    users = UsersApi(_transport(200, page))
-
-    answer = users.list.answer()
-
-    assert (answer.status, answer.error, answer.headers["x-request-id"]) == (200, "", "r-1")
-    assert answer.body.items == ()
 
 
 def test_a_body_where_the_contract_has_none_fails() -> None:

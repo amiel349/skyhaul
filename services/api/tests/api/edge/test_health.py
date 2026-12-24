@@ -19,11 +19,11 @@ from testcontainers.community.postgres import PostgresContainer
 from testcontainers.community.rabbitmq import RabbitMqContainer
 from testcontainers.community.redis import RedisContainer
 
-from tests.client import routes
 from tests.client.client import ApiSessions
 from tests.client.domains.health import HealthApi
 from tests.client.models import Readiness, ReadinessChecks
 from tests.client.redaction import Secret
+from tests.client.response import ApiResponse
 from tests.client.transport import ServerError
 
 if TYPE_CHECKING:  # the fixture's type; pytest finds the fixture by name
@@ -40,21 +40,21 @@ ALL_UP = ReadinessChecks(db=True, redis=True, publisher=True)
 READY_WITHIN_S = 20.0
 
 
-def readiness_becomes(health: HealthApi, checks: ReadinessChecks) -> Readiness:
-    """The readiness answer once its checks are ``checks``: the publisher connects, and finds
+def wait_for_checks(health: HealthApi, checks: ReadinessChecks) -> ApiResponse[Readiness]:
+    """The readiness response once its checks are ``checks``: the publisher connects, and finds
     the broker gone, in the background."""
     deadline = time.monotonic() + READY_WITHIN_S
     while True:
-        answer = health.readiness()
-        if answer.checks == checks:
-            return answer
-        assert time.monotonic() < deadline, answer
+        response = health.readiness()
+        if response.data.checks == checks:
+            return response
+        assert time.monotonic() < deadline, response.data
         time.sleep(0.2)
 
 
 def test_liveness_is_ok_without_a_session_at_both_paths(skyhaul: Skyhaul) -> None:
     """The unversioned path is what the container's health check and nginx ask."""
-    assert skyhaul.sessions.health().liveness().status == "ok"
+    assert skyhaul.sessions.health().liveness().data.status == "ok"
     unversioned = skyhaul.edge.public_liveness()
     assert (unversioned.status, unversioned.state, unversioned.keys) == (200, "ok", {"status"})
 
@@ -62,10 +62,10 @@ def test_liveness_is_ok_without_a_session_at_both_paths(skyhaul: Skyhaul) -> Non
 def test_readiness_is_ready_without_a_session_when_every_dependency_answers(
     skyhaul: Skyhaul,
 ) -> None:
-    health = skyhaul.sessions.health()
+    response = wait_for_checks(skyhaul.sessions.health(), ALL_UP)
 
-    assert readiness_becomes(health, ALL_UP).status == "ready"
-    health.check_ready()
+    assert response.status_code == 200
+    assert response.data.status == "ready"
 
 
 @dataclass
@@ -102,11 +102,12 @@ def dependencies(
             yield Dependencies(sessions, postgres, redis, rabbit)
 
 
-def unready(sessions: ApiSessions, checks: ReadinessChecks) -> None:
+def assert_not_ready(sessions: ApiSessions, checks: ReadinessChecks) -> None:
     """503 with ``not_ready``, what an orchestrator reads, and the checks that failed."""
-    answer = sessions.anonymous().call(routes.READYZ)
-    assert (answer.status, answer.state) == (503, "not_ready")
-    assert sessions.health().readiness().checks == checks
+    response = sessions.health().readiness()
+    assert response.status_code == 503
+    assert response.data.status == "not_ready"
+    assert response.data.checks == checks
 
 
 @pytest.mark.timeout(180)
@@ -116,15 +117,15 @@ def test_readiness_is_503_naming_each_dependency_that_stops_answering(
     """Without Redis, sign-in fails closed too: the limiter cannot count, so it refuses rather
     than let the attempt through, and says so without quoting the password."""
     sessions = dependencies.sessions
-    readiness_becomes(sessions.health(), ALL_UP)
+    wait_for_checks(sessions.health(), ALL_UP)
 
     # The broker goes away: the publisher's connection drops and the API is unready.
     dependencies.rabbit.get_wrapped_container().stop()
-    readiness_becomes(sessions.health(), ReadinessChecks(db=True, redis=True, publisher=False))
-    unready(sessions, ReadinessChecks(db=True, redis=True, publisher=False))
+    wait_for_checks(sessions.health(), ReadinessChecks(db=True, redis=True, publisher=False))
+    assert_not_ready(sessions, ReadinessChecks(db=True, redis=True, publisher=False))
 
     dependencies.redis.get_wrapped_container().stop()
-    unready(sessions, ReadinessChecks(db=True, redis=False, publisher=False))
+    assert_not_ready(sessions, ReadinessChecks(db=True, redis=False, publisher=False))
     password = secrets.token_urlsafe(12)
     with pytest.raises(ServerError) as refused:
         sessions.anonymous().auth.login("a@example.com", Secret(password))
@@ -133,4 +134,4 @@ def test_readiness_is_503_naming_each_dependency_that_stops_answering(
     assert password not in f"{error} {error.detail} {dict(error.headers)}"
 
     dependencies.postgres.get_wrapped_container().stop()
-    unready(sessions, ReadinessChecks(db=False, redis=False, publisher=False))
+    assert_not_ready(sessions, ReadinessChecks(db=False, redis=False, publisher=False))
