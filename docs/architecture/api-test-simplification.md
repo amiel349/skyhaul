@@ -1,6 +1,6 @@
 # Simpler API tests: findings and plan
 
-Status: proposed · 2026-12-24 · based on `main` at `4cbeff4`. Nothing here is built yet.
+Status: steps 1 to 9 accepted by the owner on 2026-12-24; steps 10 and 11 are not planned. Based on `main` at `4cbeff4`. Nothing here is built yet.
 
 Scope: the shared client (`tests/client`) and the 271 API tests that use it: 248 in `services/*/tests/api` and 23 in `tests/e2e/api`. The tests keep running over HTTP against the real running service.
 
@@ -341,6 +341,8 @@ Steps 1, 2, 5 and 6 bring most of the benefit. If you want only a small part, do
 [ADR 0028](../adr/0028-shared-test-client.md) itself holds: one client, its own package, the same for every layer. Step 1 adds an amendment to it.
 
 ## Questions for you
+
+Choosing steps 1 to 9 answers 1, 2 and 3 (yes to each recommendation), 4 (the class rule stays) and 6. Question 5 is still open: until it is answered, step 7 leaves `TestCommands` and `TestRegisteredDrone` alone.
 
 1. **`.answer()`, or an `Answer` from every call?** I recommend `.answer()`. The other is more uniform, but changes about 400 calls and lengthens setup.
 2. **May `refused` accept a 503 when the test names its code?** I recommend yes.
