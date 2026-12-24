@@ -55,6 +55,8 @@ class Answer[T]:
         """The typed result. Raises ``ApiError`` when the status is not a success."""
         return self._result()
 
-    def mentions(self, value: str) -> bool:
-        """Whether the raw body contains ``value``."""
-        return value in self._text.reveal()
+    def mentions(self, value: str | Secret) -> bool:
+        """Whether the raw body contains ``value``. Pass a token or password as its ``Secret``:
+        a failed assert prints the argument."""
+        plain = value.reveal() if isinstance(value, Secret) else value
+        return plain in self._text.reveal()

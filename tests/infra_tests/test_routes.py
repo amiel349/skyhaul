@@ -157,6 +157,7 @@ def test_no_test_or_framework_code_spells_an_api_path() -> None:
                     isinstance(node, ast.Constant)
                     and isinstance(node.value, str)
                     and node.value.startswith("/api/v1")
+                    and (relative, node.value) not in ALLOWED_LITERALS
                 ):
                     spelled.append(f"{relative}:{node.lineno}")
 
@@ -167,8 +168,10 @@ ALLOWED_PATH_LITERALS = {
     "tests/client/routes.py",
     # a path that is deliberately no route of the API
     "tests/client/edge.py",
-    # the cookie path the API sets, expected by the permission matrix
-    "services/api/tests/api/test_permissions.py",
-    # the base URL copilot is given for the fleet API
-    "services/copilot/tests/api/conftest.py",
+}
+ALLOWED_LITERALS = {
+    # the base path the permission matrix removes from a route
+    ("services/api/tests/api/test_permissions.py", "/api/v1"),
+    # the end of the base URL copilot is given for the fleet API
+    ("services/copilot/tests/api/conftest.py", "/api/v1/"),
 }
