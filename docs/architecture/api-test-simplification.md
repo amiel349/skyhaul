@@ -20,7 +20,7 @@ My recommendation:
 
 1. **Every client method can be called in two ways.** `drones.send(...)` gives the model. `drones.send.answer(...)` gives the HTTP answer: status, headers, body. All the other result types go away.
 2. **One shared set of setup helpers**, in place of the copies in each file.
-3. **Test classes in `tests/e2e/api` only where they share expensive setup.**
+3. *Not planned (step 10):* test classes in `tests/e2e/api` only where they share expensive setup.
 
 Expect fewer concepts more than fewer lines. I estimate 500 to 700 lines less out of 8,209.
 
@@ -97,12 +97,17 @@ The whole rule for a test author:
 ```python
 @operation
 def get(self, mission_id: str) -> Request[Mission]:
-    return Request(GET_MISSION, returns=Mission, success=200, params={"mission_id": mission_id})
+    return Request(GET_MISSION, read=Mission.model_validate, params={"mission_id": mission_id})
 ```
 
-I tried this shape in a throwaway file: it runs, and `mypy --strict` keeps the argument and return types for both calls. It has not been tried on the real client.
+- **`read`** turns the JSON into the result. It covers the methods that unwrap an answer (`missions.create`), build a tuple (`list`) or return `None` for an empty one (`sandbox.stop`).
+- **`success`** is a set of statuses, `{200}` unless given: `sandbox.stop` has `{202, 204}`, `readiness` has `{200, 503}`.
+- **`.body` raises `ApiError` on any other status**, so its type is never "maybe nothing".
+- **Secret headers** are a separate argument that takes only `Secret` values. Copilot's `say` passes its edge secret as a plain header today; that ends.
 
-**Secrets stay safe.** `Answer` never prints its body. A test that looks for leaked text asks `answer.mentions(text)`, so a failure shows only yes or no. Cookie values stay wrapped in `Secret`.
+I tried this shape in a throwaway file on methods like `create`, `list` and `stop`: it runs, and `mypy --strict` keeps the argument and return types for both calls. It has not been tried on the real client.
+
+**Secrets stay safe.** pytest prints the values in a failed `assert`, so hiding them in `Answer`'s own text is not enough. The rules of today's `ApiError` carry over: `.headers` never holds `set-cookie` or `authorization`, and its other values are redacted. Cookies are available only by name or as a `Secret`. The body of a refusal is not available as text, only `.error`, `.fields` and `.mentions(...)`, because its messages can quote the input. `Answer` never prints its body. A test that looks for leaked text asks `answer.mentions(text)`, so a failure shows only yes or no.
 
 Also change:
 
@@ -166,10 +171,10 @@ The second option is the serious rival. I prefer the last one because most calls
 | `Scripted` (`api/conftest.py:453`) | Used by one test: return the pair |
 | `VisitorSession` and `Account` | One class. Both are "a user, their api, their token". |
 | `FakeSiteverify` (`test_sandboxes.py`) | Move beside the other fakes in `seam_fakes` |
-| `Page`, `every`, `filtered_to_b` (isolation walk) | One request per page once an `Answer` has both the body and `mentions` |
-| `PendingFlight`, `TwoSessions` (`tests/e2e/api`) | Each wraps one fixture's result: use a helper or two lines in the test |
+| `Page`, `every`, `filtered_to_b` (isolation walk) | *Not planned (step 11).* One request per page once an `Answer` has both the body and `mentions` |
+| `PendingFlight`, `TwoSessions` (`tests/e2e/api`) | *Not planned (step 10).* Each wraps one fixture's result: use a helper or two lines in the test |
 
-**Test classes in `tests/e2e/api`.** A rule requires every test there to be in a class. Of the nine classes, only four share class-level setup: `TestCommands`, `TestRegisteredDrone`, `TestMissionFlights`, `TestSignOut`. The other five only add `self` and indentation, and two of them hold a single test and need an entry in an exceptions list (`test_test_code_boundaries.py:190`). Make them plain functions. The UI suites keep their rule.
+**Test classes in `tests/e2e/api` (not planned, step 10).** A rule requires every test there to be in a class. Of the nine classes, only four share class-level setup: `TestCommands`, `TestRegisteredDrone`, `TestMissionFlights`, `TestSignOut`. The other five only add `self` and indentation, and two of them hold a single test and need an entry in an exceptions list (`test_test_code_boundaries.py:190`). Make them plain functions. The UI suites keep their rule.
 
 **Remove: already proven elsewhere**
 
@@ -178,7 +183,6 @@ The second option is the serious rival. I prefer the last one because most calls
 | `api/test_the_layer.py` (2 tests) | `auth/test_auth.py`; every test that signs in |
 | `test_an_unauthenticated_caller_is_401`, `test_every_role_but_admin_is_refused_with_403` (`logbook/test_logbook.py:138,145`; 8 cases) | the permission matrix, which walks every route and role |
 | The 403 half of `test_only_the_admin_lists_and_deletes_feedback` (`feedback/test_feedback.py:155`), and its three roles | the permission matrix; keep one list-and-delete test |
-| The role loop in `fleet/test_drones.py:113` | the permission matrix |
 | `TestCommands`, `TestRegisteredDrone` (E2E, 4 tests) | the API layer, once `commands/test_commands.py:54` also checks the audit entry's request id; your decision, see question 5 |
 
 **Looks excessive, but keep**
@@ -186,6 +190,7 @@ The second option is the serious rival. I prefer the last one because most calls
 | What | Why |
 |---|---|
 | The isolation walk (509 lines, one test) | It proves no user reaches another's data on any route, and fails when a new route has no entry. Make it shorter, not weaker. |
+| The role loop in `fleet/test_drones.py:113` | It reads real telemetry as a dispatcher and an admin. The matrix checks only that they are not refused. |
 | The permission matrix | One test replaces hundreds, and its expected answers come from the spec. |
 | `BrokerListener` and the `_fence` helpers | They prove that something did *not* happen, without sleeping. |
 | `test_health.py` starting its own three containers | It stops them one by one. |
@@ -316,17 +321,17 @@ Each step is one PR, keeps every suite green and updates the skills it affects. 
 
 | # | PR | Size | Risk | Improves |
 |---|---|---|---|---|
-| 1 | Client: add `operation` and `Answer`; convert the fleet domains. Existing tests do not change. Extend the path guard to `services/*/tests/api`. | M | Medium: every test uses the client. The framework's own tests and all suites cover it. | Status, headers and body become testable |
-| 2 | Move copilot, simulator, `edge` and `api.call` to `Answer`; delete `ProbeAnswer` and the duplicate methods | M | Low | One method per endpoint |
+| 1 | Client: add `operation` and `Answer`; convert the fleet domains. Existing tests do not change. Rewrite the two guards in `test_routes.py` to read `Request(...)`, or they would pass without checking anything. Extend the path guard to `services/*/tests/api`, allowing the two existing `/api/v1` literals (`test_permissions.py:30`, copilot `conftest.py:182`). | M | Medium: every test uses the client. The framework's own tests and all suites cover it. | Status, headers and body become testable |
+| 2 | Move copilot, simulator, `edge` and `api.call` to `Answer`; delete `ProbeAnswer` and the duplicate methods. Also touches the framework's own tests. | M | Medium: it rewrites the permission matrix, the isolation walk and the leak checks. Plant a leak and a wrong role, and see them fail. | One method per endpoint |
 | 3 | Sign-in: one method each for login, visit and refresh; the client registers secrets | M | Medium: secrets. Needs the security review. | Shorter auth and visitor tests |
 | 4 | `refused(503, code)`, `sandbox.current()`, drop repeated shape checks | S | Low | Fewer special cases |
-| 5 | Split `api/conftest.py`; one `skyhaul` with sandboxes on; `skyhaul_on` without `with` | M | **Highest:** changes the app most tests run on. Do it alone, with a stress run. | Removes most boilerplate |
+| 5 | Split `api/conftest.py`; one `skyhaul` with sandboxes on; `skyhaul_on` without `with` | M | **Highest:** changes the app most tests run on. Do it alone, with a stress run. One test (`test_sandboxes.py:465`) runs two apps in turn and must stop the first one itself. | Removes most boilerplate |
 | 6 | Shared `add_*`, `audit`, `running_sandbox`, `at_once`; delete the copies | M | Low | Short setup |
 | 7 | Remove the tests proven elsewhere | S | Low: break the rule on purpose first and see the other test fail | Less to read and run |
 | 8 | Split the tests over 20 lines, where they prove several things | M, two PRs | Low: list each assertion before and after | One reason to fail per test |
 | 9 | Copilot tests: `visitor.chat`, `ask_model`, keyword options, one reply model | M | Low: mechanical | Removes the biggest repetition |
-| 10 | `tests/e2e/api`: plain functions where nothing is shared; update the rule and its guard | S | Low: test ids change, so flaky history restarts for them | No empty classes |
-| 11 | Shorten the isolation walk | S | Medium: security test. Plant a leak and see it fail. | One request per page |
+| ~~10~~ | *Not planned.* `tests/e2e/api`: plain functions where nothing is shared; update the rule and its guard | S | Low: test ids change, so flaky history restarts for them | No empty classes |
+| ~~11~~ | *Not planned.* Shorten the isolation walk | S | Medium: security test. Plant a leak and see it fail. | One request per page |
 
 Steps 1, 2, 5 and 6 bring most of the benefit. If you want only a small part, do 4, 6 and 7: they need no new client design.
 
@@ -336,7 +341,6 @@ Steps 1, 2, 5 and 6 bring most of the benefit. If you want only a small part, do
 |---|---|---|
 | "A method whose caller needs a response header returns a small typed result" | `test-architecture.md:54`, `e2e-tests` skill | `.answer()` replaces those special results. This rule is how the extra types grew. |
 | "A 5xx is never a refusal" | `e2e-tests` skill, `tests/client/refusal.py` | A 503 named with its code is accepted; a 500 never is |
-| Every E2E API test is in a class, at least two per class | `e2e-tests` skill, rule 3 | UI only |
 
 [ADR 0028](../adr/0028-shared-test-client.md) itself holds: one client, its own package, the same for every layer. Step 1 adds an amendment to it.
 
@@ -349,4 +353,4 @@ Choosing steps 1 to 9 answers 1, 2 and 3 (yes to each recommendation), 4 (the cl
 3. **Sandboxes on by default in the API layer?** I recommend yes. Every limit tied to that switch concerns visitors and sandboxes, so I expect no other change, but only step 5's run can prove it.
 4. **Drop the class rule for `tests/e2e/api`?** I recommend yes, and keep it for the UI.
 5. **Delete `TestCommands` and `TestRegisteredDrone` from E2E?** I recommend yes, after one assertion moves down: only E2E checks today that a command's audit entry has its request id. The API layer proves the rest, and the other E2E tests send commands and register drones on the deployed stack. What we would lose is reading those rows back on that stack.
-6. **How far do you want to go?** All eleven steps, the core (1, 2, 5, 6), or the small set (4, 6, 7).
+6. **How far do you want to go?** Answered: steps 1 to 9.
