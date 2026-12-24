@@ -15,6 +15,7 @@ from typing import Protocol
 
 from tests.client.client import ApiSessions, SkyhaulApi
 from tests.client.models import Drone, Mission, MissionState, Sandbox, SandboxState, User
+from tests.client.response import ApiResponse
 from tests.e2e.ui.infra.actor_ui import ActorUi
 from tests.e2e.ui.infra.scope import VisitorBrowser
 from tests.e2e.ui.infra.visitor_access import VisitorAccess
@@ -61,12 +62,11 @@ class Visitor:
         namespace is not that one (a restart's new run, never the one it replaced)."""
         found = self._waiter.wait_until(
             self._api.sandbox.current,
-            lambda sandbox: _is(sandbox, state, other_than),
+            lambda response: _is(response, state, other_than),
             description=f"the visitor's simulation to be {state}",
             timeout=self._timeout,
         )
-        assert found is not None  # the condition holds only for a simulation
-        return found
+        return found.data
 
     def wait_until_patrolling(self, drone_id: str) -> Mission:
         """Until the drone's automatic patrol is ACTIVE. The drone has then taken its start
@@ -126,5 +126,8 @@ class UiVisitors(Visitors):
         return visitor
 
 
-def _is(sandbox: Sandbox | None, state: SandboxState, other_than: str | None) -> bool:
-    return sandbox is not None and sandbox.state is state and sandbox.namespace != other_than
+def _is(response: ApiResponse[Sandbox], state: SandboxState, other_than: str | None) -> bool:
+    if response.status_code == 404:  # no simulation yet
+        return False
+    sandbox = response.data
+    return sandbox.state is state and sandbox.namespace != other_than

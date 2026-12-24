@@ -271,10 +271,10 @@ def test_a_visitor_that_never_had_a_simulation_reads_none(
     visitor = visitors.new()
     browsers.open_page(0, _canary("Access"))
 
-    assert visitor.api.sandbox.current() is None  # the server answers 404
+    assert visitor.api.sandbox.current().status_code == 404
 
     fleet.simulations.append(_simulation("sbabc"))
-    assert visitor.api.sandbox.current() is not None
+    assert visitor.api.sandbox.current().status_code == 200
 
 
 def test_a_restart_is_waited_for_by_its_new_namespace_not_by_the_one_it_replaced(
@@ -358,7 +358,7 @@ def test_a_replacement_that_appears_after_the_old_run_ended_is_stopped_too(
     visitor.end_simulation()
 
     assert len(fleet.of("DELETE")) == 2
-    assert visitor.api.sandbox.current() == _model(_simulation("sbnew", "STOPPED"))
+    assert visitor.api.sandbox.current().data == _model(_simulation("sbnew", "STOPPED"))
 
 
 def test_a_start_that_was_still_on_its_way_is_found_by_the_second_look(
@@ -370,7 +370,7 @@ def test_a_start_that_was_still_on_its_way_is_found_by_the_second_look(
     fleet.simulations += [_simulation("sbnew", "STARTING")]
 
     # The first look found nothing (404), then the row appeared: the answers change from here.
-    assert visitor.api.sandbox.current() is not None
+    assert visitor.api.sandbox.current().status_code == 200
     fleet.simulations[:] = [
         _simulation("sbnew", "STARTING"),
         _simulation("sbnew", "STOPPING"),

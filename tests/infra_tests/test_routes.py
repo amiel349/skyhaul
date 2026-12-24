@@ -96,33 +96,24 @@ VERBS = {"_get", "_post", "_patch", "_delete"}
 
 
 def client_calls() -> list[tuple[str, ast.Call]]:
-    """Every place a domain method names a route: ``Request(ROUTE, ...)`` of an operation, and
-    the ``self._get(ROUTE, ...)`` calls of the clients not converted yet."""
+    """Every ``self._call(ROUTE, ...)`` of a domain method, and the ``self._get(ROUTE, ...)``
+    calls of the clients not converted yet."""
     found: list[tuple[str, ast.Call]] = []
     for path in sorted((CLIENT / "domains").glob("*.py")):
         for node in ast.walk(ast.parse(path.read_text())):
-            if isinstance(node, ast.Call) and _called(node) in VERBS | {"Request", "_call"}:
+            if isinstance(node, ast.Call) and _called(node) in VERBS | {"_call"}:
                 found.append((path.name, node))
     return found
 
 
 def _called(call: ast.Call) -> str:
-    if isinstance(call.func, ast.Attribute):
-        return call.func.attr
-    return call.func.id if isinstance(call.func, ast.Name) else ""
+    return call.func.attr if isinstance(call.func, ast.Attribute) else ""
 
 
 def _parameters(call: ast.Call) -> set[str]:
-    """The path parameters a call gives: the keywords of a ``self._get``, or the keys of a
-    ``Request``'s ``params``, which must be written out so they can be read here."""
-    if _called(call) != "Request":
-        reserved = {"expect", "success", "query", "headers", "body"}
-        return {k.arg for k in call.keywords if k.arg and k.arg not in reserved}
-    for keyword in call.keywords:
-        if keyword.arg == "params":
-            assert isinstance(keyword.value, ast.Dict), f"line {call.lineno}: write params out"
-            return {str(cast(ast.Constant, key).value) for key in keyword.value.keys}
-    return set()
+    """The path parameters a call gives: its keywords that are not the client's own."""
+    reserved = {"expect", "success", "query", "headers", "body"}
+    return {k.arg for k in call.keywords if k.arg and k.arg not in reserved}
 
 
 def test_the_domain_clients_call_the_api_only_through_routes() -> None:
@@ -141,7 +132,7 @@ def test_a_domain_call_passes_exactly_the_parameters_of_its_route() -> None:
         given = _parameters(call)
         wanted = set(re.findall(r"\{(\w+)\}", route.path))
         assert given == wanted, f"{name}:{call.lineno} {route.operation_id}: {given} != {wanted}"
-        if _called(call) in VERBS:  # the others take their verb from the route
+        if _called(call) in VERBS:  # ``_call`` takes its verb from the route
             assert _called(call) == "_" + route.method.lower(), f"{name}:{call.lineno} verb"
 
 

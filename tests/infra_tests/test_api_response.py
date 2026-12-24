@@ -67,8 +67,17 @@ def test_a_success_of_the_wrong_shape_fails_even_when_only_the_status_is_read() 
         _ = _feedback(201, FEEDBACK | {"email": "x"}).send({"rating": 4}).status_code
 
 
-def test_a_response_without_a_body_is_a_success() -> None:
-    assert _feedback(204).delete("f-1").status_code == 204
+def test_a_response_without_a_body_is_a_success_without_data() -> None:
+    response = _feedback(204).delete("f-1")
+
+    assert response.status_code == 204
+    with pytest.raises(AssertionError, match=r"without a body.*204"):
+        _ = response.data
+
+
+def test_a_body_where_the_contract_has_none_fails() -> None:
+    with pytest.raises(ValidationError):
+        _feedback(204, {"unexpected": True}).delete("f-1")
 
 
 def test_a_null_error_is_no_error_code() -> None:

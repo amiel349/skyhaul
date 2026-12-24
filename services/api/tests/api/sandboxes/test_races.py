@@ -21,7 +21,6 @@ from skyhaul_fleet_core.models import Drone, Sandbox, SandboxState
 from sqlalchemy import func, select
 
 from tests.client.models import SandboxState as RunState
-from tests.client.routes import START_SANDBOX
 
 if TYPE_CHECKING:  # the fixtures' types; pytest finds the fixtures by name
     from ..conftest import Skyhaul
@@ -41,7 +40,7 @@ def test_concurrent_starts_by_one_visitor_give_one_202_and_one_409(
 
         def start(_: int) -> int:
             barrier.wait()
-            return visitor.api.call(START_SANDBOX, body={"drone_count": 1}).status
+            return visitor.api.sandbox.start(drone_count=1).status_code
 
         # The winner stays STARTING until both answered, so the loser can never see a RUNNING
         # sandbox (which would be a new simulation, not a race).
@@ -66,19 +65,18 @@ def test_a_stop_during_a_start_wins_and_leaves_nothing_in_the_simulator(
         simulator = skyhaul.simulator
         visitor = skyhaul.visitor()
         simulator.hold_spawn(2)  # the second drone's spawn is in flight
-        namespace = visitor.api.sandbox.start(drone_count=3).namespace
+        namespace = visitor.api.sandbox.start(drone_count=3).data.namespace
         simulator.wait_held()
 
         stopping = visitor.api.sandbox.stop()
 
-        assert stopping is not None
-        assert stopping.state is RunState.STOPPING
+        assert stopping.status_code == 202
+        assert stopping.data.state is RunState.STOPPING
         # Let the stop reset the namespace first, then let the late spawn land after it.
         simulator.wait_for(lambda fake: namespace in fake.resets)
         simulator.release()
         skyhaul.settle()
-        stopped = visitor.api.sandbox.current()
-        assert stopped is not None
+        stopped = visitor.api.sandbox.current().data
         assert (stopped.state, stopped.error) == (RunState.STOPPED, None)
         # The starter saw it lost, spawned nothing more and reset after its late spawn.
         assert [spawned_in for spawned_in, _ in simulator.spawns] == [namespace, namespace]

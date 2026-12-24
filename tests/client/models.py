@@ -274,6 +274,10 @@ class AlertCount(ApiModel):
     capped: bool
 
 
+class SandboxChallenge(ApiModel):
+    site_key: str
+
+
 class Sandbox(ApiModel):
     """A visitor's own simulation. The server names its namespace; no test ever does."""
 

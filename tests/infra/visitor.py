@@ -61,11 +61,13 @@ def end_simulation(api: SkyhaulApi, waiter: Waiter, *, timeout: float) -> None:
     looks: list[str | None] = []
 
     def settle() -> bool:
-        current = api.sandbox.current()
+        response = api.sandbox.current()
+        current = None if response.status_code == 404 else response.data
         if current is not None and current.state in LIVE:
             looks.clear()
             if current.state is not SandboxState.STOPPING:
-                api.sandbox.stop()
+                stop = api.sandbox.stop()
+                assert stop.status_code in {202, 204}, f"the stop was refused: {stop}"
             return False
         looks.append(None if current is None else current.namespace)
         return len(looks) >= SETTLED_LOOKS and len(set(looks[-SETTLED_LOOKS:])) == 1

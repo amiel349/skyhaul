@@ -319,12 +319,12 @@ def test_new_simulation_disconnects_the_visitors_socket_and_it_rejoins_the_new_r
     """The real disconnect (#83 helper, #85 caller): a restart ends the socket's room."""
     skyhaul = skyhaul_with_sandboxes
     visitor = skyhaul.visitor()
-    old = visitor.api.sandbox.start(drone_count=1).namespace
+    old = visitor.api.sandbox.start(drone_count=1).data.namespace
     skyhaul.settle()
     first = skyhaul.listen(visitor, _drone(old))
     first.allow_disconnect()
 
-    new = visitor.api.sandbox.start(drone_count=1).namespace
+    new = visitor.api.sandbox.start(drone_count=1).data.namespace
 
     first.wait_disconnected()
     skyhaul.settle()
@@ -346,9 +346,9 @@ def test_an_admins_socket_follows_their_own_start_and_restart_without_a_disconne
     skyhaul = skyhaul_with_sandboxes
     admin = skyhaul.actor(Role.ADMIN)
     listener = skyhaul.listen(admin, every_sandbox=True)
-    first = admin.api.sandbox.start(drone_count=1).namespace
+    first = admin.api.sandbox.start(drone_count=1).data.namespace
     skyhaul.settle()
-    second = admin.api.sandbox.start(drone_count=1).namespace
+    second = admin.api.sandbox.start(drone_count=1).data.namespace
     skyhaul.settle()
 
     late = _marker()

@@ -20,12 +20,12 @@ from typing import Any, Final, Protocol
 import httpx
 from pydantic import BaseModel
 
-from tests.client.answer import Answer
 from tests.client.contract import ApiContract, api_contract
 from tests.client.framework_log import FrameworkLog
 from tests.client.redaction import Secret
 from tests.client.response import ApiResponse
 
+NO_CONTENT: Final = 204
 SERVICE_UNAVAILABLE: Final = 503
 SUCCESS: Final = frozenset(range(200, 300))
 CORRELATION_HEADER: Final = "X-Request-ID"
@@ -182,56 +182,13 @@ class HttpTransport:
         status, safe_headers = done.response.status_code, self._safe_headers(done.response)
         refusal = done.failure
         if refusal is None:
+            if status == NO_CONTENT and done.data is None:
+                return ApiResponse(status, safe_headers)
             return ApiResponse(status, safe_headers, _data=model.model_validate(done.data or {}))
         if isinstance(refusal, ServerError) and status != SERVICE_UNAVAILABLE:
             raise refusal
         return ApiResponse(
             status, safe_headers, refusal.code, detail=refusal.detail, fields=refusal.fields
-        )
-
-    def answer[T](
-        self,
-        method: str,
-        path: str,
-        *,
-        success: frozenset[int],
-        read: Callable[[Any], T],
-        body: Mapping[str, object] | None = None,
-        headers: Mapping[str, str] | None = None,
-        secret_headers: Mapping[str, Secret] | None = None,
-        none_on: frozenset[int] = frozenset(),
-    ) -> Answer[T]:
-        """One request whose HTTP answer the caller looks at. A refusal is returned, not
-        raised; its ``body`` raises. A 5xx other than a documented 503 raises ``ServerError``
-        here: it is a bug of the server, and an assert on the status would let a rerun hide
-        it."""
-        done = self._exchange(
-            method,
-            path,
-            expect=success | none_on,
-            body=body,
-            headers=headers,
-            secret_headers=secret_headers,
-        )
-        failure = done.failure
-        if isinstance(failure, ServerError) and failure.status != SERVICE_UNAVAILABLE:
-            raise failure
-
-        def result() -> T:
-            data = done.checked()
-            if done.response.status_code in none_on:
-                return read(None)
-            return read(data)
-
-        return Answer(
-            status=done.response.status_code,
-            headers=self._safe_headers(done.response),
-            error="" if failure is None else failure.code,
-            fields=() if failure is None else failure.fields,
-            issued_cookies=_issued(done.response),
-            cleared_cookies=_cleared(done.response),
-            _text=Secret(done.response.text),
-            _result=result,
         )
 
     def request_keeping_cookies(
