@@ -11,8 +11,10 @@ from typing import Any
 from unittest.mock import Mock
 
 import pytest
+from engineio.packet import MESSAGE, Packet
 
 from tests.client.events.listener import (
+    NAMESPACE,
     EventListener,
     EventListenerError,
     new_socket_client,
@@ -432,3 +434,26 @@ def test_the_hub_closes_every_listener_and_raises_their_failures_together() -> N
 
     assert all(socket.disconnected for socket in sockets)
     events.close()  # nothing left
+
+
+def test_events_are_handled_in_the_order_the_server_sent_them() -> None:
+    """The library handles each message in a thread of its own, so a small event could overtake
+    a big one."""
+    client: Any = new_socket_client()
+    handled: list[str] = []
+    both = threading.Event()
+
+    def handle(event: str) -> None:
+        if event == "first":
+            time.sleep(0.05)  # as a big event, which takes longer to read
+        handled.append(event)
+        if len(handled) == 2:
+            both.set()
+
+    client.on("*", handle, namespace=NAMESPACE)
+
+    for event in ("first", "second"):
+        client.eio._receive_packet(Packet(MESSAGE, f'2{NAMESPACE},["{event}"]'))
+
+    assert both.wait(5)
+    assert handled == ["first", "second"]

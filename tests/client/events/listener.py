@@ -22,6 +22,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Final, Protocol
 
+import engineio
 import socketio
 import websocket
 
@@ -113,9 +114,22 @@ class _QuickClose(websocket.WebSocket):
         super().close(status, reason, timeout)
 
 
+class _InOrderEngine(engineio.Client):  # type: ignore[misc]  # no type information
+    """The library handles each message in a thread of its own, so a small event can overtake a
+    big one. This handles them one by one, in the thread that reads the socket."""
+
+    def _trigger_event(self, event: str, *args: Any, **kwargs: Any) -> Any:
+        return super()._trigger_event(event, *args, **{**kwargs, "run_async": False})
+
+
+class _InOrderClient(socketio.Client):  # type: ignore[misc]  # no type information
+    def _engineio_client_class(self) -> type[engineio.Client]:
+        return _InOrderEngine
+
+
 def new_socket_client() -> SocketClient:
     # No reconnection (see above), and no signal handler of its own inside pytest.
-    client: SocketClient = socketio.Client(
+    client: SocketClient = _InOrderClient(
         reconnection=False,
         handle_sigint=False,
         websocket_extra_options={"class_": _QuickClose},
