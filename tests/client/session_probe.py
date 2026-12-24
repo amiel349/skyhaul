@@ -10,9 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Final
 
-from tests.client.domains.auth import AuthApi, KeptSession
+from tests.client.domains.auth import AuthApi, KeptSession, kept_session
 from tests.client.redaction import Redactor, Secret
-from tests.client.transport import ApiError
 
 REFUSED: Final = (401, "session_invalid")
 
@@ -33,13 +32,14 @@ class SessionProbe:
     def start(self, email: str, password: Secret) -> KeptSession:
         """A new session of the user, as a browser holds one: nothing is shared with the user's
         other sessions, and the cookies are kept for ``refresh`` and ``end``."""
-        kept = self._auth.login_keeping_session(email, password)
+        kept = kept_session(self._auth.login(email, password))
         self._redactor.register(kept.refresh_token, kept.csrf_token)
         return kept
 
     def end(self, kept: KeptSession) -> None:
         """Sign that session out. The server revokes it, and only it."""
-        self._auth.logout(kept)
+        response = self._auth.logout(kept)
+        assert response.status_code == 204, f"the sign-out was refused: {response}"
 
     def refresh(self, kept: KeptSession) -> RefreshAnswer:
         """Present the kept credentials once. Accepted spends them, so the browser they
@@ -47,14 +47,12 @@ class SessionProbe:
 
         Only a refused session is an answer. A wrong CSRF token (403), a token another
         request has just rotated (409) or a rate limit (429) says nothing about whether the
-        session ended, and raises ``ApiError``.
+        session ended, and fails the test.
         """
-        try:
-            result = self._auth.refresh(kept)
-        except ApiError as exc:
-            if (exc.status, exc.code) != REFUSED:
-                raise
-            return RefreshAnswer(accepted=False, refusal_id=exc.correlation_id)
+        response = self._auth.refresh(kept)
+        if (response.status_code, response.error) == REFUSED:
+            return RefreshAnswer(accepted=False, refusal_id=response.headers["x-request-id"])
+        result = response.data
         self._redactor.register(
             result.access_token.get_secret_value(), result.csrf_token.get_secret_value()
         )

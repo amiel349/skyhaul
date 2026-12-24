@@ -24,7 +24,6 @@ from tests.client.domains.health import HealthApi
 from tests.client.models import Readiness, ReadinessChecks
 from tests.client.redaction import Secret
 from tests.client.response import ApiResponse
-from tests.client.transport import ServerError
 
 if TYPE_CHECKING:  # the fixture's type; pytest finds the fixture by name
     from ..conftest import Skyhaul
@@ -127,11 +126,10 @@ def test_readiness_is_503_naming_each_dependency_that_stops_answering(
     dependencies.redis.get_wrapped_container().stop()
     assert_not_ready(sessions, ReadinessChecks(db=True, redis=False, publisher=False))
     password = secrets.token_urlsafe(12)
-    with pytest.raises(ServerError) as refused:
-        sessions.anonymous().auth.login("a@example.com", Secret(password))
-    assert (refused.value.status, refused.value.code) == (503, "rate_limit_unavailable")
-    error = refused.value  # what the client keeps of the answer: body and headers
-    assert password not in f"{error} {error.detail} {dict(error.headers)}"
+    login = sessions.anonymous().auth.login("a@example.com", Secret(password))
+    assert login.status_code == 503
+    assert login.error == "rate_limit_unavailable"
+    assert password not in str(login)
 
     dependencies.postgres.get_wrapped_container().stop()
     assert_not_ready(sessions, ReadinessChecks(db=False, redis=False, publisher=False))

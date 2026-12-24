@@ -112,21 +112,16 @@ class AuditPage(ApiModel):
     next_cursor: str | None
 
 
-class LoginResult(ApiModel):
+class SessionResult(ApiModel):
+    """What a sign-in, a visitor's start and a refresh answer with. No other field is allowed:
+    the refresh token travels only in its cookie."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+
     access_token: SecretStr
+    token_type: str
     expires_in: int
     user: User
-
-
-class SessionResult(LoginResult):
-    """A sign-in or refresh answer read in full, with the CSRF token it binds to the refresh
-    cookie it sets."""
-
-    csrf_token: SecretStr
-
-
-class RefreshResult(ApiModel):
-    access_token: SecretStr
     csrf_token: SecretStr
 
 

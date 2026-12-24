@@ -53,6 +53,7 @@ def _answer(path: str, token: str, user_id: str = "visitor-1", status: int = 201
     user = {"id": user_id, "email": f"{user_id}@visitor.invalid", "role": "visitor"}
     response.json.return_value = {
         "access_token": token,
+        "token_type": "Bearer",
         "expires_in": 900,
         "user": {**user, "is_active": True},
         "csrf_token": _canary("Csrf"),
@@ -525,7 +526,8 @@ class Scope:
         access.watch(context)
         answer = MagicMock(url="http://web.test/api/v1/auth/visitor", status=201)
         answer.json.return_value = {
-            "access_token": TOKEN, "expires_in": 900,
+            "access_token": TOKEN, "token_type": "Bearer", "expires_in": 900,
+            "csrf_token": "csrf",
             "user": {"id": "v1", "email": "v1@visitor.invalid", "role": "visitor",
                      "is_active": True},
         }

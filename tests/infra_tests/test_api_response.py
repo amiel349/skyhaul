@@ -6,10 +6,11 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
+from tests.client.domains.auth import AuthApi
 from tests.client.domains.feedback import FeedbackApi
 from tests.client.domains.health import HealthApi
 from tests.client.framework_log import FrameworkLog
-from tests.client.redaction import Redactor
+from tests.client.redaction import Redactor, Secret
 from tests.client.transport import HttpTransport, ServerError
 
 FEEDBACK = {
@@ -19,6 +20,13 @@ FEEDBACK = {
     "message": "canary",
     "role": "viewer",
     "context": {"route": None, "app_version": None, "copilot_mode": None, "sandbox_state": None},
+}
+SIGNED_IN = {
+    "access_token": "canary-token",
+    "token_type": "Bearer",
+    "expires_in": 900,
+    "user": {"id": "u1", "email": "a@example.com", "role": "viewer", "is_active": True},
+    "csrf_token": "canary-csrf",
 }
 
 
@@ -84,6 +92,31 @@ def test_no_cookie_or_credential_header_reaches_a_response() -> None:
     assert "set-cookie" not in response.headers
     assert "authentication-info" not in response.headers
     assert "canary" not in repr(response)
+
+
+@pytest.mark.parametrize("status", [200, 401])
+def test_the_cookies_a_response_sets_and_clears_are_kept_without_showing_a_value(
+    status: int,
+) -> None:
+    set_cookie = [
+        ("Set-Cookie", "skyhaul_refresh=canary-cookie; HttpOnly; Path=/api/v1/auth"),
+        ("Set-Cookie", "skyhaul_csrf=; Max-Age=0; Path=/"),
+    ]
+    body = SIGNED_IN if status == 200 else {"error": "session_invalid"}
+
+    def server(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(status, json=body, headers=set_cookie)
+
+    client = httpx.Client(base_url="http://stack.test", transport=httpx.MockTransport(server))
+    response = AuthApi(HttpTransport(client, FrameworkLog(Redactor()))).login("a@b.c", Secret("x"))
+
+    assert set(response.cookies) == {"skyhaul_refresh"}
+    cookie = response.cookies["skyhaul_refresh"]
+    assert cookie.value.reveal() == "canary-cookie"
+    assert cookie.attributes == {"HttpOnly", "Path=/api/v1/auth"}
+    assert response.cleared_cookies == {"skyhaul_csrf"}
+    assert "canary" not in repr(response)
+    assert "canary" not in repr(response.cookies)
 
 
 def test_a_success_of_the_wrong_shape_fails_even_when_only_the_status_is_read() -> None:

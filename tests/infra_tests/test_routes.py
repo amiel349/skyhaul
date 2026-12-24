@@ -112,7 +112,7 @@ def _called(call: ast.Call) -> str:
 
 def _parameters(call: ast.Call) -> set[str]:
     """The path parameters a call gives: its keywords that are not the client's own."""
-    reserved = {"expect", "success", "query", "headers", "body"}
+    reserved = {"expect", "success", "query", "headers", "secret_headers", "body"}
     return {k.arg for k in call.keywords if k.arg and k.arg not in reserved}
 
 

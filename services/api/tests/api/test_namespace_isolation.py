@@ -201,7 +201,7 @@ def login_as_b(w: World) -> None:
 def start_visitor_session(w: World) -> None:
     """A new visitor of their own: neither the caller nor B, and nothing of B in the answer."""
     answers(w, routes.START_VISITOR_SESSION, STORED, {})
-    started = w.me.api.auth.start_visitor().user
+    started = w.me.api.auth.start_visitor().data.user
     assert started.role == Role.VISITOR
     assert started.id not in {w.me.user_id, w.b_visit.user.id}
 

@@ -12,7 +12,6 @@ from tests.client.client import ApiSessions
 from tests.client.domains.auth import KeptSession, MissingSessionCookieError
 from tests.client.framework_log import FrameworkLog
 from tests.client.redaction import PLACEHOLDER, Redactor, Secret
-from tests.client.transport import ApiError
 from tests.e2e.ui.infra.session_secrets import BrowserSecrets, NoSessionError
 
 
@@ -38,8 +37,7 @@ def test_the_probe_sends_the_kept_cookie_and_header_and_registers_the_new_tokens
 
     def server(request: httpx.Request) -> httpx.Response:
         seen.append(request)
-        body = {"access_token": _canary("Access"), "csrf_token": _canary("Next")}
-        return httpx.Response(200, json=body)
+        return _login_answer(cookies=[])
 
     with httpx.Client(base_url="http://stack.test", transport=httpx.MockTransport(server)) as c:
         answer = ApiSessions(c, log, redactor).session_probe().refresh(_kept())
@@ -55,12 +53,14 @@ def test_the_probe_sends_the_kept_cookie_and_header_and_registers_the_new_tokens
 
 def test_a_refused_session_is_an_answer_with_the_id_of_the_refusal() -> None:
     redactor = Redactor()
-    refusal = httpx.Response(401, json={"error": "session_invalid", "detail": "Ended."})
+    refusal = httpx.Response(
+        401, json={"error": "session_invalid", "detail": "Ended."}, headers={"X-Request-ID": "r-1"}
+    )
 
     answer = _sessions(refusal, FrameworkLog(redactor), redactor).session_probe().refresh(_kept())
 
     assert not answer.accepted
-    assert answer.refusal_id
+    assert answer.refusal_id == "r-1"
 
 
 @pytest.mark.parametrize(
@@ -74,7 +74,7 @@ def test_any_other_refusal_says_nothing_about_the_session_and_raises(
     refusal = httpx.Response(status, json={"error": code, "detail": "No."})
     probe = _sessions(refusal, FrameworkLog(redactor), redactor).session_probe()
 
-    with pytest.raises(ApiError):
+    with pytest.raises(AssertionError):
         probe.refresh(_kept())
 
 
@@ -104,7 +104,13 @@ def test_a_browser_without_a_session_has_nothing_to_keep() -> None:
 
 def _login_answer(*, cookies: list[str]) -> httpx.Response:
     user = {"id": "u1", "email": "a@example.com", "role": "dispatcher", "is_active": True}
-    body = {"access_token": _canary("Access"), "expires_in": 900, "user": user}
+    body = {
+        "access_token": _canary("Access"),
+        "token_type": "Bearer",
+        "expires_in": 900,
+        "user": user,
+        "csrf_token": _canary("Next"),
+    }
     return httpx.Response(200, json=body, headers=[("set-cookie", c) for c in cookies])
 
 

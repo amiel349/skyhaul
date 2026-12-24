@@ -64,7 +64,7 @@ class SessionToken:
 
     def sign_in(self) -> User:
         asked_at = self._clock()
-        result = self._auth.login(self._credentials.email, self._credentials.password)
+        result = self._auth.login(self._credentials.email, self._credentials.password).data
         self._token = self._redactor.secret(result.access_token.get_secret_value())
         self._renew_at = asked_at + result.expires_in - RENEW_BEFORE_EXPIRY_S
         return result.user
@@ -189,7 +189,7 @@ class ApiSessions:
 
     def new_visitor(self) -> VisitorSession:
         auth = AuthApi(HttpTransport(self._client, self._log))
-        session = auth.start_visitor()
+        session = auth.start_visitor().data
         token = StaticToken(self._redactor.secret(session.access_token.get_secret_value()))
         return VisitorSession(session.user, self.acting_with(token), token)
 

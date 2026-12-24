@@ -15,7 +15,6 @@ from sqlalchemy import select
 from stack_support import Stack
 
 from tests.client.redaction import Secret
-from tests.client.refusal import refused
 
 if TYPE_CHECKING:  # the fixture's type; pytest finds the fixture by name
     from ..conftest import Skyhaul
@@ -37,8 +36,10 @@ def skyhaul_at_the_edge(
 def failed_login_ip(skyhaul: Skyhaul, forwarded: Mapping[str, str]) -> str | None:
     """The address the audit log keeps for a wrong password sent with the ``forwarded`` headers."""
     email = skyhaul.add_user(Role.VIEWER)
-    with skyhaul.sessions_sending(forwarded) as sessions, refused(401, "invalid_credentials"):
-        sessions.anonymous().auth.login(email, Secret("not-the-password"))
+    with skyhaul.sessions_sending(forwarded) as sessions:
+        response = sessions.anonymous().auth.login(email, Secret("not-the-password"))
+    assert response.status_code == 401
+    assert response.error == "invalid_credentials"
     with skyhaul.database() as db:
         user_id = db.scalars(select(User.id).where(User.email == email)).one()
         ip = db.scalars(

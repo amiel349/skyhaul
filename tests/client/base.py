@@ -10,6 +10,7 @@ from urllib.parse import urlencode
 
 from pydantic import BaseModel
 
+from tests.client.redaction import Secret
 from tests.client.response import ApiResponse
 from tests.client.route import Route
 from tests.client.transport import SUCCESS, HttpTransport
@@ -27,6 +28,7 @@ class ApiBase:
         body: Mapping[str, object] | None = None,
         query: Mapping[str, str | int] | None = None,
         headers: Mapping[str, str] | None = None,
+        secret_headers: Mapping[str, Secret] | None = None,
         success: frozenset[int] = SUCCESS,
         **params: str,
     ) -> ApiResponse[T]:
@@ -34,7 +36,13 @@ class ApiBase:
         ``success`` are the statuses whose body is the ``model``."""
         target = _target(route, query, params)
         return self._transport.call(
-            route.method, target, model, body=body, headers=headers, success=success
+            route.method,
+            target,
+            model,
+            body=body,
+            headers=headers,
+            secret_headers=secret_headers,
+            success=success,
         )
 
     def _send(
