@@ -32,7 +32,7 @@ Prepare, act, check, with a blank line between them. The name says what is prove
 | `skyhaul.admin`, `.dispatcher`, `.viewer` | A signed-in person: `.api` sends requests, `.user` is who they are, `.token` is their session |
 | `skyhaul.new_actor(role)` | Another person: a second user of a role, or a role from `parametrize` |
 | `skyhaul.new_visitor()`, `.anonymous_api` | A visitor without a password; the API with nobody signed in |
-| `skyhaul.seed` | Test data: `add_drone()`, `add_user(role)`, `add_sandbox(owner_id)` |
+| `skyhaul.seed` | Test data: `add_drone()`, `add_user(role)`, `add_sandbox(owner_id, state)` |
 | `skyhaul.db`, `skyhaul.redis` | What is stored, when the API does not show it |
 | `skyhaul.events` | Live events: `listen`, `publish`, `refusal` |
 
