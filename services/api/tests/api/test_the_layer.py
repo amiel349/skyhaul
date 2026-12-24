@@ -8,9 +8,8 @@ from __future__ import annotations
 import pytest
 from skyhaul_fleet_core.models import Role
 
-from tests.client.client import Credentials
+from tests.client.client import SkyhaulApi
 from tests.client.redaction import Secret
-from tests.client.refusal import refused
 
 from .conftest import Skyhaul
 
@@ -27,10 +26,11 @@ def test_a_staff_user_signs_in_through_the_api_with_their_role(
 
 
 def test_a_wrong_password_is_refused_with_invalid_credentials(
-    skyhaul: Skyhaul,
+    skyhaul: Skyhaul, anonymous: SkyhaulApi
 ) -> None:
-    actor = skyhaul.actor(Role.VIEWER)
-    wrong = Credentials(actor.credentials.email, Secret("not-the-password-0"))
+    email = skyhaul.add_user(Role.VIEWER)
 
-    with refused(401, "invalid_credentials"):
-        skyhaul.sessions.sign_in(wrong)
+    response = anonymous.auth.login(email, Secret("not-the-password-0"))
+
+    assert response.status_code == 401
+    assert response.error == "invalid_credentials"

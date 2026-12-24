@@ -14,7 +14,6 @@ import time
 import uuid
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
-from http.cookies import CookieError, SimpleCookie
 from typing import Any, Final, Protocol
 
 import httpx
@@ -23,7 +22,7 @@ from pydantic import BaseModel
 from tests.client.contract import ApiContract, api_contract
 from tests.client.framework_log import FrameworkLog
 from tests.client.redaction import Secret
-from tests.client.response import ApiResponse
+from tests.client.response import ApiResponse, Cookie
 
 NO_CONTENT: Final = 204
 SERVICE_UNAVAILABLE: Final = 503
@@ -49,8 +48,6 @@ class ApiError(Exception):
         correlation_id: str,
         headers: Mapping[str, str] | None = None,
         fields: tuple[str, ...] = (),
-        cleared_cookies: frozenset[str] = frozenset(),
-        issued_cookies: frozenset[str] = frozenset(),
     ) -> None:
         super().__init__(
             f"{method} {path} -> {status} {code}: {detail} (correlation_id={correlation_id})"
@@ -65,11 +62,6 @@ class ApiError(Exception):
         self.fields = fields
         """The names of the invalid fields of a validation refusal (``home.lon``), in the
         answer's order; not their messages, which can quote the input."""
-        self.cleared_cookies = cleared_cookies
-        """The names of the cookies the answer cleared (an empty value with ``Max-Age=0``): a
-        name only, never a value."""
-        self.issued_cookies = issued_cookies
-        """The names of the cookies the answer set with a value: a name only, never the value."""
 
 
 class ServerError(ApiError):
@@ -174,45 +166,32 @@ class HttpTransport:
         *,
         body: Mapping[str, object] | None = None,
         headers: Mapping[str, str] | None = None,
+        secret_headers: Mapping[str, Secret] | None = None,
         success: frozenset[int] = SUCCESS,
     ) -> ApiResponse[T]:
         """One request, its response parsed whatever the status. Only a 5xx raises (a
         documented 503 does not): it is a bug of the server, never what a test expects."""
-        done = self._exchange(method, path, expect=success, body=body, headers=headers)
-        status, safe_headers = done.response.status_code, self._safe_headers(done.response)
-        refusal = done.failure
-        if refusal is None:
-            if status == NO_CONTENT and done.data is None:
-                return ApiResponse(status, safe_headers)
-            return ApiResponse(status, safe_headers, _data=model.model_validate(done.data or {}))
+        done = self._exchange(
+            method,
+            path,
+            expect=success,
+            body=body,
+            headers=headers,
+            secret_headers=secret_headers,
+        )
+        status, refusal = done.response.status_code, done.failure
         if isinstance(refusal, ServerError) and status != SERVICE_UNAVAILABLE:
             raise refusal
+        without_data = refusal is not None or (status == NO_CONTENT and done.data is None)
         return ApiResponse(
-            status, safe_headers, refusal.code, detail=refusal.detail, fields=refusal.fields
-        )
-
-    def request_keeping_cookies(
-        self,
-        method: str,
-        path: str,
-        *,
-        expect: int | tuple[int, ...],
-        cookie_names: Collection[str],
-        body: Mapping[str, object] | None = None,
-        secret_headers: Mapping[str, Secret] | None = None,
-    ) -> CookieAnswer:
-        """``request``, and also what the answer does with the named cookies: their values, as
-        secrets (the caller registers them with the redactor), and their attributes. The
-        transport still keeps no cookie: a session of cookies is the caller's, to present
-        itself."""
-        done = self._exchange(
-            method, path, expect=_statuses(expect), body=body, secret_headers=secret_headers
-        )
-        return CookieAnswer(
-            done.checked(),
-            _cookies_set(done.response, cookie_names),
-            _attributes(done.response, cookie_names),
-            _cleared(done.response),
+            status_code=status,
+            headers=self._safe_headers(done.response),
+            error="" if refusal is None else refusal.code,
+            detail="" if refusal is None else refusal.detail,
+            fields=() if refusal is None else refusal.fields,
+            cookies=_cookies(done.response),
+            cleared_cookies=_cleared(done.response),
+            _data=None if without_data else model.model_validate(done.data or {}),
         )
 
     def _exchange(
@@ -270,8 +249,6 @@ class HttpTransport:
                 correlation_id,
                 self._safe_headers(response),
                 _field_names(error.get("fields"), self._log),
-                _cleared(response),
-                _issued(response),
             )
         return _Exchange(response, answer, unexpected)
 
@@ -388,18 +365,6 @@ def _statuses(expect: int | tuple[int, ...]) -> frozenset[int]:
     return frozenset((expect,) if isinstance(expect, int) else expect)
 
 
-@dataclass(frozen=True)
-class CookieAnswer:
-    answer: Any
-    cookies: dict[str, Secret]
-    """The values of the named cookies the answer set; a name it did not set is missing."""
-    attributes: dict[str, frozenset[str]]
-    """The attributes of each named cookie the answer set, as sent (``HttpOnly``,
-    ``Path=/api/v1/auth``, ``Max-Age=604800``), without the value."""
-    cleared: frozenset[str]
-    """The names of every cookie the answer cleared (an empty value with ``Max-Age=0``)."""
-
-
 def _set_cookies(response: httpx.Response) -> list[tuple[str, str, frozenset[str]]]:
     """Each ``Set-Cookie`` header as its name, value and attributes."""
     found = []
@@ -410,12 +375,16 @@ def _set_cookies(response: httpx.Response) -> list[tuple[str, str, frozenset[str
     return found
 
 
-def _attributes(response: httpx.Response, names: Collection[str]) -> dict[str, frozenset[str]]:
-    return {name: kept for name, _, kept in _set_cookies(response) if name in names}
-
-
 def _issued(response: httpx.Response) -> frozenset[str]:
     return frozenset(name for name, value, _ in _set_cookies(response) if value)
+
+
+def _cookies(response: httpx.Response) -> dict[str, Cookie]:
+    return {
+        name: Cookie(Secret(value), attributes)
+        for name, value, attributes in _set_cookies(response)
+        if value
+    }
 
 
 def _cleared(response: httpx.Response) -> frozenset[str]:
@@ -424,24 +393,6 @@ def _cleared(response: httpx.Response) -> frozenset[str]:
         for name, value, attributes in _set_cookies(response)
         if not value and "max-age=0" in {attribute.lower() for attribute in attributes}
     )
-
-
-def _cookies_set(response: httpx.Response, names: Collection[str]) -> dict[str, Secret]:
-    """The named cookies of the answer's ``Set-Cookie`` headers, read from the headers because
-    the client's jar drops a ``Secure`` cookie that comes over plain http."""
-    found: dict[str, Secret] = {}
-    if not names:
-        return found
-    for header in response.headers.get_list("set-cookie"):
-        jar: SimpleCookie = SimpleCookie()
-        try:
-            jar.load(header)
-        except CookieError:
-            continue
-        for name in names:
-            if name in jar and jar[name].value:
-                found[name] = Secret(jar[name].value)
-    return found
 
 
 _CREDENTIAL_HEADERS: Final = frozenset(

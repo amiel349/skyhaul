@@ -8,7 +8,6 @@ and stays in integration."""
 
 from __future__ import annotations
 
-import json
 import re
 import secrets
 import uuid
@@ -22,10 +21,10 @@ from skyhaul_api.config import Config
 from skyhaul_fleet_core.models import AuditEntry, RefreshToken, Role, User
 from sqlalchemy import select
 
-from tests.client.domains.auth import REFRESH_COOKIE, CookieSession
-from tests.client.models import StaffRole
+from tests.client.domains.auth import REFRESH_COOKIE, KeptSession, kept_session
+from tests.client.models import LoginResult, StaffRole
 from tests.client.redaction import Secret
-from tests.client.refusal import refused
+from tests.client.response import ApiResponse
 from tests.client.routes import START_VISITOR_SESSION
 from tests.client.transport import StaticToken
 
@@ -35,8 +34,6 @@ if TYPE_CHECKING:  # the fixtures' types; pytest finds the fixtures by name
 pytestmark = pytest.mark.integration
 
 VISITOR_EMAIL = re.compile(r"^visitor-[0-9a-f-]{36}@visitor\.invalid$")
-# The contract's LoginResponse, which allows no other field.
-BODY_FIELDS = frozenset({"access_token", "token_type", "expires_in", "user", "csrf_token"})
 BEARER = "Bearer"
 # ADR 0019 and Config's defaults: a visit lasts two hours; 5 starts a minute and 30 a day per
 # address.
@@ -49,63 +46,87 @@ CLIENT_IP_HEADER = "X-Skyhaul-Client-IP"
 FIRST_ADDRESS, OTHER_ADDRESS = "203.0.113.7", "203.0.113.8"
 
 
-def _start(skyhaul: Skyhaul) -> CookieSession:
-    visit = skyhaul.sessions.anonymous().auth.start_visitor_with_cookies()
+def _start_visit(skyhaul: Skyhaul, earlier: KeptSession | None = None) -> ApiResponse[LoginResult]:
+    visit = skyhaul.sessions.anonymous().auth.start_visitor(earlier)
+    session = kept_session(visit)
     skyhaul.redactor.register(
-        visit.kept.refresh_token,
-        visit.kept.csrf_token,
-        visit.result.access_token.get_secret_value(),
+        session.refresh_token,
+        session.csrf_token,
+        visit.data.access_token.get_secret_value(),
     )
     return visit
 
 
-def test_a_visit_is_a_passwordless_visitor_user_with_a_two_hour_session(
+def _stored_sessions(skyhaul: Skyhaul, user_id: str) -> list[RefreshToken]:
+    with skyhaul.database() as db:
+        statement = select(RefreshToken).where(RefreshToken.user_id == uuid.UUID(user_id))
+        return list(db.scalars(statement))
+
+
+def test_a_visit_signs_in_a_new_visitor_with_a_two_hour_cookie(
+    skyhaul_with_sandboxes: Skyhaul,
+) -> None:
+    visit = _start_visit(skyhaul_with_sandboxes)
+
+    assert visit.status_code == 201
+    assert visit.data.user.role == "visitor"
+    assert VISITOR_EMAIL.match(visit.data.user.email)
+    assert visit.data.token_type == BEARER
+    assert visit.data.expires_in == 900
+    session = kept_session(visit)
+    assert session.csrf_token.reveal() == visit.data.csrf_token.get_secret_value()
+    assert {"HttpOnly", "SameSite=Strict", "Path=/api/v1/auth", f"Max-Age={VISIT_S}"} <= (
+        visit.cookies[REFRESH_COOKIE].attributes
+    )
+
+
+def test_a_visitor_is_stored_without_a_password_and_audited(
     skyhaul_with_sandboxes: Skyhaul,
 ) -> None:
     skyhaul = skyhaul_with_sandboxes
-    auth = skyhaul.sessions.anonymous().auth
-    # A session the browser still holds (planted, or earlier) is ended first, as on login.
-    staff = skyhaul.credentials(skyhaul.add_user(Role.VIEWER))
-    planted = auth.sign_in_with_cookies(staff.email, staff.password)
-    skyhaul.redactor.register(planted.kept.refresh_token, planted.kept.csrf_token)
+    visit = _start_visit(skyhaul)
+    user_id = visit.data.user.id
 
-    visit = auth.start_visitor_with_cookies(planted.kept)
-    skyhaul.redactor.register(visit.kept.refresh_token, visit.kept.csrf_token)
-
-    result = visit.result
-    assert visit.fields == BODY_FIELDS
-    assert json.loads(visit.body.reveal())["token_type"] == BEARER
-    assert (result.user.role, result.expires_in) == ("visitor", 900)
-    assert VISITOR_EMAIL.match(result.user.email)
-    assert {"HttpOnly", "SameSite=Strict", "Path=/api/v1/auth", f"Max-Age={VISIT_S}"} <= (
-        visit.attributes[REFRESH_COOKIE]
-    )
-    assert visit.kept.csrf_token.reveal() == result.csrf_token.get_secret_value()
-    user_id = uuid.UUID(result.user.id)
     with skyhaul.database() as db:
-        user = db.get_one(User, user_id)
-        (family,) = db.scalars(select(RefreshToken).where(RefreshToken.user_id == user_id))
-        staff_rows = list(
-            db.scalars(
-                select(RefreshToken).where(
-                    RefreshToken.user_id == uuid.UUID(planted.result.user.id)
-                )
-            )
-        )
+        user = db.get_one(User, uuid.UUID(user_id))
         (audit,) = db.scalars(
             select(AuditEntry).where(
-                AuditEntry.action == "auth.visitor", AuditEntry.actor_user_id == user_id
+                AuditEntry.action == "auth.visitor", AuditEntry.actor_user_id == user.id
             )
         )
     assert (user.role, user.password_hash) == (Role.VISITOR, None)
-    assert family.expires_at - family.issued_at == timedelta(seconds=VISIT_S)
-    assert all(row.revoked_at is not None for row in staff_rows)
+    (stored,) = _stored_sessions(skyhaul, user_id)
+    assert stored.expires_at - stored.issued_at == timedelta(seconds=VISIT_S)
     assert audit.outcome == "success"
-    assert visit.kept.refresh_token.reveal() not in repr(audit.data)
-    refreshed = auth.refresh_keeping_session(visit.kept)
-    assert refreshed.result.user.id == result.user.id
-    token = StaticToken(skyhaul.redactor.secret(result.access_token.get_secret_value()))
-    assert skyhaul.sessions.acting_with(token).users.me().data.role == "visitor"
+    assert kept_session(visit).refresh_token.reveal() not in repr(audit.data)
+
+
+def test_a_visitors_token_works_and_the_visit_can_be_refreshed(
+    skyhaul_with_sandboxes: Skyhaul,
+) -> None:
+    skyhaul = skyhaul_with_sandboxes
+    visit = _start_visit(skyhaul)
+    token = skyhaul.redactor.secret(visit.data.access_token.get_secret_value())
+
+    me = skyhaul.sessions.acting_with(StaticToken(token)).users.me()
+    refreshed = skyhaul.sessions.anonymous().auth.refresh(kept_session(visit))
+
+    assert me.data.role == "visitor"
+    assert refreshed.status_code == 200
+    assert refreshed.data.user.id == visit.data.user.id
+
+
+def test_a_visit_ends_the_session_the_browser_still_holds(skyhaul_with_sandboxes: Skyhaul) -> None:
+    skyhaul = skyhaul_with_sandboxes
+    staff = skyhaul.credentials(skyhaul.add_user(Role.VIEWER))
+    login = skyhaul.sessions.anonymous().auth.login(staff.email, staff.password)
+    earlier = kept_session(login)
+    skyhaul.redactor.register(earlier.refresh_token, earlier.csrf_token)
+
+    _start_visit(skyhaul, earlier)
+
+    (stored,) = _stored_sessions(skyhaul, login.data.user.id)
+    assert stored.revoked_at is not None
 
 
 @pytest.mark.parametrize(
@@ -135,27 +156,28 @@ def test_a_visitor_address_never_signs_in_and_fails_like_an_unknown_email(
 ) -> None:
     """Same work as an unknown email, so the same timing: test_login_units.py."""
     skyhaul = skyhaul_with_sandboxes
-    visitor = _start(skyhaul).result.user
+    visitor = _start_visit(skyhaul).data.user
     auth = skyhaul.sessions.anonymous().auth
 
-    with refused(401, "invalid_credentials") as as_visitor:
-        auth.login(visitor.email, skyhaul.redactor.secret("any-password-1"))
-    with refused(401, "invalid_credentials") as unknown:
-        auth.login("nobody-at-all@example.com", skyhaul.redactor.secret("any-password-2"))
+    as_visitor = auth.login(visitor.email, skyhaul.redactor.secret("any-password-1"))
+    unknown = auth.login("nobody-at-all@example.com", skyhaul.redactor.secret("any-password-2"))
 
-    assert as_visitor.value.detail == unknown.value.detail
-    assert as_visitor.value.issued_cookies == frozenset()
+    assert as_visitor.status_code == unknown.status_code == 401
+    assert as_visitor.error == unknown.error == "invalid_credentials"
+    assert as_visitor.detail == unknown.detail
+    assert as_visitor.cookies == {}
 
 
 def test_visits_are_limited_to_5_a_minute_per_address(skyhaul_with_sandboxes: Skyhaul) -> None:
     auth = skyhaul_with_sandboxes.sessions.anonymous().auth
     for _ in range(PER_MINUTE):
-        auth.start_visitor()
+        assert auth.start_visitor().status_code == 201
 
-    with refused(429, "rate_limited") as limited:
-        auth.start_visitor()
+    limited = auth.start_visitor()
 
-    assert int(limited.value.headers["retry-after"]) > 0
+    assert limited.status_code == 429
+    assert limited.error == "rate_limited"
+    assert int(limited.headers["retry-after"]) > 0
 
 
 def test_one_address_at_its_limit_leaves_another_address_its_own(
@@ -191,18 +213,19 @@ def test_visits_are_limited_to_30_a_day_per_address(
     with skyhaul_on(sandbox_config(visitor_limit_per_ip=PER_DAY + 1)) as skyhaul:
         auth = skyhaul.sessions.anonymous().auth
         for _ in range(PER_DAY):
-            auth.start_visitor()
+            assert auth.start_visitor().status_code == 201
 
-        with refused(429, "visitor_daily_limit") as limited:
-            auth.start_visitor()
+        limited = auth.start_visitor()
 
-    assert int(limited.value.headers["retry-after"]) > 60
+        assert limited.status_code == 429
+        assert limited.error == "visitor_daily_limit"
+    assert int(limited.headers["retry-after"]) > 60
 
 
 def test_the_user_admin_lists_and_changes_staff_only(skyhaul_with_sandboxes: Skyhaul) -> None:
     skyhaul = skyhaul_with_sandboxes
     admin = skyhaul.actor(Role.ADMIN)
-    visitor_id = _start(skyhaul).result.user.id
+    visitor_id = _start_visit(skyhaul).data.user.id
 
     listed: set[str] = set()
     page = admin.api.users.list(limit=200).data

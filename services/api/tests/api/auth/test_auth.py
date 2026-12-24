@@ -22,9 +22,8 @@ from sqlalchemy import func, select
 from tests.client.actor import Actor
 from tests.client.client import SkyhaulApi
 from tests.client.models import GeoPoint, StaffRole
-from tests.client.redaction import PLACEHOLDER
-from tests.client.refusal import refused
-from tests.client.transport import ApiError, StaticToken
+from tests.client.redaction import PLACEHOLDER, Secret
+from tests.client.transport import StaticToken
 
 if TYPE_CHECKING:  # the fixture's type; pytest finds the fixture by name
     from ..conftest import Skyhaul
@@ -59,20 +58,15 @@ def _audit_since(skyhaul: Skyhaul, first_id: int, action: str) -> list[AuditEntr
         return list(db.scalars(statement))
 
 
-def _error_text(error: ApiError) -> str:
-    """Everything of a refusal that the client keeps: the body's code and detail, and the
-    headers. The client has already masked every registered secret and anything shaped like a
-    token in them, so a secret the server echoed shows here as the placeholder, not as itself."""
-    return f"{error} {error.code} {error.detail} {dict(error.headers)}"
-
-
 def test_login_returns_a_15_minute_token_for_the_user_and_me_returns_the_caller(
-    skyhaul: Skyhaul,
+    skyhaul: Skyhaul, anonymous: SkyhaulApi
 ) -> None:
     credentials = skyhaul.credentials(skyhaul.add_user(Role.DISPATCHER))
 
-    result = skyhaul.sessions.anonymous().auth.login(credentials.email, credentials.password)
+    response = anonymous.auth.login(credentials.email, credentials.password)
 
+    assert response.status_code == 200
+    result = response.data
     token = skyhaul.redactor.secret(result.access_token.get_secret_value())
     # Read, not verified: the signature and the claims' rules are the unit tests'.
     claims = jwt.decode(token.reveal(), options={"verify_signature": False})
@@ -88,40 +82,50 @@ def test_login_returns_a_15_minute_token_for_the_user_and_me_returns_the_caller(
     assert credentials.password.reveal() not in stored
 
 
-def test_a_wrong_password_and_an_unknown_email_get_the_same_401_and_bad_input_is_422(
-    skyhaul: Skyhaul,
+def test_a_wrong_password_and_an_unknown_email_get_the_same_401(
+    skyhaul: Skyhaul, anonymous: SkyhaulApi
 ) -> None:
-    """Same work on both paths and no hashing of bad input: test_login_units.py."""
+    """So nobody learns which emails exist. The same work on both: test_login_units.py."""
     email = skyhaul.add_user(Role.VIEWER)
-    auth = skyhaul.sessions.anonymous().auth
 
-    with refused(401) as wrong:
-        auth.login(email, skyhaul.redactor.secret("not-the-password"))
-    with refused(401) as unknown:
-        auth.login(_new_email(), skyhaul.redactor.secret("whatever-x"))
+    wrong_password = anonymous.auth.login(email, skyhaul.redactor.secret("not-the-password"))
+    unknown_email = anonymous.auth.login(_new_email(), skyhaul.redactor.secret("whatever-x"))
 
-    assert (wrong.value.code, wrong.value.detail) == (unknown.value.code, unknown.value.detail)
-    for password in ("", "x" * 1025):
-        with refused(422, "validation_failed") as invalid:
-            auth.login(email, skyhaul.redactor.secret(password))
-        assert invalid.value.fields == ("password",)
+    assert wrong_password.status_code == 401
+    assert unknown_email.status_code == 401
+    assert wrong_password.error == unknown_email.error == "invalid_credentials"
+    assert wrong_password.detail == unknown_email.detail
+
+
+@pytest.mark.parametrize("password", ["", "x" * 1025], ids=["empty", "too long"])
+def test_an_empty_or_too_long_password_is_422(
+    skyhaul: Skyhaul, anonymous: SkyhaulApi, password: str
+) -> None:
+    email = skyhaul.add_user(Role.VIEWER)
+
+    response = anonymous.auth.login(email, Secret(password))
+
+    assert response.status_code == 422
+    assert response.error == "validation_failed"
+    assert response.fields == ("password",)
 
 
 def test_login_answers_429_with_retry_after_after_5_tries_of_one_email_and_audits_each_try(
-    skyhaul: Skyhaul,
+    skyhaul: Skyhaul, anonymous: SkyhaulApi
 ) -> None:
     credentials = skyhaul.credentials(skyhaul.add_user(Role.VIEWER))
     wrong = skyhaul.redactor.secret(secrets.token_urlsafe(12))
-    auth = skyhaul.sessions.anonymous().auth
     first_id = _last_audit_id(skyhaul)
 
     for _ in range(PER_EMAIL):
-        with refused(401, "invalid_credentials"):
-            auth.login(credentials.email, wrong)
-    with refused(429, "rate_limited") as limited:
-        auth.login(credentials.email, credentials.password)
+        refused = anonymous.auth.login(credentials.email, wrong)
+        assert refused.status_code == 401
+        assert refused.error == "invalid_credentials"
+    limited = anonymous.auth.login(credentials.email, credentials.password)
 
-    assert int(limited.value.headers["retry-after"]) > 0
+    assert limited.status_code == 429
+    assert limited.error == "rate_limited"
+    assert int(limited.headers["retry-after"]) > 0
     entries = _audit_since(skyhaul, first_id, "auth.login")
     assert [entry.outcome for entry in entries] == ["failure"] * PER_EMAIL + ["denied"]
     text = repr([(entry.data, entry.target_id) for entry in entries])
@@ -131,19 +135,20 @@ def test_login_answers_429_with_retry_after_after_5_tries_of_one_email_and_audit
 
 
 def test_login_answers_429_after_20_tries_from_one_address_across_emails(
-    skyhaul: Skyhaul,
+    skyhaul: Skyhaul, anonymous: SkyhaulApi
 ) -> None:
     wrong = skyhaul.redactor.secret(secrets.token_urlsafe(12))
-    auth = skyhaul.sessions.anonymous().auth
     first_id = _last_audit_id(skyhaul)
 
     for _ in range(PER_ADDRESS):
-        with refused(401, "invalid_credentials"):
-            auth.login(_new_email(), wrong)
-    with refused(429, "rate_limited") as limited:
-        auth.login(_new_email(), wrong)
+        refused = anonymous.auth.login(_new_email(), wrong)
+        assert refused.status_code == 401
+        assert refused.error == "invalid_credentials"
+    limited = anonymous.auth.login(_new_email(), wrong)
 
-    assert int(limited.value.headers["retry-after"]) > 0
+    assert limited.status_code == 429
+    assert limited.error == "rate_limited"
+    assert int(limited.headers["retry-after"]) > 0
     entries = _audit_since(skyhaul, first_id, "auth.login")
     assert [entry.outcome for entry in entries] == ["failure"] * PER_ADDRESS + ["denied"]
     assert wrong.reveal() not in repr([entry.data for entry in entries])
@@ -270,7 +275,7 @@ def test_the_audit_log_is_listed_newest_first(skyhaul: Skyhaul, admin: SkyhaulAp
 
 
 def test_no_token_or_password_reaches_the_logs_or_an_error_body(
-    skyhaul: Skyhaul, caplog: pytest.LogCaptureFixture
+    skyhaul: Skyhaul, anonymous: SkyhaulApi, caplog: pytest.LogCaptureFixture
 ) -> None:
     viewer = skyhaul.actor(Role.VIEWER)
     token = viewer.token.bearer().reveal()
@@ -278,8 +283,8 @@ def test_no_token_or_password_reaches_the_logs_or_an_error_body(
     caplog.set_level(logging.DEBUG)
     bad_token = StaticToken(skyhaul.redactor.secret(token + "x"))
 
-    with refused(401) as login:
-        skyhaul.sessions.anonymous().auth.login(viewer.credentials.email, wrong)
+    login = anonymous.auth.login(viewer.credentials.email, wrong)
+    assert login.status_code == 401
     audit = viewer.api.audit.list()
     assert audit.status_code == 403
     tampered = skyhaul.sessions.acting_with(bad_token).users.list()
@@ -289,7 +294,7 @@ def test_no_token_or_password_reaches_the_logs_or_an_error_body(
     assert viewer.api.drones.list().status_code == 200
 
     # An ApiResponse prints its error, detail, fields and headers.
-    bodies = [_error_text(login.value), str(audit), str(tampered), str(register)]
+    bodies = [str(login), str(audit), str(tampered), str(register)]
     assert not [body for body in bodies if PLACEHOLDER in body]
     logged = caplog.text + "".join(r.getMessage() + repr(r.__dict__) for r in caplog.records)
     for text in (logged, *bodies):

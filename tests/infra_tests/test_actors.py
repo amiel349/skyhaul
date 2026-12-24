@@ -14,7 +14,6 @@ from tests.client.client import Account, ApiSessions, Credentials
 from tests.client.framework_log import FrameworkLog
 from tests.client.models import StaffRole
 from tests.client.redaction import Redactor, Secret
-from tests.client.transport import ApiError
 from tests.infra.actors import ActorFactory, Actors, SharedActors
 from tests.infra.skyhaul import Skyhaul
 
@@ -61,7 +60,13 @@ class FakeFleetApi:
         self.tokens[token] = email
         return httpx.Response(
             200,
-            json={"access_token": token, "expires_in": LIFETIME_S, "user": user},
+            json={
+                "access_token": token,
+                "token_type": "Bearer",
+                "expires_in": LIFETIME_S,
+                "user": user,
+                "csrf_token": "csrf",
+            },
             headers={"Set-Cookie": "skyhaul_refresh=cookie-value"},
         )
 
@@ -206,7 +211,7 @@ def test_a_user_whose_first_sign_in_fails_is_not_left_active(
 ) -> None:
     server.refuse_logins_of.add("viewer-")
 
-    with pytest.raises(ApiError, match="invalid_credentials"):
+    with pytest.raises(AssertionError, match="invalid_credentials"):
         factory.create(StaffRole.VIEWER)
 
     created = [u for u in server.users.values() if u["role"] == "viewer"]

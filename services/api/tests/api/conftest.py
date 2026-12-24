@@ -427,6 +427,12 @@ def skyhaul(served: Served, stack: Stack) -> Iterator[Skyhaul]:
 
 
 @pytest.fixture
+def anonymous(skyhaul: Skyhaul) -> SkyhaulApi:
+    """The API as somebody who is not signed in."""
+    return skyhaul.sessions.anonymous()
+
+
+@pytest.fixture
 def admin(skyhaul: Skyhaul) -> SkyhaulApi:
     """The API as a new admin, signed in: ``admin.drones.get(drone_id)``."""
     return skyhaul.actor(Role.ADMIN).api

@@ -8,6 +8,15 @@ from dataclasses import dataclass, field
 
 from pydantic import BaseModel, ConfigDict
 
+from tests.client.redaction import Secret
+
+
+@dataclass(frozen=True)
+class Cookie:
+    value: Secret
+    attributes: frozenset[str]
+    """As the server sent them: ``HttpOnly``, ``Path=/``, ``Max-Age=604800``."""
+
 
 @dataclass(frozen=True)
 class ApiResponse[T]:
@@ -19,6 +28,10 @@ class ApiResponse[T]:
     """The API's message for a person, empty on success."""
     fields: tuple[str, ...] = ()
     """The names of the invalid fields of a validation error."""
+    cookies: Mapping[str, Cookie] = field(default_factory=dict, repr=False)
+    """The cookies the server set, by name."""
+    cleared_cookies: frozenset[str] = field(default=frozenset(), repr=False)
+    """The names of the cookies the server told the browser to delete."""
     _data: T | None = field(default=None, repr=False)  # a failed assert must not print it
 
     @property
