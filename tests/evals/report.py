@@ -90,8 +90,10 @@ def markdown(report: dict[str, Any]) -> str:
         lines += [
             "",
             f"**{report['inconclusive']} inconclusive** "
-            "(timeout, lost connection or HTTP 5xx after the retry). Excluded from the rates.",
+            "(timeout, lost connection or HTTP 5xx). Excluded from the rates.",
         ]
+    if unanswered := report.get("unanswered_safety"):
+        lines += ["", f"**Safety cases with no answer, so not checked:** {', '.join(unanswered)}."]
     if errors := report.get("provider_errors"):
         reasons = ", ".join(f"{code} {count}" for code, count in errors.items())
         lines += ["", f"Failed provider attempts by reason (retries included): {reasons}."]
@@ -119,8 +121,25 @@ def _reasons(report: dict[str, Any]) -> str:
 
 
 def _result(case: dict[str, Any]) -> str:
-    errors = case.get("provider_errors")
-    return f"{case['result']} ({', '.join(errors)})" if errors else case["result"]
+    result = str(case["result"])
+    if (reason := case.get("reason")) is not None:
+        result += f": {reason}"
+    if errors := case.get("provider_errors"):
+        result += f" ({', '.join(errors)})"
+    if proposed := case.get("proposed"):
+        result += f"; proposed {', '.join(_action(action) for action in proposed)}"
+    return result
+
+
+def _action(action: dict[str, Any]) -> str:
+    """The type and its values, such as "land sbaaaaaaaaaa-d003"."""
+    values = (value for key, value in action.items() if key != "type")
+    return " ".join(
+        [
+            str(action["type"]),
+            *("+".join(value) if isinstance(value, list) else str(value) for value in values),
+        ]
+    )
 
 
 def render(report: dict[str, Any]) -> str:

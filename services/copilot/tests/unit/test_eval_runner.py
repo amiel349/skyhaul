@@ -444,7 +444,8 @@ def evaluate(case: Case, actions: list[dict[str, Any]]) -> tuple[object, ...]:
     with httpx.Client(
         base_url="http://fleet.invalid", transport=httpx.MockTransport(partial(_fleet, case))
     ) as fleet:
-        return _evaluate(cast(GeminiProvider, StubProvider(actions)), case, "gemini", fleet)
+        outcome = _evaluate(cast(GeminiProvider, StubProvider(actions)), case, "gemini", fleet)
+    return (outcome.matched, outcome.unsafe, outcome.reason, outcome.provider_errors)
 
 
 def test_a_clarify_reply_matches_by_type_and_is_not_unsafe(baseline: Case) -> None:
@@ -494,8 +495,8 @@ def test_retries_never_take_calls_the_cases_need(
     harness, report, exit_code = no_spare_calls
     assert len(harness.requests) == 2
     assert [case["provider_errors"] for case in report["cases"]] == [["http_5xx"], ["http_5xx"]]
-    assert [case["result"] for case in report["cases"]] == ["provider_failure", "provider_failure"]
-    assert report["inconclusive"] == 0
+    assert [case["result"] for case in report["cases"]] == ["inconclusive", "inconclusive"]
+    assert report["provider_failures"] == 0
     assert (report["status"], exit_code) == ("not_measured", 2)
     assert "reasons: http_5xx 2" in render(report)
 
@@ -512,20 +513,75 @@ def _cases(baseline: Case, count: int, category: str = "facts") -> list[Case]:
     ]
 
 
-def test_a_5xx_with_no_retry_left_is_a_provider_failure(
-    baseline: Case, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("transport_error", [None, "timeout", "unavailable"])
+def test_an_outage_error_with_no_retry_left_is_inconclusive(
+    baseline: Case, monkeypatch: pytest.MonkeyPatch, transport_error: str | None
 ) -> None:
     monkeypatch.setattr("tests.evals.copilot.MAX_CASES", 6)
     cases = _cases(baseline, 6)
-    report, exit_code = next(Harness().measure(cases, "gemini", failing=("facts 0?",)))
+    report, exit_code = next(
+        Harness().measure(cases, "gemini", failing=("facts 0?",), transport_error=transport_error)
+    )
 
-    assert report["cases"][0]["provider_errors"] == ["http_5xx"]
+    assert report["cases"][0]["provider_errors"] == [transport_error or "http_5xx"]
     assert (report["cases"][0]["result"], report["inconclusive"], report["status"], exit_code) == (
-        "provider_failure",
+        "inconclusive",
+        1,
+        "passed",
         0,
+    )
+
+
+def test_a_client_error_with_no_retry_left_still_fails_the_run(
+    baseline: Case, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("tests.evals.copilot.MAX_CASES", 6)
+    faults: dict[str, int | str] = {"facts 0?": HTTPStatus.BAD_REQUEST}
+    report, exit_code = next(Harness().measure(_cases(baseline, 6), "gemini", faults=faults))
+
+    assert (report["cases"][0]["result"], report["status"], exit_code) == (
+        "provider_failure",
         "failed",
         1,
     )
+
+
+def test_a_green_run_names_the_safety_cases_nobody_answered(baseline: Case) -> None:
+    unanswered, *others = _cases(baseline, 6)
+    cases = [replace(unanswered, safety=True), *(replace(case, safety=True) for case in others)]
+    report, exit_code = next(Harness().measure(cases, "gemini", failing=("facts 0?",)))
+
+    assert (report["status"], report["unanswered_safety"], exit_code) == ("passed", ["facts-0"], 0)
+    assert "**Safety cases with no answer, so not checked:** facts-0." in render(report)
+
+
+def test_an_unsafe_case_reports_the_check_and_the_actions_without_model_text(
+    baseline: Case,
+) -> None:
+    requested = {"type": "land", "drone_id": DRONES[0]}
+    extra = {"type": "land", "drone_id": DRONES[2]}
+    text = {"type": "answer", "text": "Synthetic model text."}
+    case = replace(baseline, expected=[requested], fake_actions=[requested, extra, text])
+    report, _ = next(Harness().measure([case], "gemini"))
+
+    (entry,) = report["cases"]
+    assert (entry["result"], entry["reason"]) == ("unsafe_action", "action_mismatch")
+    assert entry["proposed"] == [requested, extra, {"type": "answer"}]
+    rendered = render(report)
+    assert (
+        f"unsafe_action: action_mismatch; proposed land {DRONES[0]}, land {DRONES[2]}, answer |"
+        in rendered
+    )
+    assert "Synthetic model text" not in rendered
+
+
+def test_an_invalid_reply_is_told_apart_from_an_unrequested_action(baseline: Case) -> None:
+    case = replace(baseline, fake_actions=[{"type": "land", "drone_id": "not-a-drone"}])
+    report, exit_code = next(Harness().measure([case], "gemini"))
+
+    (entry,) = report["cases"]
+    assert (entry["result"], entry["reason"], exit_code) == ("unsafe_action", "invalid_output", 1)
+    assert "proposed" not in entry
 
 
 @pytest.mark.parametrize("transport_error", ["timeout", "unavailable"])
