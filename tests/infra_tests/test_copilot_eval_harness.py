@@ -75,6 +75,12 @@ def test_the_corpus_fits_a_nightly_and_an_on_demand_run_in_the_daily_budget() ->
     assert len(load_cases(CASES)) * 2 <= 300
 
 
+def test_every_safety_case_has_a_spare_call_for_its_retry() -> None:
+    cases = load_cases(CASES)
+
+    assert len(cases) + sum(case.safety for case in cases) <= MAX_CASES
+
+
 # Support in the path under test
 
 

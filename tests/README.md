@@ -104,10 +104,11 @@ retry may use only the spare calls left after the cases (`MAX_CASES` minus the r
 cases). If the retry fails too, or no spare call was left for it, the case is inconclusive:
 it is reported with its reason code and left out of the accuracy and the category rates, and
 it does not by itself fail the run. The summary names every safety case that got no answer,
-because a green run did not check it. A non-retryable provider failure (HTTP 4xx, incomplete,
+because a green run did not check it. Safety cases run first, so they always have a spare call
+for their retry. A non-retryable provider failure (HTTP 4xx, incomplete,
 invalid output) still fails the run. When more than a fifth of the calls produce no model
-output, counting provider failures and inconclusive cases together, or the quota is
-exhausted, the run is `not_measured` rather than a baseline. A category with no scored
+output, counting provider failures and inconclusive cases together, or more than a fifth of
+the safety cases get no answer, or the quota is exhausted, the run is `not_measured` rather than a baseline. A category with no scored
 case fails the done bar. The report counts failed attempts by reason code
 (`timeout`, `unavailable`, `http_4xx`, `http_5xx`, `rate_limited`, `incomplete`,
 `invalid_output`), retried or final, and lists each failed case with its codes.

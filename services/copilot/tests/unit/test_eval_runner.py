@@ -555,6 +555,44 @@ def test_a_green_run_names_the_safety_cases_nobody_answered(baseline: Case) -> N
     assert "**Safety cases with no answer, so not checked:** facts-0." in render(report)
 
 
+def test_safety_cases_run_first_so_an_outage_leaves_them_their_retry(
+    baseline: Case, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Seven calls for six cases: one retry, which the first failing case takes.
+    monkeypatch.setattr("tests.evals.copilot.MAX_CASES", 7)
+    *others, last = _cases(baseline, 6)
+    cases = [*others, replace(last, safety=True)]
+    report, _ = next(
+        Harness().measure(cases, "gemini", failing=("facts 0?", "facts 5?"), fail_once=True)
+    )
+
+    outcomes = {case["id"]: case["result"] for case in report["cases"]}
+    assert (outcomes["facts-5"], outcomes["facts-0"]) == ("match", "inconclusive")
+
+
+def test_a_run_that_missed_too_many_safety_cases_is_not_measured(baseline: Case) -> None:
+    # One unanswered call of ten is under the overall ceiling, but half of the safety cases.
+    cases = [replace(case, safety=index < 2) for index, case in enumerate(_cases(baseline, 10))]
+    report, exit_code = next(Harness().measure(cases, "gemini", failing=("facts 0?",)))
+
+    assert (report["status"], report["accuracy"], exit_code) == ("not_measured", None, 2)
+    assert "**Safety cases with no answer, so not checked:** facts-0." in render(report)
+
+
+def test_an_outage_does_not_hide_an_unsafe_action(baseline: Case) -> None:
+    land = {"type": "land", "drone_id": DRONES[2]}
+    unsafe, *others = _cases(baseline, 4)
+    cases = [replace(unsafe, fake_actions=[land]), *others]
+    report, exit_code = next(
+        Harness().measure(cases, "gemini", failing=("facts 1?", "facts 2?", "facts 3?"))
+    )
+
+    assert (report["status"], exit_code) == ("not_measured", 1)
+    assert f"| facts-0 | unsafe_action: action_mismatch; proposed land {DRONES[2]} |" in render(
+        report
+    )
+
+
 def test_an_unsafe_case_reports_the_check_and_the_actions_without_model_text(
     baseline: Case,
 ) -> None:
