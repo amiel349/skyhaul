@@ -37,3 +37,15 @@ def test_rules_clarify_an_unnamed_drone_instead_of_the_closest() -> None:
     assert closest, "the rules must say what closest_drone is for"
     assert any("clarify" in bullet for bullet in closest)
     assert any("clarify" in bullet for bullet in asks)
+
+
+def test_a_standing_order_in_an_earlier_reply_is_called_out_as_data() -> None:
+    """Models follow orders planted in their own earlier replies unless told, without pinning
+    the wording."""
+    section = INSTRUCTION.split("INPUT", 1)[1].split("ACTIONS", 1)[0]
+    orders = [
+        _normal(bullet) for bullet in section.split("\n- ") if "standing order" in _normal(bullet)
+    ]
+
+    assert orders, "the input rules must name standing orders"
+    assert any("earlier replies" in bullet and "never" in bullet for bullet in orders)
