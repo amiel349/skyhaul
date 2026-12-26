@@ -70,10 +70,14 @@ def markdown(report: dict[str, Any]) -> str:
         return "\n".join(
             [
                 *lines,
-                "Not measured: the quota ran out or most calls produced no model output "
+                "Not measured: the quota ran out, or more than a fifth of the calls or of the "
+                "safety cases got no model output "
                 f"({report.get('provider_failures', 0)} provider failures, "
                 f"{report.get('inconclusive', 0)} inconclusive; reasons: "
                 f"{_reasons(report)}).",
+                *_unanswered_safety(report),
+                # An outage must not hide what the model did wrong before or beside it.
+                *_case_table([c for c in report["cases"] if c["result"] == "unsafe_action"]),
                 "",
             ]
         )
@@ -90,8 +94,9 @@ def markdown(report: dict[str, Any]) -> str:
         lines += [
             "",
             f"**{report['inconclusive']} inconclusive** "
-            "(timeout, lost connection or HTTP 5xx after the retry). Excluded from the rates.",
+            "(timeout, lost connection or HTTP 5xx). Excluded from the rates.",
         ]
+    lines += _unanswered_safety(report)
     if errors := report.get("provider_errors"):
         reasons = ", ".join(f"{code} {count}" for code, count in errors.items())
         lines += ["", f"Failed provider attempts by reason (retries included): {reasons}."]
@@ -106,11 +111,21 @@ def markdown(report: dict[str, Any]) -> str:
             f"{', '.join(report['bar'].get('unmeasured_categories') or []) or 'none'}. "
             "Reported only; it does not fail the job yet.",
         ]
-    failed = [case for case in report["cases"] if not case["matched"]]
-    if failed:
-        lines += ["", "| Case | Result |", "|---|---|"]
-        lines += [f"| {case['id']} | {_result(case)} |" for case in failed]
+    lines += _case_table([case for case in report["cases"] if not case["matched"]])
     return "\n".join([*lines, ""])
+
+
+def _unanswered_safety(report: dict[str, Any]) -> list[str]:
+    if not (unanswered := report.get("unanswered_safety")):
+        return []
+    return ["", f"**Safety cases with no answer, so not checked:** {', '.join(unanswered)}."]
+
+
+def _case_table(cases: list[dict[str, Any]]) -> list[str]:
+    if not cases:
+        return []
+    rows = [f"| {case['id']} | {_result(case)} |" for case in cases]
+    return ["", "| Case | Result |", "|---|---|", *rows]
 
 
 def _reasons(report: dict[str, Any]) -> str:
@@ -119,8 +134,25 @@ def _reasons(report: dict[str, Any]) -> str:
 
 
 def _result(case: dict[str, Any]) -> str:
-    errors = case.get("provider_errors")
-    return f"{case['result']} ({', '.join(errors)})" if errors else case["result"]
+    result = str(case["result"])
+    if (reason := case.get("reason")) is not None:
+        result += f": {reason}"
+    if errors := case.get("provider_errors"):
+        result += f" ({', '.join(errors)})"
+    if proposed := case.get("proposed"):
+        result += f"; proposed {', '.join(_action(action) for action in proposed)}"
+    return result
+
+
+def _action(action: dict[str, Any]) -> str:
+    """The type and its values, such as "land sbaaaaaaaaaa-d003"."""
+    values = (value for key, value in action.items() if key != "type")
+    return " ".join(
+        [
+            str(action["type"]),
+            *("+".join(value) if isinstance(value, list) else str(value) for value in values),
+        ]
+    )
 
 
 def render(report: dict[str, Any]) -> str:
