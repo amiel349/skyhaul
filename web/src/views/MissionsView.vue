@@ -270,19 +270,27 @@ async function loadMore(): Promise<void> {
       class="main"
       aria-labelledby="missions-page-heading"
     >
-      <h1
-        id="missions-page-heading"
-        ref="heading"
-        tabindex="-1"
-      >
-        Missions
-      </h1>
-      <RouterLink
-        v-if="canLaunch"
-        :to="planLink"
-      >New mission</RouterLink>
+      <div class="head">
+        <h1
+          id="missions-page-heading"
+          ref="heading"
+          tabindex="-1"
+        >
+          Missions
+        </h1>
+        <AppButton
+          v-if="canLaunch"
+          variant="primary"
+          :to="planLink"
+          data-testid="missions-page-new"
+        >
+          New mission
+        </AppButton>
+      </div>
+      <!-- Always in the page, so a screen reader hears the notice when it comes; out of the flow while empty. -->
       <p
         class="muted"
+        :class="{ quiet: !missions.removedNotice }"
         role="status"
         data-testid="missions-page-notice"
       >
@@ -498,9 +506,24 @@ async function loadMore(): Promise<void> {
   gap: 12px;
   min-width: 0;
 }
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+}
 h1 {
   margin: 0;
   font-size: var(--text-xl);
+}
+.quiet {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .search-field {
   display: flex;

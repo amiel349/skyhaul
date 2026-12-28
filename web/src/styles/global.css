@@ -30,6 +30,9 @@
   --tint-crit: color-mix(in srgb, var(--crit) 10%, var(--panel));
   --tint-accent: color-mix(in srgb, var(--accent) 10%, var(--panel));
   --hover: color-mix(in srgb, var(--ink) 6%, var(--panel));
+  /* Text links. The accent has AA contrast on every surface in both themes (at least 6.6:1 dark, 5.3:1 light). */
+  --link: var(--accent);
+  --link-underline: color-mix(in srgb, var(--link) 40%, transparent);
 
   /* Geometry shared by every component. */
   --radius-sm: 4px;
@@ -103,6 +106,18 @@ button {
 :focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
+}
+/* Every text link: one colour, visited or not. The faint underline marks a link inside a sentence (the
+   accent alone is under 3:1 against body text); it turns solid on hover and keyboard focus. :where()
+   keeps this at zero specificity, so a link drawn as something else (a nav tab, AppButton) keeps its own. */
+:where(a) {
+  color: var(--link);
+  text-decoration-line: underline;
+  text-decoration-color: var(--link-underline);
+  text-underline-offset: 0.2em;
+}
+:where(a:hover, a:focus-visible) {
+  text-decoration-color: currentColor;
 }
 
 /* The tooltip bubble of AppTooltip, AppButton (a reason) and IconButton (its label). useTooltip positions it in the top layer. */
