@@ -1,0 +1,94 @@
+name: Dependency audit
+
+# Fails on a known vulnerability in what we ship: the locked runtime dependencies of the Python
+# services (pip-audit) and the web app's production dependencies at high or critical (pnpm audit
+# --prod). Developer-only findings go to the job summary and never fail. scripts/dependency_audit.py
+# judges the reports; a registry or advisory service that does not answer reads as "could not
+# check", never as a vulnerability or a pass.
+#
+# It runs when a lockfile or manifest changes, and once a week on main, so that a new advisory
+# fails the weekly run instead of unrelated pull requests. Not a required check.
+on:
+  pull_request:
+    paths:
+      - uv.lock
+      - pyproject.toml
+      - services/*/pyproject.toml
+      - contracts/pyproject.toml
+      - web/package.json
+      - web/pnpm-lock.yaml
+      - web/pnpm-workspace.yaml
+      - scripts/dependency_audit.py
+      - .github/workflows/dependency-audit.yml
+  push:
+    branches: [main]
+    paths: # the same list as pull_request
+      - uv.lock
+      - pyproject.toml
+      - services/*/pyproject.toml
+      - contracts/pyproject.toml
+      - web/package.json
+      - web/pnpm-lock.yaml
+      - web/pnpm-workspace.yaml
+      - scripts/dependency_audit.py
+      - .github/workflows/dependency-audit.yml
+  schedule:
+    - cron: "23 5 * * 1" # Mondays 05:23 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-audit-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PIP_AUDIT_VERSION: 2.10.1
+
+jobs:
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: web/.nvmrc
+      # The runtime set is the root project without dependency groups: it depends on every
+      # service, as each image installs one with `uv sync --no-dev --package`.
+      - name: Export the locked Python dependencies
+        run: |
+          uv export --frozen --no-default-groups --no-emit-workspace --no-hashes -q \
+            -o "$RUNNER_TEMP/python-runtime.txt"
+          uv export --frozen --all-groups --all-packages --no-emit-workspace --no-hashes -q \
+            -o "$RUNNER_TEMP/python-all.txt"
+      # Exit codes are ignored here: both tools exit 1 for a finding and for a failed request.
+      # The judge reads the JSON, and a missing or broken report is "could not check".
+      - name: pip-audit
+        run: |
+          for set in runtime all; do
+            uvx "pip-audit==$PIP_AUDIT_VERSION" -r "$RUNNER_TEMP/python-$set.txt" \
+              --no-deps --disable-pip --progress-spinner off \
+              --format json -o "$RUNNER_TEMP/python-$set.json" || true
+          done
+      - name: pnpm audit
+        working-directory: web
+        run: |
+          pnpm audit --prod --json > "$RUNNER_TEMP/node-prod.json" || true
+          pnpm audit --json > "$RUNNER_TEMP/node-all.json" || true
+      - name: Judge
+        run: |
+          python3 scripts/dependency_audit.py \
+            --python-runtime "$RUNNER_TEMP/python-runtime.json" \
+            --python-all "$RUNNER_TEMP/python-all.json" \
+            --node-prod "$RUNNER_TEMP/node-prod.json" \
+            --node-all "$RUNNER_TEMP/node-all.json" \
+            --summary "$GITHUB_STEP_SUMMARY"

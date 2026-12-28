@@ -23,7 +23,7 @@ class TestHttpEdge:
             "ok",
         )
 
-    def test_web_app_is_served_with_a_content_security_policy(self, skyhaul: Skyhaul) -> None:
+    def test_web_app_is_served_with_its_security_headers(self, skyhaul: Skyhaul) -> None:
         answer = skyhaul.edge.web_app_page()
 
         assert (answer.status, answer.media_type) == (HTTPStatus.OK, "text/html")
@@ -38,6 +38,8 @@ class TestHttpEdge:
         assert policy.get("frame-ancestors") == "'none'"
         assert policy.get("object-src") == "'none'"
         assert policy.get("base-uri") == "'self'"
+        # HTTPS for a year, this host only: no includeSubDomains, no preload.
+        assert answer.transport_security == "max-age=31536000"
 
     def test_unknown_proxied_api_route_returns_a_correlated_json_404(
         self, skyhaul: Skyhaul

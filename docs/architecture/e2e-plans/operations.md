@@ -18,9 +18,9 @@ Four independent API tests in one class, with no drone, browser or simulator. Ea
 
 ### Content-Security-Policy on the app page
 
-**API · no drone.** Anonymous GET of `/` on the **web** origin returns the HTML page with a `Content-Security-Policy`. The test requires `default-src` and `script-src` of `'self'`, `frame-ancestors 'none'`, `object-src 'none'` and `base-uri 'self'`. The headers come from nginx (`deploy/web/security-headers.conf`), which no lower test layer runs, and a location with its own `add_header` silently drops the server's. Whether the policy lets the app work is proven by every UI journey on the same image; a browser sweep in both themes reported no violation when it was added.
+**API · no drone.** Anonymous GET of `/` on the **web** origin returns the HTML page with a `Content-Security-Policy`. The test requires `default-src` and `script-src` of `'self'`, `frame-ancestors 'none'`, `object-src 'none'` and `base-uri 'self'`, and `Strict-Transport-Security: max-age=31536000` (no `includeSubDomains`, no `preload`). The headers come from nginx (`deploy/web/security-headers.conf`), which no lower test layer runs, and a location with its own `add_header` silently drops the server's. Whether the policy lets the app work is proven by every UI journey on the same image; a browser sweep in both themes reported no violation when it was added.
 
-[test_web_app_is_served_with_a_content_security_policy](../../../tests/e2e/api/test_http_edge.py)
+[test_web_app_is_served_with_its_security_headers](../../../tests/e2e/api/test_http_edge.py)
 
 ### Unknown proxied route
 

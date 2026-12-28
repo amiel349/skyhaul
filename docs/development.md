@@ -37,3 +37,21 @@ make down-volumes     # drops the local database volume (works with an old .env)
 rm .env && make env   # new secrets for every key; or add the new keys to .env with your own random values
 make up
 ```
+
+## Dependency audit
+
+The `Dependency audit` workflow (`.github/workflows/dependency-audit.yml`) runs when a lockfile or manifest changes, once a week on main (Mondays) and by hand. It is not a required check: a new advisory turns the weekly run red, not unrelated pull requests.
+
+- **Fails** on any pip-audit finding in the locked runtime dependencies of the Python services, and on a high or critical `pnpm audit --prod` advisory in the web app.
+- **Reports only**, in the job summary: developer-only findings on both sides, and moderate or low production web advisories. Some developer alerts have no compatible fix yet (domutils, glob, minimatch 10).
+- **Could not check**: when PyPI, OSV or the npm registry does not answer, the job fails with that title. That is neither a finding nor a pass: rerun it.
+
+`scripts/dependency_audit.py` makes the decision from the tools' JSON (their exit codes mix up findings and failed requests). To run it locally:
+
+```sh
+uv export --frozen --no-default-groups --no-emit-workspace --no-hashes -q -o /tmp/runtime.txt
+uvx pip-audit==2.10.1 -r /tmp/runtime.txt --no-deps --disable-pip --format json -o /tmp/runtime.json
+(cd web && pnpm audit --prod --json > /tmp/prod.json)
+python3 scripts/dependency_audit.py --python-runtime /tmp/runtime.json --python-all /tmp/runtime.json \
+  --node-prod /tmp/prod.json --node-all /tmp/prod.json
+```
