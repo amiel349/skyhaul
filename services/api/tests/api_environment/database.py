@@ -51,10 +51,11 @@ class Database:
         action: str | None = None,
         actor_id: str | None = None,
         target_id: str | None = None,
+        request_id: str | None = None,
         after_id: int = 0,
     ) -> list[AuditEntry]:
-        """The audit entries that match, oldest first. Name an actor, a target or an
-        ``after_id``: the other tests of the run write entries too."""
+        """The audit entries that match, oldest first. Name an actor, a target, a request or
+        an ``after_id``: the other tests of the run write entries too."""
         statement = select(AuditEntry).where(AuditEntry.id > after_id).order_by(AuditEntry.id)
         if action is not None:
             statement = statement.where(AuditEntry.action == action)
@@ -62,6 +63,8 @@ class Database:
             statement = statement.where(AuditEntry.actor_user_id == uuid.UUID(actor_id))
         if target_id is not None:
             statement = statement.where(AuditEntry.target_id == target_id)
+        if request_id is not None:
+            statement = statement.where(AuditEntry.data["request_id"].astext == request_id)
         with self.session() as db:
             return list(db.scalars(statement))
 

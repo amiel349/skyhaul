@@ -80,3 +80,7 @@ The access token is a 15-minute JWT kept in memory only. Today a reload drops it
 - Classic double-submit without binding: an attacker who can plant a cookie on a sibling subdomain chooses both values; binding to the refresh row stops that.
 - Grace window that issues a second token: smoother for races, but two live tokens per family and a weaker reuse signal.
 - Server-side sessions with a session cookie on every request: needs CSRF on every route and changes the socket auth; the access token stays the per-request credential instead.
+
+## Amendment · 2026-12-28 · no audit row without a cookie
+
+The web app calls `POST /auth/refresh` once on a first visit, before any session exists. That wrote an `auth.refresh` failure with reason `unknown` for every new visitor: noise with no decision value, and a way for anonymous callers to grow the audit table. A request with **no refresh cookie** now gets the same 401 `session_invalid` and the same cleared cookies, and writes **no audit row**. A cookie that is present (unknown, expired, revoked, of an inactive user or reused) and a CSRF failure are audited as before; `unknown` now means a cookie the server does not know. The 30/min per-ip limit still applies to cookieless calls.

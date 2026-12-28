@@ -11,7 +11,9 @@ it holds ``pg_try_advisory_lock(reaper key)``, so one instance acts cluster-wide
    drone a losing starter spawned or a state the ingestor wrote after the stop;
 5. prunes visitor users whose session is over (``auth.visitors.prune``); staff, an admin
    with a sandbox included, are never pruned;
-6. deletes feedback older than 90 days (``feedback.store.prune``, issue 230).
+6. deletes feedback older than 90 days (``feedback.store.prune``, issue 230);
+7. clears the client ip of audit entries older than 90 days, at most 1000 a pass
+   (``audit.service.clear_old_ips``, a database function: the API may not UPDATE audit_log).
 
 Every stop is a conditional update that names its reason in the WHERE clause, so an owner's
 activity or another stop in between wins. The lock is session-level on a connection of its
@@ -34,6 +36,7 @@ from skyhaul_fleet_core.models import Sandbox, SandboxError, SandboxState
 from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from skyhaul_api.audit import service as audit
 from skyhaul_api.auth import visitors
 from skyhaul_api.feedback import store as feedback
 from skyhaul_api.sandbox import area as geo
@@ -103,6 +106,7 @@ class Reaper:
             ("repeat", self._repeat_stops),
             ("prune", self._prune_visitors),
             ("feedback", self._prune_feedback),
+            ("audit-ip", self._clear_audit_ips),
         ):
             try:
                 step()
@@ -162,6 +166,13 @@ class Reaper:
             session.commit()
         if deleted:
             log.info("pruned %d feedback rows past retention", deleted)
+
+    def _clear_audit_ips(self) -> None:
+        with self._sessions() as session:
+            cleared = audit.clear_old_ips(session)
+            session.commit()
+        if cleared:
+            log.info("cleared the ip of %d audit entries past 90 days", cleared)
 
     def _prune_visitors(self) -> None:
         with self._sessions() as session:

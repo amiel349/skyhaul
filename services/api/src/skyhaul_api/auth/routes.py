@@ -10,7 +10,8 @@ visitor user and starts a session as login does.
 
 Refresh and logout are public: the refresh cookie plus the X-CSRF-Token header authenticate
 them (ADR 0018). Every refused refresh is one 401 ``session_invalid``; the audit row keeps the
-reason. Audit entries never hold the token, the CSRF token or a cookie header.
+reason. A refresh with no cookie at all is not audited. Audit entries never hold the token,
+the CSRF token or a cookie header.
 """
 
 from __future__ import annotations
@@ -190,9 +191,11 @@ def refresh_session() -> Response:
     now = utcnow()
     token = request.cookies.get(REFRESH_COOKIE, "")
     csrf = request.headers.get(CSRF_HEADER, "")
+    if not token:
+        # A first visit asks once without any cookie: the same answer, but no audit row, so
+        # anonymous callers cannot grow the table and every new visitor is not one entry.
+        return _session_invalid()
     try:
-        if not token:
-            raise sessions.SessionInvalid("unknown")
         issued = sessions.rotate(session, token, csrf, now, _config())
     except sessions.SessionReused as reuse:
         record(
