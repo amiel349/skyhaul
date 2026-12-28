@@ -127,6 +127,8 @@ let placementLayer: L.LayerGroup | null = null;
 let trailLayer: ReturnType<typeof createTrailLayer> | null = null;
 let homeLayer: ReturnType<typeof createHomeLayer> | null = null;
 let routeLayer: ReturnType<typeof createRouteLayer> | null = null;
+// The casts: L.Canvas.extend is typed as a plain Class, and @types/leaflet leaves out Leaflet 1.9's own
+// _redraw and _redrawRequest. The new test in FleetMap.test.ts fails if a Leaflet upgrade renames them.
 type CanvasInternals = { _redrawRequest?: number | null; _redraw(): void };
 const leafletRedraw = (L.Canvas.prototype as unknown as CanvasInternals)._redraw;
 /** Leaflet 1.9's canvas, except that a redraw also cancels the frame it had queued (issue 425). Leaflet's own redraws

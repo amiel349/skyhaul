@@ -1024,7 +1024,7 @@ describe("FleetMap", () => {
 
     useSelectionStore(pinia).select("d1", { centre: true }); // an animated pan, and the dashed line to its home
     await nextTick();
-    unmount();
+    await unmount(); // removes the map at once, in the same tick as the pan; only then awaits
     await settleCanvas();
 
     expect(errors).toEqual([]);
