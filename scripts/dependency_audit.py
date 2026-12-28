@@ -12,8 +12,8 @@ high or critical advisory in the production web dependencies. Developer-only fin
 moderate or low ones in production, go to the summary and never fail.
 
 The tools' exit codes are not used: both exit 1 for a finding and for a request that failed.
-A report that is missing, is not the JSON the tool writes, or skipped a package is "could not
-check": it is never read as a finding and never as a pass.
+A report that is missing, is not the JSON the tool writes, lists no package or skipped one is
+"could not check": it is never read as a finding and never as a pass.
 
 Exit codes: 0 nothing to fix in what we ship, 1 a vulnerability there, 2 could not check.
 """
@@ -60,6 +60,9 @@ def read_pip_audit(path: Path) -> Report:
     data = _load(path)
     if not isinstance(data, dict) or not isinstance(data.get("dependencies"), list):
         return Report(problem=f"{path.name}: no pip-audit report (PyPI or OSV unreachable?)")
+    if not data["dependencies"]:
+        # We always ship dependencies: none means the export or the tool went wrong.
+        return Report(problem=f"{path.name}: pip-audit checked no package")
     findings: list[Finding] = []
     skipped: list[str] = []
     for dependency in data["dependencies"]:

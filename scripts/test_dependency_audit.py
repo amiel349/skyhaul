@@ -38,6 +38,7 @@ SKIPPED_PIP: dict[str, Any] = {
     "dependencies": [{"name": "private-thing", "skip_reason": "not found on PyPI"}],
     "fixes": [],
 }
+EMPTY_PIP: dict[str, Any] = {"dependencies": [], "fixes": []}
 CLEAN_PNPM: dict[str, Any] = {"advisories": {}, "metadata": {"vulnerabilities": {}}}
 PNPM_ERROR: dict[str, Any] = {"error": {"code": "ERR_PNPM_AUDIT_BAD_RESPONSE"}}
 
@@ -77,6 +78,7 @@ def write(tmp_path: Path, name: str, content: object) -> Path:
         (MISSING, CLEAN_PIP, CLEAN_PNPM, CLEAN_PNPM, 2),
         ("<html>502 Bad Gateway</html>", CLEAN_PIP, CLEAN_PNPM, CLEAN_PNPM, 2),
         (SKIPPED_PIP, CLEAN_PIP, CLEAN_PNPM, CLEAN_PNPM, 2),
+        (EMPTY_PIP, CLEAN_PIP, CLEAN_PNPM, CLEAN_PNPM, 2),
         (CLEAN_PIP, CLEAN_PIP, PNPM_ERROR, CLEAN_PNPM, 2),
         (CLEAN_PIP, CLEAN_PIP, "", CLEAN_PNPM, 2),
         (VULNERABLE_PIP, VULNERABLE_PIP, PNPM_ERROR, CLEAN_PNPM, 1),
@@ -92,6 +94,7 @@ def write(tmp_path: Path, name: str, content: object) -> Path:
         "python-report-missing",
         "python-report-not-json",
         "python-package-skipped",
+        "python-report-lists-no-package",
         "pnpm-registry-error",
         "pnpm-empty-output",
         "a-known-vulnerability-wins-over-an-outage",
