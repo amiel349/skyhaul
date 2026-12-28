@@ -10,6 +10,7 @@ import ChatProposal from "./ChatProposal.vue";
 import EmptyState from "./EmptyState.vue";
 import IconButton from "./IconButton.vue";
 import { useNow } from "./useNow";
+import SUGGESTIONS from "../chat/suggestions.json";
 
 // `canPick` is false off the Map page: Pick on map needs the map, so it says why instead of acting.
 // `changing` is set while the simulation starts or stops: a new one cannot be started then (the header menu's rule).
@@ -27,11 +28,8 @@ const dialog = ref<HTMLDialogElement | null>(null);
 const input = ref<HTMLInputElement | null>(null);
 const history = ref<HTMLElement | null>(null);
 const smart = computed(() => chat.adultNoticeAccepted && status.value?.state !== "busy");
-const suggestions = computed(() => [
-  ...(smart.value ? ["Where is drone 1?"] : []),
-  "List places",
-  "Send drone 1 to Azrieli Towers",
-]);
+// The first-action card offers the same examples (chat/suggestions.json): only the Simple mode ones, which work in both.
+const suggestions = computed(() => [...(smart.value ? SUGGESTIONS.smart : []), ...SUGGESTIONS.simple]);
 const fleetLink = computed(() => selection.selectedId
   ? { name: "drone", params: { id: selection.selectedId } }
   : { name: "drones" });
@@ -126,6 +124,16 @@ async function showDrawer(): Promise<void> {
   (input.value ?? element).focus();
 }
 onMounted(showDrawer);
+// A request someone chose before the drawer opened (the first-action card): in the box, not sent.
+watch(
+  () => chat.prefill,
+  (text) => {
+    if (text === null) return;
+    draft.value = text;
+    chat.prefill = null;
+  },
+  { immediate: true },
+);
 watch(
   () => mapPick.pinning,
   (pinning) => {
@@ -452,6 +460,19 @@ watch(
   box-sizing: border-box;
   overflow: hidden;
   overflow-wrap: anywhere;
+}
+/* A phone's page is stacked and much longer than the screen, so a drawer as tall as the page would put the
+   message box below the screen. Under 1000 px it sticks under the header instead, exactly one visible
+   screen tall; the negative margin keeps it over the page rather than pushing the page down. */
+@media (max-width: 1000px) {
+  .drawer {
+    position: sticky;
+    top: var(--topbar-h);
+    bottom: auto;
+    align-self: flex-end;
+    height: calc(100dvh - var(--topbar-h));
+    margin-bottom: calc(var(--topbar-h) - 100dvh);
+  }
 }
 .drawer[open] {
   display: flex;

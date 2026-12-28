@@ -6,6 +6,7 @@ import { chatEndpoints } from "../../tests/fake-endpoints/chat";
 import { chatFaketory } from "../../tests/faketories";
 import { renderComponent } from "../../tests/render";
 import { worker } from "../../tests/worker";
+import { useChatStore } from "../stores/chat";
 import { useMapPickStore } from "../stores/mapPick";
 import { useSelectionStore } from "../stores/selection";
 import ChatPanel from "./ChatPanel.vue";
@@ -67,6 +68,18 @@ describe("ChatPanel", () => {
 
     await expect.element(message()).toHaveValue("List places");
     expect(fakeDb.chat.messages).toHaveLength(0);
+  });
+
+  it("puts a request chosen elsewhere in the box, unsent and focused, and leaves the notice as it is", async () => {
+    const { pinia } = await renderPanel();
+
+    useChatStore(pinia).openDrawer("Send drone 1 to Azrieli Towers");
+
+    await expect.element(message()).toHaveValue("Send drone 1 to Azrieli Towers");
+    await expect.element(message()).toHaveFocus();
+    expect(fakeDb.chat.messages).toHaveLength(0);
+    await expect.element(page.getByRole("region", { name: "Google data notice" })).toBeVisible();
+    await expect.element(acknowledgement()).not.toBeChecked();
   });
 
   it("displays model output as plain text", async () => {

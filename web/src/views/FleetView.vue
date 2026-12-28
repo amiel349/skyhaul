@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import AlertList from "../components/AlertList.vue";
 import AppButton from "../components/AppButton.vue";
 import DronePanel from "../components/DronePanel.vue";
 import FleetList from "../components/FleetList.vue";
+import FirstActionCard from "../components/FirstActionCard.vue";
 import FleetMap from "../components/FleetMap.vue";
 import MissionPanel from "../components/MissionPanel.vue";
 import PanelSplitter from "../components/PanelSplitter.vue";
@@ -12,6 +13,7 @@ import SandboxWelcome from "../components/SandboxWelcome.vue";
 import SegmentedControl, { type SegmentOption } from "../components/SegmentedControl.vue";
 import { ALERTS_MIN, DEFAULTS, useResizable } from "../layout/useResizable";
 import { useAuthStore } from "../stores/auth";
+import { useFirstActionStore } from "../stores/firstAction";
 import { useFleetStore } from "../stores/fleet";
 import { useMissionsStore } from "../stores/missions";
 import { useMapPickStore } from "../stores/mapPick";
@@ -65,6 +67,14 @@ const SIDES: SegmentOption<"drone" | "missions">[] = [
 // A visitor who has not started a simulation gets a welcome card over the map, the page around it.
 // Not while start points are being picked, which needs the map. Every other state of the run shows in
 // the header chip and the fleet list. Staff always see the fleet.
+const firstAction = useFirstActionStore();
+// The first-action card sits at the foot of the map; a map pick (its own Go to included) has the map to itself.
+const showFirstAction = computed(() => firstAction.visible !== null && !mapPick.active);
+/** After the card is closed, the keyboard stays where the card was: on the map. */
+async function focusMap(): Promise<void> {
+  await nextTick();
+  mapColumn.value?.querySelector<HTMLElement>("[data-testid='fleet-map']")?.focus();
+}
 const showWelcome = computed(() => auth.isVisitor && sandbox.screen === "welcome" && !mapPick.placing);
 
 // The URL and the selection follow each other: /drones/:id selects, selecting updates the URL.
@@ -116,6 +126,7 @@ watch(
 );
 
 onMounted(() => {
+  firstAction.onMap = true;
   void fleet.loadAll();
   fleet.startRealtime();
 });
@@ -140,6 +151,8 @@ watch(
 
 // Leaving the page (logout already did it too) must not keep a socket open, a poll running or pick mode on.
 onBeforeUnmount(() => {
+  firstAction.onMap = false;
+  selection.goToRequest = null; // a Go to that no form took must not start on the next visit
   // A New mission request the planner never took (the fleet had not loaded) must not take the focus later.
   selection.plannerFocus = false;
   if (!auth.token) return;
@@ -177,6 +190,12 @@ onBeforeUnmount(() => {
           class="welcome"
         >
           <SandboxWelcome />
+        </div>
+        <div
+          v-if="showFirstAction"
+          class="first-action"
+        >
+          <FirstActionCard @closed="focusMap" />
         </div>
         <PanelSplitter
           :model-value="mapHeight"
@@ -293,8 +312,22 @@ onBeforeUnmount(() => {
   height: var(--map-h);
   pointer-events: none;
 }
-.welcome > * {
+.welcome > *,
+.first-action > * {
   pointer-events: auto;
+}
+/* At the foot of the map, clear of the zoom buttons and the attribution; the map stays usable around it. */
+.first-action {
+  position: absolute;
+  top: var(--map-h);
+  left: 0;
+  right: 0;
+  z-index: 3;
+  display: flex;
+  justify-content: center;
+  padding: 0 var(--space-3);
+  transform: translateY(calc(-100% - var(--space-5)));
+  pointer-events: none;
 }
 .area-map > :first-child {
   flex: none;

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, ref, toRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import AppHeader from "./components/AppHeader.vue";
 import ChatPanel from "./components/ChatPanel.vue";
@@ -31,7 +31,7 @@ watch(
 );
 
 // The chat drawer belongs to the shell, not to a page: the conversation survives page changes.
-const chatOpen = ref(false);
+const chatOpen = toRef(chat, "drawerOpen");
 const header = ref<InstanceType<typeof AppHeader> | null>(null);
 const chatNamespace = computed(() =>
   auth.can("sandbox:use") && sandbox.sandbox?.state === "RUNNING" ? sandbox.sandbox.namespace : null,

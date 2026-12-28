@@ -42,6 +42,11 @@ export const useSelectionStore = defineStore("selection", () => {
    * planner takes it and clears it; opening the Missions tab by hand does not set it, so focus stays put.
    */
   const plannerFocus = ref(false);
+  /**
+   * A one-time "open Go to with map pick for this drone" from outside the drone panel (the first-action card).
+   * The panel's command form takes it and clears it, so the flow is the form's own.
+   */
+  const goToRequest = ref<string | null>(null);
 
   function select(id: string | null, { centre = false }: { centre?: boolean } = {}): void {
     intent++;
@@ -79,6 +84,7 @@ export const useSelectionStore = defineStore("selection", () => {
     viewport.value = null;
     inspector.value = "drone";
     plannerFocus.value = false;
+    goToRequest.value = null;
     commandDrafts.clear();
     missionDrafts.clear();
   }
@@ -105,5 +111,5 @@ export const useSelectionStore = defineStore("selection", () => {
     },
   );
 
-  return { selectedId, follow, centreRequest, plannerFocus, viewport, inspector, commandDrafts, missionDrafts, notice, notFoundId, select, setFollow, open, reset };
+  return { selectedId, follow, centreRequest, plannerFocus, goToRequest, viewport, inspector, commandDrafts, missionDrafts, notice, notFoundId, select, setFollow, open, reset };
 });

@@ -50,6 +50,16 @@ watch(
   },
 );
 watch(() => mapPick.placing, (on) => on && void focusFirst(), { flush: "post" });
+watch(
+  () => mapPick.active && mapPick.focusCancel,
+  async (on) => {
+    if (!on) return;
+    mapPick.focusCancel = false;
+    await nextTick();
+    bar.value?.querySelector<HTMLElement>("[data-testid='map-pick-cancel']")?.focus();
+  },
+  { flush: "post" },
+);
 onMounted(() => {
   if (mapPick.active) window.addEventListener("keydown", onEscape);
   if (mapPick.placing) void focusFirst();

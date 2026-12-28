@@ -1,0 +1,5 @@
+{
+  "_comment": "The example requests the chat offers, shared by ChatPanel and the first-action card. The copilot's rules test reads `simple` too: each must work in Simple mode (services/copilot/tests/unit/test_rules.py).",
+  "smart": ["Where is drone 1?"],
+  "simple": ["List places", "Send drone 1 to Azrieli Towers"]
+}

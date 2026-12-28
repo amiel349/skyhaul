@@ -54,6 +54,8 @@ export const useMapPickStore = defineStore("mapPick", () => {
   const route = shallowRef<MapRoute | null>(null);
   /** Pick mode is picking the point for the next SkyhaulAI message. */
   const pinning = ref(false);
+  /** One time: the pick bar puts the keyboard on Cancel (a Go to started from a card that the pick hides). */
+  const focusCancel = ref(false);
   /** The point the next chat message carries, until it is sent or removed. */
   const pin = ref<Point | null>(null);
   /** The last click while placing or pinning was outside the demo area, which the server refuses. */
@@ -196,6 +198,7 @@ export const useMapPickStore = defineStore("mapPick", () => {
     placing,
     routing,
     pinning,
+    focusCancel,
     pin,
     startPin,
     clearPin,
