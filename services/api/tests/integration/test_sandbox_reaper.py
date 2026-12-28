@@ -379,17 +379,18 @@ def test_a_reaper_pass_clears_the_ip_of_audit_entries_older_than_ninety_days(
 ) -> None:
     """The audit log keeps a client ip for 90 days, like feedback (migration 0014)."""
     now = datetime.now(UTC)
-    marker = f"test.ip-{uuid.uuid4().hex[:12]}"
-    db_session.add_all(
-        AuditEntry(action=marker, outcome="success", ip="203.0.113.7", ts=now - timedelta(days=age))
-        for age in (91, 89)
+    old = AuditEntry(
+        action="test.ip", outcome="success", ip="203.0.113.7", ts=now - timedelta(days=91)
     )
+    recent = AuditEntry(
+        action="test.ip", outcome="success", ip="203.0.113.7", ts=now - timedelta(days=89)
+    )
+    db_session.add_all([old, recent])
     db_session.commit()
 
     assert sandboxes.reaper.run_once() is True
 
-    db_session.expire_all()
-    ips = db_session.execute(
-        select(AuditEntry.ts, AuditEntry.ip).where(AuditEntry.action == marker)
-    )
-    assert [ip and str(ip) for _, ip in sorted(ips)] == [None, "203.0.113.7"]
+    db_session.refresh(old)
+    db_session.refresh(recent)
+    assert old.ip is None
+    assert str(recent.ip) == "203.0.113.7"

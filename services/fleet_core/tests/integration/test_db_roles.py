@@ -176,6 +176,28 @@ def test_the_api_clears_the_ip_of_audit_entries_older_than_90_days_and_nothing_e
     assert recent_after == recent_before
 
 
+def test_one_call_clears_at_most_1000_ips_oldest_first(pg: RolesPostgres) -> None:
+    # The batch bounds one reaper pass on a live table; the oldest rows go first.
+    run(
+        pg,
+        "skyhaul_api",
+        "INSERT INTO audit_log (action, outcome, ip, ts) "
+        "SELECT 'test.ip_batch', 'success', '203.0.113.9', "
+        # Inserted newest first, so a scan in table order would not pass for oldest first.
+        "       now() - interval '200 days' + (1002 - g) * interval '1 minute' "
+        "FROM generate_series(1, 1001) AS g",
+    )
+    engine = create_engine(pg.url("skyhaul_api"))
+    with engine.begin() as conn:
+        cleared = conn.scalar(text("SELECT audit_log_clear_old_ips()"))
+    engine.dispose()
+
+    rows = audit_rows(pg, "test.ip_batch")
+    ip = AUDIT_COLUMNS.index("ip")
+    assert cleared == 1000
+    assert [row[ip] is None for row in rows] == [True] * 1000 + [False]
+
+
 def test_audit_log_stays_append_only_for_the_api_and_only_the_api_may_clear_ips(
     pg: RolesPostgres,
 ) -> None:

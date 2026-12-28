@@ -192,8 +192,9 @@ def refresh_session() -> Response:
     token = request.cookies.get(REFRESH_COOKIE, "")
     csrf = request.headers.get(CSRF_HEADER, "")
     if not token:
-        # A first visit asks once without any cookie: the same answer, but no audit row, so
-        # anonymous callers cannot grow the table and every new visitor is not one entry.
+        # A first visit asks once without any cookie: the same answer, but no audit row, so a
+        # new visitor is not one entry. A made-up cookie still writes an "unknown" row, at
+        # most 30 a minute per ip (the route's limit), as before.
         return _session_invalid()
     try:
         issued = sessions.rotate(session, token, csrf, now, _config())
