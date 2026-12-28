@@ -227,6 +227,15 @@ export const useChatStore = defineStore("chat", () => {
     }
   }
 
+  /** The drawer belongs to the shell (App.vue); a page opens it here, with a request to put in the box. */
+  const drawerOpen = ref(false);
+  /** Text the drawer puts in its message box when it opens, unsent. ChatPanel takes it and clears it. */
+  const prefill = ref<string | null>(null);
+  function openDrawer(text?: string): void {
+    if (text !== undefined) prefill.value = text;
+    drawerOpen.value = true;
+  }
+
   function reset(): void {
     scope.abort();
     scope = new AbortController();
@@ -236,5 +245,19 @@ export const useChatStore = defineStore("chat", () => {
     // The notice's acknowledgement stays: it is the person's, not the simulation's.
     useMapPickStore().clearPin();
   }
-  return { turns, adultNoticeAccepted, busy, newChatError, send, confirm, cancel, newChat, reloadPendingCommands, reset };
+  return {
+    turns,
+    adultNoticeAccepted,
+    busy,
+    newChatError,
+    drawerOpen,
+    prefill,
+    openDrawer,
+    send,
+    confirm,
+    cancel,
+    newChat,
+    reloadPendingCommands,
+    reset,
+  };
 });

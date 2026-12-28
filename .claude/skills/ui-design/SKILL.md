@@ -37,6 +37,7 @@ A feature composes these. It does not style its own buttons, chips, times, menus
 | Folded section | `Disclosure` |
 | Pick mode on the map | `MapPickBar` |
 | Choose one of two to five options in place (a filter, a view) | `SegmentedControl` |
+| A one-time next step for a new visitor, on the map | `FirstActionCard` (below) |
 
 - Do: `<AppButton variant="primary">Launch</AppButton>`. Don't: `<button class="launch">` with its own colours.
 - One primary button per area, for the next action. A danger button is red text; only the final confirm in a dialog is a solid red button (`<AppButton variant="danger" solid>`).
@@ -65,6 +66,17 @@ Both themes, WCAG AA. Component CSS uses `var(--token)` for colour, radius and f
 - Focus ring: 2 px `--focus`, never removed. Everything interactive is keyboard reachable; inputs have labels.
 - The map's Leaflet colour reads (`getComputedStyle` of a token) stay in script. They are not literals.
 - A new colour or size is a new token in `global.css` with its contrast in both themes, not a literal in a component.
+
+### The first-action card (issue 431)
+
+A card at the foot of the map that leads a new visitor to one real thing, then gets out of the way. Its rules are in `stores/firstAction.ts`; the card only draws them.
+
+- One card at a time, in one place: the first order, then its result, then "Or just ask." It is part of the page, not a dialog: no scrim, it never takes the focus, and the map, list and panel stay usable around it.
+- Each step does the real thing through the normal path (a command through the commands store, Go to through the panel's own map pick, the chat with a request in its box, unsent). It never accepts, skips or hides a notice.
+- One primary button. The × is labelled ("Not now", then "Close") and ends the sequence for good: no timer, and it never comes back by itself. A lasting guide (Try this) stays in the header.
+- The result is said once, in one `role="status"` line, with a `StatusChip`. A refusal or a timeout says why, in the same line.
+- Under 1000 px it keeps only its title, the outcome and the buttons, full width, with 44 px targets, so the selected drone stays in view above it. It has no animation.
+- It steps aside while a map pick runs, and hides while the chat is open.
 
 ## 4. A pattern the skill does not cover
 

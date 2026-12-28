@@ -5,6 +5,7 @@ import { commandFaketory, missionFaketory } from "../../tests/faketories";
 import { useCommandsStore } from "../stores/commands";
 import { useConnectionStore } from "../stores/connection";
 import { useMapPickStore } from "../stores/mapPick";
+import { useSelectionStore } from "../stores/selection";
 import { useMissionsStore } from "../stores/missions";
 import { worker } from "../../tests/worker";
 import { renderComponent } from "../../tests/render";
@@ -351,6 +352,20 @@ describe("CommandForm", () => {
     await expect.element(quick("Return home")).toHaveAttribute("aria-pressed", "false");
     await userEvent.click(quick("Go to…"));
     await expect.element(field("Latitude (deg)")).toBeInTheDocument();
+  });
+
+  it("opens Go to with map pick when another part of the page asked for it for this drone", async () => {
+    // Asked before the form is there, as when the first-action card selects the drone and asks at once.
+    const asked = { install: () => void (useSelectionStore().goToRequest = "d1") };
+    const view = await renderComponent(CommandForm, {
+      props: { droneId: "d1", linkLost: false, liveState: liveStateFaketory.build({ flight_state: "FLYING" }) },
+      user: { role: "dispatcher" },
+      plugins: [asked],
+    });
+
+    await expect.element(quick("Go to…")).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(() => useMapPickStore(view.pinia).active).toBe(true);
+    expect(useSelectionStore(view.pinia).goToRequest).toBeNull();
   });
 
   it("keeps the other commands in More commands, and shows which one Send will send", async () => {

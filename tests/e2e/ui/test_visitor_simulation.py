@@ -98,6 +98,15 @@ class TestVisitorSimulation:
         visitor.wait_until_patrolling(courier_id)
         courier = fleet_page.fleet_list.row(courier_id)
         expect(courier.locators.flight_state).to_have_attribute("data-state", FLIGHT_STATE)
+        # The first order, from the card a new visitor sees on the map: a patrolling drone
+        # accepts Return home, which ends its patrol.
+        fleet_page.first_action.send_home()
+        expect(fleet_page.first_action.status.locators.text).to_have_attribute(
+            "data-state", "ACKED"
+        )
+        history = visitor.api.drones.commands(courier_id).data.items
+        (sent,) = [command for command in history if command.mission_id is None]
+        assert (sent.type, sent.status) == ("RETURN_HOME", CommandStatus.ACKED)
 
     def test_restart_replaces_the_fleet_and_delivers_live_updates_for_the_new_drone(
         self, skyhaul: UiSkyhaul, visit: Visit

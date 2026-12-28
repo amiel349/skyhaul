@@ -13,6 +13,7 @@ from tests.e2e.ui.infra.panels.command_form import CommandForm
 from tests.e2e.ui.infra.panels.command_log import CommandLog
 from tests.e2e.ui.infra.panels.copilot import CopilotPanel
 from tests.e2e.ui.infra.panels.drone_panel import DronePanel
+from tests.e2e.ui.infra.panels.first_action import FirstActionCard
 from tests.e2e.ui.infra.panels.fleet_list import FleetListPanel
 from tests.e2e.ui.infra.panels.fleet_map import FleetMapPanel
 from tests.e2e.ui.infra.panels.missions import MissionsPanel
@@ -77,6 +78,11 @@ class FleetPageLocators:
         return self._page.get_by_role("group", name="Your simulation", exact=True)
 
     @property
+    def first_action(self) -> Locator:
+        """A new visitor's one-time card at the foot of the map."""
+        return self._page.get_by_test_id("first-action")
+
+    @property
     def command_log(self) -> Locator:
         return self._page.get_by_role("region", name="Command log")
 
@@ -120,6 +126,7 @@ class FleetPage(BasePage):
             stop_dialog=self._dialog("Stop the simulation?"),
         )
         self.command_log = CommandLog(self.locators.command_log)
+        self.first_action = FirstActionCard(self.locators.first_action)
         self.copilot = CopilotPanel(
             self.locators.dialog("Ask SkyhaulAI"), launcher=self.locators.ask_skyhaul
         )

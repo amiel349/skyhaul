@@ -337,6 +337,17 @@ async function submit(confirmed = false): Promise<void> {
     sending.value = false;
   }
 }
+
+// Go to… from the first-action card: the same as choosing it here.
+watch(
+  () => selection.goToRequest,
+  (droneId) => {
+    if (droneId === null || droneId !== props.droneId || props.abortMission) return;
+    selection.goToRequest = null;
+    void pickQuick("GOTO");
+  },
+  { immediate: true },
+);
 </script>
 
 <template>

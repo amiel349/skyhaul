@@ -549,6 +549,22 @@ describe("FleetView", () => {
     await expect.element(page.getByRole("group", { name: "Pick on map" })).toBeInTheDocument();
   });
 
+  it("puts a new visitor's first-order card at the foot of the map, and steps it aside for a map pick", async () => {
+    const run = sandboxFaketory.build({ drone_count: 2 });
+    fakeDb.sandbox.enable(run);
+    fakeDb.drones.add(...run.drone_ids.map((id) => droneFaketory.build({ id, name: `Sandbox drone ${id.slice(-1)}` })));
+    const { pinia, router } = await renderComponent(FleetView, { route: "/", user: { role: "visitor" } });
+
+    const card = page.getByRole("region", { name: "Your drones are flying. Give your first order." });
+    await expect.element(card).toBeVisible();
+    await expect.poll(() => router.currentRoute.value.path).toBe(`/drones/${run.drone_ids[0]}`);
+    const box = card.element().getBoundingClientRect();
+    const map = page.getByRole("region", { name: "Fleet map" }).element().getBoundingClientRect();
+    expect([box.left >= map.left, box.right <= map.right, box.bottom <= map.bottom, box.top > map.top]).toEqual([true, true, true, true]);
+    useMapPickStore(pinia).start();
+    await expect.element(card).not.toBeInTheDocument();
+  });
+
   it("shows an admin their simulation beside the normal fleet, and never starts one", async () => {
     fakeDb.sandbox.enable();
     fakeDb.drones.add(droneFaketory.build({ id: "fleet-d001", name: "Courier" }));
