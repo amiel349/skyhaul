@@ -213,6 +213,7 @@ describe("MissionPlanner", () => {
 
       await expect.element(page.getByText("For Bravo")).toBeVisible();
       expect(selection.selectedId).toBe("d2");
+      expect(selection.centreRequest).toEqual({ id: "d2" });
       await expect.element(page.getByRole("heading", { name: "New mission" })).toHaveFocus();
     });
 

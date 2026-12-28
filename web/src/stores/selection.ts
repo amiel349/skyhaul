@@ -83,6 +83,12 @@ export const useSelectionStore = defineStore("selection", () => {
     missionDrafts.clear();
   }
 
+  // A request the planner never took (the fleet was still loading) ends when the dispatcher leaves the
+  // Missions tab: opening it by hand later must not take the focus.
+  watch(inspector, (tab) => {
+    if (tab !== "missions") plannerFocus.value = false;
+  });
+
   // A selected drone that is removed is deselected. One that only loses its position stays selected.
   watch(
     () => fleet.list,

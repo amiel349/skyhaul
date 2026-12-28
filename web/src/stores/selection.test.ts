@@ -25,6 +25,17 @@ describe("selection store", () => {
     expect(selection.notice).toBe("Drone d1 was removed");
   });
 
+  it("drops a New mission focus request when the dispatcher leaves the Missions tab", async () => {
+    const selection = useSelectionStore();
+    selection.inspector = "missions";
+    await nextTick();
+    selection.plannerFocus = true;
+
+    selection.inspector = "drone";
+
+    await vi.waitFor(() => expect(selection.plannerFocus).toBe(false));
+  });
+
   it("keeps Follow only for the drone it was turned on for", () => {
     const fleet = useFleetStore();
     const selection = useSelectionStore();

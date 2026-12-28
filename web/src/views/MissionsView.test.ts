@@ -1,6 +1,6 @@
 import { page, userEvent } from "vitest/browser";
 import { THEMES, axeViolations, useTheme } from "../../tests/axe";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { droneFaketory, liveStateFaketory, missionFaketory } from "../../tests/faketories";
 import { fake, fakeSocket } from "../../tests/fake-socket";
 import { fakeDb } from "../../tests/fake-db";
@@ -92,8 +92,8 @@ describe("MissionsView", () => {
 
     const link = page.getByRole("link", { name: "Roof delivery" });
     const probe = document.body.appendChild(Object.assign(document.createElement("span"), { style: "color: var(--link)" }));
+    onTestFinished(() => probe.remove());
     await expect.element(link).toHaveStyle({ color: getComputedStyle(probe).color });
-    probe.remove();
   });
 
   it("says Created for a plan and Started for a live mission in the When column", async () => {
