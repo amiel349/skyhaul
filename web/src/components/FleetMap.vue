@@ -127,6 +127,20 @@ let placementLayer: L.LayerGroup | null = null;
 let trailLayer: ReturnType<typeof createTrailLayer> | null = null;
 let homeLayer: ReturnType<typeof createHomeLayer> | null = null;
 let routeLayer: ReturnType<typeof createRouteLayer> | null = null;
+// The casts: L.Canvas.extend is typed as a plain Class, and @types/leaflet leaves out Leaflet 1.9's own
+// _redraw and _redrawRequest. The new test in FleetMap.test.ts fails if a Leaflet upgrade renames them.
+type CanvasInternals = { _redrawRequest?: number | null; _redraw(): void };
+const leafletRedraw = (L.Canvas.prototype as unknown as CanvasInternals)._redraw;
+/** Leaflet 1.9's canvas, except that a redraw also cancels the frame it had queued (issue 425). Leaflet's own redraws
+ * at once on a moveend and only forgets that frame, so removing the map cannot cancel it, and it then draws on a
+ * canvas the removal took away. With nothing forgotten, the removal cancels whatever is still queued. */
+const CleanCanvas = L.Canvas.extend({
+  _redraw(this: CanvasInternals): void {
+    if (this._redrawRequest) L.Util.cancelAnimFrame(this._redrawRequest);
+    leafletRedraw.call(this);
+  },
+}) as unknown as new (options?: L.RendererOptions) => L.Canvas;
+const canvas = (options?: L.RendererOptions): L.Canvas => new CleanCanvas(options);
 /**
  * The map opens on the demo area and keeps fitting it while its box settles (fonts, saved panel
  * sizes, the window) until the dispatcher takes over: a drag, a zoom, a click or Follow. Fitting only
@@ -310,11 +324,11 @@ function createOverlayLayers(target: L.Map): void {
   pane("route", 397);
   pane("selected-lines", 398);
   pane("selected-points", 410);
-  routeLayer = createRouteLayer(target, L.canvas({ pane: "route" }));
-  const lineRenderer = L.canvas({ pane: "trails" });
+  routeLayer = createRouteLayer(target, canvas({ pane: "route" }));
+  const lineRenderer = canvas({ pane: "trails" });
   trailLayer = createTrailLayer(target, lineRenderer);
   homeLayer = createHomeLayer(target, "homes");
-  const selectedLineRenderer = L.canvas({ pane: "selected-lines" });
+  const selectedLineRenderer = canvas({ pane: "selected-lines" });
   homePoint = createSelectedPoint(target, selectedLineRenderer);
   draftPoint = createSelectedPoint(target, selectedLineRenderer);
   flightPoint = createSelectedPoint(target, selectedLineRenderer);
@@ -405,7 +419,7 @@ onMounted(() => {
   const savedView = selection.viewport;
   userMoved = savedView !== null;
   map = L.map(container.value, {
-    renderer: L.canvas(),
+    renderer: canvas(),
     center: savedView ? [savedView.lat, savedView.lon] : [area.center.lat, area.center.lon],
     zoom: savedView?.zoom ?? 13,
     attributionControl: false,
