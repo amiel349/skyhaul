@@ -90,31 +90,24 @@ describe("AppHeader", () => {
     await expect.element(page.getByRole("status")).toHaveTextContent("Reconnecting…");
   });
 
-  // At 1280 px, where the feedback button and the launcher show their labels again.
-  it("keeps the account menu on screen at 1280 px, with the long offline notice showing", async () => {
-    const width = 1280;
+  // Issue 245: with a running simulation and the feed offline, its longest state (nothing is connected in a
+  // component test). 1100 px is where the labels drop least, 1280 px where the launcher and feedback show theirs.
+  const LINKS = ["Map", "Fleet", "Missions", "Alerts"];
+  it.each(
+    (["visitor", "viewer", "dispatcher", "admin"] as const).flatMap((role) => [1100, 1280].map((width) => [role, width] as const)),
+  )("keeps a %s's header and account menu inside %i px, every link showing", async (role, width) => {
     await page.viewport(width, 800);
+    await renderWithSimulation(role);
 
-    await renderWithSimulation("visitor");
-
-    // Nothing is connected in a component test, so the badge says "Offline, data may be stale": its longest text.
-    await expect.element(page.getByText("Offline, data may be stale")).toBeVisible();
-    await expect.element(page.getByRole("button", { name: "Notifications", exact: true })).toBeVisible();
-    const account = page.getByRole("button", { name: /^Account menu for / });
-    expect(account.element().getBoundingClientRect().right).toBeLessThanOrEqual(width);
-  });
-
-  // Issue 245: the admin has the most links, with a running simulation and the long offline notice.
-  it("fits the admin's header with every link into 1100 px", async () => {
-    await page.viewport(1100, 800);
-    await renderWithSimulation("admin");
-    for (const name of ["Map", "Fleet", "Missions", "Alerts", "Logs", "Feedback"]) {
+    for (const name of role === "admin" ? [...LINKS, "Logs", "Feedback"] : LINKS) {
       await expect.element(page.getByRole("link", { name, exact: true })).toBeVisible();
     }
-    await expect.element(page.getByText("Offline, data may be stale")).toBeVisible();
-
+    await expect.element(page.getByTestId("connection-badge")).toHaveTextContent("Offline, data may be stale");
+    await expect.element(page.getByRole("button", { name: "Notifications", exact: true })).toBeVisible();
     const header = page.getByRole("banner").element();
+    const account = page.getByRole("button", { name: /^Account menu for / }).element();
     expect(header.scrollWidth).toBeLessThanOrEqual(header.clientWidth);
+    expect(account.getBoundingClientRect().right).toBeLessThanOrEqual(width);
   });
 
   it("keeps one 52 px row at 390 px: the links fold, and the launcher keeps its name as an icon of 44 px", async () => {

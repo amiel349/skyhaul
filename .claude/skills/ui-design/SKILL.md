@@ -43,7 +43,7 @@ A feature composes these. It does not style its own buttons, chips, times, menus
 - A disabled control that has a reason uses `<AppButton disabled reason="...">` (`aria-disabled`, still focusable), never a native `disabled` that hides the reason from the keyboard. Every disabled action says why, in a tooltip or inline at the point of action.
 - Status is a word, a dot and a tint, never colour alone. The enum stays in `data-state` (E2E and tools read it), the word is sentence case: "Flying", "Link lost". Plain status text (the fleet row's flight state) has `data-state` too.
 - Times are relative with the exact UTC and local time in the tooltip: `<RelTime :iso="..." />`. `formatTimestamp(` in a template is only for `RelTime` and the Logs "Exact time" mode (`pnpm check:tests` fails otherwise).
-- Icon-only control: `IconButton` with a `label`. Under 1100 px a labelled button may drop its text and keep the same accessible name, a tooltip and a 44 px touch target. In the header, Ask SkyhaulAI and Send feedback already drop it under 1280 px: between 1100 and 1279 px an admin's links leave no room for them (issue 245).
+- Icon-only control: `IconButton` with a `label`. Under 1100 px a labelled button may drop its text and keep the same accessible name, a tooltip and a 44 px touch target. In the header, Ask SkyhaulAI and Send feedback already drop it under 1280 px, and the offline chip says only "Offline" and the age under 1440 px, with the whole sentence in its text and a tooltip on focus: an admin's six links leave no room for more (issue 245).
 
 ## 3. Tokens (`web/src/styles/global.css`)
 
