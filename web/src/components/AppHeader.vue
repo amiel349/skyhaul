@@ -114,9 +114,11 @@ defineExpose({
 .launcher.btn:hover:not(:disabled) {
   background: var(--tint-accent);
 }
-/* Under 1100 px the launcher drops its text; the same element keeps its name, a tooltip and a 44 px target.
-   Pure CSS, so a focused launcher keeps the focus when the window crosses 1100 px. */
-@media (max-width: 1099px) {
+/* Under 1280 px the launcher drops its text, like Send feedback: between 1100 and 1279 px an admin's six links,
+   the simulation menu and the long offline notice leave no room for it (issue 245). The same element keeps its
+   name, a tooltip and a 44 px target. Pure CSS, so a focused launcher keeps the focus when the window crosses
+   1280 px. */
+@media (max-width: 1279px) {
   .launcher.btn {
     width: 44px;
     height: 44px;
@@ -131,7 +133,7 @@ defineExpose({
   }
 }
 /* Wide, the label says it already: no tooltip. */
-@media (min-width: 1100px) {
+@media (min-width: 1280px) {
   .launcher-tip :deep(.tip) {
     display: none !important;
   }

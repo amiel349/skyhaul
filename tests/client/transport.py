@@ -103,6 +103,8 @@ class ProbeAnswer:
     sent_request_id: str
     security_policy: str
     """The ``Content-Security-Policy`` the server returned, empty without one."""
+    transport_security: str = ""
+    """The ``Strict-Transport-Security`` the server returned, empty without one."""
     issued_cookies: frozenset[str] = frozenset()
     """The names of the cookies the answer set with a value: names only, never a value."""
     fields: tuple[str, ...] = ()
@@ -312,6 +314,7 @@ class HttpTransport:
             header_request_id=response.headers.get(CORRELATION_HEADER, ""),
             sent_request_id=correlation_id,
             security_policy=response.headers.get("content-security-policy", ""),
+            transport_security=response.headers.get("strict-transport-security", ""),
             issued_cookies=_issued(response),
             fields=_field_names(fields.get("fields"), self._log),
             mentioned=frozenset(value for value in watch if value in response.text),
