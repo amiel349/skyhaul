@@ -91,7 +91,7 @@ defineExpose({
   flex: none;
   align-items: center;
   gap: var(--space-3);
-  height: 52px;
+  height: var(--topbar-h);
   padding: 0 var(--space-4);
   background: var(--panel);
   border-bottom: 1px solid var(--line);

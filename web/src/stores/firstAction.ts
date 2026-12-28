@@ -133,6 +133,7 @@ export const useFirstActionStore = defineStore("firstAction", () => {
   function end(): void {
     ended.value = true;
     sendError.value = null;
+    selection.goToRequest = null; // a Go to the panel never took must not start by itself later
   }
 
   /** Send the selected drone home: the card's first order. */

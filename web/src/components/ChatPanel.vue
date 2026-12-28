@@ -461,6 +461,19 @@ watch(
   overflow: hidden;
   overflow-wrap: anywhere;
 }
+/* A phone's page is stacked and much longer than the screen, so a drawer as tall as the page would put the
+   message box below the screen. Under 1000 px it sticks under the header instead, exactly one visible
+   screen tall; the negative margin keeps it over the page rather than pushing the page down. */
+@media (max-width: 1000px) {
+  .drawer {
+    position: sticky;
+    top: var(--topbar-h);
+    bottom: auto;
+    align-self: flex-end;
+    height: calc(100dvh - var(--topbar-h));
+    margin-bottom: calc(var(--topbar-h) - 100dvh);
+  }
+}
 .drawer[open] {
   display: flex;
   flex-direction: column;

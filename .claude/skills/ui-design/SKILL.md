@@ -71,7 +71,8 @@ Both themes, WCAG AA. Component CSS uses `var(--token)` for colour, radius and f
 
 A card at the foot of the map that leads a new visitor to one real thing, then gets out of the way. Its rules are in `stores/firstAction.ts`; the card only draws them.
 
-- One card at a time, in one place: the first order, then its result, then "Or just ask." It is part of the page, not a dialog: no scrim, it never takes the focus, and the map, list and panel stay usable around it.
+- One card at a time, in one place: the first order, then its result, then "Or just ask." It is part of the page, not a dialog: no scrim, it never takes the focus when it appears, and the map, list and panel stay usable around it.
+- After the visitor's own press it keeps their place: the new heading (`tabindex="-1"`) when the pressed button goes away, the map after Close, the pick bar's Cancel after Go to. A result that arrives by itself moves no focus.
 - Each step does the real thing through the normal path (a command through the commands store, Go to through the panel's own map pick, the chat with a request in its box, unsent). It never accepts, skips or hides a notice.
 - One primary button. The × is labelled ("Not now", then "Close") and ends the sequence for good: no timer, and it never comes back by itself. A lasting guide (Try this) stays in the header.
 - The result is said once, in one `role="status"` line, with a `StatusChip`. A refusal or a timeout says why, in the same line.

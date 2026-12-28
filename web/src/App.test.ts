@@ -315,6 +315,29 @@ describe("App", () => {
     await expect.element(page.getByRole("textbox", { name: "Message" })).toHaveFocus();
   });
 
+  it("fits the chat drawer on a phone's screen under the header, with its message box in view, at the top of the page or scrolled down", async () => {
+    onTestFinished(() => page.viewport(1280, 800));
+    await page.viewport(390, 664);
+    const run = sandboxFaketory.build();
+    fakeDb.sandbox.enable(run);
+    fakeDb.drones.add(...run.drone_ids.map((id, i) => droneFaketory.build({ id, name: `Sandbox drone ${i + 1}` })));
+    await renderApp("/", "visitor");
+    await expect.element(page.getByText("Sandbox drone 5").first()).toBeInTheDocument();
+    const header = page.getByRole("banner").element().getBoundingClientRect();
+
+    for (const scroll of [0, document.documentElement.scrollHeight]) {
+      window.scrollTo(0, scroll);
+      await userEvent.click(launcher());
+      await expect.element(page.getByRole("textbox", { name: "Message" })).toHaveFocus();
+
+      const box = drawer().element().getBoundingClientRect();
+      const message = page.getByRole("textbox", { name: "Message" }).element().getBoundingClientRect();
+      expect([box.top >= header.bottom - 1, box.bottom <= window.innerHeight + 1, message.bottom <= window.innerHeight]).toEqual([true, true, true]);
+      await userEvent.click(drawer().getByRole("button", { name: "Close chat" }));
+      await expect.element(drawer()).not.toBeInTheDocument();
+    }
+  });
+
   it("returns keyboard focus to the launcher after Escape", async () => {
     fakeDb.sandbox.enable(sandboxFaketory.build());
     await renderApp("/missions", "visitor");

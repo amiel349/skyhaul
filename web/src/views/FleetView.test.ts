@@ -553,7 +553,8 @@ describe("FleetView", () => {
     const run = sandboxFaketory.build({ drone_count: 2 });
     fakeDb.sandbox.enable(run);
     fakeDb.drones.add(...run.drone_ids.map((id) => droneFaketory.build({ id, name: `Sandbox drone ${id.slice(-1)}` })));
-    const { pinia, router } = await renderComponent(FleetView, { route: "/", user: { role: "visitor" } });
+    const view = await renderComponent(FleetView, { route: "/", user: { role: "visitor" } });
+    const { pinia, router } = view;
 
     const card = page.getByRole("region", { name: "Your drones are flying. Give your first order." });
     await expect.element(card).toBeVisible();
@@ -563,6 +564,38 @@ describe("FleetView", () => {
     expect([box.left >= map.left, box.right <= map.right, box.bottom <= map.bottom, box.top > map.top]).toEqual([true, true, true, true]);
     useMapPickStore(pinia).start();
     await expect.element(card).not.toBeInTheDocument();
+    useSelectionStore(pinia).goToRequest = run.drone_ids[0]!; // one that no form took
+    view.unmount();
+    expect(useSelectionStore(pinia).goToRequest).toBeNull();
+  });
+
+  async function renderFirstAction() {
+    const run = sandboxFaketory.build({ drone_count: 2 });
+    fakeDb.sandbox.enable(run);
+    fakeDb.drones.add(...run.drone_ids.map((id, i) => droneFaketory.build({ id, name: `Sandbox drone ${i + 1}` })));
+    await renderComponent(FleetView, { route: "/", user: { role: "visitor" } });
+    const card = page.getByTestId("first-action");
+    await expect.element(card).toBeVisible();
+    return card;
+  }
+
+  it("keeps the keyboard on the map after the first-action card is closed", async () => {
+    const card = await renderFirstAction();
+    (card.getByRole("button", { name: "Not now" }).element() as HTMLElement).focus();
+
+    await userEvent.keyboard("{Enter}");
+
+    await expect.element(card).not.toBeInTheDocument();
+    await expect.element(page.getByRole("region", { name: "Fleet map" })).toHaveFocus();
+  });
+
+  it("puts the keyboard on the pick bar's Cancel after Go to on the first-action card", async () => {
+    const card = await renderFirstAction();
+    (card.getByRole("button", { name: "Go to… a point on the map" }).element() as HTMLElement).focus();
+
+    await userEvent.keyboard("{Enter}");
+
+    await expect.element(page.getByRole("group", { name: "Pick on map" }).getByRole("button", { name: "Cancel" })).toHaveFocus();
   });
 
   it("shows an admin their simulation beside the normal fleet, and never starts one", async () => {

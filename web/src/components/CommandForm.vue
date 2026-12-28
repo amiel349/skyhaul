@@ -344,7 +344,10 @@ watch(
   (droneId) => {
     if (droneId === null || droneId !== props.droneId || props.abortMission) return;
     selection.goToRequest = null;
-    void pickQuick("GOTO");
+    void pickQuick("GOTO").then(() => {
+      // The card that asked is hidden by the pick: the keyboard goes to the pick bar's Cancel.
+      if (mapPick.active) mapPick.focusCancel = true;
+    });
   },
   { immediate: true },
 );

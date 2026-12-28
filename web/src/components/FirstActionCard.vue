@@ -1,8 +1,10 @@
 <script setup lang="ts">
 // The first-action card at the foot of the map (issue 431): the first order, its result, then "Or just ask".
 // One card at a time; what it shows is the firstAction store's. It is part of the page, not a dialog: it never
-// takes the focus, and the map, the list and the panel stay usable around it.
-import { computed } from "vue";
+// takes the focus when it appears, and the map, the list and the panel stay usable around it. After the visitor's
+// own press it keeps their place: the new heading when the pressed button goes away, the map after Close (the
+// page does that), the pick bar's Cancel after Go to (the map pick does that).
+import { computed, nextTick, useTemplateRef, watch } from "vue";
 import { blockedReason } from "../commands/availability";
 import { COMMAND_STATUS_LABEL, commandLabel, commandOutcome } from "../commands/outcome";
 import { STATUS_TONE } from "../logs/view";
@@ -16,6 +18,7 @@ import AppIcon from "./AppIcon.vue";
 import IconButton from "./IconButton.vue";
 import StatusChip from "./StatusChip.vue";
 
+const emit = defineEmits<{ closed: [] }>();
 const first = useFirstActionStore();
 const fleet = useFleetStore();
 const selection = useSelectionStore();
@@ -57,13 +60,44 @@ function goTo(): void {
   const id = selection.selectedId ?? latest.value?.drone_id ?? null;
   if (id === null) return;
   if (selection.selectedId !== id) selection.select(id);
+  selection.inspector = "drone"; // the Drone tab's command form takes the request
   selection.goToRequest = id;
+}
+
+function close(): void {
+  emit("closed");
+  first.end();
+}
+
+// Which buttons the card shows. When they change under a focused button, the focus would fall to the page.
+const root = useTemplateRef<HTMLElement>("root");
+const heading = useTemplateRef<HTMLElement>("heading");
+const shown = computed(() => `${first.visible}:${offersOrder.value}`);
+let pressed = false;
+let held: Element | null = null;
+watch(shown, () => {
+  held = root.value?.contains(document.activeElement) ? document.activeElement : null;
+}, { flush: "pre" });
+watch(shown, () => {
+  // After the visitor's press, or when the focused button went away; a result that arrives while the focus
+  // is elsewhere moves nothing.
+  if (pressed || (held !== null && !held.isConnected)) heading.value?.focus();
+  pressed = false;
+  held = null;
+}, { flush: "post" });
+
+async function sendHome(droneId: string): Promise<void> {
+  pressed = true;
+  await first.sendHome(droneId);
+  await nextTick();
+  pressed = false; // not sent: the button stays, and so does the focus
 }
 </script>
 
 <template>
   <section
     v-if="first.visible"
+    ref="root"
     class="card"
     :class="{ done: first.visible === 'result' && latest?.status === 'ACKED' }"
     :aria-labelledby="`first-action-${first.visible}`"
@@ -74,12 +108,16 @@ function goTo(): void {
       <h2
         v-if="first.visible === 'order'"
         id="first-action-order"
+        ref="heading"
+        tabindex="-1"
       >
         Your drones are flying. Give your first order.
       </h2>
       <h2
         v-else-if="first.visible === 'result' && latest"
         id="first-action-result"
+        ref="heading"
+        tabindex="-1"
         class="result"
       >
         <span>{{ latestDrone }}: {{ commandLabel(latest.type) }}</span>
@@ -93,6 +131,8 @@ function goTo(): void {
       <h2
         v-else-if="first.visible === 'chat'"
         id="first-action-chat"
+        ref="heading"
+        tabindex="-1"
       >
         Or just ask.
       </h2>
@@ -100,7 +140,7 @@ function goTo(): void {
         icon="close"
         :label="first.visible === 'order' ? 'Not now' : 'Close'"
         data-testid="first-action-close"
-        @click="first.end()"
+        @click="close"
       />
     </div>
 
@@ -139,7 +179,7 @@ function goTo(): void {
           :disabled="Boolean(homeReason)"
           :reason="homeReason ?? undefined"
           data-testid="first-action-send-home"
-          @click="selected && void first.sendHome(selected.id)"
+          @click="selected && void sendHome(selected.id)"
         >
           <template #icon>
             <AppIcon name="home" />
@@ -219,6 +259,7 @@ function goTo(): void {
 }
 h2 {
   flex: 1;
+  outline-offset: 2px;
   margin: 0;
   font-size: var(--text-lg);
   font-weight: 600;

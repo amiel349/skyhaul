@@ -43,6 +43,8 @@
   --space-3: 12px;
   --space-4: 16px;
   --space-5: 24px;
+  /* The app header's height: the phone chat drawer sits right under it. */
+  --topbar-h: 52px;
   --text-xs: 12px;
   --text-sm: 13px;
   --text-md: 14px;

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import AlertList from "../components/AlertList.vue";
 import AppButton from "../components/AppButton.vue";
@@ -70,6 +70,11 @@ const SIDES: SegmentOption<"drone" | "missions">[] = [
 const firstAction = useFirstActionStore();
 // The first-action card sits at the foot of the map; a map pick (its own Go to included) has the map to itself.
 const showFirstAction = computed(() => firstAction.visible !== null && !mapPick.active);
+/** After the card is closed, the keyboard stays where the card was: on the map. */
+async function focusMap(): Promise<void> {
+  await nextTick();
+  mapColumn.value?.querySelector<HTMLElement>("[data-testid='fleet-map']")?.focus();
+}
 const showWelcome = computed(() => auth.isVisitor && sandbox.screen === "welcome" && !mapPick.placing);
 
 // The URL and the selection follow each other: /drones/:id selects, selecting updates the URL.
@@ -147,6 +152,7 @@ watch(
 // Leaving the page (logout already did it too) must not keep a socket open, a poll running or pick mode on.
 onBeforeUnmount(() => {
   firstAction.onMap = false;
+  selection.goToRequest = null; // a Go to that no form took must not start on the next visit
   // A New mission request the planner never took (the fleet had not loaded) must not take the focus later.
   selection.plannerFocus = false;
   if (!auth.token) return;
@@ -189,7 +195,7 @@ onBeforeUnmount(() => {
           v-if="showFirstAction"
           class="first-action"
         >
-          <FirstActionCard />
+          <FirstActionCard @closed="focusMap" />
         </div>
         <PanelSplitter
           :model-value="mapHeight"

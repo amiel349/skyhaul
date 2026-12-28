@@ -53,11 +53,13 @@ describe("FirstActionCard", () => {
     }
   });
 
-  it("sends the selected drone home, or hands Go to to the drone panel", async () => {
+  it("sends the selected drone home, or hands Go to to the drone panel on its Drone tab", async () => {
     const view = await renderCard();
+    const selection = useSelectionStore(view.pinia);
+    selection.inspector = "missions";
 
     await userEvent.click(button("Go to… a point on the map"));
-    expect(useSelectionStore(view.pinia).goToRequest).toBe(FIRST);
+    expect([selection.goToRequest, selection.inspector]).toEqual([FIRST, "drone"]);
     await userEvent.click(button(`Send ${NAME} home`));
 
     await expect.poll(() => fakeDb.commands.requests).toHaveLength(1);
@@ -78,6 +80,28 @@ describe("FirstActionCard", () => {
     await userEvent.click(button("Ask SkyhaulAI"));
     expect(useChatStore(view.pinia).drawerOpen).toBe(true);
     await expect.element(card()).not.toBeInTheDocument();
+  });
+
+  it("keeps the keyboard on the card after Send home: the result heading takes the focus", async () => {
+    await renderCard();
+    (button(`Send ${NAME} home`).element() as HTMLElement).focus();
+
+    await userEvent.keyboard("{Enter}");
+
+    await expect.element(card()).toHaveAttribute("data-stage", "result");
+    await expect.element(card().getByRole("heading")).toHaveFocus();
+  });
+
+  it("moves no focus when a result or the next card arrives by itself", async () => {
+    await renderCard();
+    const before = document.activeElement;
+
+    fakeSocket.push("command.updated", reply("ACKED")); // sent from the drone panel or the chat
+    await expect.element(card()).toHaveAttribute("data-stage", "result");
+    fakeSocket.push("command.updated", reply("ACKED", { id: "cmd-2", drone_id: SECOND }));
+    await expect.element(card()).toHaveAttribute("data-stage", "chat");
+
+    expect(document.activeElement).toBe(before);
   });
 
   it("shows why a command did not go through, and offers the order again", async () => {

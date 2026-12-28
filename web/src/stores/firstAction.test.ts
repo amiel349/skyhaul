@@ -63,6 +63,9 @@ describe("first-action sequence", () => {
     const staff = load(userFaketory.build({ role: "dispatcher" }));
     await running();
     expect(staff.first.stage).toBeNull();
+    const admin = load(userFaketory.build({ role: "admin" })); // with a sandbox of their own
+    await running();
+    expect(admin.first.stage).toBeNull();
 
     const visit = load();
     await running();
@@ -143,7 +146,9 @@ describe("first-action sequence", () => {
   it("ends for good when a card is closed, and opens the chat with an example unsent", async () => {
     const closed = load();
     await running();
+    closed.selection.goToRequest = FIRST; // a Go to the drone panel never took
     closed.first.end();
+    expect(closed.selection.goToRequest).toBeNull();
     expect(closed.first.stage).toBeNull();
     closed.commands.applyUpdate(sent({ status: "ACKED" }));
     closed.commands.applyUpdate(sent({ status: "ACKED" }));
