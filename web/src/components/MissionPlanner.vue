@@ -2,7 +2,7 @@
 // Plan a mission for the selected drone: stops from clicks on the map or typed in as compact numbered
 // rows, then "Save plan" or "Save and launch". The limits are the contract's, the same as for GOTO
 // (commands/payload.ts). What each save does is in an info tooltip on its button, not in a paragraph.
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import type { Mission, Waypoint } from "../api/types";
 import { missionBlockedReason } from "../commands/availability";
 import { parsePoint, validatePayload, type FieldName } from "../commands/payload";
@@ -13,6 +13,7 @@ import { useMissionsStore } from "../stores/missions";
 import { useSelectionStore } from "../stores/selection";
 import AppButton from "./AppButton.vue";
 import AppIcon from "./AppIcon.vue";
+import AppSelect from "./AppSelect.vue";
 import AppTooltip from "./AppTooltip.vue";
 import ConfirmDialog from "./ConfirmDialog.vue";
 import IconButton from "./IconButton.vue";
@@ -199,6 +200,38 @@ function confirmReplace(): void {
   replacing.value = null;
   void save(true, true);
 }
+
+// No drone selected: the planner asks for one. Choosing it selects it (the planner comes back for that
+// drone, see MissionPanel's key) and the new planner takes the focus from the picker, which is gone.
+const PICKER_ID = "mission-planner-drone-picker";
+const HEADING_ID = "planner-heading";
+const pickerOptions = computed(() => [
+  { value: "", label: "Choose a drone", disabled: true },
+  ...fleet.list.map((d) => ({ value: d.id, label: d.name })),
+]);
+function choose(id: string): void {
+  selection.plannerFocus = true;
+  selection.select(id, { centre: true });
+}
+
+// Arriving from a New mission link: once the fleet is known, bring the planner into view (on a phone it is
+// below the map and the fleet) and put the keyboard on the picker, or on the heading when a drone is set.
+// The only drone of a fleet is chosen for the dispatcher. Choosing a drone may put a new planner in this
+// one's place (MissionPanel keys it by drone), so the target is found by its id after the render.
+watch(
+  () => [selection.plannerFocus, fleet.loaded.done || fleet.loaded.failed] as const,
+  async ([wanted, known]) => {
+    if (!wanted || !known) return;
+    const [only, ...others] = fleet.list;
+    if (!drone.value && only && others.length === 0) selection.select(only.id, { centre: true });
+    selection.plannerFocus = false;
+    await nextTick();
+    const target = document.getElementById(PICKER_ID) ?? document.getElementById(HEADING_ID);
+    target?.closest("section")?.scrollIntoView({ block: "start" });
+    target?.focus({ preventScroll: true });
+  },
+  { immediate: true },
+);
 </script>
 
 <template>
@@ -207,16 +240,30 @@ function confirmReplace(): void {
     aria-labelledby="planner-heading"
     data-testid="mission-planner"
   >
-    <h3 id="planner-heading">
+    <h3
+      :id="HEADING_ID"
+      tabindex="-1"
+    >
       New mission
     </h3>
-    <p
-      v-if="!drone"
-      class="muted"
-      data-testid="mission-planner-empty"
-    >
-      Select a drone to plan a mission
-    </p>
+    <template v-if="!drone">
+      <AppSelect
+        v-if="fleet.list.length > 0"
+        :id="PICKER_ID"
+        label="Plan for"
+        model-value=""
+        :options="pickerOptions"
+        data-testid="mission-planner-drone-picker"
+        @update:model-value="choose"
+      />
+      <p
+        v-else-if="fleet.loaded.done"
+        class="muted"
+        data-testid="mission-planner-no-drones"
+      >
+        No drones in the fleet to plan for
+      </p>
+    </template>
     <form
       v-else
       class="form"
@@ -468,6 +515,10 @@ function confirmReplace(): void {
 }
 .field {
   gap: var(--space-1);
+}
+/* Scrolled to from New mission: clear of the 52 px sticky app header. */
+.planner {
+  scroll-margin-top: calc(52px + var(--space-3));
 }
 h3 {
   margin: 0;

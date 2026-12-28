@@ -37,6 +37,11 @@ export const useSelectionStore = defineStore("selection", () => {
    * A new object each time, so picking the same drone again centres again; any other selection clears it.
    */
   const centreRequest = shallowRef<{ id: string } | null>(null);
+  /**
+   * A one-time "bring the planner into view and give it the keyboard", set by a New mission link. The
+   * planner takes it and clears it; opening the Missions tab by hand does not set it, so focus stays put.
+   */
+  const plannerFocus = ref(false);
 
   function select(id: string | null, { centre = false }: { centre?: boolean } = {}): void {
     intent++;
@@ -73,6 +78,7 @@ export const useSelectionStore = defineStore("selection", () => {
     select(null);
     viewport.value = null;
     inspector.value = "drone";
+    plannerFocus.value = false;
     commandDrafts.clear();
     missionDrafts.clear();
   }
@@ -93,5 +99,5 @@ export const useSelectionStore = defineStore("selection", () => {
     },
   );
 
-  return { selectedId, follow, centreRequest, viewport, inspector, commandDrafts, missionDrafts, notice, notFoundId, select, setFollow, open, reset };
+  return { selectedId, follow, centreRequest, plannerFocus, viewport, inspector, commandDrafts, missionDrafts, notice, notFoundId, select, setFollow, open, reset };
 });

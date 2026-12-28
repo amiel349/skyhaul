@@ -64,6 +64,38 @@ describe("MissionsView", () => {
     await expect.element(page.getByRole("columnheader", { name: "When" })).toBeInTheDocument();
   });
 
+  it("puts New mission as the primary link button beside the title", async () => {
+    await render();
+
+    const link = page.getByRole("link", { name: "New mission" });
+    await expect.element(link).toHaveAttribute("href", "/?plan=new");
+    const title = page.getByRole("heading", { name: "Missions", level: 1 }).element().getBoundingClientRect();
+    const box = link.element().getBoundingClientRect();
+    expect(box.top).toBeLessThan(title.bottom);
+    expect(box.bottom).toBeGreaterThan(title.top);
+  });
+
+  it("leaves no gap for an empty notice and keeps its live region in the page", async () => {
+    await render();
+
+    const notice = page.getByTestId("missions-page-notice");
+    await expect.element(notice).toHaveAttribute("role", "status");
+    // The header row above it and the table below it are one page gap (12 px) apart, as if it were not there.
+    const header = notice.element().previousElementSibling!.getBoundingClientRect();
+    const table = notice.element().nextElementSibling!.getBoundingClientRect();
+    expect(table.top - header.bottom).toBe(12);
+  });
+
+  it("draws a mission name in the shared link colour", async () => {
+    fakeDb.missions.add(planned(M1, "Roof delivery"));
+    await render();
+
+    const link = page.getByRole("link", { name: "Roof delivery" });
+    const probe = document.body.appendChild(Object.assign(document.createElement("span"), { style: "color: var(--link)" }));
+    await expect.element(link).toHaveStyle({ color: getComputedStyle(probe).color });
+    probe.remove();
+  });
+
   it("says Created for a plan and Started for a live mission in the When column", async () => {
     fakeDb.missions.add(
       planned(M1, "Plan A", { created_at: minutesAgo(30) }),

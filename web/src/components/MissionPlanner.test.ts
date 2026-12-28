@@ -195,6 +195,64 @@ describe("MissionPlanner", () => {
     await expect.element(latitude()).toHaveValue("32.5");
   });
 
+  describe("with no drone selected", () => {
+    /** The planner with Alpha and Bravo in the fleet and none selected; `arriving` is a New mission link. */
+    async function renderUnselected(drones = ["Alpha", "Bravo"], arriving = false) {
+      drones.forEach((name, i) => fakeDb.drones.add(droneFaketory.build({ id: `d${i + 1}`, name })));
+      const { pinia } = await renderComponent(MissionPlanner, { user: { role: "dispatcher" } });
+      useSelectionStore(pinia).plannerFocus = arriving;
+      await useFleetStore(pinia).loadAll();
+      return useSelectionStore(pinia);
+    }
+    const picker = () => page.getByRole("combobox", { name: "Plan for" });
+
+    it("offers the fleet's drones, and choosing one selects it and shows its form", async () => {
+      const selection = await renderUnselected();
+
+      await userEvent.selectOptions(picker(), "Bravo");
+
+      await expect.element(page.getByText("For Bravo")).toBeVisible();
+      expect(selection.selectedId).toBe("d2");
+      await expect.element(page.getByRole("heading", { name: "New mission" })).toHaveFocus();
+    });
+
+    it("chooses the only drone of the fleet for the dispatcher who arrives from New mission", async () => {
+      const selection = await renderUnselected(["Alpha"], true);
+
+      await expect.element(page.getByText("For Alpha")).toBeVisible();
+      expect(selection.selectedId).toBe("d1");
+    });
+
+    it("says in one line that there is no drone to plan for", async () => {
+      await renderUnselected([]);
+
+      await expect.element(page.getByText("No drones in the fleet to plan for")).toBeVisible();
+      await expect.element(picker()).not.toBeInTheDocument();
+    });
+
+    it("takes the keyboard on arrival from New mission", async () => {
+      await renderUnselected(["Alpha", "Bravo"], true);
+
+      await expect.element(picker()).toHaveFocus();
+    });
+
+    it("leaves the keyboard where it was when the Missions tab is opened by hand", async () => {
+      await renderUnselected(["Alpha", "Bravo"], false);
+
+      await expect.element(picker()).toBeVisible();
+      expect(document.activeElement).toBe(document.body);
+    });
+  });
+
+  it("puts the keyboard on its heading on arrival from New mission with a drone selected", async () => {
+    const { pinia } = await renderPlanner();
+
+    useSelectionStore(pinia).plannerFocus = true;
+
+    await expect.element(page.getByRole("heading", { name: "New mission" })).toHaveFocus();
+    await expect.element(page.getByText("For Alpha")).toBeVisible();
+  });
+
   it("asks for a waypoint in one short line that is gone once a stop exists", async () => {
     await renderPlanner();
     await expect.element(page.getByTestId("mission-no-waypoints")).toBeVisible();

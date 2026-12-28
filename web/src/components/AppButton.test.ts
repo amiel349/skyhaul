@@ -25,6 +25,22 @@ describe("AppButton", () => {
     expect((button().element() as HTMLElement).getBoundingClientRect().height).toBe(height);
   });
 
+  it("is a real link drawn like a button when it has a route", async () => {
+    const { router } = await renderComponent(AppButton, {
+      route: "/missions",
+      props: { variant: "primary", to: { name: "fleet", query: { plan: "new" } } },
+      slots: { default: "New mission" },
+      user: { role: "dispatcher" },
+    });
+    const link = page.getByRole("link", { name: "New mission" });
+
+    await expect.element(link).toHaveAttribute("href", "/?plan=new");
+    expect((link.element() as HTMLElement).getBoundingClientRect().height).toBe(32);
+    await expect.element(link).toHaveStyle({ textDecorationLine: "none" });
+    await userEvent.click(link);
+    await expect.poll(() => router.currentRoute.value.name).toBe("fleet");
+  });
+
   it("fires click when pressed with the mouse or the keyboard", async () => {
     const onClick = vi.fn();
     await render({ onClick });
