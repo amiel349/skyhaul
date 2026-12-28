@@ -1,7 +1,8 @@
 import L from "leaflet";
 import { commandFaketory, droneFaketory, droneStateEventFaketory, liveStateFaketory } from "../../tests/faketories";
 import { page, userEvent } from "vitest/browser";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { nextTick } from "vue";
 import area from "../../../contracts/geo/demo-area.v1.json";
 import type { Command } from "../api/types";
 import { useConnectionStore } from "../stores/connection";
@@ -25,11 +26,10 @@ async function renderMap(...drones: ReturnType<typeof droneFaketory.build>[]) {
   // A grid box with a fixed size, so the map card stretches to fill it.
   view.container.style.cssText = "display: grid; grid-template-rows: 1fr; width: 600px; height: 400px";
   await useFleetStore(pinia).loadAll();
-  return { pinia, container: view.container };
+  return { pinia, container: view.container, unmount: view.unmount };
 }
 
-// A pan queues a canvas redraw on the next frames; let it run before the test unmounts the map,
-// or Leaflet redraws a canvas that is already gone.
+// A few frames: for what a pan, a new path or a drag's inertia queues.
 const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
 const settleCanvas = async () => {
   await frame();
@@ -140,7 +140,6 @@ describe("FleetMap", () => {
 
     // The data attributes follow the event on their own; only Leaflet moving the marker moves its label.
     await expect.poll(top).toBeLessThan(before - 5);
-    await settleCanvas();
   });
 
   it("keeps the followed drone centred as it moves", async () => {
@@ -162,7 +161,6 @@ describe("FleetMap", () => {
     const centre = (name: string) => () => Number(fleetMap().element().getAttribute(name));
     await expect.poll(centre("data-center-lat")).toBeCloseTo(32.01, 3);
     await expect.poll(centre("data-center-lon")).toBeCloseTo(34.81, 3);
-    await settleCanvas();
   });
 
   it("turns Follow off when the map is dragged", async () => {
@@ -185,8 +183,7 @@ describe("FleetMap", () => {
     mouse("mousemove", 260, 230, pane);
     await vi.waitFor(() => expect(selection.follow).toBe(false)); // Leaflet fired dragstart
     mouse("mouseup", 260, 230, pane);
-
-    await settleCanvas();
+    await settleCanvas(); // Leaflet's drag inertia pans in a frame it cannot cancel: let it run before the map goes
   });
 
   it("does not re-centre or redraw the followed drone when another drone updates", async () => {
@@ -213,7 +210,6 @@ describe("FleetMap", () => {
     await expect.element(marker("Bravo")).toHaveAttribute("data-lat", "32.2");
     expect(pan).not.toHaveBeenCalled();
     expect(marker("Alpha").element()).toBe(before);
-    await settleCanvas();
   });
 
   it("in pick mode shows the crosshair and the pick bar, and Escape or Cancel leaves it without picking", async () => {
@@ -232,7 +228,6 @@ describe("FleetMap", () => {
     await expect.element(banner).not.toBeInTheDocument();
     expect(pick.picked).toBeNull();
     expect(pick.target).toBeNull();
-    await settleCanvas();
   });
 
   it("draws a named draft target and connects it to the selected drone after a pick", async () => {
@@ -263,7 +258,6 @@ describe("FleetMap", () => {
     useSelectionStore(pinia).select(null);
     await expect.element(label).not.toBeInTheDocument();
     expect(lines.dashed()).toHaveLength(0);
-    await settleCanvas();
   });
 
   it("ignores a click on the map when pick mode is off", async () => {
@@ -278,7 +272,6 @@ describe("FleetMap", () => {
     expect(pick.picked).toBeNull();
     expect(pick.target).toBeNull();
     await expect.element(page.getByText(/^Go to · /)).not.toBeInTheDocument();
-    await settleCanvas();
   });
 
   it("does not pick when the map is dragged, and the map still pans", async () => {
@@ -300,7 +293,7 @@ describe("FleetMap", () => {
     await expect.poll(() => fleetMap().element().getAttribute("data-center-lon")).not.toBe(before);
     expect(pick.picked).toBeNull();
     expect(pick.active).toBe(true);
-    await settleCanvas();
+    await settleCanvas(); // Leaflet's drag inertia pans in a frame it cannot cancel: let it run before the map goes
   });
 
   it("places numbered start points for a new simulation, by click or at the map centre, until all are placed", async () => {
@@ -320,7 +313,6 @@ describe("FleetMap", () => {
     expect(pick.positions).toHaveLength(2);
     expect(pick.positions[0]?.lat).toBeCloseTo(area.center.lat, 2);
     expect(pick.picked).toBeNull();
-    await settleCanvas();
   });
 
   it("refuses a start point outside the demo area, and Escape ends placing on a map opened for it", async () => {
@@ -338,7 +330,6 @@ describe("FleetMap", () => {
 
     await expect.element(pickBar()).not.toBeInTheDocument();
     expect(pick.positions).toEqual([]);
-    await settleCanvas();
   });
 
   it("accepts a click outside the demo area and warns about it", async () => {
@@ -364,7 +355,6 @@ describe("FleetMap", () => {
 
     await expect.element(page.getByText("Outside the demo area, the drone may refuse it")).toBeInTheDocument();
     await expect.element(goto("Drone d1")).toBeInTheDocument();
-    await settleCanvas();
   });
 
   it("pauses Follow while picking and resumes it afterwards", async () => {
@@ -392,7 +382,6 @@ describe("FleetMap", () => {
     expect(selection.follow).toBe(true);
     pick.cancel();
     await vi.waitFor(() => expect(pan).toHaveBeenCalled());
-    await settleCanvas();
   });
 
   it("renders a hostile drone name as text, never as HTML", async () => {
@@ -439,7 +428,6 @@ describe("FleetMap", () => {
     await expect.element(marker("Drone d1")).toHaveAttribute("data-lat", "32.06");
 
     expect(fit.mock.calls.length).toBe(fitsBefore);
-    await settleCanvas();
   });
 
   it("keeps fitting the area while the box settles, so a half-laid-out first size does not stick", async () => {
@@ -456,7 +444,6 @@ describe("FleetMap", () => {
 
     await expect.poll(() => Number(fleetMap().element().getAttribute("data-zoom"))).toBeGreaterThan(small);
     await expect.poll(() => Number(fleetMap().element().getAttribute("data-center-lon"))).toBeCloseTo(area.center.lon, 2);
-    await settleCanvas();
   });
 
   it("re-measures itself when its box changes size", async () => {
@@ -496,7 +483,6 @@ describe("FleetMap", () => {
       const attribution = map.attributionControl.getContainer()!;
       return attribution.getBoundingClientRect().top - label.getBoundingClientRect().bottom;
     }).toBeGreaterThanOrEqual(0);
-    await settleCanvas();
   });
 
   it("does not pull an off-screen selected aircraft into view when the map shrinks", async () => {
@@ -539,7 +525,6 @@ describe("FleetMap", () => {
     await vi.waitFor(() => expect(invalidate).toHaveBeenCalled()); // the resize was seen
 
     expect(fit.mock.calls.length).toBe(fitsBefore); // and did not snap the view back to the area
-    await settleCanvas();
   });
 
   it("has no title row and no dev hint above or on the map, even for drones that have no position", async () => {
@@ -586,7 +571,6 @@ describe("FleetMap", () => {
     await expect.element(marker("Quiet")).not.toBeVisible();
     // Still in the page, with its position, for tools that read the marker.
     await expect.element(marker("Quiet")).toHaveAttribute("data-lat", "32.01");
-    await settleCanvas();
   });
 
   it("names a drone while the pointer is over its marker, and stops when it leaves", async () => {
@@ -601,7 +585,6 @@ describe("FleetMap", () => {
     await userEvent.unhover(fleetMap());
 
     await expect.element(marker("Quiet")).not.toBeVisible();
-    await settleCanvas();
   });
 
   it.each(THEMES)("has no accessibility violations in the %s theme, with Layers and the pick bar open", async (theme) => {
@@ -612,7 +595,6 @@ describe("FleetMap", () => {
     await expect.element(pickBar()).toBeInTheDocument();
 
     expect(await axeViolations()).toEqual([]);
-    await settleCanvas();
   });
 
   it("keeps the pick bar inside a 390 px wide map", async () => {
@@ -625,7 +607,6 @@ describe("FleetMap", () => {
     const bar = pickBar().element().getBoundingClientRect();
     expect(bar.left).toBeGreaterThanOrEqual(map.left);
     expect(bar.right).toBeLessThanOrEqual(map.right);
-    await settleCanvas();
   });
 
   it("draws a thin see-through line in the drone's colour that grows as the drone moves", async () => {
@@ -643,7 +624,6 @@ describe("FleetMap", () => {
     fakeSocket.push("drone.state", move("d1", 32.072));
     await trailPoints(3);
     expect(lines.trails()).toEqual([line]);
-    await settleCanvas();
   });
 
   it("highlights the trail of the selected drone", async () => {
@@ -661,7 +641,6 @@ describe("FleetMap", () => {
     const selected = lines.trails().find((line) => line.options.weight === 5)!;
     expect(ends(selected)[0]).toEqual([32.07, 34.81]);
     expect(selected.options.opacity).toBe(0.95);
-    await settleCanvas();
   });
 
   it("fades a long trail towards its old end, in joined pieces that hold no more than the stored points", async () => {
@@ -683,7 +662,6 @@ describe("FleetMap", () => {
     await expect.poll(() => pieces().reduce((sum, line, n) => sum + ends(line).length - (n > 0 ? 1 : 0), 0)).toBe(180);
     expect(pieces().length).toBeLessThanOrEqual(7);
     expect(ends(pieces()[0]!)[0]![0]).toBeCloseTo(32.06 + 80 * 0.0001, 6);
-    await settleCanvas();
   });
 
   it("exposes the active trail mode on the Layers control while the menu is closed", async () => {
@@ -726,7 +704,6 @@ describe("FleetMap", () => {
     fakeSocket.push("drone.state", move("d2", 32.072, 34.81)); // still stored while hidden
     await userEvent.selectOptions(trailMode(), "all");
     await trailPoints(5);
-    await settleCanvas();
   });
 
   it("remembers the trails choice, and falls back to all for an unknown stored value", async () => {
@@ -773,7 +750,6 @@ describe("FleetMap", () => {
     expect(replace).not.toHaveBeenCalled();
     expect(lines.trails()).toEqual(before); // the same 200 line objects
     expect(before).toHaveLength(200);
-    await settleCanvas();
   });
 
   it("switches the active target and home to the newly selected aircraft", async () => {
@@ -870,7 +846,6 @@ describe("FleetMap", () => {
     selection.select(null);
     await expect.element(selectedHome("Drone d1")).not.toBeInTheDocument();
     expect(lines.dashed()).toHaveLength(0);
-    await settleCanvas();
   });
 
   it("shows every drone's home with Show all homes, off by default, and nothing for a drone with no home", async () => {
@@ -893,7 +868,6 @@ describe("FleetMap", () => {
     await userEvent.click(showAllHomes());
     await expect.element(home("Drone d2")).not.toBeInTheDocument();
     await expect.element(selectedHome("Drone d1")).toBeVisible();
-    await settleCanvas();
   });
 
   it("reveals the selected point labels on focus and hover, with altitude in the target name", async () => {
@@ -922,7 +896,6 @@ describe("FleetMap", () => {
     // userEvent does not drive touch pointers in the browser project.
     target.element().dispatchEvent(new PointerEvent("pointerdown", { pointerType: "touch", bubbles: true }));
     await expect.element(altitude).toBeVisible();
-    await settleCanvas();
   });
 
   it("names a home in a tooltip on hover, as text", async () => {
@@ -938,7 +911,6 @@ describe("FleetMap", () => {
     await userEvent.hover(fleetMap()); // the middle of the map, where the home is
 
     await expect.element(page.getByText(`Home · ${hostile}`, { exact: true })).toBeInTheDocument();
-    await settleCanvas();
   });
 
   it("gives a click on a drone to the drone, also where a home icon is under it", async () => {
@@ -961,7 +933,6 @@ describe("FleetMap", () => {
     await userEvent.click(fleetMap());
 
     expect(useSelectionStore(pinia).selectedId).toBe("d1");
-    await settleCanvas();
   });
 
   it("recolours trails and the matching home and Go to highlights when the theme changes", async () => {
@@ -991,7 +962,6 @@ describe("FleetMap", () => {
     expect(getComputedStyle(selectedHome("Drone d1").element()).color).toBe(getComputedStyle(reference).color);
     reference.remove();
     expect(getComputedStyle(goto("Drone d1").element()).color).toBe(getComputedStyle(selectedHome("Drone d1").element()).color);
-    await settleCanvas();
   });
 
   it("draws the numbered waypoints of a route, and adds one per click while routing", async () => {
@@ -1017,7 +987,6 @@ describe("FleetMap", () => {
 
     await expect.element(page.getByTestId("map-waypoint-label-1")).not.toBeInTheDocument();
     expect(mapPick.active).toBe(false);
-    await settleCanvas();
   });
 
   it("picks a point for SkyhaulAI inside the demo area and draws it as a map pin", async () => {
@@ -1039,7 +1008,26 @@ describe("FleetMap", () => {
     expect(pick.picked).toBeNull();
     pick.clearPin();
     await expect.element(label).not.toBeInTheDocument();
+  });
+
+  // Issue 425: Leaflet 1.9's canvas forgets a queued redraw when the pan that removing the map stops redraws at
+  // once; that frame then drew on a canvas the removal had already taken away.
+  it("leaves no canvas redraw behind when it is removed while panning to a new dashed line", async () => {
+    const errors: string[] = [];
+    const recordError = (event: ErrorEvent) => errors.push(event.message);
+    window.addEventListener("error", recordError);
+    onTestFinished(() => window.removeEventListener("error", recordError));
+    const { pinia, unmount } = await renderMap(
+      droneFaketory.build({ id: "d1", home: { lat: 32.08, lon: 34.79 }, state: liveStateFaketory.build({ position: at(32.0, 34.7) }) }),
+    );
+    await mapIsReady();
+
+    useSelectionStore(pinia).select("d1", { centre: true }); // an animated pan, and the dashed line to its home
+    await nextTick();
+    unmount();
     await settleCanvas();
+
+    expect(errors).toEqual([]);
   });
 
   it("centres a drone picked in the list once, animated, at the same zoom, without turning on Follow", async () => {
@@ -1059,7 +1047,6 @@ describe("FleetMap", () => {
     expect(pan).toHaveBeenCalledWith([32.05, 34.85], { animate: true });
     expect(zoomed).not.toHaveBeenCalled();
     expect(selection.follow).toBe(false);
-    await settleCanvas();
   });
 
   it("does not move the map for a marker selection, a drone with no position, or while picking", async () => {
@@ -1095,6 +1082,5 @@ describe("FleetMap", () => {
     useSelectionStore(pinia).select("d1", { centre: true });
 
     await vi.waitFor(() => expect(pan).toHaveBeenCalledWith([32.0, 34.8], { animate: false }));
-    await settleCanvas();
   });
 });
