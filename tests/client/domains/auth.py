@@ -26,8 +26,13 @@ class MissingSessionCookieError(Exception):
 
 
 class AuthApi(ApiBase):
-    def login(self, email: str, password: Secret) -> ApiResponse[SessionResult]:
-        return self._call(LOGIN, SessionResult, body={"email": email, "password": password})
+    def login(
+        self, email: str, password: Secret, earlier: KeptSession | None = None
+    ) -> ApiResponse[SessionResult]:
+        """``earlier`` is a session the browser still holds, which the server ends first."""
+        headers = None if earlier is None else _session_headers(earlier)
+        body = {"email": email, "password": password}
+        return self._call(LOGIN, SessionResult, body=body, secret_headers=headers)
 
     def start_visitor(self, earlier: KeptSession | None = None) -> ApiResponse[SessionResult]:
         """``earlier`` is a session the browser still holds, which the server ends first."""

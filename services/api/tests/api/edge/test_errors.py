@@ -1,8 +1,9 @@
 """What the API answers before any route's own logic, over HTTP (#24): every error has the
 contract's error code and the request id, in the body and the header, and quotes neither the
 input nor a credential header; a body over 64 KiB is 413; a request id the API cannot trust is
-replaced, not echoed. A fault inside a route (500) and the access log stay unit tests
-(``test_errors.py``): no route of the served app fails on purpose."""
+replaced, not echoed; another site's preflight is granted nothing. A fault inside a route (500)
+and the access log stay unit tests (``test_errors.py``): no route of the served app fails on
+purpose."""
 
 from __future__ import annotations
 
@@ -94,3 +95,14 @@ def test_a_missing_or_invalid_request_id_is_replaced_not_echoed(
     assert generated != sent
     assert str(uuid.UUID(generated)) == generated
     assert answer.body_request_id == generated
+
+
+def test_a_page_on_another_site_is_granted_no_cross_origin_access(skyhaul: Skyhaul) -> None:
+    # The refresh needs its X-CSRF-Token header, and a custom header from another origin needs
+    # this preflight to be granted. The API has no CORS, so it grants nothing (ADR 0018).
+    answer = skyhaul.edge.cross_site_preflight_of_refresh()
+
+    # The route answered (Flask's own OPTIONS), so the empty grants are not a missed path.
+    assert answer.status == HTTPStatus.OK
+    assert "POST" in answer.allowed_methods
+    assert answer.cross_origin_grants == frozenset()

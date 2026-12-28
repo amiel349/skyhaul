@@ -98,6 +98,8 @@ class ApiContract:
         operation = next(
             (op for op in self._operations if op.method == method and op.path.fullmatch(path)), None
         )
+        if operation is None and method == "OPTIONS":
+            return ""  # a browser's CORS preflight that Flask answers itself, not an operation
         if operation is None:
             if not path.startswith(self._base):
                 return ""
