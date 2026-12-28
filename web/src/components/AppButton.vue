@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, useAttrs } from "vue";
+import type { RouteLocationRaw } from "vue-router";
 import { useTooltip } from "./useTooltip";
 
 // A feature draws its buttons with this and nothing else (skill ui-design). Variants: primary (one per
 // area, the next action), secondary (outline), ghost (text only) and danger (red text). `solid` fills a
-// danger button; only the final confirm in a dialog uses it.
+// danger button; only the final confirm in a dialog uses it. With `to` it is a link that looks like a
+// button (a RouterLink: open in a new tab works); a link is never disabled or loading.
 defineOptions({ inheritAttrs: false });
 
 const props = withDefaults(
@@ -22,8 +24,10 @@ const props = withDefaults(
      * would take it out of the tab order.
      */
     reason?: string;
+    /** Where the button goes: it is drawn as a link to this route. */
+    to?: RouteLocationRaw;
   }>(),
-  { variant: "secondary", solid: false, size: "md", loading: false, type: "button", disabled: false, reason: undefined },
+  { variant: "secondary", solid: false, size: "md", loading: false, type: "button", disabled: false, reason: undefined, to: undefined },
 );
 const emit = defineEmits<{ click: [event: MouseEvent] }>();
 
@@ -57,7 +61,24 @@ function onClick(event: MouseEvent): void {
 </script>
 
 <template>
+  <RouterLink
+    v-if="to"
+    v-bind="attrs"
+    :to="to"
+    class="btn"
+    :class="[`v-${variant}`, `s-${size}`]"
+  >
+    <span class="content">
+      <span
+        v-if="$slots.icon"
+        class="icon"
+        aria-hidden="true"
+      ><slot name="icon" /></span>
+      <slot />
+    </span>
+  </RouterLink>
   <button
+    v-else
     v-bind="buttonAttrs"
     ref="el"
     :type="type"
@@ -108,6 +129,7 @@ function onClick(event: MouseEvent): void {
   border-radius: var(--radius-md);
   cursor: pointer;
   white-space: nowrap;
+  text-decoration: none;
 }
 .s-md {
   height: 32px;

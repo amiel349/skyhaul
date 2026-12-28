@@ -170,12 +170,17 @@ describe("App", () => {
     await expect.element(page.getByRole("link", { name: "Harbor run" })).toBeVisible();
   });
 
-  it("opens the planner from New mission on the Missions page", async () => {
+  it("opens the planner from New mission on a phone, scrolled into view, with the drone picker focused", async () => {
+    onTestFinished(() => page.viewport(1280, 800));
+    await page.viewport(390, 844);
+    fakeDb.drones.add(droneFaketory.build({ id: "d1", name: "Alpha" }), droneFaketory.build({ id: "d2", name: "Bravo" }));
     await renderApp("/missions", true);
 
     await userEvent.click(page.getByRole("link", { name: "New mission" }));
 
-    await expect.element(page.getByText("Select a drone to plan a mission")).toBeVisible();
+    const picker = page.getByRole("combobox", { name: "Plan for" });
+    await expect.element(picker).toHaveFocus();
+    await expect.element(picker).toBeInViewport();
   });
 
   it("clears completed onboarding from the header and replays it from Simulation", async () => {
