@@ -85,6 +85,7 @@ watch(
       if (auth.can("mission:write")) {
         missions.close();
         selection.inspector = "missions";
+        selection.plannerFocus = true;
       } else {
         linkError.value = "Your role cannot plan a mission.";
       }
@@ -139,6 +140,8 @@ watch(
 
 // Leaving the page (logout already did it too) must not keep a socket open, a poll running or pick mode on.
 onBeforeUnmount(() => {
+  // A New mission request the planner never took (the fleet had not loaded) must not take the focus later.
+  selection.plannerFocus = false;
   if (!auth.token) return;
   sandbox.leave();
   mapPick.clearPositions();
