@@ -88,7 +88,7 @@ def command_log_json(command: Command) -> dict[str, Any]:
     }
 
 
-def event_log_json(row: Row[Any]) -> dict[str, Any]:
+def event_log_json(row: Row[*tuple[Any, ...]]) -> dict[str, Any]:
     """The contract's ``MissionEventLogEntry``, from a ``scoped_live_mission_events`` row."""
     return {
         "id": row.id,
