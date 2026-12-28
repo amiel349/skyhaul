@@ -86,11 +86,15 @@ def test_the_api_listener_probes_send_the_wrong_method_and_the_request_id_they_a
     assert unsent.sent_request_id == ""
 
 
-def test_the_web_page_probe_asks_the_web_root_and_returns_its_security_policy() -> None:
+def test_the_web_page_probe_asks_the_web_root_and_returns_its_security_headers() -> None:
     page = httpx.Response(
         HTTPStatus.OK,
         text="<!doctype html>",
-        headers={"Content-Type": "text/html", "Content-Security-Policy": "default-src 'self'"},
+        headers={
+            "Content-Type": "text/html",
+            "Content-Security-Policy": "default-src 'self'",
+            "Strict-Transport-Security": "max-age=31536000",
+        },
     )
     probes, seen, _ = _probes(httpx.Response(HTTPStatus.OK), page)
 
@@ -100,6 +104,7 @@ def test_the_web_page_probe_asks_the_web_root_and_returns_its_security_policy() 
     assert (request.url.host, request.method, request.url.path) == ("web.test", "GET", "/")
     assert (answer.status, answer.media_type) == (HTTPStatus.OK, "text/html")
     assert answer.security_policy == "default-src 'self'"
+    assert answer.transport_security == "max-age=31536000"
 
 
 def test_the_oversized_preview_goes_through_the_web_origin_signed_and_over_the_limit() -> None:
