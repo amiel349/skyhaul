@@ -29,6 +29,13 @@ describe("FeedbackLauncher", () => {
     ]);
   });
 
+  it("asks for no personal details, as part of the message's description", async () => {
+    await render();
+    await open();
+
+    await expect.element(message()).toHaveAccessibleDescription(/Please don't include personal details\./);
+  });
+
   it("offers Send only with a rating or a message of at most 1000 characters", async () => {
     await render();
     await open();

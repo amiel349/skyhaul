@@ -40,7 +40,7 @@ from skyhaul_ingestor.consumer import EXIT_NO_QUEUE, Ingestor, build
 from skyhaul_ingestor.handlers import StateUpdate, handle
 from skyhaul_ingestor.state import StateWriter
 from skyhaul_ingestor.watchdog import Retention
-from sqlalchemy import Engine, create_engine, func, select, text
+from sqlalchemy import Engine, create_engine, func, select, text, update
 from sqlalchemy.orm import Session
 
 from .conftest import Stack, StartIngestor, wait_until
@@ -184,6 +184,42 @@ def test_mission_status_and_alert_are_stored_once_with_their_envelope(
     ] == [("LOW_BATTERY", "WARNING", "<b>low</b>", 19.0, "DRONE")]
     assert running.counters["duplicates"] >= 1
     running.close()
+
+
+def test_a_removed_alert_stays_removed_when_its_message_is_redelivered(
+    engine: Engine,
+    register: Callable[[str], None],
+    drone_id: str,
+    start_ingestor: StartIngestor,
+    publish: Publish,
+) -> None:
+    register(drone_id)
+    running = start_ingestor()
+    alert = codec.new(
+        MessageType.ALERT,
+        drone_id,
+        AlertPayload(code="LOW_BATTERY", severity="WARNING", message="low", value=19.0),
+        None,
+    )
+    publish(alert, "")
+    wait_until(lambda: stored_alerts(engine, drone_id), what="the alert")
+    with Session(engine) as session, session.begin():  # removed, as the API removes one
+        session.execute(
+            update(Alert).where(Alert.drone_id == drone_id).values(deleted_at=func.now())
+        )
+
+    publish(alert, "")  # the broker delivers the same message again
+    publish(position(drone_id, 32.0, datetime.now(UTC)), "")  # a fence, as above
+    wait_until(lambda: rows(engine, drone_id, "POSITION"), what="the fence message")
+
+    (stored,) = stored_alerts(engine, drone_id)
+    assert stored.deleted_at is not None
+    running.close()
+
+
+def stored_alerts(engine: Engine, drone_id: str) -> list[Alert]:
+    with Session(engine) as session:
+        return list(session.scalars(select(Alert).where(Alert.drone_id == drone_id)))
 
 
 def test_older_ts_never_overwrites_newer_state_and_one_event_per_drone_per_flush(

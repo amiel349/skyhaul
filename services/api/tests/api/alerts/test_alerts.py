@@ -67,6 +67,14 @@ def _listed_alert_ids(api: SkyhaulApi, drone_id: str) -> list[str]:
     return [alert.id for alert in api.alerts.list(drone_id=drone_id).data.items]
 
 
+def _removed_by(skyhaul: Skyhaul, alert_id: str) -> str | None:
+    """Who removed the stored alert, or None while it is not removed. The row stays: a
+    removal only marks it, so an admin can recover it in the database."""
+    with skyhaul.db.session() as db:
+        row = db.get_one(Alert, uuid.UUID(alert_id))
+    return None if row.deleted_at is None else str(row.deleted_by)
+
+
 def _without_request_id(data: dict[str, object]) -> dict[str, object]:
     return {key: value for key, value in data.items() if key != "request_id"}
 
@@ -115,6 +123,10 @@ def test_a_removed_alert_is_gone_for_everyone_and_audited_once(skyhaul: Skyhaul)
     assert dispatcher.api.alerts.remove(alert_id).status_code == HTTPStatus.NO_CONTENT
 
     assert _listed_alert_ids(viewer.api, drone) == [other]
+    assert (_removed_by(skyhaul, alert_id), _removed_by(skyhaul, other)) == (
+        dispatcher.user.id,
+        None,
+    )
     acknowledged = dispatcher.api.alerts.acknowledge(alert_id)
     assert acknowledged.status_code == HTTPStatus.NOT_FOUND
     assert acknowledged.error == "not_found"
@@ -144,7 +156,7 @@ def test_bulk_removal_takes_only_alerts_matching_every_field_and_audits_count_an
 ) -> None:
     admin = skyhaul.admin
     drone, elsewhere = skyhaul.seed.add_drone(), skyhaul.seed.add_drone()
-    _newest, cleared, warning, _oldest = _add_alerts(
+    newest, cleared, warning, oldest = _add_alerts(
         skyhaul,
         drone,
         [("CRITICAL", False), ("CRITICAL", True), ("WARNING", False), ("CRITICAL", False)],
@@ -158,6 +170,7 @@ def test_bulk_removal_takes_only_alerts_matching_every_field_and_audits_count_an
     assert (removal.removed, removal.capped) == (2, False)
     assert _listed_alert_ids(admin.api, drone) == [cleared, warning]
     assert _listed_alert_ids(admin.api, elsewhere) == [other]
+    assert {_removed_by(skyhaul, alert) for alert in (newest, oldest)} == {admin.user.id}
     (entry,) = skyhaul.db.audit_entries(action="alert.remove_bulk", actor_id=admin.user.id)
     assert entry.target_id is None
     criteria = {"drone_id": drone, "severity": "CRITICAL", "open": True}

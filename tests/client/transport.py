@@ -105,6 +105,9 @@ class ProbeAnswer:
     """The ``Content-Security-Policy`` the server returned, empty without one."""
     transport_security: str = ""
     """The ``Strict-Transport-Security`` the server returned, empty without one."""
+    cross_origin_grants: frozenset[str] = frozenset()
+    """The names of the ``Access-Control-*`` headers the server returned: what it allows
+    another origin."""
     issued_cookies: frozenset[str] = frozenset()
     """The names of the cookies the answer set with a value: names only, never a value."""
     fields: tuple[str, ...] = ()
@@ -267,6 +270,7 @@ class HttpTransport:
         watch: Collection[str] = (),
         request_id: str | None = None,
         send_request_id: bool = True,
+        headers: Mapping[str, str] | None = None,
     ) -> ProbeAnswer:
         """One request whose answer is the point, whatever its status. Never raises for a
         status. Logs method, URL (no query), status and correlation id only. ``content`` goes
@@ -274,9 +278,11 @@ class HttpTransport:
         stay wrapped until the moment of sending, and are never logged. ``watch`` are strings
         the answer must be searched for (``mentioned``), as the body itself is not kept.
         ``request_id`` is sent in place of a new one (an edge probe's invalid id), or none at
-        all without ``send_request_id``."""
+        all without ``send_request_id``. ``headers`` are plain ones a browser would send."""
         correlation_id = self._new_correlation_id() if request_id is None else request_id
+        plain = headers or {}
         headers = {CORRELATION_HEADER: correlation_id} if send_request_id else {}
+        headers.update(plain)
         if not send_request_id:
             correlation_id = ""
         if content is not None:
@@ -315,6 +321,11 @@ class HttpTransport:
             sent_request_id=correlation_id,
             security_policy=response.headers.get("content-security-policy", ""),
             transport_security=response.headers.get("strict-transport-security", ""),
+            cross_origin_grants=frozenset(
+                name.lower()
+                for name in response.headers
+                if name.lower().startswith("access-control-")
+            ),
             issued_cookies=_issued(response),
             fields=_field_names(fields.get("fields"), self._log),
             mentioned=frozenset(value for value in watch if value in response.text),

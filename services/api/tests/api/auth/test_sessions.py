@@ -6,6 +6,7 @@ would."""
 
 from __future__ import annotations
 
+import logging
 import re
 import threading
 import uuid
@@ -30,11 +31,13 @@ pytestmark = pytest.mark.integration
 # ADR 0018 and the contract: cookies live a week, a replay within 10 s is a race, not a theft.
 WEEK_S = 604800
 GRACE_S = 10
+DAY_S = 86400
 # ADR 0015: access tokens last 15 minutes.
 TOKEN_TTL_S = 900
 # Config's default: 30 refreshes or sign-outs a minute per address.
 SESSION_LIMIT = 30
 NO_SESSION = KeptSession(Secret(""), Secret(""))
+CLIENT_LOGGERS = ("httpx", "httpcore")
 
 
 def _sign_in_new_user(skyhaul: Skyhaul, role: Role = Role.VIEWER) -> ApiResponse[SessionResult]:
@@ -123,6 +126,35 @@ def test_a_refresh_gives_a_working_token_and_new_cookies(skyhaul: Skyhaul) -> No
     assert refreshed.data.user == login.data.user
     token = StaticToken(Secret(refreshed.data.access_token.get_secret_value()))
     assert skyhaul.sessions.acting_with(token).users.me().data == login.data.user
+
+
+def test_a_refresh_keeps_the_sign_ins_expiry_so_refreshing_never_stretches_a_session(
+    skyhaul_with_clock: SkyhaulWithClock,
+) -> None:
+    skyhaul = skyhaul_with_clock
+    login = _sign_in_new_user(skyhaul)
+    skyhaul.clock.advance(DAY_S)
+
+    refreshed = _refresh(skyhaul, kept_session(login))
+
+    # A week from the sign-in, so six days are left: a sliding expiry would give a week again.
+    assert f"Max-Age={WEEK_S - DAY_S}" in refreshed.cookies[REFRESH_COOKIE].attributes
+    stored = skyhaul.db.stored_sessions(login.data.user.id)
+    assert len({row.expires_at for row in stored}) == 1
+
+
+def test_a_sign_in_ends_the_session_the_browser_still_holds(skyhaul: Skyhaul) -> None:
+    planted = _sign_in_new_user(skyhaul)  # say, a cookie someone else set in this browser
+    credentials = skyhaul.seed.add_user(Role.VIEWER)
+
+    login = skyhaul.sessions.anonymous().auth.login(
+        credentials.email, credentials.password, earlier=kept_session(planted)
+    )
+
+    assert login.status_code == HTTPStatus.OK
+    _hide_from_reports(skyhaul, login)
+    (stored,) = skyhaul.db.stored_sessions(planted.data.user.id)
+    assert stored.revoked_at is not None
 
 
 def test_a_refresh_token_used_twice_within_the_grace_window_is_409(skyhaul: Skyhaul) -> None:
@@ -364,7 +396,10 @@ def test_refresh_and_sign_out_each_answer_429_after_30_calls_a_minute_from_one_a
     assert int(logout.headers["retry-after"]) > 0
 
 
-def test_no_audit_entry_holds_a_token_a_csrf_token_or_a_cookie_header(skyhaul: Skyhaul) -> None:
+def test_no_audit_entry_or_log_line_holds_a_token_a_csrf_token_or_a_cookie_header(
+    skyhaul: Skyhaul, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
     anonymous = skyhaul.anonymous_api
     first_id = skyhaul.db.last_audit_id()
     first = kept_session(_sign_in_new_user(skyhaul))
@@ -379,7 +414,12 @@ def test_no_audit_entry_holds_a_token_a_csrf_token_or_a_cookie_header(skyhaul: S
 
     entries = skyhaul.db.audit_entries(after_id=first_id)
     assert {e.action for e in entries} >= {"auth.login", "auth.refresh", "auth.logout"}
-    text = repr([(e.action, e.target_id, e.data) for e in entries])
+    assert any(r.name == "skyhaul_api.access" for r in caplog.records)  # the server logged
+    audited = repr([(e.action, e.target_id, e.data) for e in entries])
+    # The server's records only: the test's own HTTP client logs the Set-Cookie it receives.
+    served = [r for r in caplog.records if not r.name.startswith(CLIENT_LOGGERS)]
+    logged = "".join(r.getMessage() + repr(r.__dict__) for r in served)
+    text = audited + logged
     for session in (first, second):
         refresh_token_logged = session.refresh_token.reveal() in text
         csrf_token_logged = session.csrf_token.reveal() in text

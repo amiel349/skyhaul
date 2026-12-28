@@ -95,6 +95,8 @@ class ApiContract:
     def _response_problem(
         self, method: str, path: str, status: int, content_type: str, content: bytes
     ) -> str:
+        if method == "OPTIONS":
+            return ""  # a browser's CORS preflight, which Flask answers itself: no operation
         operation = next(
             (op for op in self._operations if op.method == method and op.path.fullmatch(path)), None
         )

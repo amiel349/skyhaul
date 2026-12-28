@@ -19,7 +19,7 @@ import pytest
 from api_environment.skyhaul import Skyhaul, SkyhaulWithSandboxes
 from skyhaul_fleet_core.models import Role
 
-from tests.client.domains.auth import REFRESH_COOKIE, KeptSession, kept_session
+from tests.client.domains.auth import CSRF_COOKIE, REFRESH_COOKIE, KeptSession, kept_session
 from tests.client.models import SessionResult, StaffRole
 from tests.client.redaction import Secret
 from tests.client.response import ApiResponse
@@ -102,6 +102,20 @@ def test_a_visitors_token_works_and_the_visit_can_be_refreshed(
     assert me.data.role == "visitor"
     assert refreshed.status_code == HTTPStatus.OK
     assert refreshed.data.user.id == visit.data.user.id
+
+
+def test_a_refresh_after_the_visitor_was_deleted_is_401_and_clears_both_cookies(
+    skyhaul_with_sandboxes: SkyhaulWithSandboxes,
+) -> None:
+    skyhaul = skyhaul_with_sandboxes
+    visit = _start_visit(skyhaul)
+    skyhaul.db.delete_user(visit.data.user.id)  # as the prune of old visitors does
+
+    refreshed = skyhaul.sessions.anonymous().auth.refresh(kept_session(visit))
+
+    assert refreshed.status_code == HTTPStatus.UNAUTHORIZED
+    assert refreshed.error == "session_invalid"
+    assert refreshed.cleared_cookies == {REFRESH_COOKIE, CSRF_COOKIE}
 
 
 def test_a_visit_ends_the_session_the_browser_still_holds(

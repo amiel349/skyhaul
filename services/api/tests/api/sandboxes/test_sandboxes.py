@@ -86,6 +86,9 @@ def test_a_start_answers_starting_and_patrols_wait_for_every_first_heartbeat(
     spawned = [home for spawned_in, home in simulator.spawns if spawned_in == namespace]
     assert spawned == [point.model_dump() for point in points]
     assert skyhaul.db.count_rows(Drone, namespace) == 2
+    for drone_id in run.drone_ids:  # registered by the system, not by the visitor
+        (registered,) = skyhaul.db.audit_entries(action="drone.create", target_id=drone_id)
+        assert (registered.actor_user_id, registered.data["actor"]) == (None, "system:sandbox")
     assert visitor.api.sandbox.current().data.state is RunState.STARTING
     assert all(visitor.api.missions.list(drone_id=d).data.items == () for d in run.drone_ids)
 
@@ -207,6 +210,23 @@ def test_the_daily_cap_per_client_ip_is_429_and_counts_only_started_sandboxes(
         assert capped.error == "sandbox_daily_limit"
         assert "retry-after" in capped.headers
         skyhaul.sandboxes.settle()
+
+
+def test_a_visitor_starts_at_most_5_sandboxes_an_hour_new_simulation_included(
+    skyhaul_with_sandboxes_on: Callable[..., AbstractContextManager[SkyhaulWithSandboxes]],
+) -> None:
+    with skyhaul_with_sandboxes_on(sandbox_daily_per_ip=STARTS_PER_HOUR + 5) as skyhaul:
+        visitor = skyhaul.new_visitor()
+        # The first start, then New simulation four times: each stops the one running.
+        for _ in range(STARTS_PER_HOUR):
+            assert visitor.api.sandbox.start(drone_count=1).status_code == HTTPStatus.ACCEPTED
+            skyhaul.sandboxes.settle()
+
+        capped = visitor.api.sandbox.start(drone_count=1)
+
+        assert capped.status_code == HTTPStatus.TOO_MANY_REQUESTS
+        assert capped.error == "rate_limited"
+        assert "retry-after" in capped.headers
 
 
 def test_an_admin_starts_sandboxes_past_the_daily_and_hourly_allowance(

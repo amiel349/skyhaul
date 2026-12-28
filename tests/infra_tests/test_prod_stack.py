@@ -50,6 +50,7 @@ def _config(**changes: Any) -> dict[str, Any]:
                 "LOGIN_LIMIT_PER_IP": "",
                 "TURNSTILE_SITE_KEY": "placeholder",
                 "TURNSTILE_SECRET_KEY": "placeholder",
+                "SIM_CONTROL_TOKEN": "placeholder",
             },
         },
         "copilot": {
@@ -63,7 +64,11 @@ def _config(**changes: Any) -> dict[str, Any]:
             },
         },
         "ingestor": {"image": _own("ingestor"), "networks": {"default": None}},
-        "drone-sim-demo": {"image": _own("drone-sim"), "networks": {"sandbox": None}},
+        "drone-sim-demo": {
+            "image": _own("drone-sim"),
+            "networks": {"sandbox": None},
+            "environment": {"SIM_CONTROL_TOKEN": "placeholder"},
+        },
         "web": {
             "image": _own("web"),
             "networks": {"tunnel": None, "proxy": None},
@@ -186,6 +191,11 @@ def test_the_rehearsals_quick_tunnel_passes_in_place_of_the_named_one() -> None:
             "api's EDGE_TOKEN must be at least 32 letters, digits, - or _",
         ),
         (_env("cloudflared", TUNNEL_TOKEN=""), "cloudflared needs TUNNEL_TOKEN in .env"),
+        # Only the API drives the simulator's control API (threat model).
+        (
+            _env("copilot", SIM_CONTROL_TOKEN="placeholder"),  # noqa: S106 - not a real token
+            "copilot must not hold SIM_CONTROL_TOKEN",
+        ),
         (
             _env("api", TURNSTILE_SECRET_KEY=""),
             "api needs TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY in .env",

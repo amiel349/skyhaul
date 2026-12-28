@@ -41,6 +41,8 @@ OWN: Final = ("migrate", "broker-init", "api", "copilot", "ingestor", "drone-sim
 TUNNEL_MEMBERS: Final = frozenset({"web"})
 TURNSTILE_KEYS: Final = ("TURNSTILE_SITE_KEY", "TURNSTILE_SECRET_KEY")
 PROXY_MEMBERS: Final = frozenset({"web", "api", "copilot"})
+# The simulator's control token: the API's sandbox manager uses it, the demo simulator checks it.
+CONTROL_TOKEN_HOLDERS: Final = frozenset({"api", "drone-sim-demo"})
 EDGE_CONF_TARGET: Final = "/etc/nginx/edge.d/edge.conf"
 MAX_DRONES: Final = 40
 MODEL_URL: Final = "https://generativelanguage.googleapis.com/"
@@ -182,6 +184,11 @@ def _setting_problems(services: Mapping[str, Any]) -> list[str]:
     # there (issue #314). A quick-tunnel rehearsal runs on another host, where a token can't pass.
     if "cloudflared" in services and not all(api.get(name) for name in TURNSTILE_KEYS):
         found.append("api needs TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY in .env")
+    found += [
+        f"{name} must not hold SIM_CONTROL_TOKEN"
+        for name, service in sorted(services.items())
+        if name not in CONTROL_TOKEN_HOLDERS and "SIM_CONTROL_TOKEN" in _environment(service)
+    ]
     if not _mounts_edge_conf(services.get("web", {})):
         found.append(f"web must mount the edge snippet read-only at {EDGE_CONF_TARGET}")
     return found

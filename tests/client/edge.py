@@ -16,7 +16,7 @@ import httpx
 
 from tests.client.actor import Actor
 from tests.client.framework_log import FrameworkLog
-from tests.client.routes import REMOVE_ALERTS, SEND_COPILOT_MESSAGE
+from tests.client.routes import REFRESH_SESSION, REMOVE_ALERTS, SEND_COPILOT_MESSAGE
 from tests.client.transport import HttpTransport, ProbeAnswer
 
 API_BODY_LIMIT_BYTES: Final = 64 * 1024
@@ -24,6 +24,9 @@ API_BODY_LIMIT_BYTES: Final = 64 * 1024
 
 RESERVED_MISSING_PATH: Final = "/api/v1/e2e-no-such-route"
 """Under the proxied prefix, and never a route of the API."""
+
+OTHER_SITE: Final = "https://other-site.example"
+"""An origin that is not Skyhaul's."""
 
 
 def padded_json(body: dict[str, object], size: int) -> bytes:
@@ -71,6 +74,17 @@ class EdgeProbes:
     def unknown_proxied_route(self) -> ProbeAnswer:
         """Anonymous GET of a path that is not a route, through the web origin's proxy."""
         return HttpTransport(self._web, self._log).probe("GET", RESERVED_MISSING_PATH)
+
+    def cross_site_preflight_of_refresh(self) -> ProbeAnswer:
+        """The preflight a page on another site sends before ``POST /auth/refresh`` with the
+        ``X-CSRF-Token`` header, at the API's own listener."""
+        preflight = {
+            "Origin": OTHER_SITE,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "x-csrf-token",
+        }
+        transport = HttpTransport(self._api, self._log)
+        return transport.probe("OPTIONS", REFRESH_SESSION.target(), headers=preflight)
 
     def chat_message(self, actor: Actor) -> ProbeAnswer:
         transport = HttpTransport(self._web, self._log, token=actor.token)

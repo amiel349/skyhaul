@@ -96,6 +96,16 @@ def test_provider_uses_an_equivalent_schema_for_gemini(harness: Harness) -> None
     ]
 
 
+def test_provider_caps_the_models_answer_at_1024_tokens(harness: Harness) -> None:
+    harness.register(output_body(OUTPUT))
+
+    harness.provider.parse(MESSAGE, {})
+
+    (request,) = harness.requests
+    # Bounds what one message can cost in output tokens (threat model, API key cost abuse).
+    assert json.loads(request.content)["generation_config"] == {"max_output_tokens": 1024}
+
+
 def test_the_schema_sent_to_gemini_has_no_array_caps_it_cannot_compile(harness: Harness) -> None:
     harness.register(output_body(OUTPUT))
 

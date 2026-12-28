@@ -35,6 +35,13 @@ class Database:
                 setattr(user, column, value)
             db.commit()
 
+    def delete_user(self, user_id: str) -> None:
+        """Delete a visitor's row behind the API's back, as the visitor prune does. The
+        database refuses to delete any other user."""
+        with self.session() as db:
+            db.delete(db.get_one(User, uuid.UUID(user_id)))
+            db.commit()
+
     def stored_sessions(self, user_id: str) -> list[RefreshToken]:
         """The user's sign-in sessions, the ended ones too."""
         with self.session() as db:
