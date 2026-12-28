@@ -10,9 +10,14 @@ revoked from PUBLIC and granted to ``skyhaul_api`` only; the sandbox reaper call
 
 The partial index holds only rows that still have an ip, so a pass reads the rows it clears
 and not every older row cleared before (measured in the PR: 10082 buffers for 500k cleared
-rows with the ts index alone, 2 with this one). It is built CONCURRENTLY, outside the
-migration's transaction, so inserts go on while it builds. If the build fails it leaves an
-INVALID index: drop it and run the migration again.
+rows with the ts index alone, 2 with this one). It is built CONCURRENTLY, so inserts go on
+while it builds.
+
+Safe to run again with no manual step. The autocommit block commits the function and its
+grants before the index build, and alembic stamps 0014 only after the whole upgrade. A failed
+build (it leaves an INVALID index) therefore leaves the function in place with the database
+still at 0013. A rerun replaces the function (CREATE OR REPLACE, then the same REVOKE and
+GRANT), drops any leftover index (DROP INDEX CONCURRENTLY IF EXISTS) and builds it again.
 
 Revision ID: 0014
 Revises: 0013
@@ -33,7 +38,7 @@ FUNCTION = "public.audit_log_clear_old_ips()"
 INDEX = "ix_audit_log_ip_ts"
 
 CREATE_FUNCTION = """
-CREATE FUNCTION public.audit_log_clear_old_ips() RETURNS integer
+CREATE OR REPLACE FUNCTION public.audit_log_clear_old_ips() RETURNS integer
 LANGUAGE sql
 SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
@@ -65,9 +70,12 @@ END $$
 def upgrade() -> None:
     op.execute(CREATE_FUNCTION)
     # New functions are executable by PUBLIC; this runs in the same transaction, so never is.
+    # Repeated on a rerun: CREATE OR REPLACE keeps the grants, this states them again.
     op.execute(f"REVOKE ALL ON FUNCTION {FUNCTION} FROM PUBLIC")
     op.execute(GRANT_TO_API)
     with op.get_context().autocommit_block():
+        # A failed earlier run leaves an INVALID index under this name (see the docstring).
+        op.drop_index(INDEX, table_name="audit_log", postgresql_concurrently=True, if_exists=True)
         op.create_index(
             INDEX,
             "audit_log",

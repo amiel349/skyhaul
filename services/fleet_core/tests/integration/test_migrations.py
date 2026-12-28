@@ -189,3 +189,55 @@ def test_the_namespace_migration_backfills_from_the_drone_id_and_adds_the_visito
                 "VALUES ('nsmig-d002', 'other', 'D', 0, 0)"
             )
         )
+
+
+@pytest.fixture
+def half_done_0014(engine: Engine, alembic_cfg: Config) -> Iterator[None]:
+    """What a failed index build of 0014 leaves: its function committed (here a stand-in that
+    returns 0), an INVALID index under its index name, and the database still at 0013. The
+    rows that made the build fail are deleted after the test, also a failed one."""
+    command.downgrade(alembic_cfg, "0013")
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "CREATE FUNCTION public.audit_log_clear_old_ips() RETURNS integer "
+                "LANGUAGE sql AS 'SELECT 0'"
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO audit_log (action, outcome) "
+                "VALUES ('test.half_done', 'success'), ('test.half_done', 'success')"
+            )
+        )
+    with engine.connect() as raw:
+        autocommit = raw.execution_options(isolation_level="AUTOCOMMIT")
+        with pytest.raises(IntegrityError):  # a concurrent build that fails leaves its index
+            autocommit.execute(
+                text("CREATE UNIQUE INDEX CONCURRENTLY ix_audit_log_ip_ts ON audit_log (action)")
+            )
+    yield
+    with engine.begin() as connection:
+        connection.execute(text("DELETE FROM audit_log WHERE action = 'test.half_done'"))
+
+
+def test_0014_finishes_on_a_rerun_after_a_failed_index_build(
+    engine: Engine, alembic_cfg: Config, half_done_0014: None
+) -> None:
+    index_state = (
+        "SELECT i.indisvalid, pg_get_indexdef(i.indexrelid) FROM pg_index i "
+        "JOIN pg_class c ON c.oid = i.indexrelid WHERE c.relname = 'ix_audit_log_ip_ts'"
+    )
+    with engine.connect() as connection:
+        assert connection.execute(text(index_state)).one()[0] is False
+
+    command.upgrade(alembic_cfg, "head")
+
+    with engine.connect() as connection:
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0014"
+        valid, definition = connection.execute(text(index_state)).one()
+        assert valid is True
+        assert definition.endswith("(ts) WHERE (ip IS NOT NULL)")
+        assert connection.scalar(
+            text("SELECT prosecdef FROM pg_proc WHERE proname = 'audit_log_clear_old_ips'")
+        )
