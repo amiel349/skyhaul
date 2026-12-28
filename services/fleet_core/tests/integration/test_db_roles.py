@@ -124,3 +124,102 @@ def test_the_api_may_delete_sandbox_fleet_rows_but_never_a_staff_namespace_row(
     with pytest.raises(DBAPIError, match="only sandbox rows may be deleted"):
         run(pg, "skyhaul_api", "DELETE FROM drones WHERE id = 'roles-d001'")
     run(pg, "skyhaul_owner", "DELETE FROM drones WHERE id = 'roles-d001'")  # owner unrestricted
+
+
+AUDIT_COLUMNS = (
+    "id",
+    "actor_user_id",
+    "action",
+    "target_type",
+    "target_id",
+    "outcome",
+    "ip",
+    "ts",
+    "data",
+)
+AUDIT_ROWS = (
+    "SELECT id, actor_user_id, action, target_type, target_id, outcome, ip, ts, data "
+    "FROM audit_log WHERE action = :action ORDER BY ts"
+)
+
+
+def audit_rows(pg: RolesPostgres, action: str) -> list[tuple[object, ...]]:
+    engine = create_engine(pg.url("skyhaul_owner"))
+    try:
+        with engine.connect() as conn:
+            return [tuple(row) for row in conn.execute(text(AUDIT_ROWS), {"action": action})]
+    finally:
+        engine.dispose()
+
+
+def test_the_api_clears_the_ip_of_audit_entries_older_than_90_days_and_nothing_else(
+    pg: RolesPostgres,
+) -> None:
+    # Migration 0014: the API's only way to change audit_log is this no-argument function.
+    run(
+        pg,
+        "skyhaul_api",
+        "INSERT INTO audit_log (action, target_type, target_id, outcome, ip, ts, data) VALUES "
+        "('test.ip_retention', 'user', 'old', 'failure', '203.0.113.7', "
+        " now() - interval '91 days', '{\"reason\": \"unknown\"}'), "
+        "('test.ip_retention', 'user', 'recent', 'success', '203.0.113.8', "
+        " now() - interval '89 days', '{}')",
+    )
+    old_before, recent_before = audit_rows(pg, "test.ip_retention")
+
+    run(pg, "skyhaul_api", "SELECT audit_log_clear_old_ips()")
+
+    old_after, recent_after = audit_rows(pg, "test.ip_retention")
+    ip = AUDIT_COLUMNS.index("ip")
+    assert old_after[ip] is None
+    assert old_after[:ip] + old_after[ip + 1 :] == old_before[:ip] + old_before[ip + 1 :]
+    assert recent_after == recent_before
+
+
+def test_one_call_clears_at_most_1000_ips_oldest_first(pg: RolesPostgres) -> None:
+    # The batch bounds one reaper pass on a live table; the oldest rows go first.
+    run(
+        pg,
+        "skyhaul_api",
+        "INSERT INTO audit_log (action, outcome, ip, ts) "
+        "SELECT 'test.ip_batch', 'success', '203.0.113.9', "
+        # Inserted newest first, so a scan in table order would not pass for oldest first.
+        "       now() - interval '200 days' + (1002 - g) * interval '1 minute' "
+        "FROM generate_series(1, 1001) AS g",
+    )
+    engine = create_engine(pg.url("skyhaul_api"))
+    with engine.begin() as conn:
+        cleared = conn.scalar(text("SELECT audit_log_clear_old_ips()"))
+    engine.dispose()
+
+    rows = audit_rows(pg, "test.ip_batch")
+    ip = AUDIT_COLUMNS.index("ip")
+    assert cleared == 1000
+    assert [row[ip] is None for row in rows] == [True] * 1000 + [False]
+
+
+def test_audit_log_stays_append_only_for_the_api_and_only_the_api_may_clear_ips(
+    pg: RolesPostgres,
+) -> None:
+    assert refused(pg, "skyhaul_api", "UPDATE audit_log SET ip = NULL")
+    assert refused(pg, "skyhaul_api", "DELETE FROM audit_log")
+    assert refused(pg, "skyhaul_api", "TRUNCATE audit_log")
+    assert refused(pg, "skyhaul_ingestor", "SELECT audit_log_clear_old_ips()")
+
+
+def test_the_ip_clearing_function_runs_as_the_owner_with_a_pinned_search_path(
+    pg: RolesPostgres,
+) -> None:
+    engine = create_engine(pg.superuser_url)
+    with engine.connect() as conn:
+        function = conn.execute(
+            text(
+                "SELECT pg_get_userbyid(proowner) AS owner, prosecdef, proconfig, pronargs, "
+                "proacl::text[] AS acl FROM pg_proc WHERE proname = 'audit_log_clear_old_ips'"
+            )
+        ).one()
+    engine.dispose()
+    assert (function.owner, function.prosecdef, function.pronargs) == ("skyhaul_owner", True, 0)
+    assert function.proconfig == ["search_path=pg_catalog, pg_temp"]
+    # The owner, and EXECUTE for skyhaul_api; nothing for PUBLIC (an entry starting with "=").
+    assert sorted(entry.split("=")[0] for entry in function.acl) == ["skyhaul_api", "skyhaul_owner"]

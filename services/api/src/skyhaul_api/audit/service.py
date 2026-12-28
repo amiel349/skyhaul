@@ -7,6 +7,7 @@ from typing import Any
 
 from flask import has_request_context
 from skyhaul_fleet_core.models import AuditEntry
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from skyhaul_api.client_ip import client_ip
@@ -48,3 +49,9 @@ def record_now(**kwargs: Any) -> None:
     with new_session() as session:
         record(session, **kwargs)
         session.commit()
+
+
+def clear_old_ips(session: Session) -> int:
+    """Clear the ip of up to 1000 entries older than 90 days; the number cleared. The database
+    function does it (migration 0014): the API's role may not UPDATE audit_log itself."""
+    return int(session.scalar(select(func.audit_log_clear_old_ips())) or 0)

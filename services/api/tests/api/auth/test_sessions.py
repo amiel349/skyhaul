@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 import threading
 import uuid
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
@@ -208,6 +209,63 @@ def test_a_missing_or_unknown_cookie_is_401_and_clears_both_cookies(
     assert response.status_code == HTTPStatus.UNAUTHORIZED
     assert response.error == "session_invalid"
     assert response.cleared_cookies == {REFRESH_COOKIE, CSRF_COOKIE}
+
+
+def test_a_refresh_with_no_cookie_at_all_is_401_and_writes_no_audit_row(skyhaul: Skyhaul) -> None:
+    skyhaul.log.clear()
+    response = skyhaul.anonymous_api.auth.refresh(NO_SESSION)
+    (request_id,) = skyhaul.log.correlation_ids
+
+    assert response.status_code == HTTPStatus.UNAUTHORIZED
+    assert response.error == "session_invalid"
+    assert response.cleared_cookies == {REFRESH_COOKIE, CSRF_COOKIE}
+    assert skyhaul.db.audit_entries(request_id=request_id) == []
+
+
+def _unknown_cookie(skyhaul: Skyhaul, login: ApiResponse[SessionResult]) -> KeptSession:
+    return KeptSession(Secret("never-issued"), kept_session(login).csrf_token)
+
+
+def _expired_cookie(skyhaul: Skyhaul, login: ApiResponse[SessionResult]) -> KeptSession:
+    _set_to_a_second_ago(skyhaul, login.data.user.id, "expires_at")
+    return kept_session(login)
+
+
+def _revoked_cookie(skyhaul: Skyhaul, login: ApiResponse[SessionResult]) -> KeptSession:
+    _set_to_a_second_ago(skyhaul, login.data.user.id, "revoked_at")
+    return kept_session(login)
+
+
+def _wrong_csrf(skyhaul: Skyhaul, login: ApiResponse[SessionResult]) -> KeptSession:
+    return _with_csrf(kept_session(login), "z" * 43)
+
+
+@pytest.mark.parametrize(
+    ("present", "error", "reason"),
+    [
+        (_unknown_cookie, "session_invalid", "unknown"),
+        (_expired_cookie, "session_invalid", "expired"),
+        (_revoked_cookie, "session_invalid", "revoked"),
+        (_wrong_csrf, "csrf_failed", "csrf"),
+    ],
+    ids=["unknown", "expired", "revoked", "csrf"],
+)
+def test_a_refused_refresh_with_a_cookie_is_still_audited_with_its_reason(
+    skyhaul: Skyhaul,
+    present: Callable[[Skyhaul, ApiResponse[SessionResult]], KeptSession],
+    error: str,
+    reason: str,
+) -> None:
+    session = present(skyhaul, _sign_in_new_user(skyhaul))
+    skyhaul.log.clear()
+
+    response = skyhaul.anonymous_api.auth.refresh(session)
+
+    (request_id,) = skyhaul.log.correlation_ids
+    assert response.error == error
+    (entry,) = skyhaul.db.audit_entries(request_id=request_id)
+    assert (entry.action, entry.outcome) == ("auth.refresh", "failure")
+    assert entry.data["reason"] == reason
 
 
 @pytest.mark.parametrize("column", ["expires_at", "revoked_at"])
