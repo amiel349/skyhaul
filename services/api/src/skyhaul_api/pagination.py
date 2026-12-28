@@ -63,14 +63,14 @@ def paginate[T](
 
 def paginate_rows(
     session: Session,
-    statement: Select[Any],
+    statement: Select[*tuple[Any, ...]],
     *,
     ts_column: InstrumentedAttribute[datetime],
     id_column: InstrumentedAttribute[Any],
     id_type: Callable[[str], Any],
     limit: int,
     cursor: str | None,
-) -> Page[Row[Any]]:
+) -> Page[Row[*tuple[Any, ...]]]:
     """``paginate`` for a statement of several columns, newest first: the items are rows,
     and ``ts_column`` and ``id_column`` must be among the columns, under their own names."""
     keyset = _keyset(statement, ts_column, id_column, id_type, limit, cursor, False)

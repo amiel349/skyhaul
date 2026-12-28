@@ -118,8 +118,10 @@ def principal_for(user: User) -> Principal:
     return Principal(user)
 
 
+# Variadic: a Select is generic over its columns (SQLAlchemy 2.1), so one signature keeps the exact
+# type of a one-model select and of a select of several columns alike.
 @overload
-def scoped[T](statement: Select[T], principal: Principal) -> Select[T]: ...
+def scoped[*Ts](statement: Select[*Ts], principal: Principal) -> Select[*Ts]: ...
 @overload
 def scoped(statement: Update, principal: Principal) -> Update: ...
 def scoped(statement: Any, principal: Principal) -> Any:
@@ -155,7 +157,7 @@ def scoped_live_missions(principal: Principal) -> Select[Mission]:
     return scoped(live_missions(), principal)
 
 
-def scoped_live_mission_events(principal: Principal) -> Select[Any]:
+def scoped_live_mission_events(principal: Principal) -> Select[*tuple[Any, ...]]:
     """Events of the principal's missions that are not removed (ADR 0023): one row per event
     (``id``, ``mission_id``, ``ts``, ``kind``, ``data``) with its mission's ``mission_name``,
     ``drone_id`` and ``namespace``. Scoped on the mission, which holds the namespace."""
