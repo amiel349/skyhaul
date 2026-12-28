@@ -108,6 +108,8 @@ class ProbeAnswer:
     cross_origin_grants: frozenset[str] = frozenset()
     """The names of the ``Access-Control-*`` headers the server returned: what it allows
     another origin."""
+    allowed_methods: frozenset[str] = frozenset()
+    """The methods of the ``Allow`` header, as an answer to ``OPTIONS`` lists them."""
     issued_cookies: frozenset[str] = frozenset()
     """The names of the cookies the answer set with a value: names only, never a value."""
     fields: tuple[str, ...] = ()
@@ -325,6 +327,11 @@ class HttpTransport:
                 name.lower()
                 for name in response.headers
                 if name.lower().startswith("access-control-")
+            ),
+            allowed_methods=frozenset(
+                method.strip().upper()
+                for method in response.headers.get("allow", "").split(",")
+                if method.strip()
             ),
             issued_cookies=_issued(response),
             fields=_field_names(fields.get("fields"), self._log),

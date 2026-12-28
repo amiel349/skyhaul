@@ -102,4 +102,7 @@ def test_a_page_on_another_site_is_granted_no_cross_origin_access(skyhaul: Skyha
     # this preflight to be granted. The API has no CORS, so it grants nothing (ADR 0018).
     answer = skyhaul.edge.cross_site_preflight_of_refresh()
 
+    # The route answered (Flask's own OPTIONS), so the empty grants are not a missed path.
+    assert answer.status == HTTPStatus.OK
+    assert "POST" in answer.allowed_methods
     assert answer.cross_origin_grants == frozenset()
