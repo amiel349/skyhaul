@@ -10,6 +10,8 @@ import { useSandboxStore } from "../stores/sandbox";
 import AppButton from "./AppButton.vue";
 
 const WARN_BEFORE_MS = 2 * 60_000;
+/** Its height while shown (0 when not): on a phone the chat drawer sits under it (App.vue). */
+const emit = defineEmits<{ height: [px: number] }>();
 
 const auth = useAuthStore();
 const sandbox = useSandboxStore();
@@ -43,6 +45,17 @@ const countdown = computed(
 const sending = ref(false);
 const failed = ref(false);
 watch(visible, () => (failed.value = false));
+const root = ref<HTMLElement | null>(null);
+watch(root, (element, _, onCleanup) => {
+  if (!element) {
+    emit("height", 0);
+    return;
+  }
+  const observer = new ResizeObserver(() => emit("height", element.offsetHeight));
+  observer.observe(element);
+  onCleanup(() => observer.disconnect());
+}, { flush: "post" });
+onBeforeUnmount(() => emit("height", 0));
 
 /** One GET /sandbox: it counts as activity, and its answer carries the new expiry. */
 async function keepGoing(): Promise<void> {
@@ -57,6 +70,7 @@ async function keepGoing(): Promise<void> {
 <template>
   <section
     v-if="visible"
+    ref="root"
     class="banner"
     aria-label="Idle warning"
     data-testid="idle-banner"
@@ -112,6 +126,14 @@ async function keepGoing(): Promise<void> {
   color: var(--ink);
   border-bottom: 1px solid var(--warn);
   font-size: var(--text-sm);
+}
+/* A phone's page scrolls under the header: the warning stays with it, above an open chat drawer. */
+@media (max-width: 1000px) {
+  .banner {
+    position: sticky;
+    top: var(--topbar-h);
+    z-index: 1050;
+  }
 }
 p {
   margin: 0;

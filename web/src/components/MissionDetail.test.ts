@@ -360,8 +360,8 @@ describe("MissionDetail", () => {
   });
 
   it("says deleting a plan that waits for a drone to land also cancels the launch", async () => {
-    const { missions } = await renderDetail({ state: "ACTIVE" });
-    const saved = await missions.replaceLive("d1", missionFaketory.waypoints(1), null);
+    const { id, missions } = await renderDetail({ state: "ACTIVE" });
+    const saved = await missions.replaceLive("d1", id, missionFaketory.waypoints(1), null);
     if (!saved?.ok) throw new Error("the plan was not saved");
     missions.open(saved.mission.id);
 
@@ -416,8 +416,8 @@ describe("MissionDetail", () => {
   });
 
   it("shows that a plan launches when the drone lands while it waits for the old mission", async () => {
-    const { missions } = await renderDetail({ state: "ACTIVE" });
-    const saved = await missions.replaceLive("d1", missionFaketory.waypoints(1), null);
+    const { id, missions } = await renderDetail({ state: "ACTIVE" });
+    const saved = await missions.replaceLive("d1", id, missionFaketory.waypoints(1), null);
     if (!saved?.ok) throw new Error("the plan was not saved");
 
     missions.open(saved.mission.id);
@@ -584,8 +584,8 @@ describe("MissionDetail", () => {
   });
 
   it("shows a chip that the plan launches when the drone lands, with Cancel that stops the wait and keeps the plan", async () => {
-    const { missions } = await renderDetail({ state: "ACTIVE" });
-    const saved = await missions.replaceLive("d1", missionFaketory.waypoints(1), null);
+    const { id, missions } = await renderDetail({ state: "ACTIVE" });
+    const saved = await missions.replaceLive("d1", id, missionFaketory.waypoints(1), null);
     if (!saved?.ok) throw new Error("the plan was not saved");
     missions.open(saved.mission.id);
     await expect.element(page.getByText("Launches when Alpha lands")).toBeVisible();

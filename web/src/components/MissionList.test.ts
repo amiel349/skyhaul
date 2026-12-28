@@ -168,7 +168,7 @@ describe("MissionList", () => {
     fakeDb.missions.add(missionFaketory.build({ id: "m1", name: "Old run", state: "ACTIVE" }));
     const { pinia } = await renderComponent(MissionList, { user: { role: "dispatcher" } });
     await useFleetStore(pinia).loadAll();
-    const saved = await useMissionsStore(pinia).replaceLive("d1", missionFaketory.waypoints(1), "New run");
+    const saved = await useMissionsStore(pinia).replaceLive("d1", "m1", missionFaketory.waypoints(1), "New run");
     if (!saved?.ok) throw new Error("the plan was not saved");
 
     await choose("New run", /^Delete/);

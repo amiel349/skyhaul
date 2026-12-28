@@ -32,6 +32,8 @@ watch(
 
 // The chat drawer belongs to the shell, not to a page: the conversation survives page changes.
 const chatOpen = toRef(chat, "drawerOpen");
+/** The idle warning's height, 0 when it is not shown: the phone chat drawer starts under it. */
+const idleBannerHeight = ref(0);
 const header = ref<InstanceType<typeof AppHeader> | null>(null);
 const chatNamespace = computed(() =>
   auth.can("sandbox:use") && sandbox.sandbox?.state === "RUNNING" ? sandbox.sandbox.namespace : null,
@@ -73,6 +75,7 @@ const showHeader = computed(() => !route.meta.public);
   <div
     data-testid="app-shell"
     class="shell"
+    :style="{ '--idle-banner-h': `${idleBannerHeight}px` }"
     :class="{ fill: route.meta.fill }"
   >
     <AppHeader
@@ -82,7 +85,10 @@ const showHeader = computed(() => !route.meta.public);
       @toggle-chat="chatOpen = !chatOpen"
     />
     <!-- Shows only for the owner of a running simulation, shortly before it is stopped. -->
-    <IdleBanner v-if="showHeader" />
+    <IdleBanner
+      v-if="showHeader"
+      @height="idleBannerHeight = $event"
+    />
     <!-- The drawer is positioned in this box, so it starts under the header and the idle banner. -->
     <div class="workspace">
       <ChatPanel

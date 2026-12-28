@@ -455,7 +455,7 @@ describe("MissionsView", () => {
     await useFleetStore(pinia).loadAll();
     // Only a live mission the page shows can be replaced; before the list arrives, the plan would be a plain one.
     await expect.element(cell("Old run")).toBeInTheDocument();
-    const saved = await useMissionsStore(pinia).replaceLive("d1", missionFaketory.waypoints(1), "New run");
+    const saved = await useMissionsStore(pinia).replaceLive("d1", M1, missionFaketory.waypoints(1), "New run");
     if (!saved?.ok) throw new Error("the plan was not saved");
     await expect.element(cell("New run")).toBeInTheDocument();
     await userEvent.click(checkbox("Select all rows on this page"));
