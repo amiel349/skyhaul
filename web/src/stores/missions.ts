@@ -575,16 +575,12 @@ export const useMissionsStore = defineStore("missions", () => {
   }
 
   /**
-   * Replace the live mission of a drone. In this order, so that closing the page at any step loses
-   * nothing: save the plan as PLANNED, abort the live mission with RETURN_HOME, then wait (here, while
-   * the page is open) for it to end and the drone to land. A failure names its step and leaves the plan PLANNED.
-   */
-  /**
    * "Save and launch" over the live mission `oldId` that the person confirmed replacing. The plan is always
-   * meant to run: it is saved, `oldId` is aborted if it is still live, and the plan launches once that mission
-   * has ended and the drone has landed (at once if both are true already). `oldId` is the confirmed one, never
-   * looked up again: a different mission that went live meanwhile is not aborted, and the plan says why it
-   * did not launch.
+   * meant to run. In this order, so that closing the page at any step loses nothing: save the plan as PLANNED,
+   * abort `oldId` with RETURN_HOME if it is still live, then wait (here, while the page is open) for it to end
+   * and the drone to land, and launch (at once if both are true already). A failure names its step and leaves
+   * the plan PLANNED. `oldId` is the confirmed one, never looked up again: a different mission that went live
+   * meanwhile is not aborted, and the plan says why it did not launch.
    */
   async function replaceLive(
     droneId: string,

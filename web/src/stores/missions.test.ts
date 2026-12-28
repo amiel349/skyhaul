@@ -398,6 +398,22 @@ describe("missions store replacing the live mission", () => {
     expect(store.actionError.has(PLAN)).toBe(false);
   });
 
+  it("waits without an abort when the confirmed mission ended but the drone is still flying, then launches once after landing", async () => {
+    const calls = serve();
+    const { store, setFlight } = setup("FLYING");
+    store.applyEvent(old({ state: "COMPLETED" }));
+
+    await store.replaceLive("d1", OLD, WAYPOINTS, null);
+    expect(calls).toEqual(["create"]);
+    expect(store.waiting.has(PLAN)).toBe(true);
+
+    setFlight("LANDED");
+    store.checkWaiting("d1");
+    store.checkWaiting("d1");
+    await vi.waitFor(() => expect(calls).toEqual(["create", "start"]));
+    expect(store.waiting.has(PLAN)).toBe(false);
+  });
+
   it("aborts nothing and says why when another mission went live instead of the confirmed one", async () => {
     const calls = serve();
     const { store } = setup();
