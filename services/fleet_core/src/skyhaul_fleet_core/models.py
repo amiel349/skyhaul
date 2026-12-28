@@ -356,10 +356,16 @@ class Telemetry(Base):
 
 
 class AuditEntry(Base):
-    """Insert-only audit trail. ``data`` never holds secrets."""
+    """Insert-only audit trail. ``data`` never holds secrets or addresses. ``ip`` is cleared
+    after 90 days by ``audit_log_clear_old_ips()`` (migration 0014), the only change any
+    service may cause to a row."""
 
     __tablename__ = "audit_log"
-    __table_args__ = (Index("ix_audit_log_ts", text("ts DESC")),)
+    __table_args__ = (
+        Index("ix_audit_log_ts", text("ts DESC")),
+        # The rows whose ip is still to be cleared, for that function (migration 0014).
+        Index("ix_audit_log_ip_ts", "ts", postgresql_where=text("ip IS NOT NULL")),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     # Null for a failed login with an unknown email, and once a visitor actor is pruned.

@@ -28,3 +28,11 @@ In M1 every service used the admin broker user and command senders declared the 
 - `reject-publish` on the ingestor queue: no silent telemetry loss, but a stopped ingestor would throttle the simulator and delay commands.
 - Own broker users for the simulator and MCP server now: cleaner, but they run only in the test profile, and M4 reworks the test deployment anyway.
 - Migrations at API start-up: no extra service, but the API would need DDL rights.
+
+## Amendment · 2026-12-28 · audit ip retention
+
+`audit_log.ip` (the client address, from `client_ip()`) was kept forever. It is now cleared after 90 days, the same period as feedback; the row and every other column stay. No other column holds an address: `data` holds ids, reasons and the request id, never a client address (checked at every `record` call).
+
+- **Append-only survives.** `skyhaul_api` keeps only SELECT and INSERT on `audit_log`: no UPDATE, no DELETE, not even on one column (`GRANT UPDATE (ip)` would let it rewrite any row's address). The one change it may cause is `public.audit_log_clear_old_ips()` (migration 0014): no arguments, `SECURITY DEFINER`, owned by `skyhaul_owner`, `search_path = pg_catalog, pg_temp` with every name schema-qualified, EXECUTE revoked from PUBLIC and granted to `skyhaul_api` only. The 90 days and a batch of 1000 rows are fixed inside it, so a caller can neither choose rows nor widen the period, and it sets only `ip` to NULL.
+- **The sandbox reaper calls it** on each pass (every 30 s, one instance cluster-wide by advisory lock), after the feedback purge. Like the feedback purge, it runs only where `SANDBOX_ENABLED` is on, which the production compose file sets.
+- **A partial index `ix_audit_log_ip_ts ON audit_log (ts) WHERE ip IS NOT NULL`** holds only rows still to be cleared. Without it every pass, also one with nothing to do, would read every older row cleared before (10082 buffers for 500k such rows, measured in the PR); with it, 2. It is built `CONCURRENTLY`, so inserts go on during the migration.

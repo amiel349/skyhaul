@@ -1,9 +1,10 @@
 """The sandbox reaper against real Postgres and Redis with a fake simulator (#85, ADR 0019,
 m3b-sandboxes section 5): its sweeps, the visitors it prunes, the clock it judges silence on,
-two reapers on one database (one acts), and the feedback older than 90 days it purges (issue
-230). The reaper is a background job no request reaches, so it is called here as a function
-(``run_once``); every rule a request shows is in the API layer (``tests/api/sandboxes/``,
-``tests/api/feedback/``), and the pure parts are in ``test_sandbox_units.py``.
+two reapers on one database (one acts), the feedback older than 90 days it purges (issue
+230) and the audit ips older than 90 days it clears (migration 0014). The reaper is a
+background job no request reaches, so it is called here as a function (``run_once``); every
+rule a request shows is in the API layer (``tests/api/sandboxes/``, ``tests/api/feedback/``),
+and the pure parts are in ``test_sandbox_units.py``.
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ from skyhaul_fleet_core.keys import (
     stopped_namespace_key,
 )
 from skyhaul_fleet_core.models import (
+    AuditEntry,
     Feedback,
     RefreshToken,
     Role,
@@ -370,3 +372,25 @@ def test_a_reaper_pass_deletes_feedback_older_than_ninety_days(
     db_session.expire_all()
     kept = db_session.scalars(select(Feedback.message).where(Feedback.message.in_([old, recent])))
     assert list(kept) == [recent]
+
+
+def test_a_reaper_pass_clears_the_ip_of_audit_entries_older_than_ninety_days(
+    sandboxes: Sandboxes, db_session: Session
+) -> None:
+    """The audit log keeps a client ip for 90 days, like feedback (migration 0014)."""
+    now = datetime.now(UTC)
+    old = AuditEntry(
+        action="test.ip", outcome="success", ip="203.0.113.7", ts=now - timedelta(days=91)
+    )
+    recent = AuditEntry(
+        action="test.ip", outcome="success", ip="203.0.113.7", ts=now - timedelta(days=89)
+    )
+    db_session.add_all([old, recent])
+    db_session.commit()
+
+    assert sandboxes.reaper.run_once() is True
+
+    db_session.refresh(old)
+    db_session.refresh(recent)
+    assert old.ip is None
+    assert str(recent.ip) == "203.0.113.7"
