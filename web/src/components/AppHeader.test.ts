@@ -90,19 +90,24 @@ describe("AppHeader", () => {
     await expect.element(page.getByRole("status")).toHaveTextContent("Reconnecting…");
   });
 
-  // At 1280 px, where the feedback button shows its "Feedback" label. Narrower widths are issue 245: the header
-  // can overflow there on any branch, by how much depends on the fonts of the machine.
-  it("keeps the account menu on screen at 1280 px, with the long offline notice showing", async () => {
-    const width = 1280;
+  // Issue 245: with a running simulation and the feed offline, its longest state (nothing is connected in a
+  // component test). 1100 px is where the labels drop least, 1280 px where the launcher and feedback show theirs.
+  const LINKS = ["Map", "Fleet", "Missions", "Alerts"];
+  it.each(
+    (["visitor", "viewer", "dispatcher", "admin"] as const).flatMap((role) => [1100, 1280].map((width) => [role, width] as const)),
+  )("keeps a %s's header and account menu inside %i px, every link showing", async (role, width) => {
     await page.viewport(width, 800);
+    await renderWithSimulation(role);
 
-    await renderWithSimulation("visitor");
-
-    // Nothing is connected in a component test, so the badge says "Offline, data may be stale": its longest text.
-    await expect.element(page.getByText("Offline, data may be stale")).toBeVisible();
+    for (const name of role === "admin" ? [...LINKS, "Logs", "Feedback"] : LINKS) {
+      await expect.element(page.getByRole("link", { name, exact: true })).toBeVisible();
+    }
+    await expect.element(page.getByTestId("connection-badge")).toHaveTextContent("Offline, data may be stale");
     await expect.element(page.getByRole("button", { name: "Notifications", exact: true })).toBeVisible();
-    const account = page.getByRole("button", { name: /^Account menu for / });
-    expect(account.element().getBoundingClientRect().right).toBeLessThanOrEqual(width);
+    const header = page.getByRole("banner").element();
+    const account = page.getByRole("button", { name: /^Account menu for / }).element();
+    expect(header.scrollWidth).toBeLessThanOrEqual(header.clientWidth);
+    expect(account.getBoundingClientRect().right).toBeLessThanOrEqual(width);
   });
 
   it("keeps one 52 px row at 390 px: the links fold, and the launcher keeps its name as an icon of 44 px", async () => {
@@ -118,8 +123,8 @@ describe("AppHeader", () => {
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
   });
 
-  it("drops the launcher's text under 1100 px and shows its name in a tooltip on focus", async () => {
-    await page.viewport(1000, 800);
+  it("drops the launcher's text under 1280 px and shows its name in a tooltip on focus", async () => {
+    await page.viewport(1279, 800);
     await renderWithSimulation("visitor");
     expect(launcher().element().getBoundingClientRect().width).toBe(44);
 
@@ -128,8 +133,8 @@ describe("AppHeader", () => {
     await expect.element(page.getByRole("tooltip")).toHaveTextContent("Ask SkyhaulAI");
   });
 
-  it("shows the launcher's text from 1100 px up", async () => {
-    await page.viewport(1100, 800);
+  it("shows the launcher's text from 1280 px up", async () => {
+    await page.viewport(1280, 800);
     await renderWithSimulation("visitor");
 
     expect(launcher().element().getBoundingClientRect().width).toBeGreaterThan(100);
@@ -137,12 +142,12 @@ describe("AppHeader", () => {
     await expect.element(page.getByRole("tooltip")).not.toBeInTheDocument(); // hidden by CSS: the label says it
   });
 
-  it("keeps the focus on the launcher when the window crosses 1100 px", async () => {
-    await page.viewport(1200, 800);
+  it("keeps the focus on the launcher when the window crosses 1280 px", async () => {
+    await page.viewport(1300, 800);
     await renderWithSimulation("visitor");
     launcher().element().focus();
 
-    await page.viewport(1000, 800);
+    await page.viewport(1200, 800);
 
     await expect.element(launcher()).toHaveFocus();
     expect(launcher().element().getBoundingClientRect().width).toBe(44);

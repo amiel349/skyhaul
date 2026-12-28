@@ -1,5 +1,5 @@
 import { page } from "vitest/browser";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { useConnectionStore } from "../stores/connection";
 import { useSandboxStore } from "../stores/sandbox";
 import { fakeDb } from "../../tests/fake-db";
@@ -10,6 +10,8 @@ import { renderComponent } from "../../tests/render";
 import { axeViolations, THEMES, useTheme } from "../../tests/axe";
 
 const badge = () => page.getByTestId("connection-badge");
+
+afterEach(() => page.viewport(1280, 800)); // a narrow test must not leave the next one narrow
 
 describe("ConnectionBadge", () => {
   it("shows nothing to a visitor with no running simulation, and Offline once one runs", async () => {
@@ -58,6 +60,18 @@ describe("ConnectionBadge", () => {
     await expect.element(page.getByRole("status")).toMatchTextContent("Offline, data may be stale");
     await expect.element(page.getByRole("status")).toMatchTextContent("3 min ago");
     await expect.element(badge()).toHaveAttribute("data-status", "offline");
+  });
+
+  it("says only Offline under 1440 px, with the whole sentence in its text and in a tooltip on focus", async () => {
+    await page.viewport(1100, 800);
+    const { pinia } = await renderComponent(ConnectionBadge);
+
+    useConnectionStore(pinia).set("offline");
+
+    await expect.element(page.getByRole("status")).toHaveTextContent("Offline, data may be stale");
+    expect(page.getByText(", data may be stale").element().getBoundingClientRect().width).toBeLessThanOrEqual(1);
+    badge().element().focus();
+    await expect.element(page.getByRole("tooltip")).toHaveTextContent("Offline, data may be stale");
   });
 
   it("has no accessibility violations in any state, in both themes", async () => {

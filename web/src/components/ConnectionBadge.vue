@@ -5,6 +5,7 @@ import { computed } from "vue";
 import { useAuthStore } from "../stores/auth";
 import { useConnectionStore } from "../stores/connection";
 import { useSandboxStore } from "../stores/sandbox";
+import AppTooltip from "./AppTooltip.vue";
 import RelTime from "./RelTime.vue";
 
 const auth = useAuthStore();
@@ -27,19 +28,27 @@ const word = computed(() => (connection.status === "connecting" ? "Connecting…
       data-testid="connection-badge"
       data-status="reconnecting"
     ><i aria-hidden="true" /><span class="word">Reconnecting…</span></span>
-    <span
+    <!-- Under 1440 px only "Offline" and the age show: the rest is in the text and the tooltip. -->
+    <AppTooltip
       v-else-if="connection.status === 'offline'"
-      class="chip crit"
-      role="status"
-      data-testid="connection-badge"
-      data-status="offline"
-    ><i aria-hidden="true" /><span>Offline<span class="more">, data may be stale</span></span><span
-      v-if="lastUpdate"
-      class="age"
-    ><span class="more">Last update </span><RelTime
-      :iso="lastUpdate"
-      :focusable="false"
-    /></span></span>
+      class="offline-tip"
+      text="Offline, data may be stale"
+      testid="connection-tooltip"
+    >
+      <span
+        class="chip crit"
+        role="status"
+        tabindex="0"
+        data-testid="connection-badge"
+        data-status="offline"
+      ><i aria-hidden="true" /><span>Offline<span class="more">, data may be stale</span></span><span
+        v-if="lastUpdate"
+        class="age"
+      ><span class="more">Last update </span><RelTime
+        :iso="lastUpdate"
+        :focusable="false"
+      /></span></span>
+    </AppTooltip>
     <span
       v-else
       class="quiet"
@@ -103,9 +112,25 @@ i {
     clip-path: inset(50%);
   }
 }
-@media (max-width: 999px) {
-  .quiet .word,
+/* Under 1440 px the offline sentence is "Offline" and the age: between 1100 and 1439 px the full one left an
+   admin's header, with its six links, wider than the window (issue 245). The words stay in the chip's text
+   for screen readers and in the tooltip. Wide, the chip says it all: no tooltip. */
+@media (max-width: 1439px) {
   .more {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+@media (min-width: 1440px) {
+  .offline-tip :deep(.tip) {
+    display: none !important;
+  }
+}
+@media (max-width: 999px) {
+  .quiet .word {
     position: absolute;
     width: 1px;
     height: 1px;
