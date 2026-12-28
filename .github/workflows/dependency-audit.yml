@@ -55,7 +55,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # No cache: its key would be ci.yml's, and this short job could save a near-empty one first.
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: web/package.json
@@ -72,10 +75,14 @@ jobs:
             -o "$RUNNER_TEMP/python-all.txt"
       # Exit codes are ignored here: both tools exit 1 for a finding and for a failed request.
       # The judge reads the JSON, and a missing or broken report is "could not check".
+      # pip-audit's own dependencies resolve from PyPI with no lock, so they are held back 7 days,
+      # like the project's (pnpm minimumReleaseAge, Dependabot's cooldown).
       - name: pip-audit
         run: |
+          cutoff="$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)"
           for set in runtime all; do
-            uvx "pip-audit==$PIP_AUDIT_VERSION" -r "$RUNNER_TEMP/python-$set.txt" \
+            uvx --exclude-newer "$cutoff" "pip-audit==$PIP_AUDIT_VERSION" \
+              -r "$RUNNER_TEMP/python-$set.txt" \
               --no-deps --disable-pip --progress-spinner off \
               --format json -o "$RUNNER_TEMP/python-$set.json" || true
           done

@@ -117,6 +117,11 @@ def _table(title: str, findings: list[Finding]) -> list[str]:
     return [*lines, ""]
 
 
+def _not_in(everything: tuple[Finding, ...], shipped: tuple[Finding, ...]) -> list[Finding]:
+    keys = {(f.package, f.advisory) for f in shipped}
+    return [f for f in everything if (f.package, f.advisory) not in keys]
+
+
 def judge(
     python_runtime: Report, python_all: Report, node_prod: Report, node_all: Report
 ) -> tuple[int, str]:
@@ -124,8 +129,10 @@ def judge(
     shipped_python = list(python_runtime.findings)
     shipped_node = [f for f in node_prod.findings if f.severity in FAILING_NODE_SEVERITIES]
     node_prod_minor = [f for f in node_prod.findings if f.severity not in FAILING_NODE_SEVERITIES]
-    dev_python = [f for f in python_all.findings if f not in python_runtime.findings]
-    dev_node = [f for f in node_all.findings if f not in node_prod.findings]
+    # By (package, advisory): pnpm joins every version an advisory was found at, so the full
+    # report can name more versions than --prod for a package that ships.
+    dev_python = _not_in(python_all.findings, python_runtime.findings)
+    dev_node = _not_in(node_all.findings, node_prod.findings)
 
     shipped_problems = [r.problem for r in (python_runtime, node_prod) if r.problem]
     dev_problems = [r.problem for r in (python_all, node_all) if r.problem]

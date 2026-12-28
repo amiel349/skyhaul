@@ -137,3 +137,21 @@ def test_an_outage_reads_as_could_not_check_in_the_summary_never_as_a_pass(
     assert "**Could not check** what we ship. This is not a pass." in text
     assert "No known vulnerability" not in text
     assert "| jinja2 | 3.1.2 | GHSA-h5c8-rqwp-cp95 | - | 3.1.3 |" in text  # developer-only
+
+
+def test_a_shipped_advisory_is_not_listed_as_developer_only_when_dev_adds_a_version(
+    tmp_path: Path,
+) -> None:
+    summary = tmp_path / "summary.md"
+    full = pnpm("high")
+    full["advisories"]["1"]["findings"].append({"version": "8.22.0", "paths": ["vitest>ws"]})
+    argv = [
+        "--python-runtime", str(write(tmp_path, "python-runtime", CLEAN_PIP)),
+        "--python-all", str(write(tmp_path, "python-all", CLEAN_PIP)),
+        "--node-prod", str(write(tmp_path, "node-prod", pnpm("high"))),
+        "--node-all", str(write(tmp_path, "node-all", full)),
+        "--summary", str(summary),
+    ]  # fmt: skip
+
+    assert dependency_audit.main(argv) == 1
+    assert "developer only" not in summary.read_text()
