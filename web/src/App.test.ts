@@ -315,7 +315,7 @@ describe("App", () => {
     await expect.element(page.getByRole("textbox", { name: "Message" })).toHaveFocus();
   });
 
-  it("fits the chat drawer on a phone's screen under the header, with its message box in view, at the top of the page or scrolled down", async () => {
+  it("fits the chat drawer on a phone's screen under the header, with its message box, Send and AI notice in view, at the top of the page or scrolled down", async () => {
     onTestFinished(() => page.viewport(1280, 800));
     await page.viewport(390, 664);
     const run = sandboxFaketory.build();
@@ -331,14 +331,19 @@ describe("App", () => {
       await expect.element(page.getByRole("textbox", { name: "Message" })).toHaveFocus();
 
       const box = drawer().element().getBoundingClientRect();
-      const message = page.getByRole("textbox", { name: "Message" }).element().getBoundingClientRect();
-      expect([box.top >= header.bottom - 1, box.bottom <= window.innerHeight + 1, message.bottom <= window.innerHeight]).toEqual([true, true, true]);
+      const inWindow = (testid: string) => page.getByTestId(testid).element().getBoundingClientRect().bottom <= window.innerHeight;
+      expect({
+        underHeader: box.top >= header.bottom - 1,
+        drawerInWindow: box.bottom <= window.innerHeight + 1,
+        messageInWindow: inWindow("chat-send") && page.getByRole("textbox", { name: "Message" }).element().getBoundingClientRect().bottom <= window.innerHeight,
+        aiNoticeInWindow: inWindow("chat-ai-notice"),
+      }).toEqual({ underHeader: true, drawerInWindow: true, messageInWindow: true, aiNoticeInWindow: true });
       await userEvent.click(drawer().getByRole("button", { name: "Close chat" }));
       await expect.element(drawer()).not.toBeInTheDocument();
     }
   });
 
-  it("keeps the idle warning and the chat's message box on a phone's screen, at the top of the page or scrolled down", async () => {
+  it("keeps the idle warning and the chat's message box, Send and AI notice on a phone's screen, at the top of the page or scrolled down", async () => {
     onTestFinished(() => page.viewport(1280, 800));
     await page.viewport(390, 844);
     const run = sandboxFaketory.build({ idle_expires_at: new Date(Date.now() + 90_000).toISOString() });
@@ -362,7 +367,9 @@ describe("App", () => {
         drawerUnderWarning: Math.abs(box.top - warning.bottom) <= 1,
         drawerInWindow: box.bottom <= window.innerHeight + 1,
         messageInWindow: message.bottom <= window.innerHeight,
-      }).toEqual({ warningUnderHeader: true, drawerUnderWarning: true, drawerInWindow: true, messageInWindow: true });
+        sendInWindow: page.getByTestId("chat-send").element().getBoundingClientRect().bottom <= window.innerHeight,
+        aiNoticeInWindow: page.getByTestId("chat-ai-notice").element().getBoundingClientRect().bottom <= window.innerHeight,
+      }).toEqual({ warningUnderHeader: true, drawerUnderWarning: true, drawerInWindow: true, messageInWindow: true, sendInWindow: true, aiNoticeInWindow: true });
       await userEvent.click(drawer().getByRole("button", { name: "Close chat" }));
       await expect.element(drawer()).not.toBeInTheDocument();
     }

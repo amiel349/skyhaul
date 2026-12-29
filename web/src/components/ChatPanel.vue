@@ -345,99 +345,111 @@ watch(
         </article>
       </div>
     </div>
-    <form
-      v-if="available"
-      @submit.prevent="send"
-    >
-      <div
-        aria-live="polite"
-        data-testid="chat-status-live"
+    <!-- The bottom of the drawer: the message form while a simulation runs, and always the AI notice. -->
+    <div class="bottom">
+      <form
+        v-if="available"
+        @submit.prevent="send"
       >
+        <div
+          aria-live="polite"
+          data-testid="chat-status-live"
+        >
+          <p
+            v-if="status?.state === 'limit'"
+            class="status-line"
+            data-state="limit"
+            data-testid="chat-status"
+          >
+            <AppIcon name="alert" />{{ status.text }}
+          </p>
+        </div>
         <p
-          v-if="status?.state === 'limit'"
+          v-if="status?.state === 'busy'"
           class="status-line"
-          data-state="limit"
+          data-state="busy"
           data-testid="chat-status"
         >
           <AppIcon name="alert" />{{ status.text }}
         </p>
-      </div>
+        <div
+          v-if="mapPick.pin"
+          class="attachment"
+          role="status"
+          data-testid="chat-pin"
+        >
+          <AppIcon name="pin" />
+          <span>Map pin {{ coordinates(mapPick.pin) }}</span>
+          <IconButton
+            icon="close"
+            label="Remove pin"
+            data-testid="chat-pin-remove"
+            @click="mapPick.clearPin()"
+          />
+        </div>
+        <label
+          class="sr"
+          for="chat-message"
+        >Message</label>
+        <div class="composer">
+          <IconButton
+            v-if="canPick"
+            icon="crosshair"
+            class="pick-blocked"
+            label="Pick on map"
+            :disabled="chat.busy"
+            data-testid="chat-pick"
+            @click="mapPick.startPin()"
+          />
+          <AppButton
+            v-else
+            class="pick-blocked"
+            variant="ghost"
+            size="sm"
+            aria-label="Pick on map"
+            disabled
+            reason="Pick on map works on the Map page"
+            data-testid="chat-pick"
+          >
+            <template #icon>
+              <AppIcon name="crosshair" />
+            </template>
+          </AppButton>
+          <input
+            id="chat-message"
+            ref="input"
+            v-model="draft"
+            type="text"
+            maxlength="500"
+            autocomplete="off"
+            :placeholder="smart ? 'Ask about your fleet' : 'Describe a flight action'"
+            aria-describedby="chat-ai-notice"
+          >
+          <AppButton
+            class="send"
+            type="submit"
+            variant="primary"
+            size="sm"
+            aria-label="Send"
+            :disabled="!canSend"
+            :loading="chat.busy"
+            data-testid="chat-send"
+          >
+            <template #icon>
+              <AppIcon name="send" />
+            </template>
+          </AppButton>
+        </div>
+      </form>
+      <!-- Owner's rule: always shown, in both modes and with no simulation; never folded or dismissed. -->
       <p
-        v-if="status?.state === 'busy'"
-        class="status-line"
-        data-state="busy"
-        data-testid="chat-status"
+        id="chat-ai-notice"
+        class="ai-notice"
+        data-testid="chat-ai-notice"
       >
-        <AppIcon name="alert" />{{ status.text }}
+        SkyhaulAI is an AI assistant and can make mistakes.
       </p>
-      <div
-        v-if="mapPick.pin"
-        class="attachment"
-        role="status"
-        data-testid="chat-pin"
-      >
-        <AppIcon name="pin" />
-        <span>Map pin {{ coordinates(mapPick.pin) }}</span>
-        <IconButton
-          icon="close"
-          label="Remove pin"
-          data-testid="chat-pin-remove"
-          @click="mapPick.clearPin()"
-        />
-      </div>
-      <label
-        class="sr"
-        for="chat-message"
-      >Message</label>
-      <div class="composer">
-        <IconButton
-          v-if="canPick"
-          icon="crosshair"
-          class="pick-blocked"
-          label="Pick on map"
-          :disabled="chat.busy"
-          data-testid="chat-pick"
-          @click="mapPick.startPin()"
-        />
-        <AppButton
-          v-else
-          class="pick-blocked"
-          variant="ghost"
-          size="sm"
-          aria-label="Pick on map"
-          disabled
-          reason="Pick on map works on the Map page"
-          data-testid="chat-pick"
-        >
-          <template #icon>
-            <AppIcon name="crosshair" />
-          </template>
-        </AppButton>
-        <input
-          id="chat-message"
-          ref="input"
-          v-model="draft"
-          type="text"
-          maxlength="500"
-          autocomplete="off"
-          :placeholder="smart ? 'Ask about your fleet' : 'Describe a flight action'"
-        >
-        <AppButton
-          class="send"
-          type="submit"
-          variant="primary"
-          size="sm"
-          aria-label="Send"
-          :disabled="!canSend"
-          :loading="chat.busy"
-          data-testid="chat-send"
-        >
-          <template #icon>
-            <AppIcon name="send" />
-          </template>
-        </AppButton>
-      </div>
-    </form>
+    </div>
   </dialog>
 </template>
 
@@ -484,7 +496,7 @@ watch(
   background: var(--panel);
   color: var(--ink);
 }
-header, form { padding: var(--space-3) var(--space-4); }
+header { padding: var(--space-3) var(--space-4); }
 header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); border-bottom: 1px solid var(--line); }
 .title { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .mark {
@@ -506,7 +518,12 @@ p { margin: 0; }
 .message b { display: block; font-size: var(--text-xs); color: var(--muted); }
 .visitor { justify-self: end; border-radius: var(--radius-lg); padding: var(--space-2) var(--space-3); background: var(--accent-soft); }
 .failure { color: var(--warn); }
-form { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+/* A short bottom padding: the AI notice under it closes the area. */
+form { display: flex; flex-direction: column; padding: var(--space-3) var(--space-4) var(--space-1); }
+.bottom { flex: none; border-top: 1px solid var(--line); }
+.ai-notice { margin: 0; padding: 0 var(--space-4) var(--space-3); color: var(--muted); font-size: var(--text-xs); }
+/* With no simulation there is no form above it. */
+.ai-notice:first-child { padding-top: var(--space-3); }
 .status-line {
   display: flex; margin-bottom: var(--space-2); align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-2);
   font-size: var(--text-sm); color: var(--warn); background: var(--tint-warn); border-radius: var(--radius-md);
