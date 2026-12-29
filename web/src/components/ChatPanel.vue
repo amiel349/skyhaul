@@ -462,16 +462,19 @@ watch(
   overflow-wrap: anywhere;
 }
 /* A phone's page is stacked and much longer than the screen, so a drawer as tall as the page would put the
-   message box below the screen. Under 1000 px it sticks under the header instead, exactly one visible
-   screen tall; the negative margin keeps it over the page rather than pushing the page down. */
+   message box below the screen. Under 1000 px it sticks under the header and the idle warning (which sticks
+   too) instead, exactly the rest of the screen tall; the negative margin keeps it over the page rather than
+   pushing the page down. */
 @media (max-width: 1000px) {
   .drawer {
+    --drawer-top: calc(var(--topbar-h) + var(--idle-banner-h, 0px));
+
     position: sticky;
-    top: var(--topbar-h);
+    top: var(--drawer-top);
     bottom: auto;
     align-self: flex-end;
-    height: calc(100dvh - var(--topbar-h));
-    margin-bottom: calc(var(--topbar-h) - 100dvh);
+    height: calc(100dvh - var(--drawer-top));
+    margin-bottom: calc(var(--drawer-top) - 100dvh);
   }
 }
 .drawer[open] {

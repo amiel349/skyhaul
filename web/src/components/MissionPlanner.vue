@@ -160,10 +160,11 @@ function askOrSave(start: boolean): void {
   const target = drone.value;
   const live = target && start ? missions.liveOf(target.id) : undefined;
   if (live) replacing.value = live;
-  else void save(start, false);
+  else void save(start, null);
 }
 
-async function save(start: boolean, replace: boolean): Promise<void> {
+/** `replace` is the live mission the person confirmed replacing, if any. */
+async function save(start: boolean, replace: Mission | null): Promise<void> {
   const target = drone.value;
   if (!target || !valid.value || (start && blocked.value)) return;
   const waypoints = checked.value.flatMap((result) => (result.ok ? [result.payload as Waypoint] : []));
@@ -174,7 +175,7 @@ async function save(start: boolean, replace: boolean): Promise<void> {
   const generation = draftGeneration;
   selection.missionDrafts.delete(target.id);
   const result = replace
-    ? await missions.replaceLive(target.id, waypoints, sentName())
+    ? await missions.replaceLive(target.id, replace.id, waypoints, sentName())
     : await missions.create(target.id, waypoints, start, sentName());
   working.value = false;
   if (!result) return;
@@ -197,8 +198,9 @@ async function save(start: boolean, replace: boolean): Promise<void> {
 }
 
 function confirmReplace(): void {
+  const confirmed = replacing.value;
   replacing.value = null;
-  void save(true, true);
+  if (confirmed) void save(true, confirmed);
 }
 
 // No drone selected: the planner asks for one. Choosing it selects it (the planner comes back for that
@@ -269,7 +271,7 @@ watch(
       class="form"
       novalidate
       aria-labelledby="planner-heading"
-      @submit.prevent="save(false, false)"
+      @submit.prevent="save(false, null)"
     >
       <p
         class="muted"

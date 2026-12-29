@@ -575,27 +575,34 @@ export const useMissionsStore = defineStore("missions", () => {
   }
 
   /**
-   * Replace the live mission of a drone. In this order, so that closing the page at any step loses
-   * nothing: save the plan as PLANNED, abort the live mission with RETURN_HOME, then wait (here, while
-   * the page is open) for it to end and the drone to land. A failure names its step and leaves the plan PLANNED.
+   * "Save and launch" over the live mission `oldId` that the person confirmed replacing. The plan is always
+   * meant to run. In this order, so that closing the page at any step loses nothing: save the plan as PLANNED,
+   * abort `oldId` with RETURN_HOME if it is still live, then wait (here, while the page is open) for it to end
+   * and the drone to land, and launch (at once if both are true already). A failure names its step and leaves
+   * the plan PLANNED. `oldId` is the confirmed one, never looked up again: a different mission that went live
+   * meanwhile is not aborted, and the plan says why it did not launch.
    */
-  async function replaceLive(droneId: string, waypoints: Waypoint[], name: string | null): Promise<CreateResult | null> {
-    const old = liveOf(droneId);
+  async function replaceLive(
+    droneId: string,
+    oldId: string,
+    waypoints: Waypoint[],
+    name: string | null,
+  ): Promise<CreateResult | null> {
     const saved = await create(droneId, waypoints, false, name);
-    if (!old || !saved?.ok) return saved;
+    if (!saved?.ok) return saved;
     const plan = saved.mission;
-    await act(old.id, "abort");
-    if (!abortSent.has(old.id)) {
-      // The old mission may have ended by itself meanwhile (409): read it again before calling this a failure.
-      await fetchOne(old.id);
-      const now = byId.get(old.id);
-      if (now && !isFinal(now.state)) {
-        const why = actionError.get(old.id) ?? "the abort was not sent";
-        actionError.set(plan.id, `Step 2 failed: could not abort "${titleOf(old)}" (${why}). The new plan is saved as PLANNED.`);
-        return saved;
-      }
+    const old = byId.get(oldId);
+    const other = liveOf(droneId);
+    if (other && other.id !== oldId) {
+      actionError.set(
+        plan.id,
+        `"${titleOf(other)}" went live on this drone meanwhile, so nothing was aborted and the new plan was not launched. It is saved as PLANNED; launch it when that mission has ended.`,
+      );
+      return saved;
     }
-    waiting.set(plan.id, { droneId, oldId: old.id });
+    // Ended by itself while the question was open: nothing to abort, the waiting flow launches the plan.
+    if (old && !isFinal(old.state) && !(await abortForReplace(old, plan.id))) return saved;
+    waiting.set(plan.id, { droneId, oldId });
     waitTimers.set(
       plan.id,
       setTimeout(() => {
@@ -606,6 +613,21 @@ export const useMissionsStore = defineStore("missions", () => {
     );
     checkWaiting(droneId);
     return saved;
+  }
+
+  /** Abort the replaced mission. False when it is still live and could not be aborted: the plan says why. */
+  async function abortForReplace(old: Mission, planId: string): Promise<boolean> {
+    await act(old.id, "abort");
+    if (abortSent.has(old.id)) return true;
+    // The old mission may have ended by itself meanwhile (409): read it again before calling this a failure.
+    await fetchOne(old.id);
+    const now = byId.get(old.id);
+    if (now && !isFinal(now.state)) {
+      const why = actionError.get(old.id) ?? "the abort was not sent";
+      actionError.set(planId, `Step 2 failed: could not abort "${titleOf(old)}" (${why}). The new plan is saved as PLANNED.`);
+      return false;
+    }
+    return true;
   }
 
   /** Start the plans waiting for this drone whose old mission has ended and that has landed. */

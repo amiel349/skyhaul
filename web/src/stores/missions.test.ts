@@ -301,7 +301,7 @@ describe("missions store replacing the live mission", () => {
     const calls = serve();
     const { store } = setup();
 
-    await store.replaceLive("d1", WAYPOINTS, null);
+    await store.replaceLive("d1", OLD, WAYPOINTS, null);
 
     expect(calls).toEqual(["create", "abort"]);
     expect(store.waiting.has(PLAN)).toBe(true);
@@ -311,7 +311,7 @@ describe("missions store replacing the live mission", () => {
   it("launches the plan once the old mission is ABORTED and the drone has landed, not before", async () => {
     const calls = serve();
     const { store, setFlight } = setup();
-    await store.replaceLive("d1", WAYPOINTS, null);
+    await store.replaceLive("d1", OLD, WAYPOINTS, null);
 
     store.applyEvent(old({ state: "ABORTED" }));
     expect(calls).toEqual(["create", "abort"]);
@@ -326,7 +326,7 @@ describe("missions store replacing the live mission", () => {
   it("does not launch while the drone is still flying even though the old mission ended", async () => {
     const calls = serve();
     const { store } = setup("FLYING");
-    await store.replaceLive("d1", WAYPOINTS, null);
+    await store.replaceLive("d1", OLD, WAYPOINTS, null);
 
     store.applyEvent(old({ state: "ABORTED" }));
 
@@ -337,7 +337,7 @@ describe("missions store replacing the live mission", () => {
   it("stops waiting on request: the plan stays planned and is not launched when the drone lands", async () => {
     const calls = serve();
     const { store, setFlight } = setup();
-    await store.replaceLive("d1", WAYPOINTS, null);
+    await store.replaceLive("d1", OLD, WAYPOINTS, null);
 
     store.stopWaiting(PLAN);
     store.applyEvent(old({ state: "ABORTED" }));
@@ -352,7 +352,7 @@ describe("missions store replacing the live mission", () => {
   it("stops waiting when the plan is launched by hand", async () => {
     serve();
     const { store } = setup();
-    await store.replaceLive("d1", WAYPOINTS, null);
+    await store.replaceLive("d1", OLD, WAYPOINTS, null);
 
     await store.act(PLAN, "start");
 
@@ -363,7 +363,7 @@ describe("missions store replacing the live mission", () => {
     const calls = serve({ abort: 503 });
     const { store } = setup();
 
-    await store.replaceLive("d1", WAYPOINTS, null);
+    await store.replaceLive("d1", OLD, WAYPOINTS, null);
 
     expect(calls).toEqual(["create", "abort"]);
     expect(store.waiting.has(PLAN)).toBe(false);
@@ -375,7 +375,7 @@ describe("missions store replacing the live mission", () => {
   it("names the launch step when it fails, and leaves the plan PLANNED", async () => {
     serve({ start: 503 });
     const { store, setFlight } = setup();
-    await store.replaceLive("d1", WAYPOINTS, null);
+    await store.replaceLive("d1", OLD, WAYPOINTS, null);
     setFlight("LANDED");
 
     store.applyEvent(old({ state: "ABORTED" }));
@@ -384,6 +384,50 @@ describe("missions store replacing the live mission", () => {
       expect(store.actionError.get(PLAN)).toMatch(/^Step 4 failed: could not launch the new plan/),
     );
     expect(store.byId.get(PLAN)?.state).toBe("PLANNED");
+  });
+
+  it("launches the plan at once, without an abort, when the confirmed mission ended while the question was open", async () => {
+    const calls = serve();
+    const { store } = setup("LANDED");
+    store.applyEvent(old({ state: "COMPLETED" })); // ended by itself after the person was asked
+
+    await store.replaceLive("d1", OLD, WAYPOINTS, null);
+
+    await vi.waitFor(() => expect(calls).toEqual(["create", "start"]));
+    expect(store.waiting.has(PLAN)).toBe(false);
+    expect(store.actionError.has(PLAN)).toBe(false);
+  });
+
+  it("waits without an abort when the confirmed mission ended but the drone is still flying, then launches once after landing", async () => {
+    const calls = serve();
+    const { store, setFlight } = setup("FLYING");
+    store.applyEvent(old({ state: "COMPLETED" }));
+
+    await store.replaceLive("d1", OLD, WAYPOINTS, null);
+    expect(calls).toEqual(["create"]);
+    expect(store.waiting.has(PLAN)).toBe(true);
+
+    setFlight("LANDED");
+    store.checkWaiting("d1");
+    store.checkWaiting("d1");
+    await vi.waitFor(() => expect(calls).toEqual(["create", "start"]));
+    expect(store.waiting.has(PLAN)).toBe(false);
+  });
+
+  it("aborts nothing and says why when another mission went live instead of the confirmed one", async () => {
+    const calls = serve();
+    const { store } = setup();
+    store.applyEvent(old({ state: "COMPLETED" }));
+    store.applyUpdate(missionFaketory.build({ id: "00000000-0000-4000-8000-0000000000a3", state: "ACTIVE", name: "Night patrol" }));
+
+    await store.replaceLive("d1", OLD, WAYPOINTS, null);
+
+    expect(calls).toEqual(["create"]);
+    expect(store.waiting.has(PLAN)).toBe(false);
+    expect(store.byId.get(PLAN)?.state).toBe("PLANNED");
+    expect(store.actionError.get(PLAN)).toBe(
+      '"Night patrol" went live on this drone meanwhile, so nothing was aborted and the new plan was not launched. It is saved as PLANNED; launch it when that mission has ended.',
+    );
   });
 
   it("does not abort anything when the plan cannot be saved", async () => {
@@ -400,7 +444,7 @@ describe("missions store replacing the live mission", () => {
     );
     const { store } = setup();
 
-    const result = await store.replaceLive("d1", WAYPOINTS, null);
+    const result = await store.replaceLive("d1", OLD, WAYPOINTS, null);
 
     expect(result).toMatchObject({ ok: false });
     expect(calls).toEqual(["create"]);
@@ -411,7 +455,7 @@ describe("missions store replacing the live mission", () => {
     // Only the timers the store uses; the fake API needs the real ones.
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const { store } = setup();
-    await store.replaceLive("d1", WAYPOINTS, null);
+    await store.replaceLive("d1", OLD, WAYPOINTS, null);
 
     vi.advanceTimersByTime(REPLACE_WAIT_MS);
 
@@ -456,7 +500,7 @@ describe("missions store review gaps", () => {
     const setFlight = (state: "FLYING" | "LANDED") =>
       fleet.drones.set("d1", { id: "d1", name: "Alpha", state: liveStateFaketory.build({ flight_state: state }) });
     setFlight(flight);
-    await store.replaceLive("d1", WAYPOINTS, null);
+    await store.replaceLive("d1", OLD, WAYPOINTS, null);
     return { store, setFlight };
   }
 

@@ -338,6 +338,36 @@ describe("App", () => {
     }
   });
 
+  it("keeps the idle warning and the chat's message box on a phone's screen, at the top of the page or scrolled down", async () => {
+    onTestFinished(() => page.viewport(1280, 800));
+    await page.viewport(390, 844);
+    const run = sandboxFaketory.build({ idle_expires_at: new Date(Date.now() + 90_000).toISOString() });
+    fakeDb.sandbox.enable(run);
+    fakeDb.drones.add(...run.drone_ids.map((id, i) => droneFaketory.build({ id, name: `Sandbox drone ${i + 1}` })));
+    await renderApp("/", "visitor");
+    const banner = page.getByRole("region", { name: "Idle warning" });
+    await expect.element(banner).toBeVisible();
+
+    for (const scroll of [0, document.documentElement.scrollHeight]) {
+      window.scrollTo(0, scroll);
+      await userEvent.click(launcher());
+      await expect.element(page.getByRole("textbox", { name: "Message" })).toHaveFocus();
+
+      const header = page.getByTestId("app-header").element().getBoundingClientRect();
+      const warning = banner.element().getBoundingClientRect();
+      const box = drawer().element().getBoundingClientRect();
+      const message = page.getByRole("textbox", { name: "Message" }).element().getBoundingClientRect();
+      expect({
+        warningUnderHeader: Math.abs(warning.top - header.bottom) <= 1,
+        drawerUnderWarning: Math.abs(box.top - warning.bottom) <= 1,
+        drawerInWindow: box.bottom <= window.innerHeight + 1,
+        messageInWindow: message.bottom <= window.innerHeight,
+      }).toEqual({ warningUnderHeader: true, drawerUnderWarning: true, drawerInWindow: true, messageInWindow: true });
+      await userEvent.click(drawer().getByRole("button", { name: "Close chat" }));
+      await expect.element(drawer()).not.toBeInTheDocument();
+    }
+  });
+
   it("returns keyboard focus to the launcher after Escape", async () => {
     fakeDb.sandbox.enable(sandboxFaketory.build());
     await renderApp("/missions", "visitor");

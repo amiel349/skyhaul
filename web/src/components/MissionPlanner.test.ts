@@ -328,6 +328,23 @@ describe("MissionPlanner", () => {
     expect(fakeDb.missions.requests[1]).toMatchObject({ id: "old", body: { action: "RETURN_HOME" } });
   });
 
+  it("aborts only the confirmed mission: if it ends and another goes live while the question is open, it aborts nothing and says why", async () => {
+    const { missions } = await renderPlanner();
+    fakeDb.missions.add(missionFaketory.build({ id: "old", drone_id: "d1", state: "ACTIVE" }));
+    await missions.load();
+    await typeWaypoint();
+    await userEvent.click(button("Save and launch"));
+    await expect.element(page.getByRole("dialog", { name: "Replace the live mission?" })).toBeInTheDocument();
+    missions.applyEvent(missionFaketory.build({ id: "old", drone_id: "d1", state: "COMPLETED" }));
+    missions.applyUpdate(missionFaketory.build({ id: "other", drone_id: "d1", state: "ACTIVE", name: "Night patrol" }));
+
+    await userEvent.click(button("Abort and replace"));
+
+    await expect.poll(() => missions.openId).not.toBeNull();
+    expect(fakeDb.missions.requests.map((r) => r.action)).toEqual(["create"]);
+    expect(missions.actionError.get(missions.openId!)).toMatch(/^"Night patrol" went live on this drone meanwhile, so nothing was aborted/);
+  });
+
   it("sends nothing when the replace question is cancelled", async () => {
     const { missions } = await renderPlanner();
     fakeDb.missions.add(missionFaketory.build({ id: "old", drone_id: "d1", state: "ACTIVE" }));
