@@ -69,6 +69,7 @@ describe("ChatPanel", () => {
     smart.unmount();
 
     await renderComponent(ChatPanel, { user: { role: "visitor" }, props: { available: false } });
+    await expect.element(notice()).toBeVisible();
     await expect.element(notice()).toHaveTextContent(AI);
   });
 

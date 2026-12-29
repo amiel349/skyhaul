@@ -496,7 +496,7 @@ watch(
   background: var(--panel);
   color: var(--ink);
 }
-header, form { padding: var(--space-3) var(--space-4); }
+header { padding: var(--space-3) var(--space-4); }
 header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); border-bottom: 1px solid var(--line); }
 .title { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .mark {
@@ -518,7 +518,8 @@ p { margin: 0; }
 .message b { display: block; font-size: var(--text-xs); color: var(--muted); }
 .visitor { justify-self: end; border-radius: var(--radius-lg); padding: var(--space-2) var(--space-3); background: var(--accent-soft); }
 .failure { color: var(--warn); }
-form { display: flex; flex-direction: column; padding-bottom: var(--space-1); }
+/* A short bottom padding: the AI notice under it closes the area. */
+form { display: flex; flex-direction: column; padding: var(--space-3) var(--space-4) var(--space-1); }
 .bottom { flex: none; border-top: 1px solid var(--line); }
 .ai-notice { margin: 0; padding: 0 var(--space-4) var(--space-3); color: var(--muted); font-size: var(--text-xs); }
 /* With no simulation there is no form above it. */
