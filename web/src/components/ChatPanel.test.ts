@@ -12,6 +12,7 @@ import { useSelectionStore } from "../stores/selection";
 import ChatPanel from "./ChatPanel.vue";
 
 const message = () => page.getByRole("textbox", { name: "Message" });
+const chatLog = () => page.getByRole("log", { name: "Chat messages" });
 const acknowledgement = () => page.getByRole("checkbox", { name: /18 or older/ });
 const renderPanel = () => renderComponent(ChatPanel, { route: "/", user: { role: "visitor" } });
 async function send(text = "Where is drone 1?") {
@@ -39,6 +40,36 @@ describe("ChatPanel", () => {
     await expect.element(page.getByRole("button", { name: "New simulation" })).toBeVisible();
     await expect.element(page.getByRole("button", { name: "Close chat" })).toBeVisible();
     await expect.element(message()).not.toBeInTheDocument();
+  });
+
+  it("always says under the message box that SkyhaulAI is AI and can make mistakes, in both modes and with no simulation", async () => {
+    const AI = "SkyhaulAI is an AI assistant and can make mistakes.";
+    const notice = () => page.getByTestId("chat-ai-notice");
+    const view = await renderPanel();
+
+    await expect.element(notice()).toHaveTextContent(AI);
+    await expect.element(message()).toHaveAccessibleDescription(AI);
+    await expect.element(acknowledgement()).not.toBeChecked(); // the Google notice and Simple mode stay as they are
+    for (const theme of THEMES) {
+      useTheme(theme);
+      expect(await axeViolations()).toEqual([]);
+    }
+    await send("List places"); // Simple mode, after the first message
+    await expect.element(chatLog()).toMatchTextContent("List places");
+    await expect.element(notice()).toBeVisible();
+    view.unmount();
+
+    const smart = await renderPanel();
+    await userEvent.click(acknowledgement());
+    await userEvent.click(page.getByRole("button", { name: "Continue" }));
+    await expect.element(notice()).toBeVisible(); // Smart mode, before the first message
+    await send("Where is drone 1?");
+    await expect.element(chatLog()).toMatchTextContent("Where is drone 1?");
+    await expect.element(notice()).toBeVisible();
+    smart.unmount();
+
+    await renderComponent(ChatPanel, { user: { role: "visitor" }, props: { available: false } });
+    await expect.element(notice()).toHaveTextContent(AI);
   });
 
   it("sends the age and notice acknowledgement when the visitor opts in", async () => {
