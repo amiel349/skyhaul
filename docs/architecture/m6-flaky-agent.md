@@ -1,6 +1,6 @@
 # M6 · The flaky-test agent
 
-Status: proposed. Nothing here is built. Decision: [ADR 0029](../adr/0029-flaky-test-agent.md).
+Status: in progress. Built: the test container, the runner and the guard (`tools/flaky_agent/`), usable by hand with `make flaky-agent`. No model yet. Decision: [ADR 0029](../adr/0029-flaky-test-agent.md).
 
 After the nightly E2E run, an agent takes one quarantined test, finds out why it is flaky, and either opens a pull request with a proven fix or reports what it found. A person merges. It never merges, never pushes to `main` and never changes product code.
 
@@ -74,13 +74,14 @@ Fixed code that shares nothing with the prompts. It reads files as text and synt
 
 - touches anything but existing `tests/e2e/{api,ui}/test_*.py` files and page objects in `tests/e2e/ui/infra/{pages,panels,widgets}`. The fixtures, browser, network and secret-scrubbing code beside them are out of reach, and Claude's Edit tool has the same list;
 - changes more than 5 files or 150 lines;
-- removes or renames a test, or removes a parametrize case;
-- adds an import outside `tests.client`, `tests.infra`, `tests.e2e`, Playwright's `expect` and a short list of standard modules, or adds a fixture, a decorator or a `pytest_*` function;
-- adds a sleep, `wait_for_timeout`, `networkidle`, a skip, xfail, rerun, quarantine or `xdist_group` marker, or a timeout number, or changes an `ignore=`;
-- puts an assertion under a new `if`, `for`, `while` or `try`;
+- adds, removes, moves or renames a test, changes its arguments or decorators, or changes a list its `parametrize` uses;
+- adds an import outside `tests.client`, `tests.infra`, `tests.e2e`, Playwright's `expect` and a short list of standard modules, or adds a fixture, a class, a `pytest_*` function or a decorator (a page object may get a new `@property`);
+- adds a sleep, `wait_for_timeout`, `networkidle`, a skip, xfail, rerun, quarantine or `xdist_group` marker, or a timeout, or changes an `ignore=`;
+- uses a Playwright or pytest call that changes what the test looks at (`route`, `evaluate`, `monkeypatch`), a name such as `os`, `open` or `getattr`, or a comment that silences a check (`noqa`, `type: ignore`);
+- puts an assertion where it may not be reached: under a new `if`, `for`, `while`, `try`, `lambda` or `pytest.raises`, or after a new `return`; or leaves a test without any;
 - fails `ruff`.
 
-A run counts as green only with exit code 0 **and** a complete results file in which the target ran and passed.
+A run counts as green only with a complete results file that agrees with the exit code and in which the target ran to its end and passed. Under load, a test that already failed beside it in `reproduce` may fail again; no other may, and none that ran before may be missing.
 
 **What code cannot judge, a person does.** A weaker assertion or a looser locator (`to_have_text` to `to_contain_text`, an added `.first`) can be a cheat or the right fix. #300, the real fix of #298, replaced its assertions. So each removed or changed assertion or locator is shown old and new at the top of the pull request, with the reviewer's answer, and the title says "assertions changed".
 

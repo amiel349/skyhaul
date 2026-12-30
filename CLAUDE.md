@@ -33,6 +33,7 @@ make env        # create .env with generated secrets (never commit it)
 make up         # start postgres, rabbitmq, redis, api (ports on 127.0.0.1)
 make check      # lint, typecheck, tests, coverage gates, contracts drift check, secret scan: what CI runs
 make contracts  # regenerate Pydantic models and TS types after changing contracts/schemas
+make test-sandbox   # break-out tests of the flaky-test agent's container (needs make e2e-up flaky-agent-image)
 make test-integration  # Testcontainers tests (needs Docker); `make test` skips them
 ```
 

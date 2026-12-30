@@ -10,6 +10,7 @@ make e2e E2E_RETRIES=1   # up to 3 attempts per test, as CI does; a fail-then-pa
 make e2e FRESH=1         # delete the E2E database and secrets first, then start and run
 make e2e-flaky           # only the tests quarantined as flaky
 make e2e-down            # stop the E2E stack (FRESH=1 also deletes its data)
+make test-sandbox        # try to break out of the flaky-test agent's container (needs Docker)
 make test-infra          # unit tests of the framework itself: no stack, no browser
 ```
 
