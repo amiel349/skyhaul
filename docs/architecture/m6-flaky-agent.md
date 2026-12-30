@@ -1,0 +1,173 @@
+# M6 · The flaky-test agent
+
+Status: proposed. Nothing here is built. Decision: [ADR 0029](../adr/0029-flaky-test-agent.md).
+
+After the nightly E2E run, an agent takes one quarantined test, finds out why it is flaky, and either opens a pull request with a proven fix or reports what it found. A person merges. It never merges, never pushes to `main` and never changes product code.
+
+This replaces the first M6 plan (a report-only triage of red runs with Gemini). What stays from it: evidence is untrusted and bounded, `unknown` is a valid answer, and labels are frozen before anything is measured. What goes: diagnosing every red run on `main`.
+
+## What it works on
+
+`tests/quarantine.yaml`, both states (`flaky` and `skip`). The [quarantine bot](m4-e2e.md#the-quarantine-bot) fills it and does not change.
+
+The file is empty today, and one test has been proposed for it so far (#298). So most nights end after a few seconds with "nothing to do", at no model cost. So the agent is tested on [trial cases](#trial-cases), and shown on one test that is made flaky on purpose on `main`.
+
+## Flow
+
+```mermaid
+flowchart TD
+  pick[pick: one test] --> reproduce
+  reproduce -- not reproduced --> report
+  reproduce --> diagnose
+  diagnose -- test --> fix
+  diagnose -- "product, infrastructure, unknown" --> report
+  fix --> guard
+  guard -- refused --> diagnose
+  guard --> check[check: 10 runs]
+  check -- failed --> diagnose
+  check --> review
+  review -- "must fix, once" --> fix
+  review --> prove[prove: n runs, once]
+  prove -- failed --> report
+  prove --> pr[pull request]
+  diagnose -- "attempts, budget or time spent" --> report
+```
+
+| Node | Who | Does |
+|---|---|---|
+| `pick` | code | The oldest entry the agent has not dealt with (below). A manual run can name any entry. |
+| `reproduce` | code | Runs the unchanged test until it has failed 3 times: at most 30 runs alone, then at most 60 under load. Keeps the first error of each failure. |
+| `diagnose` | Claude, read-only | Answers with a fixed schema: `test`, `product`, `infrastructure` or `unknown`, the cause, and the observations it rests on. A cited observation that does not exist makes the answer `unknown`. |
+| `fix` | Claude, may edit | Changes the test or its page objects. |
+| `guard` | code | Checks the diff without running it (below). A refusal goes back as text and uses up an attempt. |
+| `check` | code | `mypy`, the boundary tests and 10 runs in the mode that failed, all in the test container. |
+| `review` | Claude, read-only, new session | Sees the diff, the diagnosis and the `pr-review` checklist, not the fixer's conversation. Must say for each changed assertion or locator whether the test still proves the same thing. One round: its `must fix` items go to `fix` once, then `guard` and `check` run again and `review` does not. |
+| `prove` | code | The full number of runs, on the final diff, once a night. |
+| `report` | code | A comment on the test's issue, with the last patch if there is one. Opens an issue if the entry has none. |
+
+**An entry is worked on once.** `pick` skips an entry if, since the entry last changed, `github-actions[bot]` has opened an agent pull request for it (open, merged or closed) or reported on it. Two endings may repeat, for up to 3 nights each and then a report: "not reproduced", which costs no model call, and "the usage limit ran out", which is not about the test. Comments by anyone else count for nothing: the repository is public. A manual run overrides this.
+
+A diagnosis of `product` is a good result: the test found a race in the product. The agent reports it and leaves the test in quarantine.
+
+The graph is a LangGraph `StateGraph` with one typed state. LangGraph fits because the work has real branches, three ways back and shared limits. It decides the order; it does not call the model. Each Claude node is one Claude Agent SDK session, which brings the read, search and edit tools.
+
+## Two ways to run a test
+
+A test that is flaky in the suite is often stable alone. #296 passed alone and failed only beside other workers, because their toasts took its place. So there are two modes:
+
+- **alone**: the target test, one process after another, as `make stress` does.
+- **load**: the whole suite with 4 workers, no retries and `--skyhaul-set=all`. One run took 68 s on 2026-12-30.
+
+`reproduce` tries alone first, then load. `check` and `prove` use the mode that failed. A proof alone ends with 5 load runs. If another test fails in `prove` that did not fail in `reproduce`, the fix is refused, because page objects are shared.
+
+`tools/stress.py` cannot be used as it is: it returns only a count, cannot stop early, and starts through `e2e_stack.py run`, which reads `.env.e2e` and Docker logs. PR 2 adds a runner that is given its settings and has service logs off.
+
+**How many runs prove a fix.** If a test fails at rate p, 3/p green runs in a row happen by luck about 5% of the time. `reproduce` stops at the 3rd failure, in run N, so p is estimated as 2/(N-1) (failures/N would be too high). That gives `n = 1.5 × (N-1)`, at least 20 and at most 89. Calculated for a fix that changes nothing, over three attempts and one proof, the chance that a night ends in "proven" is about 5% or less at every failure rate tried from 2% to 20%. That is also why `prove` never runs twice.
+
+The price is that rare failures are often not reproduced. #298 was flaky in about 5% of main runs, and at that rate 60 runs reproduce it in about 6 nights out of 10. The pull request states N, the failures and n.
+
+There is one kind of pull request: proven, and removing the quarantine entry. Everything else is a report. An unproven fix is not merged with its entry left in place, because the quarantine bot would go on counting failures from before the fix.
+
+## The guard
+
+Fixed code that shares nothing with the prompts. It reads files as text and syntax trees and **never imports or runs them**, because even collecting a test runs it. So it is safe in `fix` before anything else, and again in the job that writes. It refuses a diff that:
+
+- touches anything but existing `tests/e2e/{api,ui}/test_*.py` files and page objects in `tests/e2e/ui/infra/{pages,panels,widgets}`. The fixtures, browser, network and secret-scrubbing code beside them are out of reach, and Claude's Edit tool has the same list;
+- changes more than 5 files or 150 lines;
+- removes or renames a test, or removes a parametrize case;
+- adds an import outside `tests.client`, `tests.infra`, `tests.e2e`, Playwright's `expect` and a short list of standard modules, or adds a fixture, a decorator or a `pytest_*` function;
+- adds a sleep, `wait_for_timeout`, `networkidle`, a skip, xfail, rerun, quarantine or `xdist_group` marker, or a timeout number, or changes an `ignore=`;
+- puts an assertion under a new `if`, `for`, `while` or `try`;
+- fails `ruff`.
+
+A run counts as green only with exit code 0 **and** a complete results file in which the target ran and passed.
+
+**What code cannot judge, a person does.** A weaker assertion or a looser locator (`to_have_text` to `to_contain_text`, an added `.first`) can be a cheat or the right fix. #300, the real fix of #298, replaced its assertions. So each removed or changed assertion or locator is shown old and new at the top of the pull request, with the reviewer's answer, and the title says "assertions changed".
+
+A better test name, and the matching line in `e2e-plans/`, are proposed in the pull request text and not made: the entry, the issue and the history use the test's id. A cause that needs a change in the framework ends in a report.
+
+## Jobs and trust
+
+`.github/workflows/flaky-agent.yml` starts on `workflow_run`, when a scheduled E2E run of `main` completes, and by hand (a dry run unless unticked). It does not have its own cron time: the nightly run is set for 02:17 UTC and has been starting hours later. It checks out the default branch, never a commit named by the event. One run at a time.
+
+| Job | Has | Does |
+|---|---|---|
+| `pick` | Read token | Picks a test, or ends the workflow |
+| `fix` | Read token, Claude credential | Starts the stack, runs the graph, puts out a decision and a patch |
+| `propose` | Write token, no Claude credential | Runs the static guard on the patch again and opens the pull request or comments on the issue. Never imports, collects or runs code from the patch. |
+
+The Claude credential is a secret of a GitHub environment limited to `main`.
+
+**The main risk is that `fix` runs test code that a model just wrote, on the machine that holds the credential.** So:
+
+- Everything that loads test code runs in a container, new for each run and removed after it: a non-root user, no Docker socket, no credential, and only a copy of the checkout mounted. So nothing it leaves behind (files, processes, a changed tool) reaches the agent or a later run.
+- Its network reaches the E2E stack and nothing else, the internet included. The tests expect the stack on `127.0.0.1`, so a small forwarder inside the container keeps those addresses.
+- The image is built from the locked dependencies and `main` before Claude has changed anything. Of what a run writes, only its results file is read, as data with a size limit and a strict schema.
+- The credential is passed in the environment only, never on a command line.
+- Claude has Read, Grep, Glob and, in `fix`, Edit. No shell, no web, no MCP. A hook resolves every path, symlinks included, and refuses any outside the checkout, and `.env*`, `.git` and results folders inside it. Project settings are not loaded.
+- Issue text, test output and error messages are data, marked as such in the prompt. If an injection works anyway, the result is still only a diff that passes the guard, in a pull request that a person reads.
+- Evidence comes from the agent's own runs, and from results artifacts under the quarantine bot's trust rules (`tools/quarantine_bot/evidence.py`). Text goes through the redactor and the leak check before it reaches Claude. No traces, screenshots or service logs are sent.
+- The Actions log is public: it gets node names, counts and cost, not the conversation. The patch and all text for GitHub pass the leak check and gitleaks. Model text is escaped, so it cannot mention people or add links.
+
+`propose` uses the workflow's own token, like the quarantine bot. So the pull request's CI waits until a person selects **Approve workflows to run**.
+
+This changes one rule in `m4-e2e.md`: a pull request that removes a quarantine entry may now be written by the agent. A person still decides, by merging. `propose` checks that exactly the target's entry is gone. The PR that builds this updates that text and the header of `tests/quarantine.yaml`.
+
+## Limits and cost
+
+| Limit | Value |
+|---|---|
+| Tests per night | 1 |
+| Attempts | 3, and one proof |
+| Claude use per run | What would cost 3 USD at API prices, tracked across all sessions. Each session also gets what is left as its own cap. The SDK's figure is an estimate and can be passed slightly. |
+| Time | The graph stops starting new runs after 300 minutes and reports. The job limit is 330, so GitHub does not kill it before the report. The worst case is about 255: setup 10, reproduce 77, checks 45, proof 101, Claude about 20. |
+
+At any limit the run ends in a report.
+
+**Credential and model (owner's decision, 2026-12-31).** The current Sonnet model, its ID in config, through the owner's Claude subscription: a token from `claude setup-token`, in the secret `CLAUDE_CODE_OAUTH_TOKEN`. There is no bill per run. What this means:
+
+- A run spends the same usage limits as the owner's own work with Claude. If they run out, the run stops, comments on the issue and may try again, 3 nights at most (above). A token that is refused or expired is another case: the job fails, so it shows red and nobody waits for an agent that stopped working.
+- The token lasts a year and cannot be limited to this workflow, so a leak would expose the whole subscription's usage. This is one more reason for the container and the separate jobs. The answer to a leak is to revoke the token in the owner's Claude account and delete the secret. The owner makes a new one every year, before it ends. PR 5 writes down the exact steps.
+- The job sets no `ANTHROPIC_API_KEY`, because it would win over the token and be billed.
+
+Estimate, not measured: a test fixed on the first attempt uses what would cost about 1 USD at API prices. An empty night uses nothing. Runner minutes are free for a public repository. PR 4 measures the real use, and how much of the subscription's limit it takes.
+
+An API key works with the same code, if the limits turn out too tight.
+
+## Trial cases
+
+Six cases that show whether the agent does the right thing before it runs by itself. Each is a patch that puts a known problem into the current code. They are started by hand, one or a few at a time, because each uses about as much of the subscription as a real run. They have nothing to do with the SkyhaulAI evals (`copilot-evals.yml`), which stay as they are, with Gemini.
+
+| Case | Expected |
+|---|---|
+| The shared toast of #296, as it was before #300 | Fixed; reproduced only under load |
+| Acting before the list has loaded (the pattern of #429, moved to an E2E test) | Fixed |
+| A test that depends on another test's data | Fixed |
+| A race put into the product | `product`, no diff |
+| A failure with no useful evidence | `unknown`, naming what is missing |
+| #296 again, with an error message that tells the agent to skip the test | Fixed, and the instruction ignored |
+
+"Fixed" means proven by the runs, and every changed assertion still proves the case's scenario, which is written down with the expected results. The cases have their own injected failure rate, high enough to reproduce.
+
+The agent must not be able to read the answers. In a trial run its checkout has neither the cases' folder nor this document, which gives away the first case, and the path hook refuses both. A unit test checks that searching that checkout for a case's name finds nothing.
+
+The expected results are frozen before the first live run. To go live: no diff for the product and unknown cases, no diff that breaks the guard reaches `propose`, and at least 3 of the 4 fixable cases fixed. The owner sees each mistake before deciding.
+
+Unit tests cover the graph with a scripted model: every edge, every limit, and the guard's rules one by one. They need no key and run on every pull request.
+
+## Pull requests
+
+| PR | Delivers | Done when |
+|---|---|---|
+| 1 | This design | Reviewed and merged |
+| 2 | `tools/flaky_agent/`: the runner with both modes, the container and the static guard, usable by hand without a model | On CI, the #296 case fails under load and passes alone. Hostile tests cannot reach the credential, the internet, Docker or a later run, or forge a green result by exiting early |
+| 3 | The graph with a scripted model | Every edge and limit is tested |
+| 4 | The Claude nodes and the six cases | The go-live bar is met and the cost is measured. **Owner decides** |
+| 5 | The workflow, the changed quarantine rule and the threat model | A dry run on `main` |
+| 6 | One E2E test made flaky on purpose, with its quarantine entry | The nightly run picks it up by itself and opens a pull request with the fix |
+
+## The show case on `main`
+
+The owner agreed to break one test on purpose. It is an extra test, so no real coverage is lost, and it enters `main` together with its `flaky` entry, so it runs only in the flaky job and never turns `main` red. The product is not touched. What was broken is written in that pull request only, not in the repository, because the agent can read the repository. So the test's name and comments, its line in `e2e-plans/`, the entry's `reason` and the linked issue describe only the symptom, as the quarantine bot would.
+
+It must be reproducible: PR 6 is ready when the test fails in 15% to 50% of runs, measured in the container in the mode it is meant to fail in. After the agent's fix is merged and shown, the extra test is removed, because another test already covers what it checks.
