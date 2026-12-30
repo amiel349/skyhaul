@@ -27,5 +27,5 @@ The quarantine bot moves a flaky test out of the main run. After that a person h
 
 - The rule "the triage agent has no tools" becomes "read and edit tools on the checkout only, no shell or network".
 - Two new dependencies, `langgraph` and `claude-agent-sdk`, in a dependency group of their own that only this tool installs.
-- A public repository gets a workflow with a paid credential. No pull request can start it.
+- A public repository gets a workflow with the owner's Claude subscription token, which also shares the owner's usage limits. No pull request can start it.
 - A flaky test whose cause is in `tests/infra` or the product still needs a person.
