@@ -70,6 +70,12 @@ e2e = [
     "pyyaml>=6.0.3",
     "types-pyyaml>=6.0",
 ]
+# The flaky-test agent (tools/flaky_agent, ADR 0029) and the tests of its graph. Its test
+# container does without: only e2e is installed there.
+flaky-agent = [
+    { include-group = "e2e" },
+    "langgraph>=1.2",
+]
 # All that the quarantine bot's job with a write token installs (tools/quarantine_bot/
 # propose.py): `uv sync --locked --only-group quarantine-writer`, without the project or its
 # other groups, and verified against the hashes in uv.lock.
