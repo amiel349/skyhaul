@@ -22,7 +22,7 @@ The design and the move plan: `docs/architecture/test-architecture.md`.
 | **UI E2E** | a critical journey through the real browser and the real stack | `tests/e2e/ui/`, Playwright | `make e2e` |
 | **Web unit** | a Pinia store, composable or pure function (merge rules, filters, validation) | next to the source, `*.test.ts` (jsdom) | `pnpm test` in `web/` |
 | **Web component** | one Vue component in a real browser: what the user sees and does | next to the `.vue`, `Name.test.ts` | `pnpm test:components` |
-| **AI eval** | copilot tool choice and arguments, the flaky-test agent's fixes, with a real model | `tests/evals/` | `make copilot-eval` (fake LLM, every PR); real model nightly and on demand |
+| **AI eval** | copilot tool choice and arguments, with a real model | `tests/evals/` | `make copilot-eval` (fake LLM, every PR); real model nightly and on demand |
 
 Smoke after a deploy, stress and real-model evals are CI jobs, not layers.
 
