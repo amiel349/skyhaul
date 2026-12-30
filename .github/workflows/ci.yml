@@ -112,11 +112,11 @@ jobs:
           echo "$GITLEAKS_SHA256  $file" | sha256sum -c -
           tar -xzf "$file" gitleaks
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
-      - run: uv sync --locked --group e2e
+      - run: uv sync --locked --group flaky-agent
       - name: Types of the E2E framework and the tools
-        run: uv run --locked --group e2e mypy tests tools
+        run: uv run --locked --group flaky-agent mypy tests tools
       - name: E2E framework tests
-        run: uv run --locked --group e2e pytest tests/infra_tests
+        run: uv run --locked --group flaky-agent pytest tests/infra_tests
 
   contracts:
     needs: changes

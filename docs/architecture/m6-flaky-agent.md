@@ -1,6 +1,6 @@
 # M6 · The flaky-test agent
 
-Status: in progress. Built: the test container, the runner and the guard (`tools/flaky_agent/`), usable by hand with `make flaky-agent`. No model yet. Decision: [ADR 0029](../adr/0029-flaky-test-agent.md).
+Status: in progress. Built in `tools/flaky_agent/`: the test container, the runner and the guard, usable by hand with `make flaky-agent`, and the graph, tested with a scripted model. No Claude sessions yet. Decision: [ADR 0029](../adr/0029-flaky-test-agent.md).
 
 After the nightly E2E run, an agent takes one quarantined test, finds out why it is flaky, and either opens a pull request with a proven fix or reports what it found. A person merges. It never merges, never pushes to `main` and never changes product code.
 
@@ -30,8 +30,11 @@ flowchart TD
   review --> prove[prove: n runs, once]
   prove -- failed --> report
   prove --> pr[pull request]
-  diagnose -- "attempts, budget or time spent" --> report
+  guard -- "3 attempts spent" --> report
+  check -- "3 attempts spent" --> report
 ```
+
+Every node can also go to `report`, when the time, the budget or the usage limit ends inside it, or when the runs are broken.
 
 | Node | Who | Does |
 |---|---|---|
@@ -41,7 +44,7 @@ flowchart TD
 | `fix` | Claude, may edit | Changes the test or its page objects. |
 | `guard` | code | Checks the diff without running it (below). A refusal goes back as text and uses up an attempt. |
 | `check` | code | `mypy`, the boundary tests and 10 runs in the mode that failed, all in the test container. |
-| `review` | Claude, read-only, new session | Sees the diff, the diagnosis and the `pr-review` checklist, not the fixer's conversation. Must say for each changed assertion or locator whether the test still proves the same thing. One round: its `must fix` items go to `fix` once, then `guard` and `check` run again and `review` does not. |
+| `review` | Claude, read-only, new session | Sees the diff, the diagnosis and the `pr-review` checklist, not the fixer's conversation. Must say for each changed assertion or locator whether the test still proves the same thing. An assertion that no longer proves the same is a `must fix` too. One round for each attempt: the `must fix` items go to `fix` once, then `guard` and `check` run again and `review` does not. If they refuse the corrected fix, that is a new attempt, and its new diff gets its own review. |
 | `prove` | code | The full number of runs, on the final diff, once a night. |
 | `report` | code | A comment on the test's issue, with the last patch if there is one. Opens an issue if the entry has none. |
 

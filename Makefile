@@ -55,7 +55,7 @@ lint: ## Lint Python and web code
 
 typecheck: ## Type-check Python and web code
 	uv run mypy
-	uv run --group e2e mypy tests tools
+	uv run --group flaky-agent mypy tests tools
 	cd web && pnpm typecheck
 
 test: ## Run unit, contract and concurrency tests with the coverage gates (scripts/coverage_floors.toml)
@@ -139,7 +139,7 @@ stress: ## Run one test many times in a row: make stress TEST=<path::name> RUNS=
 	uv run --group e2e python -m tools.stress
 
 test-infra: ## Unit-test the E2E framework itself (no stack, no browser)
-	uv run --group e2e pytest tests/infra_tests
+	uv run --group flaky-agent pytest tests/infra_tests
 
 # The flaky-test agent (docs/architecture/m6-flaky-agent.md), by hand and without a model. Needs
 # make e2e-up. What it can do: tools/flaky_agent/__main__.py. DO and TEST reach it through the

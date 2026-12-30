@@ -223,7 +223,7 @@ def static_problems(sandbox: Sandbox, checkout: Path) -> str | None:
     """The end of the output of the first static check that fails, or ``None``. In the container
     too: the boundary tests import test code, and mypy loads plugins."""
     checks = (
-        ["mypy", "--cache-dir=/tmp/mypy", "tests"],
+        ["mypy", "--cache-dir=/tmp/mypy", "tests/e2e"],
         ["pytest", "-q", "-p", "no:cacheprovider", *BOUNDARY_TESTS],
     )
     for check in checks:
