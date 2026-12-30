@@ -7,7 +7,8 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 import pytest
-from langsmith.utils import get_env_var, tracing_is_enabled
+from langsmith import tracing_context
+from langsmith.utils import tracing_is_enabled
 
 from tools.flaky_agent.graph import (
     ATTEMPTS,
@@ -554,17 +555,14 @@ def test_a_run_that_says_nothing_ends_the_night_before_a_model_is_asked() -> Non
     assert night.model.calls == []
 
 
-def test_nothing_is_traced_to_an_outside_service(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("LANGSMITH_TRACING", "true")
-    get_env_var.cache_clear()
-    assert tracing_is_enabled()
+def test_nothing_is_traced_to_an_outside_service() -> None:
     night = Night()
     traced: list[object] = []
     tools = replace(night.tools(), static_problems=lambda: traced.append(tracing_is_enabled()))
 
-    run_agent(TEST, tools)
+    with tracing_context(enabled=True):
+        run_agent(TEST, tools)
 
-    get_env_var.cache_clear()
     assert traced == [False]
 
 
