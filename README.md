@@ -12,7 +12,7 @@ It is built to show three things end to end:
 
 - **Test automation** (the centrepiece): a layered test pyramid and an end-to-end framework in Python with Playwright and pytest.
 - **A full-stack product**: Flask services, PostgreSQL, RabbitMQ, Redis, and a Vue 3 + TypeScript UI with a live map.
-- **An AI copilot in the product, and AI-assisted development around it.** SkyhaulAI calls Gemini, and a rules parser answers when Gemini is not eligible. Agents and skills in the repo do the development work; a human approves every merge. Failure triage is planned and not built.
+- **An AI copilot in the product, and AI-assisted development around it.** SkyhaulAI calls Gemini, and a rules parser answers when Gemini is not eligible. Agents and skills in the repo do the development work; a human approves every merge. An agent that fixes flaky tests is planned and not built.
 
 A visitor talking to their fleet in plain words, recorded on a local stack with Gemini:
 
@@ -126,7 +126,7 @@ A team of Claude Code subagents in [`.claude/agents/`](.claude/agents) (product,
 | M4 | End-to-end test framework: isolated stack, Playwright, Allure, quarantine | Done |
 | M5 | SkyhaulAI: Gemini with a rules fallback, confirmation, memory, evals | Done |
 | M5b | Console v2: mission names and removal, fleet, alerts and logs pages | Done |
-| M6 | AI failure triage | Plan only ([`docs/product/m6-failure-triage.md`](docs/product/m6-failure-triage.md)) |
+| M6 | An agent that fixes flaky tests | Plan only ([`docs/architecture/m6-flaky-agent.md`](docs/architecture/m6-flaky-agent.md)) |
 | M7 | Public demo deployment | Live at [skyhaul.dev](https://skyhaul.dev) |
 
 M5's evals score fake model replies on every pull request and Gemini on a schedule ([`.github/workflows/copilot-evals.yml`](.github/workflows/copilot-evals.yml)). M7 runs from [`deploy/compose.prod.yaml`](deploy/compose.prod.yaml) with `make prod-up TAG=<sha>` ([runbook](docs/operations/deploy.md)).

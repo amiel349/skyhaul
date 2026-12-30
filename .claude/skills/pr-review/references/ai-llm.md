@@ -1,6 +1,6 @@
 # AI features
 
-Applies to `services/copilot/**`, `services/mcp_sim/**`, `tools/fake_llm/**`, `tools/triage/**` and `tests/evals/**`.
+Applies to `services/copilot/**`, `services/mcp_sim/**`, `tools/fake_llm/**`, `tools/flaky_agent/**` and `tests/evals/**`.
 
 ## Model calls
 - All calls go through one provider interface, and tests exercise the Gemini HTTP provider against the fake LLM. A direct SDK call that bypasses it is should-fix.
@@ -26,10 +26,13 @@ Applies to `services/copilot/**`, `services/mcp_sim/**`, `tools/fake_llm/**`, `t
 - Model output is untrusted. Chat messages are rendered as plain text; model output is never executed, used as SQL, a shell command, or a URL to fetch without validation.
 - Structured output is parsed and validated against a schema. Invalid output is handled, not trusted.
 
-## Triage agent
-- Evidence (logs, traces, test output) is redacted before it reaches the model: tokens, cookies, auth headers, passwords.
-- The agent has no tools. Fixed code posts the result with a token limited to `pull-requests: write`.
-- Its labels (product bug, flaky, environment, test bug) come with evidence lines, not only a verdict.
+## Flaky-test agent
+Design: `docs/architecture/m6-flaky-agent.md`.
+- Evidence (test output, issue text) is redacted before it reaches the model: tokens, cookies, auth headers, passwords.
+- The model has read, search and edit tools on the checkout only. A shell, web or MCP tool is blocking.
+- The guard and the repeated runs decide whether a fix is good, never the model.
+- Generated test code never runs as the user that holds the Claude credential, nor in the job with a write token. Either is blocking.
+- A diagnosis comes with the observations it rests on, and `unknown` is a valid one.
 
 ## Evals and determinism
 - E2E tests use the fake LLM with scripted responses, so they are deterministic and need no API key.
