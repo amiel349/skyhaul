@@ -1,0 +1,68 @@
+name: Flaky-test agent checks
+
+# The parts of the flaky-test agent that need Docker (docs/architecture/m6-flaky-agent.md):
+# hostile code in its test container, and a known flaky test that fails only under load. It runs
+# for a change to those parts and by hand. No model, no secret and nothing uploaded.
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/flaky-agent-checks.yml
+      - tests/infra/policy/**
+      - tests/sandbox/**
+      - tools/e2e_stack.py
+      - tools/flaky_agent/**
+      - uv.lock
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flaky-agent-checks-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  UV_LOCKED: "1"
+
+jobs:
+  sandbox:
+    name: Sandbox · hostile code stays inside
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - run: uv sync --locked --group e2e
+      - run: make e2e-up
+      - run: make flaky-agent-image
+      - run: make test-sandbox
+      - run: make flaky-agent DO=static
+
+  shared-toast:
+    name: Shared toast · fails only under load
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      TEST: tests/e2e/ui/test_commands.py::TestDispatcherCommands::test_command_that_gets_no_answer_after_moving_on_pops_up_and_shows_its_drone
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - run: uv sync --locked --group e2e
+      - run: make e2e-up
+      - run: make flaky-agent-image
+      # Issue 296, put into the current code. Applied after the image is built, as an edit is.
+      - run: git apply tools/flaky_agent/cases/shared_toast.patch
+      - name: It is reproduced, and not by running it alone
+        run: |
+          set -o pipefail
+          make flaky-agent DO=reproduce | tee "$RUNNER_TEMP/out"
+          grep -q "^reproduced: load" "$RUNNER_TEMP/out"

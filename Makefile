@@ -4,7 +4,7 @@ SKYHAUL_ENV ?= dev
 DEV_ENV_FILE := $(if $(filter dev,$(SKYHAUL_ENV)),$(wildcard .env.dev))
 COMPOSE := docker compose --env-file .env $(addprefix --env-file ,$(DEV_ENV_FILE)) -f deploy/compose.yaml
 
-.PHONY: help setup env up web sim seed down down-volumes logs ps lint typecheck test web-components web-tests-check test-integration test-infra e2e-setup e2e-up e2e e2e-flaky e2e-allure-cli e2e-report e2e-gate e2e-down stress copilot-eval contracts contracts-check openapi openapi-check migrate check secrets prod-up prod-down prod-status prod-logs prod-admin
+.PHONY: help setup env up web sim seed down down-volumes logs ps lint typecheck test web-components web-tests-check test-integration test-infra test-sandbox flaky-agent-image flaky-agent e2e-setup e2e-up e2e e2e-flaky e2e-allure-cli e2e-report e2e-gate e2e-down stress copilot-eval contracts contracts-check openapi openapi-check migrate check secrets prod-up prod-down prod-status prod-logs prod-admin
 
 help: ## Show this help
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-17s %s\n", $$1, $$2}'
@@ -140,6 +140,18 @@ stress: ## Run one test many times in a row: make stress TEST=<path::name> RUNS=
 
 test-infra: ## Unit-test the E2E framework itself (no stack, no browser)
 	uv run --group e2e pytest tests/infra_tests
+
+# The flaky-test agent (docs/architecture/m6-flaky-agent.md), by hand and without a model. Needs
+# make e2e-up. What it can do: tools/flaky_agent/__main__.py. DO and TEST reach it through the
+# environment, never through the recipe's shell.
+flaky-agent-image: ## Build the container image that the flaky-test agent runs tests in
+	DO=build uv run --group e2e python -m tools.flaky_agent
+
+flaky-agent: ## Reproduce or prove a flaky test in the container: make flaky-agent DO=reproduce TEST=<id>
+	uv run --group e2e python -m tools.flaky_agent
+
+test-sandbox: ## Try to break out of that container (needs make e2e-up flaky-agent-image)
+	uv run --group e2e pytest tests/sandbox
 
 copilot-eval: ## Score Copilot against synthetic provider replies
 	uv run --locked python -m tests.evals.copilot --mode fake

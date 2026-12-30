@@ -373,7 +373,13 @@ def test_no_test_below_e2e_runs_two_services() -> None:
 
 LAYER_FOLDERS = frozenset({"unit", "concurrency", "contract", "integration", "api"})
 # The folders of tests/ that a make target or a CI job runs; a test elsewhere would never run.
-RUN_FOLDERS = ("tests/e2e/api", "tests/e2e/ui", "tests/canary", "tests/infra_tests")
+RUN_FOLDERS = (
+    "tests/e2e/api",
+    "tests/e2e/ui",
+    "tests/canary",
+    "tests/infra_tests",
+    "tests/sandbox",
+)
 
 
 def _is_test_file(path: Path) -> bool:

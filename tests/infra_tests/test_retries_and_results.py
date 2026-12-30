@@ -85,6 +85,18 @@ def test_a_pass_after_a_rerun_is_reported_as_flaky(project: Project, workers: li
     assert (document.retries_enabled, document.exit_status) == (True, 1)
 
 
+@pytest.mark.parametrize("stop", ["pytest.exit('done', 0)", "raise KeyboardInterrupt"])
+def test_a_test_in_which_the_run_was_stopped_did_not_pass(project: Project, stop: str) -> None:
+    source = f"import pytest\n\ndef test_stops():\n    {stop}\n"
+    project.write("tests/e2e/api/test_sample.py", source)
+
+    project.run("--skyhaul-results=out/results.json")
+
+    stopped = _results(project)["test_stops"]
+    assert stopped.outcome is Outcome.FAILED
+    assert stopped.first_error == "the run stopped before the test ended"
+
+
 @XDIST
 def test_a_flaky_fixture_makes_the_test_flaky(project: Project, workers: list[str]) -> None:
     project.write("tests/e2e/api/test_fixtures.py", SETUP_AND_TEARDOWN)

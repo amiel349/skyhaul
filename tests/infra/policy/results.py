@@ -23,6 +23,7 @@ from tests.infra.utils.json_files import write_json
 
 SCHEMA_VERSION: Final = 1
 MAX_ERROR_LENGTH: Final = 500
+NOT_ENDED: Final = "the run stopped before the test ended"
 
 
 class Outcome(StrEnum):
@@ -60,6 +61,8 @@ class _Record:
     attempt: int = 0
     final: set[str] = field(default_factory=set)
     """The outcomes of the latest attempt's phases."""
+    ended: bool = False
+    """The latest attempt got to its teardown, so all of its phases reported."""
     rerun: bool = False
     quarantine: str | None = None
     first_error: str | None = None
@@ -80,9 +83,10 @@ class ResultsLedger:
         # pytest-rerunfailures numbers the attempts from 0 in ``report.rerun``.
         attempt = int(getattr(report, "rerun", 0))
         if attempt > record.attempt:
-            record.attempt, record.final = attempt, set()
+            record.attempt, record.final, record.ended = attempt, set(), False
         outcome = str(report.outcome)
         record.final.add(outcome)
+        record.ended = record.ended or report.when == "teardown"
         record.rerun = record.rerun or outcome == "rerun"
         if outcome in ("rerun", "failed") and record.first_error is None:
             record.first_error = self._redact(_error_line(report))[:MAX_ERROR_LENGTH]
@@ -96,7 +100,7 @@ class ResultsLedger:
                 outcome=_outcome(record),
                 attempts=record.attempt + 1,
                 quarantine=record.quarantine,
-                first_error=record.first_error,
+                first_error=record.first_error or (None if record.ended else NOT_ENDED),
             )
             for test, record in sorted(self._records.items())
         ]
@@ -105,6 +109,9 @@ class ResultsLedger:
 def _outcome(record: _Record) -> Outcome:
     # "rerun" in the last attempt: the run stopped before the next attempt reported.
     if record.final & {"failed", "rerun"}:
+        return Outcome.FAILED
+    if not record.ended:
+        # The run was stopped inside the test (pytest.exit, Ctrl-C): only its setup passed.
         return Outcome.FAILED
     if "skipped" in record.final:
         return Outcome.SKIPPED
