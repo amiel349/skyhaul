@@ -12,6 +12,10 @@ a test (a run, mypy, the boundary tests) runs here, never on the machine itself:
 - the E2E stack's generated settings and no other variable of this process.
 
 Of what a run leaves, only its results file is read, as data with a size limit.
+
+What is not new for each run is the E2E stack. A run holds the stack's own passwords, so it can
+leave data, faults or scripted replies there that a later run meets. That could disturb a proof;
+it reaches no credential of ours. A run can also fill the disk, which ends the night's work.
 """
 
 from __future__ import annotations
@@ -50,6 +54,7 @@ LIMITS: Final = (
     "--pids-limit", "4096",
     "--memory", "6g",
     "--shm-size", "1g",
+    "--ulimit", "fsize=1073741824",
     "--tmpfs", "/tmp:rw,nosuid,nodev,size=1g,mode=1777",  # noqa: S108 - inside the container
     "--volume", "/results",
     "--init",

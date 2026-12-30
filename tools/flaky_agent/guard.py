@@ -5,13 +5,15 @@ and compares syntax trees. It never imports or runs them: collecting a test alre
 the guard also stands beside a write token. So the caller gives it texts, and it needs only the
 standard library (and ``ruff``, which reads too).
 
-It cannot judge a changed assertion or locator: that can be a cheat or the right fix. It lists
-them (``Judged``), for the reviewer and for the person who merges.
+It cannot judge a changed assertion, locator or expected value: that can be a cheat or the right
+fix. So it lists every changed statement (``Judged``), also of a kind nobody thought of, for the
+reviewer and for the person who merges.
 """
 
 from __future__ import annotations
 
 import ast
+import builtins
 import difflib
 import io
 import re
@@ -41,13 +43,15 @@ FROM_PLAYWRIGHT: Final = {"test": frozenset({"expect"}), "page": frozenset({"Loc
 HIDES_A_FAILURE: Final = frozenset(
     {"sleep", "wait_for_timeout", "skip", "skipif", "skipIf", "skipTest", "importorskip", "xfail",
      "flaky", "rerun", "reruns", "skyhaul_flaky", "skyhaul_skip", "xdist_group", "exit", "_exit",
-     "quit", "SystemExit", "KeyboardInterrupt", "suppress", "BaseException"}
+     "quit", "SystemExit", "KeyboardInterrupt", "suppress", "BaseException", "raises"}
 )  # fmt: skip
 """Waits a fixed time, leaves a test out, or ends or silences it."""
 FAKES_THE_PRODUCT: Final = frozenset(
     {"route", "route_from_har", "route_web_socket", "add_init_script", "add_script_tag",
      "add_style_tag", "evaluate", "evaluate_all", "evaluate_handle", "eval_on_selector",
-     "set_content", "dispatch_event", "monkeypatch", "mocker", "mock", "patch", "MagicMock"}
+     "set_content", "dispatch_event", "monkeypatch", "mocker", "mock", "patch", "MagicMock",
+     "clock", "expose_function", "expose_binding", "add_locator_handler", "set_offline",
+     "make_dataclass"}
 )  # fmt: skip
 """Playwright and pytest calls that change what the test looks at."""
 REACHES_OUT: Final = frozenset(
@@ -65,9 +69,11 @@ REFUSED_ALONE: Final = frozenset(
 PLAIN_DECORATORS: Final = frozenset({"property", "staticmethod", "classmethod"})
 """What a new method of a page object may carry."""
 SILENCERS: Final = re.compile(r"#\s*(?:noqa|type:\s*ignore|pragma|fmt:|ruff:|mypy:|isort:)", re.I)
-LOCATES: Final = re.compile(
-    r"\.(?:get_by_\w+|locator|filter|first|last|nth|and_|or_|frame_locator)\b"
+CHECKS: Final = re.compile(
+    r"\bassert\b|\bexpect\(|\.(?:get_by_\w+|locator|filter|first|last|nth|and_|or_|frame_locator)\b"
+    r"|\bwait\w*\(|\bpoll\w*\("
 )
+"""A line that asserts, locates or waits: marked in the list, which holds the others too."""
 
 Function = ast.FunctionDef | ast.AsyncFunctionDef
 CONTROL: Final = (
@@ -91,12 +97,19 @@ class Change:
 
 @dataclass(frozen=True)
 class Judged:
-    """An assertion or locator that code cannot judge."""
+    """What changed in one function, class body or module, for someone to judge. Each line is a
+    statement without its comments. One that only moved is removed and added."""
 
     path: str
     where: str
     removed: tuple[str, ...]
     added: tuple[str, ...]
+
+    @property
+    def checks(self) -> bool:
+        """Whether an assertion, a locator or a wait is among them. A changed constant can
+        weaken one from elsewhere, so ``False`` does not mean harmless."""
+        return any(CHECKS.search(line) for line in (*self.removed, *self.added))
 
 
 def problems_in(changes: Sequence[Change]) -> list[str]:
@@ -120,15 +133,16 @@ def changed_lines(change: Change) -> int:
 
 
 def judged(changes: Sequence[Change]) -> list[Judged]:
-    """Every assertion and locator that was removed, added or changed, by function."""
+    """Every statement that was removed, added, changed or moved, by the function it is in."""
     found: list[Judged] = []
     for change in changes:
         old, new = _statements(change.old or ""), _statements(change.new or "")
-        for where in sorted(old.keys() | new.keys()):
-            before, after = old.get(where, Counter()), new.get(where, Counter())
-            if before != after:
-                removed, added = (before - after).elements(), (after - before).elements()
-                found.append(Judged(change.path, where, tuple(removed), tuple(added)))
+        for where in dict.fromkeys((*old, *new)):
+            diff = list(difflib.ndiff(old.get(where, []), new.get(where, [])))
+            removed = tuple(line[2:] for line in diff if line.startswith("- "))
+            added = tuple(line[2:] for line in diff if line.startswith("+ "))
+            if removed or added:
+                found.append(Judged(change.path, where, removed, added))
     return found
 
 
@@ -148,6 +162,7 @@ def _file_problems(change: Change) -> list[str]:
         *_definitions(old, new, is_test=is_test),
         *_imports(old, new, FROM_PLAYWRIGHT["test" if is_test else "page"]),
         *_names(old, new),
+        *_bindings(old, new),
         *_timeouts(old, new),
         *_reachability(old, new),
         *_silencers(change.old, change.new),
@@ -315,6 +330,64 @@ def _names(old: ast.Module, new: ast.Module) -> Iterator[str]:
     yield from (f"a new use of {name}" for name in sorted(used(new) - used(old)))
 
 
+def _bindings(old: ast.Module, new: ast.Module) -> Iterator[str]:
+    """A name the file imports, or a builtin, that now means something else: every assertion
+    line can stay as it was while ``expect`` does nothing. And attributes set from outside."""
+    before, after = _bound(old), _bound(new)
+    known = {name for name, source in before if source} | {name for name, source in after if source}
+    known |= set(dir(builtins))
+    for name, source in sorted(after - before):
+        others = {s for n, s in (*before, *after) if n == name} - {source}
+        if name in known and (not source or others or hasattr(builtins, name)):
+            yield f"{name} gets another meaning"
+
+    def set_outside(tree: ast.Module) -> Counter[str]:
+        return Counter(
+            ast.unparse(node)
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Attribute)
+            and not isinstance(node.ctx, ast.Load)
+            and not (isinstance(node.value, ast.Name) and node.value.id == "self")
+        )
+
+    if added := sorted(set_outside(new) - set_outside(old)):
+        yield f"an attribute of something else is set: {added[0]}"
+
+
+def _bound(tree: ast.Module) -> Counter[tuple[str, str]]:
+    """Every name that is given a value, with the module it is imported from or ``""``."""
+    methods = {
+        id(member)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ClassDef)
+        for member in node.body
+        if isinstance(member, Function)
+    }
+    found: Counter[tuple[str, str]] = Counter()
+    for node in ast.walk(tree):
+        match node:
+            case ast.Import():
+                found.update((a.asname or a.name.partition(".")[0], a.name) for a in node.names)
+            case ast.ImportFrom():
+                module = "." * node.level + (node.module or "")
+                found.update((a.asname or a.name, f"{module}.{a.name}") for a in node.names)
+            case ast.Name(id=name, ctx=ast.Store() | ast.Del()) | ast.arg(arg=name):
+                found[name, ""] += 1
+            case ast.FunctionDef(name=name) | ast.AsyncFunctionDef(name=name):
+                if id(node) not in methods:
+                    found[name, ""] += 1
+            case (
+                ast.ClassDef(name=str(name))
+                | ast.ExceptHandler(name=str(name))
+                | ast.MatchAs(name=str(name))
+                | ast.MatchStar(name=str(name))
+                | ast.MatchMapping(rest=str(name))
+                | ast.TypeVar(name=str(name))
+            ):
+                found[name, ""] += 1
+    return found
+
+
 def _refused(name: str, names: frozenset[str]) -> bool:
     return name in names or (name.startswith("__") and name.endswith("__"))
 
@@ -365,16 +438,21 @@ def _assertions(node: ast.AST) -> bool:
 
 
 def _reachability(old: ast.Module, new: ast.Module) -> Iterator[str]:
+    # Wherever they are: what a new `try` swallows can be asserted in another function.
+    caught = _headers(new, ast.ExceptHandler) - _headers(old, ast.ExceptHandler)
+    if caught or _count(new, ast.Try, ast.TryStar) > _count(old, ast.Try, ast.TryStar):
+        yield "a new try or except: let a failure be seen"
+    if _headers(new, ast.While) - _headers(old, ast.While):
+        yield "a new while: wait with expect or the waits in tests/client"
     before, after = dict(_functions(old)), dict(_functions(new))
     for name, function in after.items():
         earlier = before.get(name)
         known = _conditions(earlier) if earlier else Counter()
         if _conditions(function) - known:
             yield f"an assertion of {name} is now reached only under a condition"
-        if not _is_test(name):
+        if earlier is None or not (_is_test(name) or _assertions(earlier)):
             continue
-        ways_out = _ways_out(function) - (_ways_out(earlier) if earlier else Counter())
-        if ways_out:
+        if ways_out := _ways_out(function) - _ways_out(earlier):
             yield f"{name} can now end early: {min(ways_out)}"
 
 
@@ -397,7 +475,17 @@ def _catches(node: ast.With) -> bool:
     return any(_assertions(item.context_expr) for item in node.items)
 
 
+def _count(tree: ast.Module, *kinds: type[ast.AST]) -> int:
+    return sum(isinstance(node, kinds) for node in ast.walk(tree))
+
+
+def _headers(tree: ast.Module, kind: type[ast.AST]) -> Counter[str]:
+    return Counter(_header(node) for node in ast.walk(tree) if isinstance(node, kind))
+
+
 def _header(node: ast.AST) -> str:
+    if isinstance(node, ast.ExceptHandler):
+        return ast.unparse(node.type) if node.type else ""
     if isinstance(node, ast.If | ast.While | ast.IfExp):
         return ast.unparse(node.test)
     if isinstance(node, ast.For | ast.AsyncFor):
@@ -426,21 +514,24 @@ def _silencers(old: str, new: str) -> Iterator[str]:
 # -- for a person ------------------------------------------------------------------------------
 
 
-def _statements(source: str) -> dict[str, Counter[str]]:
-    """The simple statements that assert or locate, by the function they are in."""
-    found: dict[str, Counter[str]] = {}
-    for name, function in _functions(ast.parse(source)):
-        for node in ast.walk(function):
-            if not isinstance(node, ast.stmt):
-                continue
-            if isinstance(node, ast.With):
-                text = _header(node)
-            elif hasattr(node, "body"):
-                continue
-            else:
-                text = ast.unparse(node)
-            if LOCATES.search(text) or (_assertions(node) and not hasattr(node, "body")):
-                found.setdefault(name, Counter())[text] += 1
+def _statements(source: str) -> dict[str, list[str]]:
+    """The file as lines of one statement each, by function, class body and module. Without
+    comments and layout, which prove nothing."""
+    tree = ast.parse(source)
+    found: dict[str, list[str]] = {}
+
+    def add(where: str, node: ast.AST) -> None:
+        found.setdefault(where, []).extend(ast.unparse(node).splitlines())
+
+    for node in tree.body:
+        if isinstance(node, Function):
+            add(node.name, node)
+        elif isinstance(node, ast.ClassDef):
+            for member in node.body:
+                name = f"{node.name}::{member.name}" if isinstance(member, Function) else node.name
+                add(name, member)
+        else:
+            add("module", node)
     return found
 
 

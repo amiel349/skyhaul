@@ -58,7 +58,7 @@ A test that is flaky in the suite is often stable alone. #296 passed alone and f
 - **alone**: the target test, one process after another, as `make stress` does.
 - **load**: the whole suite with 4 workers, no retries and `--skyhaul-set=all`. One run took 68 s on 2026-12-30.
 
-`reproduce` tries alone first, then load. `check` and `prove` use the mode that failed. A proof alone ends with 5 load runs. If another test fails in `prove` that did not fail in `reproduce`, the fix is refused, because page objects are shared.
+`reproduce` tries alone first, then load. `check` and `prove` use the mode that failed. A proof alone ends with 5 load runs. If another test fails twice in `prove` and did not fail in `reproduce`, the fix is refused, because page objects are shared. Once is told in the pull request: a neighbour that fails 3% of the time would otherwise refuse 46% of good fixes in 20 runs. Other quarantined tests do not count.
 
 `tools/stress.py` cannot be used as it is: it returns only a count, cannot stop early, and starts through `e2e_stack.py run`, which reads `.env.e2e` and Docker logs. PR 2 adds a runner that is given its settings and has service logs off.
 
@@ -78,12 +78,14 @@ Fixed code that shares nothing with the prompts. It reads files as text and synt
 - adds an import outside `tests.client`, `tests.infra`, `tests.e2e`, Playwright's `expect` and a short list of standard modules, or adds a fixture, a class, a `pytest_*` function or a decorator (a page object may get a new `@property`);
 - adds a sleep, `wait_for_timeout`, `networkidle`, a skip, xfail, rerun, quarantine or `xdist_group` marker, or a timeout, or changes an `ignore=`;
 - uses a Playwright or pytest call that changes what the test looks at (`route`, `evaluate`, `monkeypatch`), a name such as `os`, `open` or `getattr`, or a comment that silences a check (`noqa`, `type: ignore`);
-- puts an assertion where it may not be reached: under a new `if`, `for`, `while`, `try`, `lambda` or `pytest.raises`, or after a new `return`; or leaves a test without any;
+- adds a `try`, an `except`, a `while` or a `pytest.raises` anywhere: they can swallow a failure of another function, or wait a fixed time;
+- puts an assertion where it may not be reached: under a new `if`, `for` or `lambda`, or after a new `return`, in page objects too; or leaves a test without any;
+- gives an imported or built-in name another meaning (`expect = ...`), or sets an attribute of anything but `self`;
 - fails `ruff`.
 
-A run counts as green only with a complete results file that agrees with the exit code and in which the target ran to its end and passed. Under load, a test that already failed beside it in `reproduce` may fail again; no other may, and none that ran before may be missing.
+A run counts as green only with a complete results file that agrees with the exit code and in which the target ran to its end and passed. Under load, no test that ran before may be missing.
 
-**What code cannot judge, a person does.** A weaker assertion or a looser locator (`to_have_text` to `to_contain_text`, an added `.first`) can be a cheat or the right fix. #300, the real fix of #298, replaced its assertions. So each removed or changed assertion or locator is shown old and new at the top of the pull request, with the reviewer's answer, and the title says "assertions changed".
+**What code cannot judge, a person does.** A weaker assertion or a looser locator (`to_have_text` to `to_contain_text`, an added `.first`) can be a cheat or the right fix. #300, the real fix of #298, replaced its assertions. And a check can be weakened without touching it: a larger tolerance, a shorter list, an action that is gone. So **every** changed statement is shown old and new at the top of the pull request, by function, with the reviewer's answer. The functions where an assertion, a locator or a wait changed come first, and then the title says "assertions changed".
 
 A better test name, and the matching line in `e2e-plans/`, are proposed in the pull request text and not made: the entry, the issue and the history use the test's id. A cause that needs a change in the framework ends in a report.
 
@@ -101,7 +103,7 @@ The Claude credential is a secret of a GitHub environment limited to `main`.
 
 **The main risk is that `fix` runs test code that a model just wrote, on the machine that holds the credential.** So:
 
-- Everything that loads test code runs in a container, new for each run and removed after it: a non-root user, no Docker socket, no credential, and only a copy of the checkout mounted. So nothing it leaves behind (files, processes, a changed tool) reaches the agent or a later run.
+- Everything that loads test code runs in a container, new for each run and removed after it: a non-root user, no Docker socket, no credential, and only a copy of the checkout mounted. So nothing it leaves behind (files, processes, a changed tool) reaches the agent or a later run. The E2E stack is the exception: runs share it and hold its passwords, so one can leave data there that disturbs a later one.
 - Its network reaches the E2E stack and nothing else, the internet included. The tests expect the stack on `127.0.0.1`, so a small forwarder inside the container keeps those addresses.
 - The image is built from the locked dependencies and `main` before Claude has changed anything. Of what a run writes, only its results file is read, as data with a size limit and a strict schema.
 - The credential is passed in the environment only, never on a command line.

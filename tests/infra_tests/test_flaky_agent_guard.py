@@ -11,6 +11,7 @@ import pytest
 
 from tools.flaky_agent.guard import (
     Change,
+    Judged,
     changes_since,
     judged,
     problems_in,
@@ -100,8 +101,9 @@ def test_the_kind_of_fix_that_300_was_passes_and_is_shown_to_a_person() -> None:
     assert problems_in([test, page]) == []
     shown = {item.where: item for item in judged([test, page])}
     assert shown["TestAlerts::test_alert_is_shown"].removed == (
-        "expect(page.locators.toast).to_have_text('Low battery')",
+        "    expect(page.locators.toast).to_have_text('Low battery')",
     )
+    assert all(item.checks for item in shown.values())
     assert set(shown) == {
         "TestAlerts::test_alert_is_shown",
         "FleetPageLocators::bell",
@@ -168,6 +170,26 @@ def test_an_honest_change_passes(change: Change) -> None:
          "only under a condition"),
         (_test("for row in page.rows:", "for row in page.rows[:0]:"), "only under a condition"),
         (_test(TOAST, "        return\n" + TOAST), "end early"),
+        # The assertion that is swallowed can be in another function.
+        (_test("class TestAlerts:", "def _tried(step):\n    try:\n        step()\n"
+               "    except AssertionError:\n        pass\n\n\nclass TestAlerts:"), "a new try"),
+        (_test(TOAST, "        with pytest.raises(AssertionError):\n            page.check()\n"
+               + TOAST), "use of raises"),
+        # A fixed wait without a sleep.
+        (_test(TOAST, "        while page.now() < 5:\n            pass\n" + TOAST), "a new while"),
+        # An assertion that stays as it was and means something else.
+        (_test("class TestAlerts:", "def expect(x):\n    return x\n\n\nclass TestAlerts:"),
+         "expect gets another meaning"),
+        (_test(TOAST, "        expect = page.fake\n" + TOAST), "expect gets another meaning"),
+        (_test("import UiSkyhaul\n",
+               "import UiSkyhaul\nfrom tests.e2e.ui.helpers import fake as expect\n"),
+         "expect gets another meaning"),
+        (_test(TOAST, "        for expect in page.fakes:\n            pass\n" + TOAST),
+         "expect gets another meaning"),
+        (_test("class TestAlerts:", "def len(x):\n    return 1\n\n\nclass TestAlerts:"),
+         "len gets another meaning"),
+        (_test(TOAST, "        kind = type(page)\n        kind.to_have_text = None\n" + TOAST),
+         "an attribute of something else is set: kind.to_have_text"),
         (_test("        assert skyhaul.api.alerts.of(kind, ignore={\"ts\"})\n",
                "        skyhaul.api.alerts.of(kind, ignore={\"ts\"})\n"), "asserts nothing"),
         # Longer waits and looser comparisons.
@@ -179,6 +201,7 @@ def test_an_honest_change_passes(change: Change) -> None:
         # Fakes what the test looks at, or reaches out of the test.
         (_test(TOAST, '        page.route("**", None)\n' + TOAST), "use of route"),
         (_test(TOAST, '        page.evaluate("1")\n' + TOAST), "use of evaluate"),
+        (_test(TOAST, "        page.clock.fast_forward(9)\n" + TOAST), "use of clock"),
         (_test("import re\n", "import os\nimport re\n"), "new import: os"),
         (_test("import UiSkyhaul\n",
                "import UiSkyhaul\nfrom tests.infra.utils.json_files import os\n"),
@@ -200,6 +223,54 @@ def test_a_diff_that_could_hide_the_failure_is_refused(change: Change, problem: 
     found = problems_in([change])
 
     assert any(problem in text for text in found), found
+
+
+def test_a_page_objects_check_may_not_end_early() -> None:
+    panel = """
+class Panel:
+    def unfold(self) -> None:
+        self.click()
+        expect(self.root).to_be_visible()
+"""
+    early = panel.replace(
+        "        expect", "        if self.quick:\n            return\n        expect"
+    )
+
+    assert problems_in([Change(PAGE_PATH, panel, early)]) == [
+        f"{PAGE_PATH}: Panel::unfold can now end early: return"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("change", "where", "removed", "added"),
+    [
+        (_test('"HIGH"]\n', '"HIGH"]\nRADIUS_M = 3000\n'), "module", (), ("RADIUS_M = 3000",)),
+        (_test("        assert drone.id", "        drone = drone[:1]\n        assert drone.id"),
+         "TestAlerts::test_alert_is_shown", (), ("    drone = drone[:1]",)),
+        (_test('        drone.raise_alert("LOW")\n', ""),
+         "TestAlerts::test_alert_is_shown", ("    drone.raise_alert('LOW')",), ()),
+        (_test('raise_alert("LOW")', 'raise_alert("LOW", force=True)'),
+         "TestAlerts::test_alert_is_shown", ("    drone.raise_alert('LOW')",),
+         ("    drone.raise_alert('LOW', force=True)",)),
+        (_test('        drone.raise_alert("LOW")\n' + TOAST,
+               TOAST + '        drone.raise_alert("LOW")\n'),
+         "TestAlerts::test_alert_is_shown",
+         ("    expect(page.locators.toast).to_have_text('Low battery')",),
+         ("    expect(page.locators.toast).to_have_text('Low battery')",)),
+        (_page("    def __init__", '    KIND = "x"\n\n    def __init__'),
+         "FleetPageLocators", (), ("KIND = 'x'",)),
+    ],
+    ids=["a constant", "what is compared", "an action gone", "a forced action", "the order",
+         "a constant of a page object"],
+)  # fmt: skip
+def test_what_only_a_person_can_judge_is_always_listed(
+    change: Change, where: str, removed: tuple[str, ...], added: tuple[str, ...]
+) -> None:
+    assert judged([change]) == [Judged(change.path, where, removed, added)]
+
+
+def test_a_comment_is_nothing_to_judge() -> None:
+    assert judged([_test(TOAST, "        # why\n" + TOAST)]) == []
 
 
 @pytest.mark.parametrize(

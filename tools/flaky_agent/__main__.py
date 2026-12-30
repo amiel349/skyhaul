@@ -16,6 +16,7 @@ import subprocess
 import sys
 from collections.abc import Mapping
 
+from tests.infra.policy.quarantine import QuarantineError, load_quarantine
 from tools.e2e_stack import ROOT, StackError
 from tools.flaky_agent.guard import DiffError, changes_since, judged, problems_in, ruff_problems
 from tools.flaky_agent.runs import (
@@ -38,15 +39,20 @@ def _guard() -> int:
     if problems:
         return 1
     for item in judged(changes):
-        print(f"to judge: {item.path} {item.where}")
+        print(f"to judge{' (checks)' if item.checks else ''}: {item.path} {item.where}")
         print("".join(f"  - {text}\n" for text in item.removed), end="")
         print("".join(f"  + {text}\n" for text in item.added), end="")
     return 0
 
 
+def _runs(sandbox: Sandbox, test: str) -> SandboxRuns:
+    entries = load_quarantine(ROOT / "tests/quarantine.yaml", ROOT)
+    return SandboxRuns(sandbox, test, ROOT, frozenset(entry.test for entry in entries))
+
+
 def _reproduce(sandbox: Sandbox, test: str) -> int:
     with sandbox.network():
-        found = reproduce(SandboxRuns(sandbox, test, ROOT))
+        found = reproduce(_runs(sandbox, test))
     for error in found.errors:
         print(f"error: {error}")
     if found.mode is None:
@@ -59,7 +65,9 @@ def _reproduce(sandbox: Sandbox, test: str) -> int:
 def _prove(sandbox: Sandbox, test: str, env: Mapping[str, str]) -> int:
     found = Reproduction(Mode(env["MODE"]), int(env["RUNS_TO_THIRD_FAILURE"]), ())
     with sandbox.network():
-        streak = prove(SandboxRuns(sandbox, test, ROOT), found)
+        streak = prove(_runs(sandbox, test), found)
+    for other in sorted(streak.others_failed):
+        print(f"also failed: {other}")
     print(streak.problem or f"proven: {streak.green} green runs")
     return 0 if streak.held else 1
 
@@ -90,7 +98,7 @@ def main(env: Mapping[str, str]) -> int:
         return 2
     except KeyError as error:
         print(f"flaky-agent: set {error.args[0]}", file=sys.stderr)
-    except (StackError, SandboxError, RunError, DiffError, ValueError) as error:
+    except (StackError, SandboxError, RunError, DiffError, QuarantineError, ValueError) as error:
         print(f"flaky-agent: {error}", file=sys.stderr)
     except subprocess.TimeoutExpired:
         print("flaky-agent: Docker did not answer in time", file=sys.stderr)

@@ -84,7 +84,7 @@ class Reproduction:
     errors: tuple[str, ...]
     ran: frozenset[str] = frozenset()
     others_failed: frozenset[str] = frozenset()
-    """Tests that already fail beside this one without the fix."""
+    """Tests that already failed beside this one without the fix."""
 
     @property
     def proof_runs(self) -> int:
@@ -98,6 +98,8 @@ class Streak:
     wanted: int
     green: int
     problem: str | None
+    others_failed: frozenset[str] = frozenset()
+    """Other tests that failed without refusing the fix, for the person who merges."""
 
     @property
     def held(self) -> bool:
@@ -147,7 +149,12 @@ def prove(run: RunOnce, found: Reproduction) -> Streak:
     if mode is Mode.LOAD or not proof.held:
         return proof
     beside = _streak(run, Mode.LOAD, EXTRA_LOAD_RUNS, None)
-    return Streak(proof.wanted + beside.wanted, proof.green + beside.green, beside.problem)
+    return Streak(
+        proof.wanted + beside.wanted,
+        proof.green + beside.green,
+        beside.problem,
+        proof.others_failed | beside.others_failed,
+    )
 
 
 def _mode_of(found: Reproduction) -> Mode:
@@ -157,18 +164,25 @@ def _mode_of(found: Reproduction) -> Mode:
 
 
 def _streak(run: RunOnce, mode: Mode, wanted: int, before: Reproduction | None) -> Streak:
+    known = before.others_failed if before else frozenset()
+    failed: set[str] = set()
     for number in range(1, wanted + 1):
-        if problem := _problem_in(run(mode), before):
-            return Streak(wanted, number - 1, f"run {number} of {wanted} ({mode}): {problem}")
-    return Streak(wanted, wanted, None)
+        result = run(mode)
+        problem = _problem_in(result, before)
+        # Once can be that test's own flakiness, which would refuse most good fixes in a long
+        # proof. Twice is held against the fix, because page objects are shared.
+        if again := sorted((result.others_failed & failed) - known):
+            problem = problem or f"another test failed twice, and not before the fix: {again[0]}"
+        failed |= result.others_failed
+        if problem:
+            said = f"run {number} of {wanted} ({mode}): {problem}"
+            return Streak(wanted, number - 1, said, frozenset(failed))
+    return Streak(wanted, wanted, None, frozenset(failed))
 
 
 def _problem_in(result: Run, before: Reproduction | None) -> str | None:
     if result.verdict is not Verdict.PASSED:
         return f"{result.verdict}: {result.error}"
-    known = before.others_failed if before else frozenset()
-    if new := sorted(result.others_failed - known):
-        return f"another test failed, which did not before the fix: {new[0]}"
     if before and (gone := sorted(before.ran - result.ran)):
         return f"a test that ran before the fix did not run: {gone[0]}"
     return None
@@ -181,6 +195,8 @@ class SandboxRuns:
     sandbox: Sandbox
     test: str
     checkout: Path
+    quarantined: frozenset[str] = frozenset()
+    """The entries of quarantine.yaml. Those tests are expected to fail beside this one."""
     log: Callable[[str], None] = field(default=print)
 
     def __post_init__(self) -> None:
@@ -191,7 +207,7 @@ class SandboxRuns:
         finished = self.sandbox.run(
             command(self.test, mode), timeout=TIMEOUTS[mode], checkout=self.checkout
         )
-        result = read_run(finished, self.test)
+        result = read_run(finished, self.test, self.quarantined)
         self.log(f"flaky-agent: {mode} run {result.verdict}")
         return result
 
@@ -217,7 +233,7 @@ def static_problems(sandbox: Sandbox, checkout: Path) -> str | None:
     return None
 
 
-def read_run(finished: Finished, test: str) -> Run:
+def read_run(finished: Finished, test: str, quarantined: frozenset[str] = frozenset()) -> Run:
     """What the run says about ``test``. The file comes from code nobody has read, so any
     disagreement in it makes the run broken."""
     if finished.exit_code is None:
@@ -245,7 +261,9 @@ def read_run(finished: Finished, test: str) -> Run:
     ran = frozenset(name for name, outcome in outcomes.items() if outcome is not Outcome.SKIPPED)
     if not targets or not targets <= ran:
         return Run(Verdict.BROKEN, "the test did not run")
-    others = frozenset(failed - targets)
+    others = frozenset(
+        name for name in failed - targets if not {name, name.partition("[")[0]} & quarantined
+    )
     if not targets & failed:
         return Run(Verdict.PASSED, None, ran, others)
     errors = [e.first_error for e in results.tests if e.test in targets & failed and e.first_error]

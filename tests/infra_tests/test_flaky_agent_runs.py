@@ -189,15 +189,49 @@ def test_a_proof_fails_on_the_last_run_beside_the_suite() -> None:
     assert (streak.held, streak.green) == (False, 24)
 
 
-def test_a_fix_must_not_break_or_lose_another_test() -> None:
-    everything = frozenset({TEST, OTHER})
-    beside = Run(Verdict.PASSED, None, everything, frozenset({OTHER}))
-    before = _found(Mode.LOAD, ran=everything)
+EVERYTHING = frozenset({TEST, OTHER})
+ALL_GREEN = Run(Verdict.PASSED, None, EVERYTHING)
+OTHER_RED = Run(Verdict.PASSED, None, EVERYTHING, frozenset({OTHER}))
 
-    assert not check(Scripted([beside]), before).held
-    assert not check(Scripted([GREEN]), before).held
-    known = _found(Mode.LOAD, ran=everything, others_failed=frozenset({OTHER}))
-    assert check(Scripted([beside]), known).held
+
+def test_a_fix_must_not_lose_another_test() -> None:
+    assert not check(Scripted([GREEN]), _found(Mode.LOAD, ran=EVERYTHING)).held
+
+
+def test_another_test_that_fails_once_is_told_and_twice_refuses_the_fix() -> None:
+    before = _found(Mode.LOAD, ran=EVERYTHING)
+
+    once = check(Scripted([OTHER_RED, ALL_GREEN]), before)
+    twice = check(Scripted([OTHER_RED, ALL_GREEN, OTHER_RED]), before)
+
+    assert (once.held, once.others_failed) == (True, frozenset({OTHER}))
+    assert (twice.held, twice.green) == (False, 2)
+    assert twice.problem is not None
+    assert twice.problem.endswith(f"another test failed twice, and not before the fix: {OTHER}")
+
+
+def test_another_test_that_failed_before_the_fix_may_go_on_failing() -> None:
+    before = _found(Mode.LOAD, ran=EVERYTHING, others_failed=frozenset({OTHER}))
+
+    assert check(Scripted([OTHER_RED]), before).held
+
+
+def test_after_a_proof_alone_the_same_holds_beside_the_suite() -> None:
+    alone = [GREEN] * 20
+
+    once = prove(Scripted([*alone, OTHER_RED, ALL_GREEN]), _found(Mode.ALONE))
+    twice = prove(Scripted([*alone, OTHER_RED]), _found(Mode.ALONE))
+
+    assert (once.held, once.others_failed) == (True, frozenset({OTHER}))
+    assert (twice.held, twice.green) == (False, 21)
+
+
+@pytest.mark.parametrize("name", [OTHER, f"{OTHER}[case]"])
+def test_a_quarantined_test_may_fail_beside_this_one(name: str) -> None:
+    finished = _finished(_entry(), _entry(name, "failed"), code=1)
+
+    assert read_run(finished, TEST).others_failed == {name}
+    assert read_run(finished, TEST, frozenset({OTHER})).others_failed == frozenset()
 
 
 def test_nothing_is_proven_about_a_failure_nobody_saw() -> None:
