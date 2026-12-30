@@ -3,18 +3,29 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import pytest
+from langsmith.utils import get_env_var, tracing_is_enabled
 
-from tools.flaky_agent.graph import ATTEMPTS, Decision, Outcome, Shown, Tools, build, run_agent
+from tools.flaky_agent.graph import (
+    ATTEMPTS,
+    MAY_REPEAT,
+    Decision,
+    Outcome,
+    Shown,
+    Tools,
+    build,
+    run_agent,
+)
 from tools.flaky_agent.guard import Judged
 from tools.flaky_agent.model import (
     BudgetSpentError,
     Cause,
     Diagnosis,
     Evidence,
+    Limits,
     Opinion,
     Reply,
     Review,
@@ -41,37 +52,39 @@ class ScriptedModel:
     reviews: list[Review | Exception] = field(default_factory=lambda: [CLEAN])
     cost_usd: float = 0.1
     calls: list[str] = field(default_factory=list)
-    budgets: list[float] = field(default_factory=list)
+    limits: list[Limits] = field(default_factory=list)
     evidence: list[Evidence] = field(default_factory=list)
     must_fix: list[tuple[str, ...]] = field(default_factory=list)
+    reviewed: list[tuple[str, tuple[Judged, ...]]] = field(default_factory=list)
+    ignores_the_review: bool = False
     checkout: ScriptedCheckout | None = None
 
-    def diagnose(self, evidence: Evidence, *, budget_usd: float) -> Reply[Diagnosis]:
+    def diagnose(self, evidence: Evidence, limits: Limits) -> Reply[Diagnosis]:
         self.evidence.append(evidence)
-        return self._answer("diagnose", self.diagnoses, budget_usd)
+        return self._answer("diagnose", self.diagnoses, limits)
 
     def fix(
         self,
         evidence: Evidence,
         diagnosis: Diagnosis,
         must_fix: Sequence[str],
-        *,
-        budget_usd: float,
+        limits: Limits,
     ) -> Reply[None]:
         self.must_fix.append(tuple(must_fix))
-        if self.checkout:
+        if self.checkout and not (must_fix and self.ignores_the_review):
             self.checkout.edits += 1
-        return self._answer("fix", self.fixes, budget_usd)
+        return self._answer("fix", self.fixes, limits)
 
     def review(
         self, evidence: Evidence, diagnosis: Diagnosis, patch: str, judged: Sequence[Judged],
-        *, budget_usd: float,
+        limits: Limits,
     ) -> Reply[Review]:  # fmt: skip
-        return self._answer("review", self.reviews, budget_usd)
+        self.reviewed.append((patch, tuple(judged)))
+        return self._answer("review", self.reviews, limits)
 
-    def _answer(self, name: str, answers: list[Any], budget_usd: float) -> Reply[Any]:
+    def _answer(self, name: str, answers: list[Any], limits: Limits) -> Reply[Any]:
         self.calls.append(name)
-        self.budgets.append(budget_usd)
+        self.limits.append(limits)
         answer = answers.pop(0) if len(answers) > 1 else answers[0]
         if isinstance(answer, Exception):
             raise answer
@@ -144,7 +157,8 @@ def test_a_fix_that_holds_is_proposed() -> None:
 
     decision = night.pass_by()
 
-    assert night.steps == ["reproduce", "diagnose", "fix", "guard", "check", "review", "prove"]
+    assert night.steps == ["reproduce", "diagnose", "fix", "guard", "check", "review", "prove",
+                           "propose"]  # fmt: skip
     assert (decision.test, decision.outcome) == (TEST, Outcome.PROVEN)
     assert (decision.patch, decision.attempts) == ("patch 1", 1)
     assert decision.cost_usd == pytest.approx(0.3)
@@ -237,6 +251,25 @@ def test_a_fix_that_does_not_hold_starts_a_new_attempt_that_knows_why(
     assert (decision.outcome, decision.attempts) == (Outcome.PROVEN, 2)
 
 
+def test_the_model_is_told_of_every_failed_attempt_and_how_the_test_failed() -> None:
+    refusals = [["it adds a sleep"], ["it adds a retry"], []]
+    second = Diagnosis(cause=Cause.TEST, explanation="wrong locator", observations=("R1",))
+    night = Night(
+        runs=[*[GREEN] * 30, *REPRODUCED, GREEN],
+        model=ScriptedModel(diagnoses=[IN_TEST, second]),
+        checkout=ScriptedCheckout(refusals=refusals),
+    )
+
+    night.pass_by()
+
+    last = night.model.evidence[-1]
+    assert (last.mode, last.runs) == ("load", 3)
+    assert [(a.explanation, a.patch, a.problem) for a in last.attempts] == [
+        ("it does not wait", "patch 1", "it adds a sleep"),
+        ("wrong locator", "patch 2", "it adds a retry"),
+    ]
+
+
 def test_the_attempts_end_and_the_last_patch_is_kept() -> None:
     night = Night(checkout=ScriptedCheckout(refusals=[["it adds a sleep"]]))
 
@@ -272,11 +305,42 @@ def test_what_the_reviewer_finds_is_fixed_once_and_checked_again(
 
     decision = night.pass_by()
 
-    assert night.steps[5:] == ["review", "fix", "guard", "check", "prove"]
+    assert night.steps[5:] == ["review", "fix", "guard", "check", "prove", "propose"]
     assert night.model.must_fix == [(), sent_back]
     # The same attempt: the first fix is kept and corrected.
     assert (night.checkout.resets, decision.attempts) == (1, 1)
     assert (decision.outcome, decision.patch) == (Outcome.PROVEN, "patch 2")
+    assert decision.sent_back == sent_back
+
+
+def test_a_review_that_changes_nothing_uses_up_the_attempt() -> None:
+    findings = Review(must_fix=("the wait hides the bug",), opinions=(_weaker(),))
+    night = Night(model=ScriptedModel(reviews=[findings, CLEAN], ignores_the_review=True))
+
+    decision = night.pass_by()
+
+    assert night.steps[5:9] == ["review", "fix", "guard", "diagnose"]
+    (failed,) = night.model.evidence[1].attempts
+    assert failed.problem == (
+        "the reviewer's findings changed nothing:\nthe wait hides the bug\n"
+        "The test no longer proves the same: any text passes"
+    )
+    # The second attempt has a review of its own, which asked for nothing.
+    assert (decision.outcome, decision.patch, decision.sent_back) == (Outcome.PROVEN, "patch 2", ())
+
+
+def test_the_reviewer_gets_the_diff_of_this_attempt_and_what_changed_in_it() -> None:
+    later = Judged(CHANGED.path, "test_one", ("a()",), ("b()",))
+    night = Night(
+        model=ScriptedModel(reviews=[Review(must_fix=("name it",), opinions=()), CLEAN]),
+        checkout=ScriptedCheckout(
+            refusals=[[], ["it adds a sleep"], []], shown=[[CHANGED], [later]]
+        ),
+    )
+
+    night.pass_by()
+
+    assert night.model.reviewed == [("patch 1", (CHANGED,)), ("patch 3", (later,))]
 
 
 def test_a_new_attempt_after_a_review_gets_a_review_of_its_own() -> None:
@@ -327,7 +391,82 @@ def test_a_proof_that_fails_is_reported_and_never_tried_again() -> None:
     assert (decision.outcome, decision.patch) == (Outcome.NOT_PROVEN, "patch 1")
     assert decision.detail == "run 8 of 20 (alone): failed: call: boom"
     assert night.steps.count("prove") == 1
-    assert night.steps[-1] == "prove"
+    assert night.steps[-2:] == ["prove", "report"]
+
+
+# --- broken runs ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("before", "last_step"),
+    [([], "check"), ([GREEN] * CHECK_RUNS, "prove")],
+)
+def test_runs_that_break_with_and_without_the_fix_end_the_night_and_not_the_entry(
+    before: list[Run], last_step: str
+) -> None:
+    night = Night(runs=[*REPRODUCED, *before, BROKEN])
+
+    decision = night.pass_by()
+
+    assert decision.outcome is Outcome.RUNS_BROKEN
+    assert decision.outcome in MAY_REPEAT
+    assert night.steps[-2:] == [last_step, "report"]
+    assert night.model.calls.count("fix") == 1
+    # The run, the same again, and the unchanged test.
+    assert len(night.modes) == 3 + len(before) + 3
+
+
+def test_a_fix_that_breaks_the_runs_is_a_failed_attempt() -> None:
+    night = Night(runs=[*REPRODUCED, BROKEN, BROKEN, GREEN])
+
+    decision = night.pass_by()
+
+    (failed,) = night.model.evidence[1].attempts
+    assert failed.problem == "run 1 of 10 (alone): broken: no results file"
+    # Two attempts, and once to run the unchanged test.
+    assert night.checkout.resets == 3
+    assert (decision.outcome, decision.attempts) == (Outcome.PROVEN, 2)
+
+
+def test_a_fix_that_breaks_the_proof_is_not_proven() -> None:
+    night = Night(runs=[*REPRODUCED, *[GREEN] * CHECK_RUNS, BROKEN, BROKEN, GREEN])
+
+    decision = night.pass_by()
+
+    assert (decision.outcome, decision.patch) == (Outcome.NOT_PROVEN, "patch 1")
+
+
+# --- errors -----------------------------------------------------------------------------------
+
+
+def _raise(*_: object) -> Any:
+    raise OSError("secret text")
+
+
+@pytest.mark.parametrize(
+    ("tool", "last_step"),
+    [("run", "reproduce"), ("patch", "fix"), ("problems", "guard"), ("static_problems", "check")],
+)
+def test_an_error_of_docker_or_git_is_reported_and_may_be_tried_again(
+    monkeypatch: pytest.MonkeyPatch, tool: str, last_step: str
+) -> None:
+    night = Night()
+    tools = night.tools()
+    if tool in ("patch", "problems"):
+        monkeypatch.setattr(night.checkout, tool, _raise)
+    elif tool == "run":
+        tools = replace(tools, run=_raise)
+    else:
+        tools = replace(tools, static_problems=_raise)
+
+    decision = run_agent(TEST, tools)
+
+    assert (decision.outcome, decision.detail) == (Outcome.RUNS_BROKEN, f"OSError in {last_step}")
+    assert not any("secret text" in step for step in night.steps)
+
+
+def test_only_endings_that_say_nothing_of_the_test_may_repeat() -> None:
+    assert {Outcome.NOT_REPRODUCED, Outcome.USAGE_LIMIT, Outcome.RUNS_BROKEN} == MAY_REPEAT
 
 
 # --- limits -----------------------------------------------------------------------------------
@@ -352,7 +491,7 @@ def test_a_session_that_is_cut_off_ends_the_night(
 
     assert decision.outcome is outcome
     assert night.model.calls[-1] == node
-    assert night.steps[-1] == node
+    assert night.steps[-2:] == [node, "report"]
 
 
 def test_what_a_stopped_session_used_is_counted() -> None:
@@ -366,7 +505,7 @@ def test_each_session_may_use_only_what_the_others_left() -> None:
 
     decision = night.pass_by()
 
-    assert night.model.budgets == [2.0, 1.0]
+    assert [limits.budget_usd for limits in night.model.limits] == [2.0, 1.0]
     assert (decision.outcome, decision.cost_usd) == (Outcome.BUDGET_SPENT, 2.0)
 
 
@@ -381,7 +520,31 @@ def test_nothing_starts_after_the_time_limit(runs_in_time: int, last_step: str) 
 
     assert decision.outcome is Outcome.TIME_SPENT
     assert len(night.modes) == runs_in_time
-    assert night.steps[-1] == last_step
+    assert night.steps[-2:] == [last_step, "report"]
+
+
+def test_each_session_is_told_how_much_time_is_left() -> None:
+    night = Night(runs_in_time=100)
+
+    night.pass_by()
+
+    # A run is one second here: 3 to reproduce, then 10 between the fix and its review.
+    assert [limits.seconds for limits in night.model.limits] == [97, 97, 87]
+
+
+def test_no_static_check_starts_after_the_time_limit() -> None:
+    night = Night(runs_in_time=4)
+    checked: list[str] = []
+
+    def problems() -> list[str]:
+        night.now = 4
+        return []
+
+    night.checkout.problems = problems  # type: ignore[method-assign]
+    tools = replace(night.tools(), static_problems=lambda: checked.append("static"))
+
+    assert run_agent(TEST, tools).outcome is Outcome.TIME_SPENT
+    assert checked == []
 
 
 def test_a_run_that_says_nothing_ends_the_night_before_a_model_is_asked() -> None:
@@ -389,6 +552,20 @@ def test_a_run_that_says_nothing_ends_the_night_before_a_model_is_asked() -> Non
 
     assert night.pass_by().outcome is Outcome.RUNS_BROKEN
     assert night.model.calls == []
+
+
+def test_nothing_is_traced_to_an_outside_service(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LANGSMITH_TRACING", "true")
+    get_env_var.cache_clear()
+    assert tracing_is_enabled()
+    night = Night()
+    traced: list[object] = []
+    tools = replace(night.tools(), static_problems=lambda: traced.append(tracing_is_enabled()))
+
+    run_agent(TEST, tools)
+
+    get_env_var.cache_clear()
+    assert traced == [False]
 
 
 # --- the picture ------------------------------------------------------------------------------

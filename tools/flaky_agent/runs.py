@@ -100,6 +100,10 @@ class Streak:
     problem: str | None
     others_failed: frozenset[str] = frozenset()
     """Other tests that failed without refusing the fix, for the person who merges."""
+    repeated: int = 0
+    """Broken runs that were done again."""
+    broken: bool = False
+    """It ended at a second broken run. That can be the fix, which hangs, or the machine."""
 
     @property
     def held(self) -> bool:
@@ -154,6 +158,8 @@ def prove(run: RunOnce, found: Reproduction) -> Streak:
         proof.green + beside.green,
         beside.problem,
         proof.others_failed | beside.others_failed,
+        proof.repeated + beside.repeated,
+        beside.broken,
     )
 
 
@@ -166,8 +172,13 @@ def _mode_of(found: Reproduction) -> Mode:
 def _streak(run: RunOnce, mode: Mode, wanted: int, before: Reproduction | None) -> Streak:
     known = before.others_failed if before else frozenset()
     failed: set[str] = set()
+    repeated = 0
     for number in range(1, wanted + 1):
         result = run(mode)
+        if result.verdict is Verdict.BROKEN and not repeated:
+            # Once in a streak: a fix that hangs now and then must not pass for a bad machine.
+            repeated = 1
+            result = run(mode)
         problem = _problem_in(result, before)
         # Once can be that test's own flakiness, which would refuse most good fixes in a long
         # proof. Twice is held against the fix, because page objects are shared.
@@ -176,8 +187,9 @@ def _streak(run: RunOnce, mode: Mode, wanted: int, before: Reproduction | None) 
         failed |= result.others_failed
         if problem:
             said = f"run {number} of {wanted} ({mode}): {problem}"
-            return Streak(wanted, number - 1, said, frozenset(failed))
-    return Streak(wanted, wanted, None, frozenset(failed))
+            broken = result.verdict is Verdict.BROKEN
+            return Streak(wanted, number - 1, said, frozenset(failed), repeated, broken)
+    return Streak(wanted, wanted, None, frozenset(failed), repeated)
 
 
 def _problem_in(result: Run, before: Reproduction | None) -> str | None:

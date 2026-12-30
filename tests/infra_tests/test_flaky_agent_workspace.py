@@ -60,6 +60,14 @@ def test_a_reset_removes_edits_and_new_files(repository: Path) -> None:
         assert not (work.root / "new.py").exists()
 
 
+def test_an_edit_that_is_not_text_has_a_patch_and_is_refused(repository: Path) -> None:
+    with workspace(repository) as work:
+        (work.root / FILE).write_bytes(b"def test_a() -> None:\n    assert '\xff'\n")
+
+        assert "\\xff" in work.patch()
+        assert work.problems()
+
+
 def test_a_case_and_what_is_hidden_are_not_part_of_the_agents_diff(
     repository: Path, tmp_path: Path
 ) -> None:

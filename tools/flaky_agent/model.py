@@ -91,29 +91,36 @@ class Evidence:
 
 
 @dataclass(frozen=True)
+class Limits:
+    """What one session may use."""
+
+    budget_usd: float
+    seconds: float
+
+
+@dataclass(frozen=True)
 class Reply[T]:
     value: T
     cost_usd: float
 
 
 class Model(Protocol):
-    """Each call is one session and may cost up to ``budget_usd``. ``fix`` edits the checkout;
-    the others only read it."""
+    """Each call is one session, inside ``limits``. ``fix`` edits the checkout; the others only
+    read it."""
 
-    def diagnose(self, evidence: Evidence, *, budget_usd: float) -> Reply[Diagnosis]: ...
+    def diagnose(self, evidence: Evidence, limits: Limits) -> Reply[Diagnosis]: ...
 
     def fix(
         self,
         evidence: Evidence,
         diagnosis: Diagnosis,
         must_fix: Sequence[str],
-        *,
-        budget_usd: float,
+        limits: Limits,
     ) -> Reply[None]: ...
 
     def review(
         self, evidence: Evidence, diagnosis: Diagnosis, patch: str, judged: Sequence[Judged],
-        *, budget_usd: float,
+        limits: Limits,
     ) -> Reply[Review]: ...  # fmt: skip
 
 

@@ -42,7 +42,8 @@ class Workspace:
         return judged(self.changes())
 
     def patch(self) -> str:
-        """Of tracked files only. The guard refuses a diff that has others."""
+        """Of tracked files only. The guard refuses a diff that has others, and one with a file
+        that is not UTF-8, so only a refused patch can differ from the bytes it stands for."""
         return _git(self.root, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "HEAD")
 
     def reset(self) -> None:
@@ -74,7 +75,8 @@ def workspace(
 def _git(root: Path, *arguments: str) -> str:
     done = subprocess.run(  # noqa: S603 - no shell
         ["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", *arguments],  # noqa: S607
-        cwd=root, capture_output=True, text=True, check=False, timeout=GIT_TIMEOUT,
+        cwd=root, capture_output=True, encoding="utf-8", errors="backslashreplace", check=False,
+        timeout=GIT_TIMEOUT,
     )  # fmt: skip
     if done.returncode != 0:
         raise WorkspaceError(f"git: {done.stderr.strip()[-500:]}")

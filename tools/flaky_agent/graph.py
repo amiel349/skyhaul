@@ -13,12 +13,15 @@ The graph decides nothing about GitHub: it ends with a ``Decision``, which anoth
 from __future__ import annotations
 
 import time
+import traceback
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
+from pathlib import Path
 from typing import Any, Final, Protocol, TypedDict
 
 from langgraph.graph import END, START, StateGraph
+from langsmith import tracing_context
 
 from tools.flaky_agent.guard import Judged
 from tools.flaky_agent.model import (
@@ -27,6 +30,7 @@ from tools.flaky_agent.model import (
     Cause,
     Diagnosis,
     Evidence,
+    Limits,
     Model,
     Observation,
     Opinion,
@@ -42,6 +46,7 @@ from tools.flaky_agent.runs import (
     RunError,
     RunOnce,
     Streak,
+    Verdict,
     check,
     prove,
     reproduce,
@@ -70,7 +75,7 @@ class Outcome(StrEnum):
     RUNS_BROKEN = "runs_broken"
 
 
-MAY_REPEAT: Final = frozenset({Outcome.NOT_REPRODUCED, Outcome.USAGE_LIMIT})
+MAY_REPEAT: Final = frozenset({Outcome.NOT_REPRODUCED, Outcome.USAGE_LIMIT, Outcome.RUNS_BROKEN})
 """Says nothing final about the test: another night may try again."""
 
 _OF_CAUSE: Final = {
@@ -127,6 +132,9 @@ class Decision:
     patch: str
     """The proven patch, or the last one that was tried."""
     shown: tuple[Shown, ...]
+    sent_back: tuple[str, ...]
+    """What the reviewer asked for on the last attempt. ``fix`` answered it, and nobody reviewed
+    that answer: the person who merges has to."""
     attempts: int
     cost_usd: float
 
@@ -145,6 +153,9 @@ class State(TypedDict, total=False):
     reviewed: tuple[Judged, ...]
     must_fix: tuple[str, ...]
     """What the reviewer sent back and ``fix`` has not seen yet."""
+    ignored: bool
+    """``fix`` answered the reviewer by changing nothing."""
+    shown: tuple[Shown, ...]
     proof: Streak
     patch: str
     cost_usd: float
@@ -176,7 +187,7 @@ class _Nodes:
 
     def diagnose(self, state: State) -> dict[str, Any]:
         evidence = _evidence(state)
-        reply = self.tools.model.diagnose(evidence, budget_usd=self._left(state))
+        reply = self.tools.model.diagnose(evidence, self._limits(state))
         diagnosis = grounded(reply.value, evidence)
         update = {"diagnosis": diagnosis, **_spent(state, reply)}
         if diagnosis.cause is not Cause.TEST:
@@ -191,48 +202,56 @@ class _Nodes:
             self.tools.checkout.reset()
             update |= {"attempt": state.get("attempt", 0) + 1, "review": None, "reviewed": ()}
         reply = self.tools.model.fix(
-            _evidence(state), state["diagnosis"], must_fix, budget_usd=self._left(state)
+            _evidence(state), state["diagnosis"], must_fix, self._limits(state)
         )
-        return {**update, **_spent(state, reply), "patch": self.tools.checkout.patch()}
+        patch = self.tools.checkout.patch()
+        ignored = bool(must_fix) and patch == state["patch"]
+        return {**update, **_spent(state, reply), "patch": patch, "ignored": ignored}
 
     def guard(self, state: State) -> dict[str, Any]:
+        if state["ignored"]:
+            asked = "\n".join(_sent_back(state))
+            return self._held_or_failed(state, f"the reviewer's findings changed nothing:\n{asked}")
         return self._held_or_failed(state, "\n".join(self.tools.checkout.problems()) or None)
 
     def check(self, state: State) -> dict[str, Any]:
         self._in_time()
         if static := self.tools.static_problems():
             return self._held_or_failed(state, f"mypy or a boundary test failed:\n{static}")
-        return self._held_or_failed(state, check(self._run, state["found"]).problem)
+        streak = check(self._run, state["found"])
+        self._blame_the_fix(streak, state["found"])
+        return self._held_or_failed(state, streak.problem)
 
     def review(self, state: State) -> dict[str, Any]:
         """One round for each attempt: its answer goes to ``fix`` once, and not back here."""
         judged = tuple(self.tools.checkout.judged())
         reply = self.tools.model.review(
             _evidence(state), state["diagnosis"], state["patch"], judged,
-            budget_usd=self._left(state),
+            self._limits(state),
         )  # fmt: skip
-        weaker = tuple(
-            f"The test no longer proves the same: {opinion.why}"
-            for opinion in reply.value.opinions
-            if not opinion.still_proves_the_same
-        )
         return {
             "review": reply.value,
             "reviewed": judged,
-            "must_fix": (*reply.value.must_fix, *weaker),
+            "must_fix": _findings(reply.value),
             **_spent(state, reply),
         }
 
     def prove(self, state: State) -> dict[str, Any]:
         proof = prove(self._run, state["found"])
+        self._blame_the_fix(proof, state["found"])
         if not proof.held:
             detail = proof.problem or ""
             return {"proof": proof, "outcome": Outcome.NOT_PROVEN, "detail": detail}
-        return {"proof": proof, "outcome": Outcome.PROVEN, "detail": f"{proof.green} green runs"}
+        return {
+            "proof": proof,
+            "shown": _shown(state, self.tools.checkout.judged()),
+            "outcome": Outcome.PROVEN,
+            "detail": f"{proof.green} green runs",
+        }
 
     def decide(self, state: State) -> dict[str, Any]:
-        """The end, good or not: ``propose`` and ``report`` differ in name only here."""
-        shown = _shown(state, self.tools.checkout.judged()) if _proven(state) else ()
+        """The end, good or not: ``propose`` and ``report`` differ in name only here. It uses no
+        tool, so nothing can go wrong in it."""
         return {
             "decision": Decision(
                 test=state["test"],
@@ -242,7 +261,8 @@ class _Nodes:
                 diagnosis=state.get("diagnosis"),
                 proof=state.get("proof"),
                 patch=state.get("patch", ""),
-                shown=shown,
+                shown=state.get("shown", ()),
+                sent_back=_sent_back(state),
                 attempts=state.get("attempt", 0),
                 cost_usd=state.get("cost_usd", 0.0),
             )
@@ -251,7 +271,8 @@ class _Nodes:
     # -- limits --------------------------------------------------------------------------------
 
     def limited(self, name: str, node: Node) -> Node:
-        """``node``, where a limit that is reached inside it becomes an outcome."""
+        """``node``, where a limit that is reached inside it, or an error, becomes an outcome.
+        Without a decision nobody would hear of the night, and the next would be the same."""
 
         def step(state: State) -> dict[str, Any]:
             self.tools.log(f"flaky-agent: {name}")
@@ -268,23 +289,42 @@ class _Nodes:
                 return {"outcome": Outcome.USAGE_LIMIT, "detail": detail}
             except RunError as broken:
                 return {"outcome": Outcome.RUNS_BROKEN, "detail": str(broken)}
+            except Exception as error:
+                # Docker, git, or a mistake in this code. An error's text can quote anything, so
+                # only its kind and place are kept.
+                place = traceback.extract_tb(error.__traceback__)[-1]
+                where = f"{Path(place.filename).name}:{place.lineno}"
+                self.tools.log(f"flaky-agent: {type(error).__name__} at {where}")
+                detail = f"{type(error).__name__} in {name}"
+                return {"outcome": Outcome.RUNS_BROKEN, "detail": detail}
 
         return step
 
-    def _in_time(self) -> None:
-        if self.tools.clock() - self.started >= self.tools.time_limit_s:
+    def _in_time(self) -> float:
+        """The seconds left."""
+        left = self.tools.time_limit_s - (self.tools.clock() - self.started)
+        if left <= 0:
             raise TimeSpentError
+        return left
 
     def _run(self, mode: Mode) -> Run:
         self._in_time()
         return self.tools.run(mode)
 
-    def _left(self, state: State) -> float:
-        self._in_time()
+    def _blame_the_fix(self, streak: Streak, found: Reproduction) -> None:
+        """A streak that ended in broken runs is held against the fix only if the unchanged test
+        still runs. The diff is not needed any more, and ``patch`` has it."""
+        if streak.broken and found.mode:
+            self.tools.checkout.reset()
+            if self._run(found.mode).verdict is Verdict.BROKEN:
+                raise RunError(f"the unchanged test does not run either: {streak.problem}")
+
+    def _limits(self, state: State) -> Limits:
+        seconds = self._in_time()
         left = self.tools.budget_usd - state.get("cost_usd", 0.0)
         if left <= 0:
             raise BudgetSpentError(0.0)
-        return left
+        return Limits(left, seconds)
 
     def _held_or_failed(self, state: State, problem: str | None) -> dict[str, Any]:
         if problem is None:
@@ -327,8 +367,8 @@ def build(tools: Tools) -> Any:
     graph = StateGraph(State)
     for name in ("reproduce", "diagnose", "fix", "guard", "check", "review", "prove"):
         graph.add_node(name, nodes.limited(name, getattr(nodes, name)))
-    graph.add_node("propose", nodes.decide)
-    graph.add_node("report", nodes.decide)
+    for name in ("propose", "report"):
+        graph.add_node(name, nodes.limited(name, nodes.decide))
 
     graph.add_edge(START, "reproduce")
     ways: dict[str, tuple[Callable[[State], str], tuple[str, ...]]] = {
@@ -350,7 +390,10 @@ def build(tools: Tools) -> Any:
 
 
 def run_agent(test: str, tools: Tools) -> Decision:
-    final = build(tools).invoke({"test": test}, {"recursion_limit": MAX_STEPS})
+    # LangGraph brings LangSmith, which sends every state to an outside service if a variable of
+    # the environment says so.
+    with tracing_context(enabled=False):
+        final = build(tools).invoke({"test": test}, {"recursion_limit": MAX_STEPS})
     decision: Decision = final["decision"]
     return decision
 
@@ -373,6 +416,20 @@ def _evidence(state: State) -> Evidence:
 
 def _spent(state: State, reply: Reply[Any]) -> dict[str, float]:
     return {"cost_usd": state.get("cost_usd", 0.0) + reply.cost_usd}
+
+
+def _findings(review: Review) -> tuple[str, ...]:
+    weaker = (
+        f"The test no longer proves the same: {opinion.why}"
+        for opinion in review.opinions
+        if not opinion.still_proves_the_same
+    )
+    return (*review.must_fix, *weaker)
+
+
+def _sent_back(state: State) -> tuple[str, ...]:
+    review = state.get("review")
+    return _findings(review) if review else ()
 
 
 def _shown(state: State, final: Sequence[Judged]) -> tuple[Shown, ...]:

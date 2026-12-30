@@ -173,10 +173,9 @@ def test_a_proof_under_load_is_all_under_load() -> None:
     assert run.modes == [Mode.LOAD] * 21
 
 
-@pytest.mark.parametrize("bad", [RED, Run(Verdict.BROKEN, "no results")])
 @pytest.mark.parametrize("judge", [check, prove])
-def test_the_first_run_that_is_not_green_ends_it(judge: Callable[..., Any], bad: Run) -> None:
-    run = Scripted([GREEN, bad, GREEN])
+def test_the_first_failure_ends_it(judge: Callable[..., Any]) -> None:
+    run = Scripted([GREEN, RED, GREEN])
 
     streak = judge(run, _found())
 
@@ -262,3 +261,22 @@ def test_a_run_alone_takes_the_test_and_a_run_under_load_the_whole_suite() -> No
 def test_only_the_id_of_an_e2e_test_is_run(test: str, tmp_path: Any) -> None:
     with pytest.raises(ValueError, match="E2E test"):
         SandboxRuns(Sandbox(root=tmp_path), test, tmp_path)
+
+
+def test_one_broken_run_of_a_streak_is_done_again() -> None:
+    run = Scripted([GREEN, Run(Verdict.BROKEN, "no results"), GREEN])
+
+    streak = check(run, _found())
+
+    assert (streak.held, streak.repeated, streak.broken) == (True, 1, False)
+    assert len(run.modes) == 11
+
+
+def test_a_second_broken_run_ends_the_streak_however_far_apart_they_are() -> None:
+    broken = Run(Verdict.BROKEN, "no results")
+    run = Scripted([broken, GREEN, GREEN, broken, GREEN])
+
+    streak = check(run, _found())
+
+    assert (streak.held, streak.green, streak.broken) == (False, 2, True)
+    assert streak.problem == "run 3 of 10 (alone): broken: no results"

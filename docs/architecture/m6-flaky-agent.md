@@ -34,7 +34,7 @@ flowchart TD
   check -- "3 attempts spent" --> report
 ```
 
-Every node can also go to `report`, when the time, the budget or the usage limit ends inside it, or when the runs are broken.
+Every node can also go to `report`, when the time, the budget or the usage limit ends inside it, or when the runs are broken. An error of Docker or git ends the same way as broken runs, so every night ends with a decision.
 
 | Node | Who | Does |
 |---|---|---|
@@ -44,11 +44,11 @@ Every node can also go to `report`, when the time, the budget or the usage limit
 | `fix` | Claude, may edit | Changes the test or its page objects. |
 | `guard` | code | Checks the diff without running it (below). A refusal goes back as text and uses up an attempt. |
 | `check` | code | `mypy`, the boundary tests and 10 runs in the mode that failed, all in the test container. |
-| `review` | Claude, read-only, new session | Sees the diff, the diagnosis and the `pr-review` checklist, not the fixer's conversation. Must say for each changed assertion or locator whether the test still proves the same thing. An assertion that no longer proves the same is a `must fix` too. One round for each attempt: the `must fix` items go to `fix` once, then `guard` and `check` run again and `review` does not. If they refuse the corrected fix, that is a new attempt, and its new diff gets its own review. |
+| `review` | Claude, read-only, new session | Sees the diff, the diagnosis and the `pr-review` checklist, not the fixer's conversation. Must say for each changed assertion or locator whether the test still proves the same thing. An assertion that no longer proves the same is a `must fix` too. One round for each attempt: the `must fix` items go to `fix` once, then `guard` and `check` run again and `review` does not. If they refuse the corrected fix, that is a new attempt, and its new diff gets its own review. The same if `fix` answers by changing nothing. The pull request shows what the reviewer sent back, because nobody reviewed the answer. |
 | `prove` | code | The full number of runs, on the final diff, once a night. |
 | `report` | code | A comment on the test's issue, with the last patch if there is one. Opens an issue if the entry has none. |
 
-**An entry is worked on once.** `pick` skips an entry if, since the entry last changed, `github-actions[bot]` has opened an agent pull request for it (open, merged or closed) or reported on it. Two endings may repeat, for up to 3 nights each and then a report: "not reproduced", which costs no model call, and "the usage limit ran out", which is not about the test. Comments by anyone else count for nothing: the repository is public. A manual run overrides this.
+**An entry is worked on once.** `pick` skips an entry if, since the entry last changed, `github-actions[bot]` has opened an agent pull request for it (open, merged or closed) or reported on it. Three endings may repeat, for up to 3 nights each and then a report: "not reproduced", which costs no model call, and "the usage limit ran out" and "the runs are broken", which are not about the test. Comments by anyone else count for nothing: the repository is public. A manual run overrides this.
 
 A diagnosis of `product` is a good result: the test found a race in the product. The agent reports it and leaves the test in quarantine.
 
@@ -62,6 +62,8 @@ A test that is flaky in the suite is often stable alone. #296 passed alone and f
 - **load**: the whole suite with 4 workers, no retries and `--skyhaul-set=all`. One run took 68 s on 2026-12-30.
 
 `reproduce` tries alone first, then load. `check` and `prove` use the mode that failed. A proof alone ends with 5 load runs. If another test fails twice in `prove` and did not fail in `reproduce`, the fix is refused, because page objects are shared. Once is told in the pull request: a neighbour that fails 3% of the time would otherwise refuse 46% of good fixes in 20 runs. Other quarantined tests do not count.
+
+A broken run (stopped at its time limit, or without a results file that adds up) is done again, once in 10 or n runs. At the second, the unchanged test is run: if that is broken too, the night ends and says nothing about the test. If it runs, the fix is what breaks it, and it fails.
 
 `tools/stress.py` cannot be used as it is: it returns only a count, cannot stop early, and starts through `e2e_stack.py run`, which reads `.env.e2e` and Docker logs. PR 2 adds a runner that is given its settings and has service logs off.
 
