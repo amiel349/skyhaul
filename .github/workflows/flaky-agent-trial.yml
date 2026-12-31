@@ -35,7 +35,8 @@ jobs:
     name: Trial · ${{ inputs.case }}
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 330
+    # The graph stops by itself after 300 minutes, and a session in it after 20 more at most.
+    timeout-minutes: 350
     environment: flaky-agent
     env:
       CASE: ${{ inputs.case }}

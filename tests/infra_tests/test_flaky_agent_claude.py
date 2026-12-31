@@ -375,6 +375,8 @@ def _ended(ask: Ask) -> ClaudeModel:
         ([_result(is_error=True, api_error_status=429)], UsageLimitReachedError, 0.25),
         ([AssistantMessage([], MODEL, error="rate_limit"), _result(is_error=True)],
          UsageLimitReachedError, 0.25),
+        ([AssistantMessage([], MODEL, error="rate_limit"), AssistantMessage([], MODEL),
+          _result(subtype="error_max_turns", is_error=True)], SessionFailedError, 0.25),
         ([_result(is_error=True, api_error_status=529)], SessionFailedError, 0.25),
         ([_result(subtype="error_max_turns", is_error=True)], SessionFailedError, 0.25),
         ([_result(structured_output=None)], SessionFailedError, 0.25),
@@ -382,8 +384,8 @@ def _ended(ask: Ask) -> ClaudeModel:
         ([CLIConnectionError("a secret path")], SessionFailedError, 0.0),
         ([], SessionFailedError, 0.0),
     ],
-    ids=["budget", "limit by status", "limit by message", "overloaded", "too many turns",
-         "no answer", "another form", "no CLI", "nothing"],
+    ids=["budget", "limit by status", "limit by message", "a limit it got over", "overloaded",
+         "too many turns", "no answer", "another form", "no CLI", "nothing"],
 )  # fmt: skip
 def test_each_ending_without_an_answer_is_told_apart(
     messages: list[Message | Exception], error: type[Exception], cost_usd: float

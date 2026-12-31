@@ -12,7 +12,7 @@ It is built to show three things end to end:
 
 - **Test automation** (the centrepiece): a layered test pyramid and an end-to-end framework in Python with Playwright and pytest.
 - **A full-stack product**: Flask services, PostgreSQL, RabbitMQ, Redis, and a Vue 3 + TypeScript UI with a live map.
-- **An AI copilot in the product, and AI-assisted development around it.** SkyhaulAI calls Gemini, and a rules parser answers when Gemini is not eligible. Agents and skills in the repo do the development work; a human approves every merge. An agent that fixes flaky tests is planned and not built.
+- **An AI copilot in the product, and AI-assisted development around it.** SkyhaulAI calls Gemini, and a rules parser answers when Gemini is not eligible. Agents and skills in the repo do the development work; a human approves every merge. An agent that fixes flaky tests is built and has not run live yet.
 
 A visitor talking to their fleet in plain words, recorded on a local stack with Gemini:
 

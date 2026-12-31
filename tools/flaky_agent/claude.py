@@ -271,7 +271,8 @@ class ClaudeModel:
             with anyio.fail_after(min(SESSION_TIMEOUT_S, seconds)):
                 async for message in self.ask(prompt, options):
                     match message:
-                        case AssistantMessage(error=str(error)):
+                        # Without an error, the CLI has got over an earlier one.
+                        case AssistantMessage(error=error):
                             stop = error
                         case RateLimitEvent(rate_limit_info=info) if info.status == "rejected":
                             stop = "rate_limit"

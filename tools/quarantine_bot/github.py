@@ -261,7 +261,7 @@ class RestGitHub:
         *,
         expect: int,
         params: Mapping[str, str | int] | None = None,
-        json: Mapping[str, str] | None = None,
+        json: Mapping[str, Any] | None = None,
     ) -> httpx.Response:
         full = url if url.startswith("https://") else f"{self._base}{url}"
         try:
@@ -285,7 +285,7 @@ class RestGitHub:
         return _parse(action, model, _json(action, response))
 
     def _post[T: BaseModel](
-        self, action: str, url: str, model: type[T], body: Mapping[str, str]
+        self, action: str, url: str, model: type[T], body: Mapping[str, Any]
     ) -> T:
         response = self._send(action, "POST", url, expect=201, json=body)
         return _parse(action, model, _json(action, response))
@@ -351,12 +351,21 @@ class RestGitHub:
 
 @contextlib.contextmanager
 def connect(repository: str, token: str) -> Iterator[RestGitHub]:
-    """The API of ``repository``, with ``token``. GITHUB_API_URL is set by the runner."""
+    """The API of ``repository``, with ``token``."""
+    with connect_as(RestGitHub, "quarantine-bot", repository, token) as github:
+        yield github
+
+
+@contextlib.contextmanager
+def connect_as[G: RestGitHub](
+    client: type[G], agent: str, repository: str, token: str
+) -> Iterator[G]:
+    """With a client that can do more. GITHUB_API_URL is set by the runner."""
     headers = {
         "Authorization": f"Bearer {token}",
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": "quarantine-bot",
+        "User-Agent": agent,
     }
     api_url = os.environ.get("GITHUB_API_URL", "https://api.github.com")
     with (
@@ -364,7 +373,7 @@ def connect(repository: str, token: str) -> Iterator[RestGitHub]:
         # No headers of the API's: the download address is another host.
         httpx.Client(timeout=TIMEOUT_SECONDS) as downloads,
     ):
-        yield RestGitHub(repository, api, downloads)
+        yield client(repository, api, downloads)
 
 
 class _Object(BaseModel):

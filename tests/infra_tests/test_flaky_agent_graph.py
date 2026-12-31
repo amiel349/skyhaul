@@ -12,15 +12,14 @@ from langsmith.utils import tracing_is_enabled
 
 from tools.flaky_agent.graph import (
     ATTEMPTS,
-    MAY_REPEAT,
     Decision,
-    Outcome,
     Shown,
     Tools,
     build,
     run_agent,
 )
 from tools.flaky_agent.guard import Judged
+from tools.flaky_agent.handed import MAY_REPEAT, Outcome
 from tools.flaky_agent.model import (
     BudgetSpentError,
     Cause,

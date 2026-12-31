@@ -7,7 +7,9 @@ import base64
 import json
 import re
 import subprocess
+from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -15,7 +17,9 @@ import yaml
 from tests.client.redaction import Redactor
 from tests.infra.artifacts.leak_check import UnsafeArtifact
 from tests.infra_tests.conftest import REPOSITORY
-from tools.flaky_agent.graph import Decision, Outcome
+from tools.flaky_agent.graph import Decision, Shown
+from tools.flaky_agent.guard import Judged
+from tools.flaky_agent.handed import MAX_CHANGES, MAX_PATCH, Outcome, parse
 from tools.flaky_agent.night import redactor_for, write_decision
 from tools.flaky_agent.runs import TEST_ID, Mode, Reproduction, Run, Verdict
 from tools.flaky_agent.trial import CASES, HIDDEN, Case, Seeded, load_cases, mistakes
@@ -147,5 +151,52 @@ def test_the_written_decision_holds_no_credential(tmp_path: Path) -> None:
 
     written = json.loads(path.read_text())
     assert secret not in path.read_text()
-    assert (written["outcome"], written["found"]["mode"]) == ("proven", "alone")
+    assert (written["outcome"], written["mode"]) == ("proven", "alone")
     assert redactor.redact("http://api:8000") == Redactor().redact("http://api:8000")
+
+
+# --- what is handed to the job that writes ----------------------------------------------------
+
+
+def _shown(text: str = "x = 1") -> Shown:
+    return Shown(Judged("tests/e2e/ui/test_a.py", "test_a", (), (text,)), None)
+
+
+@pytest.mark.parametrize(
+    "large",
+    [
+        {"patch": "x" * (MAX_PATCH + 1)},
+        {"shown": (_shown(),) * (MAX_CHANGES + 1)},
+        {"shown": (_shown("x = 1\n" * 500),) * MAX_CHANGES},
+    ],
+    ids=["patch", "changes", "all of it"],
+)
+def test_a_fix_that_does_not_fit_is_reported_and_never_cut(
+    tmp_path: Path, large: dict[str, Any]
+) -> None:
+    decision = replace(_decision(Outcome.PROVEN), **{"patch": "+ x", "shown": (_shown(),), **large})
+
+    write_decision(decision, Redactor(), tmp_path / "decision.json")
+
+    given = parse((tmp_path / "decision.json").read_text())
+    assert (given.outcome, given.patch, given.changes) == (Outcome.TOO_LARGE, "", ())
+
+
+def test_what_is_written_is_what_the_other_job_reads(tmp_path: Path) -> None:
+    long = "é" * 9000
+    decision = replace(
+        _decision(Outcome.PROVEN),
+        patch="+ x",
+        shown=(_shown(long),),
+        detail=long,
+        sent_back=(long,),
+    )
+
+    write_decision(decision, Redactor(), tmp_path / "decision.json")
+
+    text = (tmp_path / "decision.json").read_text()
+    given = parse(text)
+    assert text.count("\n") == 1
+    assert (given.outcome, given.patch) == (Outcome.PROVEN, "+ x")
+    assert given.changes[0].added[0].endswith("[cut]")
+    assert given.changes[0].still_proves_the_same is None

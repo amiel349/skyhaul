@@ -1,6 +1,6 @@
 # Skyhaul
 
-Drone delivery operations platform. Dispatchers watch a live fleet, plan deliveries and talk to an AI copilot. The drones are a separate system behind a shared message interface, so a multithreaded simulator plays their side. A pytest + Playwright framework tests the whole stack, and an AI agent that fixes flaky tests is planned.
+Drone delivery operations platform. Dispatchers watch a live fleet, plan deliveries and talk to an AI copilot. The drones are a separate system behind a shared message interface, so a multithreaded simulator plays their side. A pytest + Playwright framework tests the whole stack, and an AI agent that fixes flaky tests is built and has not run live yet.
 
 The test automation infrastructure is the centerpiece. Treat test code with the same care as product code.
 

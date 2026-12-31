@@ -280,8 +280,8 @@ A run owns its stack for its whole duration: one run at a time per stack, and in
 | Quarantine | `tests/quarantine.yaml`: test id, state (`flaky` or `skip`), date, reason, links. A `skip` needs a GitHub issue link. A bad entry, a duplicate or an id that names no test stops the run with a message. |
 | Markers | `skyhaul_flaky(reason)` and `skyhaul_skip(reason, issue)`, registered with strict markers. The file applies them; they may also be written on a test. `skyhaul_skip` without a reason and issue link fails collection. |
 | What runs | `make e2e` skips both states, so each stays visible with its reason. `make e2e-flaky` runs only the flaky ones; an empty set passes. In CI the flaky job starts no stack for an empty set. A main run in which every test was skipped fails (exit code 5), so quarantining or skipping everything cannot turn it green. |
-| Changing the file | In a pull request that a person merges. Only [the quarantine bot](#the-quarantine-bot) writes it by itself, and only to add an entry or to move one from `flaky` to `skip`. No test run writes it. |
-| Leaving quarantine | Only a person removes or relaxes an entry, after investigating, in a reviewed pull request. |
+| Changing the file | In a pull request that a person merges. [The quarantine bot](#the-quarantine-bot) may propose to add an entry or to move one from `flaky` to `skip`. [The flaky-test agent](m6-flaky-agent.md) may propose to remove one, together with a proven fix. No test run writes it. |
+| Leaving quarantine | A person decides, by merging a reviewed pull request, after investigating. The pull request may be the flaky-test agent's, with its fix and its proof. |
 
 A `[case]` id is checked against the collected cases, except when the command line names single tests (`file.py::test`), because then not every case is collected. The file and function of every id are always checked, from the source.
 
