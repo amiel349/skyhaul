@@ -1,0 +1,39 @@
+diff --git a/docs/architecture/e2e-plans/missions.md b/docs/architecture/e2e-plans/missions.md
+index 3483f73..b297c64 100644
+--- a/docs/architecture/e2e-plans/missions.md
++++ b/docs/architecture/e2e-plans/missions.md
+@@ -34,6 +34,12 @@
+ 
+ [test_finished_mission_deleted_after_confirmation_is_gone_after_a_reload_and_soft_deleted](../../../tests/e2e/ui/test_missions.py)
+ 
++## Saved plans are on the Missions page
++
++**UI · fake drone.** Save three plans for one drone through the API, open the Missions page and find a row for each.
++
++[test_missions_page_lists_each_plan_of_a_drone](../../../tests/e2e/ui/test_missions.py)
++
+ ## Active mission during an outage (service integration)
+ 
+ The assertion lives in the ingestor's integration tests, not E2E: the decision is the ingestor's, and it has no dependency on nginx, a browser, Compose or the API. [test_silence_raises_one_link_lost_and_the_next_heartbeat_clears_it](../../../services/ingestor/tests/integration/test_missions_alerts.py) gives the drone an ACTIVE mission, lets its heartbeats stop on a fake clock until the watchdog raises LINK_LOST, and requires the mission still ACTIVE while the outage is confirmed. This checks the decision at outage detection without paying for a flight. Ordinary mission completion, cancel, start and abort already have coverage.
+diff --git a/tests/e2e/ui/test_missions.py b/tests/e2e/ui/test_missions.py
+index 2b2f144..2d6b959 100644
+--- a/tests/e2e/ui/test_missions.py
++++ b/tests/e2e/ui/test_missions.py
+@@ -131,3 +131,17 @@ class TestMissions:
+         stored = skyhaul.db.postgres.mission(aborted.mission.id)
+         assert stored is not None
+         assert (stored.state, stored.deleted) == (MissionState.ABORTED, True)
++
++    def test_missions_page_lists_each_plan_of_a_drone(self, skyhaul: UiSkyhaul) -> None:
++        courier = skyhaul.drones.fake()
++        dispatcher = skyhaul.dispatcher
++        stop = waypoint_north_of(courier.home)
++        plans = [
++            dispatcher.api.missions.create(courier.id, [stop], start=False).data.mission
++            for _ in range(3)
++        ]
++
++        missions_page = dispatcher.ui.missions.open()
++
++        for plan in plans:
++            assert missions_page.row(plan.id).locators.root.is_visible()

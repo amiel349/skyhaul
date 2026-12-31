@@ -24,12 +24,14 @@ from tools.flaky_agent.guard import Judged
 from tools.flaky_agent.model import (
     BudgetSpentError,
     Cause,
+    CredentialRefusedError,
     Diagnosis,
     Evidence,
     Limits,
     Opinion,
     Reply,
     Review,
+    SessionFailedError,
     UsageLimitReachedError,
 )
 from tools.flaky_agent.runs import CHECK_RUNS, EXTRA_LOAD_RUNS, MIN_PROOF_RUNS, Mode, Run, Verdict
@@ -467,7 +469,12 @@ def test_an_error_of_docker_or_git_is_reported_and_may_be_tried_again(
 
 
 def test_only_endings_that_say_nothing_of_the_test_may_repeat() -> None:
-    assert {Outcome.NOT_REPRODUCED, Outcome.USAGE_LIMIT, Outcome.RUNS_BROKEN} == MAY_REPEAT
+    assert {
+        Outcome.NOT_REPRODUCED,
+        Outcome.USAGE_LIMIT,
+        Outcome.SESSION_FAILED,
+        Outcome.RUNS_BROKEN,
+    } == MAY_REPEAT
 
 
 # --- limits -----------------------------------------------------------------------------------
@@ -479,6 +486,7 @@ def test_only_endings_that_say_nothing_of_the_test_may_repeat() -> None:
     [
         (UsageLimitReachedError(), Outcome.USAGE_LIMIT),
         (BudgetSpentError(0.5), Outcome.BUDGET_SPENT),
+        (SessionFailedError(0.5, "no answer"), Outcome.SESSION_FAILED),
     ],
 )
 def test_a_session_that_is_cut_off_ends_the_night(
@@ -493,6 +501,13 @@ def test_a_session_that_is_cut_off_ends_the_night(
     assert decision.outcome is outcome
     assert night.model.calls[-1] == node
     assert night.steps[-2:] == [node, "report"]
+
+
+def test_a_refused_credential_is_no_outcome_and_fails_the_job() -> None:
+    night = Night(model=ScriptedModel(diagnoses=[CredentialRefusedError()]))
+
+    with pytest.raises(CredentialRefusedError):
+        night.pass_by()
 
 
 def test_what_a_stopped_session_used_is_counted() -> None:

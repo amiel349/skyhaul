@@ -16,7 +16,7 @@ The test automation infrastructure is the centerpiece. Treat test code with the 
 | `services/mcp_sim/` | MCP server over the control API | backend |
 | `web/` | Vue 3 + TypeScript dispatcher UI | frontend |
 | `tests/` | Framework, API E2E, UI E2E, evals | automation |
-| `tools/` | Fake LLM, quarantine bot, flaky-test agent (planned) | automation |
+| `tools/` | Fake LLM, quarantine bot, flaky-test agent (`docs/architecture/m6-flaky-agent.md`) | automation |
 | `deploy/` | Compose, Dockerfiles, k8s | automation |
 | `docs/adr/` | Architecture decision records | architect |
 | `docs/architecture/` | Milestone design notes | architect |

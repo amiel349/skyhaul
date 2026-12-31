@@ -148,7 +148,7 @@ flaky-agent-image: ## Build the container image that the flaky-test agent runs t
 	DO=build uv run --group e2e python -m tools.flaky_agent
 
 flaky-agent: ## Reproduce or prove a flaky test in the container: make flaky-agent DO=reproduce TEST=<id>
-	uv run --group e2e python -m tools.flaky_agent
+	uv run --group $(if $(filter fix cases trial,$(DO)),flaky-agent,e2e) python -m tools.flaky_agent
 
 test-sandbox: ## Try to break out of that container (needs make e2e-up flaky-agent-image)
 	uv run --group e2e pytest tests/sandbox

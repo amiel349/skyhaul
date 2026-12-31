@@ -1,0 +1,70 @@
+diff --git a/docs/architecture/e2e-plans/missions.md b/docs/architecture/e2e-plans/missions.md
+index 3483f73..059f03c 100644
+--- a/docs/architecture/e2e-plans/missions.md
++++ b/docs/architecture/e2e-plans/missions.md
+@@ -34,6 +34,16 @@
+ 
+ [test_finished_mission_deleted_after_confirmation_is_gone_after_a_reload_and_soft_deleted](../../../tests/e2e/ui/test_missions.py)
+ 
++## A saved plan is listed with its name
++
++**API · fake drone.** Save a plan, rename it and read the list of missions: the plan is there, first, with its name.
++
++[test_saved_plan_is_the_newest_in_the_list_and_keeps_its_name](../../../tests/e2e/api/test_missions.py)
++
++**API · fake drone.** Save many plans for one drone, one after another, and find all of them in its list, newest first.
++
++[test_plans_saved_one_after_another_are_all_listed](../../../tests/e2e/api/test_missions.py)
++
+ ## Active mission during an outage (service integration)
+ 
+ The assertion lives in the ingestor's integration tests, not E2E: the decision is the ingestor's, and it has no dependency on nginx, a browser, Compose or the API. [test_silence_raises_one_link_lost_and_the_next_heartbeat_clears_it](../../../services/ingestor/tests/integration/test_missions_alerts.py) gives the drone an ACTIVE mission, lets its heartbeats stop on a fake clock until the watchdog raises LINK_LOST, and requires the mission still ACTIVE while the outage is confirmed. This checks the decision at outage detection without paying for a flight. Ordinary mission completion, cancel, start and abort already have coverage.
+diff --git a/tests/e2e/api/test_missions.py b/tests/e2e/api/test_missions.py
+index 70955d4..9e477ad 100644
+--- a/tests/e2e/api/test_missions.py
++++ b/tests/e2e/api/test_missions.py
+@@ -13,6 +13,7 @@ from tests.client.models import (
+     Drone,
+     GeoPoint,
+     MissionState,
++    StaffRole,
+     Waypoint,
+ )
+ from tests.infra.drones.factory import DroneFactory, DroneReserve
+@@ -108,3 +109,36 @@ class TestMissionFlights:
+             lambda current: is_hovering_at(current, elsewhere),
+             description=f"{courier.id} to hover at the target of the mission redirect",
+         )
++
++
++class TestMissionPlans:
++    """Plans that are saved and not flown."""
++
++    @pytest.mark.parametrize("batch", range(4))
++    def test_plans_saved_one_after_another_are_all_listed(
++        self, skyhaul: Skyhaul, batch: int
++    ) -> None:
++        courier = skyhaul.drones.fake()
++        stop = Waypoint(lat=courier.home.lat, lon=courier.home.lon, altitude_m=LOW_ALTITUDE_M)
++
++        saved = [
++            api.create(courier.id, [stop], start=False).data.mission.id
++            for api in [skyhaul.new_actor(StaffRole.DISPATCHER).api.missions for _ in range(5)]
++            for _ in range(25)
++        ]
++
++        plans = skyhaul.dispatcher.api.missions.list(drone_id=courier.id).data.items
++        assert [plan.id for plan in plans] == saved[::-1]
++
++    def test_saved_plan_is_the_newest_in_the_list_and_keeps_its_name(
++        self, skyhaul: Skyhaul
++    ) -> None:
++        courier = skyhaul.drones.fake()
++        api = skyhaul.dispatcher.api.missions
++        stop = Waypoint(lat=courier.home.lat, lon=courier.home.lon, altitude_m=LOW_ALTITUDE_M)
++        plan = api.create(courier.id, [stop], start=False).data.mission
++
++        api.rename(plan.id, "Morning round")
++
++        newest = api.list(drone_id=None).data.items[0]
++        assert (newest.id, newest.name) == (plan.id, "Morning round")

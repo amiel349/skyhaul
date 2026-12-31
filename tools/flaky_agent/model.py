@@ -19,16 +19,29 @@ from tools.flaky_agent.guard import Judged
 Text = Annotated[str, Field(min_length=1, max_length=2000)]
 
 
-class UsageLimitReachedError(Exception):
+class SessionStoppedError(Exception):
+    """A session ended without an answer. Carries what it used."""
+
+    def __init__(self, cost_usd: float = 0.0, detail: str = "") -> None:
+        super().__init__(detail)
+        self.cost_usd = cost_usd
+
+
+class UsageLimitReachedError(SessionStoppedError):
     """The subscription has nothing left for now. Another night may work."""
 
 
-class BudgetSpentError(Exception):
-    """This run may not use more. Carries what the stopped session used."""
+class BudgetSpentError(SessionStoppedError):
+    """This run may not use more."""
 
-    def __init__(self, cost_usd: float) -> None:
-        super().__init__("the budget of this run is spent")
-        self.cost_usd = cost_usd
+
+class SessionFailedError(SessionStoppedError):
+    """The service was down, or the model gave no answer in the form that was asked."""
+
+
+class CredentialRefusedError(Exception):
+    """The credential is wrong, ended or was revoked, or the model does not exist. Not an outcome
+    of the graph: it fails the job, so that a person sees it."""
 
 
 class Cause(StrEnum):
@@ -51,7 +64,7 @@ class Diagnosis(_Answer):
 
 
 class Opinion(_Answer):
-    """The reviewer on one changed assertion or locator."""
+    """The reviewer on the changes of one function, class body or module."""
 
     number: int
     """Its place in the list the reviewer was given, from 1."""
