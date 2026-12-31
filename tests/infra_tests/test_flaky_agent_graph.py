@@ -473,6 +473,7 @@ def test_only_endings_that_say_nothing_of_the_test_may_repeat() -> None:
         Outcome.USAGE_LIMIT,
         Outcome.SESSION_FAILED,
         Outcome.RUNS_BROKEN,
+        Outcome.NOT_HANDED_ON,
     } == MAY_REPEAT
 
 

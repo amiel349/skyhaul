@@ -1,11 +1,11 @@
 """``tests/quarantine.yaml``: the tests that are flaky or must not run, and why.
 
 This module only reads the file, and no test run writes it. It changes only in a pull request
-that a person merges: written by hand, or proposed by the quarantine bot
-(tools/quarantine_bot/), which only adds a flaky entry or moves one to skip. A test leaves
-quarantine only when a person removes its entry.
+that a person merges: written by hand, proposed by the quarantine bot (tools/quarantine_bot/),
+which only adds a flaky entry or moves one to skip, or proposed by the flaky-test agent
+(tools/flaky_agent/), which only removes an entry, together with a proven fix.
 
-The bot's job that can write uses this module too: it must import neither pytest nor test
+Their jobs that can write use this module too: it must import neither pytest nor test
 code that does.
 """
 

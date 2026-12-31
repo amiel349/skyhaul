@@ -7,12 +7,14 @@ on (docs/architecture/m6-flaky-agent.md, "Jobs and trust"):
 It reads DECISION (what the job with Claude put out), TEST (what the first job picked), GH_TOKEN,
 GITHUB_REPOSITORY, GITHUB_SERVER_URL, GITHUB_RUN_ID and GITHUB_RUN_ATTEMPT.
 
-DECISION is untrusted. Its patch goes through the guard again here, which reads the files as
-text. Nothing of it is imported, collected or run.
+DECISION is untrusted, and empty if that job broke. Its patch goes through the guard again here,
+which reads the files as text. Nothing of it is imported, collected or run. What the pull request
+says has changed is read from the patch too: only the reviewer's answers come from DECISION.
 
 The order keeps a failure recoverable: everything is checked before the first write, the branch
 appears only when its commit is complete, and the comment that ends the entry comes last. If the
-pull request cannot be opened, the comment names the branch.
+pull request cannot be opened, the comment names the branch. A night whose decision is refused
+leaves a comment as well, without a word of the decision, or it would come again every night.
 """
 
 from __future__ import annotations
@@ -21,7 +23,7 @@ import os
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Final
 
@@ -30,7 +32,7 @@ from tests.infra.artifacts.leak_check import LeakCheck, UnsafeArtifact
 from tests.infra.policy.quarantine import QuarantineEntry, QuarantineError, load_quarantine
 from tools.flaky_agent import texts
 from tools.flaky_agent.github import GitHub, connect
-from tools.flaky_agent.guard import DiffError, changes_since, problems_in
+from tools.flaky_agent.guard import Change, DiffError, changes_since, judged, problems_in
 from tools.flaky_agent.handed import Handed, HandedError, Outcome, parse
 from tools.flaky_agent.records import BRANCH_PREFIX, issue_number, issue_title, key
 from tools.flaky_agent.release import without
@@ -44,9 +46,6 @@ def propose(
     github: GitHub, root: Path, encoded: str, *, test: str, run: str, run_url: str,
     log: Callable[[str], None],
 ) -> None:  # fmt: skip
-    handed = parse(encoded)
-    if handed.test != test:
-        raise BotError("the decision is about another test than the one that was picked")
     entries = load_quarantine(root / QUARANTINE, root)
     entry = next((entry for entry in entries if entry.test == test), None)
     if entry is None:
@@ -54,32 +53,62 @@ def propose(
         raise BotError("the test has no quarantine entry: a run by hand on it is a dry run")
     repository = github.repository()
     issue = issue_number(entry, repository.full_name, github.bot_issues())
+    try:
+        comment = _settle(
+            github, root, encoded, entry, issue, run=run, run_url=run_url,
+            base=repository.default_branch, log=log,
+        )  # fmt: skip
+    except Exception:
+        _tell(github, entry, issue, texts.not_handed_on(entry, run_url))
+        log(f"reported {Outcome.NOT_HANDED_ON}")
+        raise
+    _tell(github, entry, issue, comment)
 
+
+def _settle(
+    github: GitHub, root: Path, encoded: str, entry: QuarantineEntry, issue: int | None, *,
+    run: str, run_url: str, base: str, log: Callable[[str], None],
+) -> str:  # fmt: skip
+    """Opens the pull request, if there is a fix. The comment for the entry's issue."""
+    handed = parse(encoded)
+    if handed.test != entry.test:
+        raise BotError("the decision is about another test than the one that was picked")
     opened = None
     if handed.outcome is Outcome.PROVEN:
-        files = _files(root, handed, test)
-        body = _checked(texts.pull_request_body(handed, issue, run_url))
-        branch = f"{BRANCH_PREFIX}{key(entry)}-{run}"
-        commit = github.create_commit(
-            files, parent=git(root, "rev-parse", "HEAD").strip(),
-            message=_checked(texts.commit_message(handed)),
-        )  # fmt: skip
-        github.create_branch(branch, sha=commit)
-        opened = _open(github, handed, body, branch, repository.default_branch)
-        log(opened)
-    comment = _checked(texts.report(handed, entry, run_url, opened))
-    _tell(github, entry, issue, comment)
-    log(f"reported {handed.outcome}")
+        changes = _applied(root, handed)
+        shown = judged(changes)
+        files = _files(root, changes, entry.test)
+        try:
+            body = _checked(texts.pull_request_body(handed, shown, issue, run_url))
+        except texts.TooLongError:
+            handed = handed.model_copy(update={"outcome": Outcome.TOO_LARGE})
+        else:
+            title = _checked(texts.title(handed.test, shown))
+            branch = f"{BRANCH_PREFIX}{key(entry)}-{run}"
+            commit = github.create_commit(
+                files, parent=git(root, "rev-parse", "HEAD").strip(),
+                message=texts.commit_message(title),
+            )  # fmt: skip
+            github.create_branch(branch, sha=commit)
+            opened = _open(github, title, body, branch, base)
+            log(opened)
+    log(f"the night ended: {handed.outcome}")
+    return _checked(texts.report(handed, entry, run_url, opened))
 
 
-def _files(root: Path, handed: Handed, test: str) -> dict[str, str]:
-    """The new content of every file of the pull request, after the guard has read them."""
+def _applied(root: Path, handed: Handed) -> list[Change]:
+    """What the patch changes, after the guard has read it."""
     if git(root, "status", "--porcelain").strip():
         raise BotError("the checkout is not clean")
     git(root, "apply", "--index", "-", given=handed.patch)
     changes = changes_since(root)
     if problems := problems_in(changes):
         raise BotError(f"the guard refuses the patch: {len(problems)} problem(s)")
+    return changes
+
+
+def _files(root: Path, changes: Sequence[Change], test: str) -> dict[str, str]:
+    """The new content of every file of the pull request."""
     files = {change.path: change.new for change in changes if change.new is not None}
     quarantine = root / QUARANTINE
     files[QUARANTINE] = without(quarantine.read_text(encoding="utf-8"), test)
@@ -90,11 +119,9 @@ def _files(root: Path, handed: Handed, test: str) -> dict[str, str]:
     return files
 
 
-def _open(github: GitHub, handed: Handed, body: str, branch: str, base: str) -> str:
+def _open(github: GitHub, title: str, body: str, branch: str, base: str) -> str:
     try:
-        opened = github.create_pull_request(
-            title=texts.title(handed), head=branch, base=base, body=body
-        )
+        opened = github.create_pull_request(title=title, head=branch, base=base, body=body)
     except PullRequestsNotAllowed:
         why = 'the setting "Allow GitHub Actions to create and approve pull requests" is off'
     except GitHubError:

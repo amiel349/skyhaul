@@ -59,6 +59,11 @@ def issue_number(
     return next((i.number for i in bot_issues if i.title == issue_title(entry.test)), None)
 
 
+def still_open(entry: QuarantineEntry, github: GitHub) -> bool:
+    """Not done, and without an open pull request of the agent."""
+    return pick([entry], github) is not None
+
+
 def pick(entries: Sequence[QuarantineEntry], github: GitHub) -> QuarantineEntry | None:
     """The oldest entry that is not done and has no open pull request of the agent."""
     if not entries:

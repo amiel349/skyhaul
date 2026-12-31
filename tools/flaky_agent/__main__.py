@@ -23,6 +23,7 @@ import os
 import subprocess
 import sys
 from collections.abc import Mapping
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from tests.infra.artifacts.leak_check import UnsafeArtifact
@@ -94,6 +95,7 @@ def _static(sandbox: Sandbox) -> int:
 def _fix(sandbox: Sandbox, test: str, case: Case | None) -> int:
     # Here, because only these actions need LangGraph and the Agent SDK.
     from tools.flaky_agent.claude import credential_in
+    from tools.flaky_agent.model import CredentialRefusedError
     from tools.flaky_agent.night import DECISION_FILE, redactor_for, work_on, write_decision
     from tools.flaky_agent.trial import mistakes
 
@@ -101,7 +103,13 @@ def _fix(sandbox: Sandbox, test: str, case: Case | None) -> int:
         print("flaky-agent: set CLAUDE_CODE_OAUTH_TOKEN, and no API key", file=sys.stderr)
         return 2
     redactor = redactor_for(sandbox.settings())
-    decision = work_on(test, sandbox, redactor, case=case)
+    _tell_the_job("worked=yes")
+    try:
+        decision = work_on(test, sandbox, redactor, case=case)
+    except CredentialRefusedError:
+        # The red job is the message, and the night does not count against the test.
+        _tell_the_job("worked=")
+        raise
     write_decision(decision, redactor)
     # On CI this log is public: what the model wrote is in the file only.
     print(
@@ -115,6 +123,13 @@ def _fix(sandbox: Sandbox, test: str, case: Case | None) -> int:
         print(f"mistake: {mistake}")
     print(f"for a person to compare: {case.scenario}")
     return 1 if found else 0
+
+
+def _tell_the_job(output: str) -> None:
+    """For the job that writes: whether to leave a comment, also if this one breaks later."""
+    if file := os.environ.get("GITHUB_OUTPUT"):
+        with Path(file).open("a", encoding="utf-8") as outputs:
+            outputs.write(f"{output}\n")
 
 
 def main(env: Mapping[str, str]) -> int:

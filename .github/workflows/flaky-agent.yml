@@ -92,6 +92,10 @@ jobs:
     # The graph stops by itself after 300 minutes, and a session in it after 20 more at most.
     timeout-minutes: 350
     environment: flaky-agent
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
     # The trial workflow has the same group: they share the subscription's limits. Only this job,
     # because every E2E run on main starts this workflow, and one that waits can be replaced.
     concurrency:
@@ -99,6 +103,8 @@ jobs:
       cancel-in-progress: false
     outputs:
       decision: ${{ steps.decision.outputs.decision }}
+      # "yes" once the agent began, also if the job then breaks. Not if the credential is refused.
+      worked: ${{ steps.work.outputs.worked }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -120,7 +126,15 @@ jobs:
       - run: uv sync --locked --group flaky-agent
       - run: make flaky-agent-image
       - run: make e2e-up
+      # This job may have waited for another run that took the same entry.
+      - name: Look again
+        if: ${{ !inputs.test }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TEST: ${{ needs.pick.outputs.test }}
+        run: uv run --no-sync python -m tools.flaky_agent.pick again
       - name: Work on the test
+        id: work
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           TEST: ${{ needs.pick.outputs.test }}
@@ -141,7 +155,8 @@ jobs:
   propose:
     name: Propose or report
     needs: [pick, fix]
-    if: ${{ !inputs.dry_run }}
+    # Also after a night that broke, which must leave a comment or it would come again for ever.
+    if: ${{ always() && !inputs.dry_run && needs.fix.outputs.worked == 'yes' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

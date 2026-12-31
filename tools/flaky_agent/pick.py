@@ -4,6 +4,9 @@
 
 It reads GH_TOKEN (which can only read), GITHUB_REPOSITORY, TEST (a test named by hand, or empty),
 DRY_RUN and GITHUB_OUTPUT, where it writes ``test`` and ``sha``. No test: nothing to do.
+
+With the argument ``again``, just before Claude starts: fails if another run has settled TEST since
+it was picked, because a run may wait hours for the one before it.
 """
 
 from __future__ import annotations
@@ -17,7 +20,7 @@ from pathlib import Path
 from tests.infra.policy.quarantine import QuarantineError, load_quarantine
 from tools.flaky_agent.github import GitHub, connect
 from tools.flaky_agent.propose import QUARANTINE, git, log_line
-from tools.flaky_agent.records import pick
+from tools.flaky_agent.records import pick, still_open
 from tools.quarantine_bot.decision import is_plain_test_id
 from tools.quarantine_bot.errors import BotError
 
@@ -39,9 +42,20 @@ def choose(root: Path, env: Mapping[str, str], connect: Connect) -> str:
     return test
 
 
+def look_again(root: Path, env: Mapping[str, str], connect: Connect) -> None:
+    entries = [e for e in load_quarantine(root / QUARANTINE, root) if e.test == env["TEST"]]
+    with connect(env["GITHUB_REPOSITORY"], env["GH_TOKEN"]) as github:
+        if not entries or not still_open(entries[0], github):
+            raise BotError("another run has settled this test since it was picked")
+
+
 def main() -> int:
     root = Path.cwd()
     try:
+        if sys.argv[1:] == ["again"]:
+            look_again(root, os.environ, connect)
+            log_line("still to do")
+            return 0
         test = choose(root, os.environ, connect)
         sha = git(root, "rev-parse", "HEAD").strip()
         with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:

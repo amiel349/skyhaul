@@ -19,12 +19,12 @@ from tests.infra.artifacts.leak_check import UnsafeArtifact
 from tests.infra.policy.quarantine import QuarantineEntry, load_quarantine
 from tests.infra_tests.conftest import REPOSITORY
 from tools.flaky_agent.github import AgentGitHub, GitHub
-from tools.flaky_agent.handed import MAX_LENGTH, Change, Handed, HandedError, Outcome, parse
-from tools.flaky_agent.pick import choose
+from tools.flaky_agent.handed import MAX_LENGTH, Handed, HandedError, Opinion, Outcome, parse
+from tools.flaky_agent.pick import choose, look_again
 from tools.flaky_agent.propose import propose
 from tools.flaky_agent.records import NIGHTS, issue_title, key, pick, record
 from tools.flaky_agent.release import without
-from tools.flaky_agent.texts import fenced
+from tools.flaky_agent.texts import MAX_BODY, fenced
 from tools.quarantine_bot.errors import BotError
 from tools.quarantine_bot.github import (
     GitHubError,
@@ -152,15 +152,19 @@ def _patch(root: Path, content: str = FIXED, file: str = FILE) -> str:
     return patch
 
 
+def _opinion(**changed: Any) -> Opinion:
+    given = {
+        "path": FILE, "where": "test_one", "removed": ("    assert 1 == 1",),
+        "added": ("    assert 1 + 0 == 1",), "still_proves_the_same": True, "why": "The same sum.",
+    }  # fmt: skip
+    return Opinion.model_validate({**given, **changed})
+
+
 def _handed(**changed: Any) -> str:
-    change = Change(
-        path=FILE, where="test_one", removed=("assert 1 == 1",), added=("assert 1 + 0 == 1",),
-        checks=True, still_proves_the_same=True, why="The same sum.",
-    )  # fmt: skip
     given: dict[str, Any] = {
         "test": ONE, "outcome": Outcome.PROVEN, "detail": "", "explanation": "It races.",
         "mode": "load", "runs": 9, "errors": ("AssertionError",), "green": 21, "also_failed": (),
-        "patch": "", "changes": (change,), "sent_back": (), "attempts": 1, "cost_usd": 0.5,
+        "patch": "", "opinions": (_opinion(),), "sent_back": (), "attempts": 1, "cost_usd": 0.5,
     }  # fmt: skip
     return Handed(**{**given, **changed}).model_dump_json()
 
@@ -205,32 +209,91 @@ def test_a_proven_fix_becomes_one_commit_that_also_releases_the_test(root: Path)
 
 
 def test_the_pull_request_shows_what_a_person_must_judge(root: Path) -> None:
-    unseen = Change(
-        path=FILE, where="test_two", removed=(), added=("x = 1",), checks=False,
-        still_proves_the_same=None, why="",
-    )  # fmt: skip
-    seen = Change(
-        path=FILE, where="test_one", removed=("assert 1 == 1",), added=("assert True",),
-        checks=True, still_proves_the_same=False, why="It proves nothing.",
-    )  # fmt: skip
+    source = SOURCE.replace("def test_one() -> None:\n", "def test_one() -> None:\n    x = 1\n")
+    (root / FILE).write_text(source + "\n\ndef _three() -> int:\n    return 3\n")
+    _git(root, "commit", "--quiet", "-am", "two")
+    fixed = (root / FILE).read_text().replace("return 3", "return 4").replace("1 == 1", "1 < 2")
+    weaker = _opinion(added=("    assert 1 < 2",), still_proves_the_same=False, why="Nothing.")
     github = FakeGitHub()
 
     _propose(
         github, root,
-        _handed(patch=_patch(root), changes=(unseen, seen), sent_back=("Wait for the event.",),
+        _handed(patch=_patch(root, fixed), opinions=(weaker,), sent_back=("Wait for the event.",),
                 also_failed=(TWO,)),
     )  # fmt: skip
 
     body = github.written("pull request")[3]
-    assert body.index("- assert 1 == 1\n+ assert True") < body.index("+ x = 1")
+    assert body.index("-     assert 1 == 1\n+     assert 1 < 2") < body.index(
+        "-     return 3\n+     return 4"
+    )
     assert "no longer proves the same" in body
-    assert "It proves nothing." in body
-    assert "No reviewer saw it" in body
+    assert "Nothing." in body
+    assert body.count("No reviewer saw it") == 1
     assert "nobody reviewed that change" in body.replace("\n", " ")
     assert "Wait for the event." in body
     assert f"Another test failed in the proof: `{TWO}`" in body
     assert "9 runs beside the whole suite" in body
     assert "21 runs in a row" in body
+
+
+@pytest.mark.parametrize(
+    "opinions",
+    [(), (_opinion(added=("    assert 1 + 0 == 1  ",)),), (_opinion(where="test_two"),)],
+    ids=["none", "of another change", "of another place"],
+)
+def test_the_changes_are_read_from_the_patch_and_not_from_the_decision(
+    root: Path, opinions: tuple[Opinion, ...]
+) -> None:
+    github = FakeGitHub()
+
+    _propose(github, root, _handed(patch=_patch(root), opinions=opinions))
+
+    title, _, _, body = github.written("pull request")
+    assert title.endswith("(assertions changed)")
+    assert "-     assert 1 == 1\n+     assert 1 + 0 == 1" in body
+    assert "No reviewer saw it" in body
+    assert "The same sum." not in body
+
+
+def _many(root: Path, statement: str) -> str:
+    """A patch with one change in each of 30 functions."""
+    functions = "\n\n".join(f"def _f{n}() -> str:\n    return 'old'\n" for n in range(30))
+    (root / FILE).write_text(f"{SOURCE}\n\n{functions}")
+    _git(root, "commit", "--quiet", "-am", "two")
+    return _patch(root, (root / FILE).read_text().replace("'old'", f"'{statement}'"))
+
+
+def test_long_answers_are_shortened_before_a_change_or_the_proof_is_lost(root: Path) -> None:
+    patch = _many(root, "new")
+    opinions = tuple(
+        _opinion(where=f"_f{n}", removed=("    return 'old'",), added=("    return 'new'",),
+                 why="It is so. " * 200)
+        for n in range(30)
+    )  # fmt: skip
+    github = FakeGitHub()
+
+    _propose(github, root, _handed(patch=patch, opinions=opinions))
+
+    body = github.written("pull request")[3]
+    assert len(body) <= MAX_BODY
+    assert body.count("+     return 'new'") == 30
+    assert body.count("It is so.") >= 30
+    assert "## The proof" in body
+    assert "## Before merging" in body
+
+
+def test_a_fix_whose_changes_do_not_fit_is_reported_and_not_proposed(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("tools.flaky_agent.texts.MAX_BODY", 3000)
+    github = FakeGitHub()
+    entry, _ = _entries(root)
+
+    _propose(github, root, _handed(patch=_many(root, "new")))
+
+    ((kind, (_, comment)),) = github.writes
+    assert kind == "comment"
+    assert comment.startswith(record(entry, Outcome.TOO_LARGE))
 
 
 @pytest.mark.parametrize(
@@ -267,7 +330,12 @@ def test_another_form_is_refused_and_not_quoted(encoded: str) -> None:
     assert "also" not in str(refused.value)
 
 
-def test_nothing_is_written_for_a_patch_that_the_guard_refuses(root: Path) -> None:
+def _only_a_note(github: FakeGitHub, entry: QuarantineEntry) -> bool:
+    ((kind, (issue, body)),) = github.writes
+    return (kind, issue) == ("comment", 7) and body.startswith(record(entry, Outcome.NOT_HANDED_ON))
+
+
+def test_a_patch_that_the_guard_refuses_leaves_only_a_note(root: Path) -> None:
     skipped = SOURCE.replace("    assert 1 == 1", "    pytest.skip()")
     (root / "tools").mkdir()
     (root / "tools/x.py").write_text("x = 1\n")
@@ -286,28 +354,51 @@ def test_nothing_is_written_for_a_patch_that_the_guard_refuses(root: Path) -> No
         with pytest.raises(BotError):
             _propose(github, root, _handed(patch=patch))
         _git(root, "reset", "--quiet", "--hard")
-        assert github.writes == [], name
+        assert _only_a_note(github, _entries(root)[0]), name
 
 
-def test_nothing_is_written_about_another_test_or_one_without_an_entry(root: Path) -> None:
+def test_a_decision_about_another_test_leaves_only_a_note(root: Path) -> None:
     github = FakeGitHub()
 
     with pytest.raises(BotError, match="another test"):
         _propose(github, root, _handed(patch=_patch(root)), test=TWO)
+
+    assert _only_a_note(github, _entries(root)[1])
+
+
+def test_nothing_is_written_about_a_test_without_an_entry(root: Path) -> None:
+    github = FakeGitHub()
+
     with pytest.raises(BotError, match="no quarantine entry"):
         _propose(github, root, _handed(test=f"{FILE}::test_three"), test=f"{FILE}::test_three")
 
     assert github.writes == []
 
 
-def test_nothing_is_written_if_a_text_may_hold_a_credential(root: Path) -> None:
+def test_a_text_that_may_hold_a_credential_is_not_written(root: Path) -> None:
     token = ".".join(["eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiJjYW5hcnkifQ", "canary" * 6])
     github = FakeGitHub()
+    entry, _ = _entries(root)
 
     with pytest.raises(UnsafeArtifact):
         _propose(github, root, _handed(patch=_patch(root), explanation=f"See {token}"))
 
-    assert github.writes == []
+    assert _only_a_note(github, entry)
+    assert token not in str(github.writes)
+
+
+def test_a_night_without_a_decision_counts_as_one_of_three(root: Path) -> None:
+    entry, _ = _entries(root)
+    github = FakeGitHub()
+
+    for _ in range(NIGHTS):
+        assert pick((entry,), github) == entry
+        github.writes.clear()
+        with pytest.raises(HandedError):
+            _propose(github, root, "")
+        github.comments.setdefault(7, []).append(github.written("comment")[1])
+
+    assert pick((entry,), github) is None
 
 
 @pytest.mark.parametrize("outcome", [Outcome.PROVEN, Outcome.PRODUCT])
@@ -442,6 +533,17 @@ def test_an_open_pull_request_of_the_agent_holds_its_entry(root: Path) -> None:
     assert pick((one,), FakeGitHub(pull_requests=[_pull_request(branch, repository=2)])) == one
 
 
+def test_a_run_that_waited_stops_if_another_one_settled_its_test(root: Path) -> None:
+    github = FakeGitHub()
+    env = {"GITHUB_REPOSITORY": NAME, "GH_TOKEN": "", "TEST": ONE}
+
+    look_again(root, env, lambda *_: nullcontext(github))
+    github.comments[7] = [_comment(_entries(root)[0], Outcome.PRODUCT)]
+
+    with pytest.raises(BotError, match="another run"):
+        look_again(root, env, lambda *_: nullcontext(github))
+
+
 def test_a_test_named_by_hand_needs_an_entry_unless_the_run_is_dry(root: Path) -> None:
     def connect(repository: str, token: str) -> AbstractContextManager[GitHub]:
         return nullcontext(FakeGitHub())
@@ -568,7 +670,9 @@ def test_a_run_by_hand_is_dry_and_a_dry_run_never_reaches_the_job_that_writes() 
     workflow = _workflow()
 
     assert workflow[True]["workflow_dispatch"]["inputs"]["dry_run"]["default"] is True
-    assert workflow["jobs"]["propose"]["if"] == "${{ !inputs.dry_run }}"
+    assert workflow["jobs"]["propose"]["if"] == (
+        "${{ always() && !inputs.dry_run && needs.fix.outputs.worked == 'yes' }}"
+    )
     assert workflow["jobs"]["propose"]["needs"] == ["pick", "fix"]
 
 
@@ -582,7 +686,7 @@ def test_the_job_that_writes_installs_and_runs_only_the_writer() -> None:
     # The commit comes from the first job, and the decision goes into a variable only.
     assert steps[0]["with"]["ref"] == "${{ needs.pick.outputs.sha }}"
     text = (REPOSITORY / ".github/workflows/flaky-agent.yml").read_text()
-    assert text.count("needs.fix.outputs") == 1
+    assert text.count("needs.fix.outputs.decision") == 1
 
 
 def test_the_agent_and_the_trials_never_use_the_subscription_at_the_same_time() -> None:

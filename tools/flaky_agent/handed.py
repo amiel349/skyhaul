@@ -38,10 +38,17 @@ class Outcome(StrEnum):
     SESSION_FAILED = "session_failed"
     RUNS_BROKEN = "runs_broken"
     TOO_LARGE = "too_large"
+    NOT_HANDED_ON = "not_handed_on"
 
 
 MAY_REPEAT: Final = frozenset(
-    {Outcome.NOT_REPRODUCED, Outcome.USAGE_LIMIT, Outcome.SESSION_FAILED, Outcome.RUNS_BROKEN}
+    {
+        Outcome.NOT_REPRODUCED,
+        Outcome.USAGE_LIMIT,
+        Outcome.SESSION_FAILED,
+        Outcome.RUNS_BROKEN,
+        Outcome.NOT_HANDED_ON,
+    }
 )
 """Says nothing final about the test: another night may try again."""
 
@@ -53,16 +60,15 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
 
-class Change(_Strict):
-    """What changed in one place, and what the reviewer said of it."""
+class Opinion(_Strict):
+    """What the reviewer said of the change in one place. The writer finds the changes in the
+    patch, and takes from here only the answer to one that is exactly the same."""
 
     path: _Text
     where: _Text
     removed: tuple[_Text, ...] = Field(max_length=200)
     added: tuple[_Text, ...] = Field(max_length=200)
-    checks: bool
-    still_proves_the_same: bool | None
-    """``None``: no reviewer saw it as it is now."""
+    still_proves_the_same: bool
     why: _Text
 
 
@@ -82,7 +88,7 @@ class Handed(_Strict):
     also_failed: tuple[_Text, ...] = Field(max_length=20)
     """Other tests that failed during the proof."""
     patch: Annotated[str, Field(max_length=MAX_PATCH + 5000)]
-    changes: tuple[Change, ...] = Field(max_length=MAX_CHANGES)
+    opinions: tuple[Opinion, ...] = Field(max_length=MAX_CHANGES)
     sent_back: tuple[_Text, ...] = Field(max_length=100)
     attempts: _Count
     cost_usd: Annotated[float, Field(ge=0, le=100, strict=False)]

@@ -22,8 +22,8 @@ from tools.flaky_agent.handed import (
     MAX_LENGTH,
     MAX_PATCH,
     MAX_TEXT,
-    Change,
     Handed,
+    Opinion,
     Outcome,
 )
 from tools.flaky_agent.model import Model
@@ -75,42 +75,48 @@ def redactor_for(
     return redactor
 
 
-def handed(decision: Decision) -> Handed:
+def handed(decision: Decision, redactor: Redactor) -> Handed:
     """The decision without what only the graph needs, cut to the limits of the form. A proven
     fix is handed over whole or not at all: its reader must see every change."""
+
+    def cut(text: str) -> str:
+        # Redacted first: half a credential is no longer found.
+        text = redactor.redact(text)
+        return text if len(text) <= MAX_TEXT else text[:MAX_TEXT] + " [cut]"
+
     found, proof = decision.found, decision.proof
-    errors = dict.fromkeys(_cut(error) for error in found.errors) if found else {}
+    errors = dict.fromkeys(cut(error) for error in found.errors) if found else {}
     given = Handed(
         test=decision.test,
         outcome=decision.outcome,
-        detail=_cut(decision.detail),
-        explanation=_cut(decision.diagnosis.explanation) if decision.diagnosis else "",
+        detail=cut(decision.detail),
+        explanation=cut(decision.diagnosis.explanation) if decision.diagnosis else "",
         mode=str(found.mode or "") if found else "",
         runs=found.runs if found else 0,
         errors=tuple(errors)[:10],
         green=proof.green if proof else 0,
-        also_failed=tuple(_cut(name) for name in sorted(proof.others_failed))[:20] if proof else (),
+        also_failed=tuple(cut(name) for name in sorted(proof.others_failed))[:20] if proof else (),
         patch="",
-        changes=(),
-        sent_back=tuple(_cut(text) for text in decision.sent_back)[:MAX_CHANGES],
+        opinions=(),
+        sent_back=tuple(cut(text) for text in decision.sent_back)[:MAX_CHANGES],
         attempts=decision.attempts,
         cost_usd=decision.cost_usd,
     )
     if len(decision.patch) > MAX_PATCH or len(decision.shown) > MAX_CHANGES:
         return _without_the_fix(given)
-    changes = tuple(
-        Change(
+    opinions = tuple(
+        Opinion(
             path=shown.item.path,
-            where=_cut(shown.item.where),
-            removed=tuple(_cut(text) for text in shown.item.removed),
-            added=tuple(_cut(text) for text in shown.item.added),
-            checks=shown.item.checks,
-            still_proves_the_same=shown.opinion.still_proves_the_same if shown.opinion else None,
-            why=_cut(shown.opinion.why) if shown.opinion else "",
+            where=cut(shown.item.where),
+            removed=tuple(cut(text) for text in shown.item.removed),
+            added=tuple(cut(text) for text in shown.item.added),
+            still_proves_the_same=shown.opinion.still_proves_the_same,
+            why=cut(shown.opinion.why),
         )
         for shown in decision.shown
+        if shown.opinion
     )
-    return given.model_copy(update={"patch": decision.patch, "changes": changes})
+    return given.model_copy(update={"patch": decision.patch, "opinions": opinions})
 
 
 def _without_the_fix(given: Handed) -> Handed:
@@ -119,21 +125,17 @@ def _without_the_fix(given: Handed) -> Handed:
         update={
             "outcome": Outcome.TOO_LARGE if proven else given.outcome,
             "patch": "",
-            "changes": (),
+            "opinions": (),
             "sent_back": (),
         }
     )
-
-
-def _cut(text: str) -> str:
-    return text if len(text) <= MAX_TEXT else text[:MAX_TEXT] + " [cut]"
 
 
 def write_decision(decision: Decision, redactor: Redactor, path: Path = DECISION_FILE) -> None:
     """One line of JSON for the job that writes to GitHub. Every text in it is redacted, the
     patch too: a patch that held a credential no longer applies, and must not.
     ``UnsafeArtifact`` if something that looks like a credential is left."""
-    given = handed(decision)
+    given = handed(decision, redactor)
     content = _encoded(given, redactor)
     if len(content) > MAX_LENGTH:
         content = _encoded(_without_the_fix(given), redactor)
