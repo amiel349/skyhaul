@@ -1,11 +1,11 @@
 # End-to-end test plans
 
-The regular suite has 23 API tests and 15 UI tests (38 in all). Eight API tests and seven UI tests carry the real-simulator marker (the alert and mission page tests use fake drones). Each existing case below names the test and links to its source file and explains the assertion, the boundary it exercises and the cost or timing risk. The intentional failure canary runs separately.
+The regular suite has 24 API tests and 15 UI tests (39 in all). Eight API tests and seven UI tests carry the real-simulator marker (the alert and mission page tests use fake drones). Each existing case below names the test and links to its source file and explains the assertion, the boundary it exercises and the cost or timing risk. The intentional failure canary runs separately.
 
 | Domain | Existing API / UI | Next decision |
 |---|---:|---|
 | [Fleet registry and map](fleet.md) | 2 / 1 | Trail growth and preferences stay in web tests. |
-| [Commands](commands.md) | 6 / 1 | Late replies and map picking are covered. |
+| [Commands](commands.md) | 7 / 1 | Late replies and map picking are covered. |
 | [Alerts](alerts.md) | 1 / 2 | Single removal is covered. The first acknowledgement audit is checked in integration. |
 | [Missions](missions.md) | 3 / 3 | Active-mission link loss is checked in mission integration. |
 | [Console pages](console-pages.md) | 0 / 0 | All of it is proven in component and API-layer tests. |

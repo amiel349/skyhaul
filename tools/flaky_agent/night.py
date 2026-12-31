@@ -49,7 +49,7 @@ def work_on(
     """The checkout is made from the last commit, so nothing uncommitted is in it."""
     quarantined = load_quarantine(ROOT / "tests/quarantine.yaml", ROOT)
     start = case.patch_file if case else None
-    with workspace(ROOT, case=start, hidden=HIDDEN if case else ()) as work, sandbox.network():
+    with workspace(ROOT, case=start, hidden=HIDDEN) as work, sandbox.network():
         run: RunOnce = SandboxRuns(
             sandbox, test, work.root, frozenset(entry.test for entry in quarantined)
         )
