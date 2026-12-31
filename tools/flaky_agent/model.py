@@ -58,9 +58,11 @@ class _Answer(BaseModel):
 class Diagnosis(_Answer):
     cause: Cause
     explanation: Text
-    """Why the test fails, and what would fix it or what is missing to know."""
+    """Why the test fails, or what is missing to know."""
     observations: tuple[str, ...] = Field(max_length=20)
     """The ids of the observations it rests on."""
+    plan: str = Field(default="", max_length=3000)
+    """The edit, for the session that makes it. Empty if the cause is not the test."""
 
 
 class Opinion(_Answer):
@@ -118,8 +120,8 @@ class Reply[T]:
 
 
 class Model(Protocol):
-    """Each call is one session, inside ``limits``. ``fix`` edits the checkout; the others only
-    read it."""
+    """Each call is one session, inside ``limits``. ``fix`` edits the checkout and answers with its
+    last words; the others only read it."""
 
     def diagnose(self, evidence: Evidence, limits: Limits) -> Reply[Diagnosis]: ...
 
@@ -129,7 +131,7 @@ class Model(Protocol):
         diagnosis: Diagnosis,
         must_fix: Sequence[str],
         limits: Limits,
-    ) -> Reply[None]: ...
+    ) -> Reply[str]: ...
 
     def review(
         self, evidence: Evidence, diagnosis: Diagnosis, patch: str, judged: Sequence[Judged],
@@ -142,6 +144,7 @@ def diagnosis_schema(evidence: Evidence) -> dict[str, Any]:
     schema = Diagnosis.model_json_schema()
     ids = [observation.id for observation in evidence.observations]
     schema["properties"]["observations"] |= {"items": {"enum": ids}, "minItems": 1}
+    schema["required"] = [*schema["required"], "plan"]
     return schema
 
 

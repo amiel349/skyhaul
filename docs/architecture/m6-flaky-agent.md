@@ -40,11 +40,11 @@ Every node can also go to `report`, when the time, the budget or the usage limit
 |---|---|---|
 | `pick` | code | The oldest entry the agent has not dealt with (below). A manual run can name any entry. |
 | `reproduce` | code | Runs the unchanged test until it has failed 3 times: at most 30 runs alone, then at most 60 under load. Keeps the first error of each failure. |
-| `diagnose` | Claude, read-only | Answers with a fixed schema: `test`, `product`, `infrastructure` or `unknown`, the cause, and the observations it rests on. The form takes only the ids of this run's observations. An answer that cites none, or one that does not exist, becomes `unknown`, and the report shows both what was refused and why. |
-| `fix` | Claude, may edit | Changes the test or its page objects. |
-| `guard` | code | Checks the diff without running it (below). A refusal goes back as text and uses up an attempt. |
+| `diagnose` | Claude (Opus), read-only | Answers with a fixed schema: `test`, `product`, `infrastructure` or `unknown`, the cause, the observations it rests on and, for `test`, a plan of the edit. The form takes only the ids of this run's observations. An answer that cites none, or one that does not exist, becomes `unknown`, and the report shows both what was refused and why. |
+| `fix` | Claude (Sonnet), may edit | Makes the planned edit in the test or its page objects. If it changes nothing, its last words are kept as the reason. |
+| `guard` | code | Checks the diff without running it (below). A refusal goes back as text and uses up an attempt. What fails here or in `check` is undone before the next `diagnose`, which reads the checkout. |
 | `check` | code | `mypy`, the boundary tests and 10 runs in the mode that failed, all in the test container. |
-| `review` | Claude, read-only, new session | Sees the diff, the diagnosis and the `pr-review` checklist, not the fixer's conversation. Must say for each changed assertion or locator whether the test still proves the same thing. An assertion that no longer proves the same is a `must fix` too. One round for each attempt: the `must fix` items go to `fix` once, then `guard` and `check` run again and `review` does not. If they refuse the corrected fix, that is a new attempt, and its new diff gets its own review. The same if `fix` answers by changing nothing. The pull request shows what the reviewer sent back, because nobody reviewed the answer. |
+| `review` | Claude (Sonnet), read-only, new session | Sees the diff, the diagnosis and the `pr-review` checklist, not the fixer's conversation. Must say for each changed assertion or locator whether the test still proves the same thing. An assertion that no longer proves the same is a `must fix` too. One round for each attempt: the `must fix` items go to `fix` once, then `guard` and `check` run again and `review` does not. If they refuse the corrected fix, that is a new attempt, and its new diff gets its own review. The same if `fix` answers by changing nothing. The pull request shows what the reviewer sent back, because nobody reviewed the answer. |
 | `prove` | code | The full number of runs, on the final diff, once a night. |
 | `report` | code | A comment on the test's issue, with the last patch if there is one. Opens an issue if the entry has none. |
 
@@ -53,6 +53,8 @@ Every node can also go to `report`, when the time, the budget or the usage limit
 A diagnosis of `product` is a good result: the test found a race in the product. The agent reports it and leaves the test in quarantine.
 
 The graph is a LangGraph `StateGraph` with one typed state. LangGraph fits because the work has real branches, three ways back and shared limits. It decides the order; it does not call the model. Each Claude node is one Claude Agent SDK session, which brings the read, search and edit tools.
+
+**What a session is told of the repository.** A short map of where things are, the skills to read (`e2e-tests`, `ui-design`, and `pr-review` for the reviewer) as plain files, and the guard's rules in words. `diagnose` gets those rules too, so that it does not plan what `guard` refuses. They win over a skill: `e2e-tests` asks for a line in `e2e-plans/`, which the agent may not write. The rest it reads itself.
 
 ## Two ways to run a test
 
@@ -133,7 +135,7 @@ This changes one rule in `m4-e2e.md`: a pull request that removes a quarantine e
 
 At any limit the run ends in a report.
 
-**Credential and model (owner's decision, 2026-12-31).** The current Sonnet model, its ID in config, through the owner's Claude subscription: a token from `claude setup-token`, in the secret `CLAUDE_CODE_OAUTH_TOKEN`. There is no bill per run. What this means:
+**Credential and model (owner's decision, 2026-12-31).** Opus finds the cause and plans the fix, Sonnet makes the edit and reviews it (changed after the second live trial, where Sonnet found the cause but made no edit that the guard takes). Their IDs are in `claude.py`. Both run through the owner's Claude subscription: a token from `claude setup-token`, in the secret `CLAUDE_CODE_OAUTH_TOKEN`. There is no bill per run. What this means:
 
 - A run spends the same usage limits as the owner's own work with Claude. If they run out, the run stops, comments on the issue and may try again, 3 nights at most (above). A token that is refused or expired is another case: the job fails, so it shows red and nobody waits for an agent that stopped working.
 - The token lasts a year and cannot be limited to this workflow, so a leak would expose the whole subscription's usage. This is one more reason for the container and the separate jobs. The answer to a leak is to revoke the token in the owner's Claude account and delete the secret. The owner makes a new one every year, before it ends. The steps are below.
