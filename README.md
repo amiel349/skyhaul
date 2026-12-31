@@ -109,12 +109,17 @@ flowchart LR
   guard -- refused --> diagnose
   check -- failed --> diagnose
   review -- "must fix, once" --> fix
+  check -- "already reviewed" --> prove
+  reproduce -- "not reproduced" --> report
   diagnose -- "product, infrastructure, unknown" --> report
+  prove -- "not proven" --> report
 ```
+
+Any step can also end in the report: when 3 attempts are used up, or the time or the budget is.
 
 - **LangGraph** holds the order, the ways back and the limits: a typed `StateGraph` with 3 attempts, a budget and a time limit ([`graph.py`](tools/flaky_agent/graph.py)). Every edge is tested with a scripted model.
 - **The Claude Agent SDK** runs the three steps that need a model. Opus finds the cause and plans the fix. Sonnet makes the edit, and a new session reviews it.
-- **Code decides, not the model.** A static guard refuses sleeps, skips, retries, longer timeouts and removed tests. A proof is 20 to 89 green runs in a row, more for a test that fails rarely.
+- **Code decides, not the model.** A static guard refuses sleeps, skips, retries, new or changed timeouts and removed tests. A proof is 20 to 89 green runs in a row, more for a test that fails rarely.
 - **GitHub Actions** runs it in three jobs. The one with the Claude credential cannot write to the repository. What the model wrote runs in a container with no internet and no credential. A person merges.
 
 **Where it stands:** built, and off at night until it meets the bar in its design note. In its first live runs it has found causes, and it has not proven a fix yet. Results and design: [`m6-flaky-agent.md`](docs/architecture/m6-flaky-agent.md#live-runs).
