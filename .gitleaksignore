@@ -1,0 +1,4 @@
+# One finding each: commit, file, rule and line. Only for values that were never a credential.
+# A made-up JWT in a redaction test, on a branch that was replaced (pull request 439). The scan
+# reads every branch. Remove this line once feat/m6-claude-sessions is deleted.
+ba9afc7551be305708eb4250b856c36191437fcc:tests/infra_tests/test_flaky_agent_trial.py:jwt:122
