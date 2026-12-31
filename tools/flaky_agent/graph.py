@@ -60,7 +60,6 @@ TIME_LIMIT_S: Final = 300 * 60.0
 """No new run or session starts after it. The job's own limit is 30 minutes later."""
 MAX_STEPS: Final = 40
 """More than the longest way through: 3 attempts with a review each, and the proof."""
-MAX_PROBLEM: Final = 4000
 
 
 _OF_CAUSE: Final = {
@@ -131,6 +130,8 @@ class State(TypedDict, total=False):
     attempt: int
     failed: tuple[Attempt, ...]
     """The attempts that did not hold, for the next diagnosis."""
+    said: str
+    """The last words of ``fix``: the only trace of why it changed nothing."""
     problem: str | None
     """Why the diff on the checkout does not hold, or ``None`` if it does so far."""
     review: Review | None
@@ -186,20 +187,28 @@ class _Nodes:
         must_fix = state.get("must_fix", ())
         update: dict[str, Any] = {"must_fix": (), "problem": None}
         if not must_fix:
-            self.tools.checkout.reset()
             update |= {"attempt": state.get("attempt", 0) + 1, "review": None, "reviewed": ()}
         reply = self.tools.model.fix(
             _evidence(state), state["diagnosis"], must_fix, self._limits(state)
         )
         patch = self.tools.checkout.patch()
         ignored = bool(must_fix) and patch == state["patch"]
-        return {**update, **_spent(state, reply), "patch": patch, "ignored": ignored}
+        return {
+            **update,
+            **_spent(state, reply),
+            "patch": patch,
+            "said": reply.value,
+            "ignored": ignored,
+        }
 
     def guard(self, state: State) -> dict[str, Any]:
         if state["ignored"]:
             asked = "\n".join(_sent_back(state))
             return self._held_or_failed(state, f"the reviewer's findings changed nothing:\n{asked}")
-        return self._held_or_failed(state, "\n".join(self.tools.checkout.problems()) or None)
+        problem = "\n".join(self.tools.checkout.problems()) or None
+        if problem and not state["patch"]:
+            problem += f"\nThe fixing session said: {state['said'] or 'nothing'}"
+        return self._held_or_failed(state, problem)
 
     def check(self, state: State) -> dict[str, Any]:
         self._in_time()
@@ -315,10 +324,14 @@ class _Nodes:
     def _held_or_failed(self, state: State, problem: str | None) -> dict[str, Any]:
         if problem is None:
             return {"problem": None}
-        attempt = Attempt(state["diagnosis"].explanation, state["patch"], problem[:MAX_PROBLEM])
+        # Whole: whoever shows it redacts it before it is cut.
+        tried = state["diagnosis"]
+        attempt = Attempt(tried.explanation, tried.plan, state["patch"], problem)
         update = {"problem": problem, "failed": (*state.get("failed", ()), attempt)}
+        # Before the next diagnosis, which reads the checkout and is told that this was undone.
+        self.tools.checkout.reset()
         if state["attempt"] >= ATTEMPTS:
-            update |= {"outcome": Outcome.ATTEMPTS_SPENT, "detail": problem[:MAX_PROBLEM]}
+            update |= {"outcome": Outcome.ATTEMPTS_SPENT, "detail": problem}
         return update
 
 

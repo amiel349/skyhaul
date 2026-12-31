@@ -52,7 +52,7 @@ class ScriptedModel:
     """Answers from lists, then always with the last answer. Raises an answer that is an error."""
 
     diagnoses: list[Diagnosis | Exception] = field(default_factory=lambda: [IN_TEST])
-    fixes: list[Exception | None] = field(default_factory=lambda: [None])
+    fixes: list[Exception | str] = field(default_factory=lambda: ["it waits now"])
     reviews: list[Review | Exception] = field(default_factory=lambda: [CLEAN])
     cost_usd: float = 0.1
     calls: list[str] = field(default_factory=list)
@@ -73,10 +73,11 @@ class ScriptedModel:
         diagnosis: Diagnosis,
         must_fix: Sequence[str],
         limits: Limits,
-    ) -> Reply[None]:
+    ) -> Reply[str]:
         self.must_fix.append(tuple(must_fix))
         if self.checkout and not (must_fix and self.ignores_the_review):
             self.checkout.edits += 1
+            self.checkout.edited = True
         return self._answer("fix", self.fixes, limits)
 
     def review(
@@ -101,6 +102,8 @@ class ScriptedCheckout:
     shown: list[list[Judged]] = field(default_factory=lambda: [[]])
     edits: int = 0
     resets: int = 0
+    untouched: bool = False
+    edited: bool = False
 
     def problems(self) -> list[str]:
         return self.refusals.pop(0) if len(self.refusals) > 1 else self.refusals[0]
@@ -109,10 +112,11 @@ class ScriptedCheckout:
         return self.shown.pop(0) if len(self.shown) > 1 else self.shown[0]
 
     def patch(self) -> str:
-        return f"patch {self.edits}"
+        return "" if self.untouched else f"patch {self.edits}"
 
     def reset(self) -> None:
         self.resets += 1
+        self.edited = False
 
 
 @dataclass
@@ -270,7 +274,7 @@ def test_a_fix_that_does_not_hold_starts_a_new_attempt_that_knows_why(
     assert night.steps[second - 1] == last_step
     (failed,) = night.model.evidence[1].attempts
     assert (failed.patch, failed.problem) == ("patch 1", problem)
-    assert night.checkout.resets == 2
+    assert night.checkout.resets == 1
     assert (decision.outcome, decision.attempts) == (Outcome.PROVEN, 2)
 
 
@@ -291,6 +295,32 @@ def test_the_model_is_told_of_every_failed_attempt_and_how_the_test_failed() -> 
         ("it does not wait", "patch 1", "it adds a sleep"),
         ("wrong locator", "patch 2", "it adds a retry"),
     ]
+
+
+def test_a_failed_attempt_is_undone_before_the_next_diagnosis() -> None:
+    class Watching(ScriptedModel):
+        def diagnose(self, evidence: Evidence, limits: Limits) -> Reply[Diagnosis]:
+            seen.append(night.checkout.edited)
+            return super().diagnose(evidence, limits)
+
+    seen: list[bool] = []
+    night = Night(model=Watching(), checkout=ScriptedCheckout(refusals=[["it adds a sleep"], []]))
+
+    night.pass_by()
+
+    assert seen == [False, False]
+
+
+def test_an_attempt_that_changed_nothing_says_why() -> None:
+    model = ScriptedModel(fixes=["the plan names a method that is not there"])
+    refused = ScriptedCheckout(refusals=[["nothing was changed"]], untouched=True)
+    night = Night(model=model, checkout=refused)
+
+    decision = night.pass_by()
+
+    told = "nothing was changed\nThe fixing session said: the plan names a method that is not there"
+    assert night.model.evidence[1].attempts[0].problem == told
+    assert decision.detail == told
 
 
 def test_the_attempts_end_and_the_last_patch_is_kept() -> None:
@@ -331,7 +361,7 @@ def test_what_the_reviewer_finds_is_fixed_once_and_checked_again(
     assert night.steps[5:] == ["review", "fix", "guard", "check", "prove", "propose"]
     assert night.model.must_fix == [(), sent_back]
     # The same attempt: the first fix is kept and corrected.
-    assert (night.checkout.resets, decision.attempts) == (1, 1)
+    assert (night.checkout.resets, decision.attempts) == (0, 1)
     assert (decision.outcome, decision.patch) == (Outcome.PROVEN, "patch 2")
     assert decision.sent_back == sent_back
 
@@ -446,8 +476,8 @@ def test_a_fix_that_breaks_the_runs_is_a_failed_attempt() -> None:
 
     (failed,) = night.model.evidence[1].attempts
     assert failed.problem == "run 1 of 10 (alone): broken: no results file"
-    # Two attempts, and once to run the unchanged test.
-    assert night.checkout.resets == 3
+    # To run the unchanged test, and for the next attempt.
+    assert night.checkout.resets == 2
     assert (decision.outcome, decision.attempts) == (Outcome.PROVEN, 2)
 
 
