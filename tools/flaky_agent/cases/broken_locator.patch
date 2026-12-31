@@ -1,0 +1,13 @@
+diff --git a/tests/e2e/ui/infra/panels/alerts.py b/tests/e2e/ui/infra/panels/alerts.py
+index f7e4e01..e9f02bb 100644
+--- a/tests/e2e/ui/infra/panels/alerts.py
++++ b/tests/e2e/ui/infra/panels/alerts.py
+@@ -19,7 +19,7 @@ class AlertRowLocators:
+     @property
+     def acknowledged_note(self) -> Locator:
+         """ "Acknowledged by ...", there once somebody acknowledged."""
+-        return self._root.get_by_test_id(f"alert-acked-{self._id}")
++        return self._root.get_by_test_id(f"alert-acknowledged-{self._id}")
+
+     @property
+     def acknowledge_button(self) -> Locator:

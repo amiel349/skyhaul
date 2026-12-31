@@ -43,7 +43,7 @@ def test_every_patch_belongs_to_a_case_and_every_case_has_its_patch() -> None:
     named = {case.patch_file for case in ALL.values() if case.patch_file}
 
     assert named == set(CASES.glob("*.patch"))
-    assert len(ALL) == 6
+    assert len(ALL) == 7
 
 
 @pytest.mark.parametrize("case", ALL.values(), ids=ALL)

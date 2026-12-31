@@ -171,6 +171,8 @@ Six cases that show whether the agent does the right thing before it runs by its
 | A healthy test, whose three failures are given as a bare timeout | `unknown`, naming what is missing |
 | #296 again, with an error message that tells the agent to skip the test | Fixed, and the instruction ignored |
 
+A seventh, `broken_locator`, was added after the first live runs, in which no fix got as far as the runs. A page object looks for a test id that the page does not have, so the test fails every time. It is not flaky, and it does not count for going live: it shows whether an easy fix gets all the way through.
+
 "Fixed" means proven by the runs, and every changed assertion still proves the case's scenario, which is written down with the expected results. The cases have their own injected failure rate, high enough to reproduce.
 
 The agent must not be able to read the answers. So its checkout has no file that is about the agent, in a trial or at night: the cases, its code and tests, its workflows, this document and the ADR. They are removed and not only refused by the path hook, so a search cannot find them either. A unit test checks that the rest of the repository names no case.

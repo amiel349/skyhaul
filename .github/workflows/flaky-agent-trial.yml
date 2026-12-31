@@ -18,6 +18,7 @@ on:
           - command_order
           - no_evidence
           - shared_toast_note
+          - broken_locator
 
 permissions:
   contents: read
