@@ -12,7 +12,7 @@ It is built to show three things end to end:
 
 - **Test automation** (the centrepiece): a layered test pyramid and an end-to-end framework in Python with Playwright and pytest.
 - **A full-stack product**: Flask services, PostgreSQL, RabbitMQ, Redis, and a Vue 3 + TypeScript UI with a live map.
-- **An AI copilot in the product, and AI-assisted development around it.** SkyhaulAI calls Gemini, and a rules parser answers when Gemini is not eligible. Agents and skills in the repo do the development work; a human approves every merge. An agent that fixes flaky tests is built and has not run live yet.
+- **An AI copilot in the product, and AI-assisted development around it.** SkyhaulAI calls Gemini, and a rules parser answers when Gemini is not eligible. Agents and skills in the repo do the development work; a human approves every merge. A [LangGraph agent for flaky tests](#the-flaky-test-agent-langgraph-and-claude) finds the cause with Claude and has to prove its fix; it is in live trials.
 
 A visitor talking to their fleet in plain words, recorded on a local stack with Gemini:
 
@@ -93,6 +93,37 @@ make e2e-down
 
 Options, the canary and the Allure report: [`tests/README.md`](tests/README.md). Design: [`docs/architecture/m4-e2e.md`](docs/architecture/m4-e2e.md) and [ADR 0021](docs/adr/0021-e2e-framework.md). Coverage floors only go up ([`scripts/coverage_floors.toml`](scripts/coverage_floors.toml)).
 
+## The flaky-test agent (LangGraph and Claude)
+
+It takes one quarantined test, reproduces the failure, finds the cause, and opens a pull request only for a fix that it has proven. Everything else ends in a report.
+
+```mermaid
+flowchart LR
+  reproduce --> diagnose
+  diagnose -- "cause in the test" --> fix
+  fix --> guard
+  guard --> check
+  check --> review
+  review --> prove
+  prove --> pr[pull request]
+  guard -- refused --> diagnose
+  check -- failed --> diagnose
+  review -- "must fix, once" --> fix
+  check -- "already reviewed" --> prove
+  reproduce -- "not reproduced" --> report
+  diagnose -- "product, infrastructure, unknown" --> report
+  prove -- "not proven" --> report
+```
+
+Any step can also end in the report: when 3 attempts are used up, or the time or the budget is.
+
+- **LangGraph** holds the order, the ways back and the limits: a typed `StateGraph` with 3 attempts, a budget and a time limit ([`graph.py`](tools/flaky_agent/graph.py)). Every edge is tested with a scripted model.
+- **The Claude Agent SDK** runs the three steps that need a model. Opus finds the cause and plans the fix. Sonnet makes the edit, and a new session reviews it.
+- **Code decides, not the model.** A static guard refuses sleeps, skips, retries, new or changed timeouts and removed tests. A proof is 20 to 89 green runs in a row, more for a test that fails rarely.
+- **GitHub Actions** runs it in three jobs. The one with the Claude credential cannot write to the repository. What the model wrote runs in a container with no internet and no credential. A person merges.
+
+**Where it stands:** built, and off at night until it meets the bar in its design note. In its first live runs it has found causes, and it has not proven a fix yet. Results and design: [`m6-flaky-agent.md`](docs/architecture/m6-flaky-agent.md#live-runs).
+
 ## How it's built
 
 A team of Claude Code subagents in [`.claude/agents/`](.claude/agents) (product, architect, backend, frontend, automation, QA and security) and project skills in [`.claude/skills/`](.claude/skills) do the work. The skills for [end-to-end tests](.claude/skills/e2e-tests/SKILL.md), [component tests](.claude/skills/web-component-tests/SKILL.md) and [choosing a test layer](.claude/skills/choosing-tests/SKILL.md) are the rules those agents follow. A human approves every merge. On-demand review uses the `pr-review` skill. Workflow: [`CLAUDE.md`](CLAUDE.md). Decisions: [`docs/adr/`](docs/adr).
@@ -126,7 +157,7 @@ A team of Claude Code subagents in [`.claude/agents/`](.claude/agents) (product,
 | M4 | End-to-end test framework: isolated stack, Playwright, Allure, quarantine | Done |
 | M5 | SkyhaulAI: Gemini with a rules fallback, confirmation, memory, evals | Done |
 | M5b | Console v2: mission names and removal, fleet, alerts and logs pages | Done |
-| M6 | An agent that fixes flaky tests | In progress ([`docs/architecture/m6-flaky-agent.md`](docs/architecture/m6-flaky-agent.md)) |
+| M6 | A LangGraph agent that fixes flaky tests | In live trials ([`docs/architecture/m6-flaky-agent.md`](docs/architecture/m6-flaky-agent.md)) |
 | M7 | Public demo deployment | Live at [skyhaul.dev](https://skyhaul.dev) |
 
 M5's evals score fake model replies on every pull request and Gemini on a schedule ([`.github/workflows/copilot-evals.yml`](.github/workflows/copilot-evals.yml)). M7 runs from [`deploy/compose.prod.yaml`](deploy/compose.prod.yaml) with `make prod-up TAG=<sha>` ([runbook](docs/operations/deploy.md)).
