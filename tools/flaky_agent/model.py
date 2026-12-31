@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Annotated, Protocol
+from typing import Annotated, Any, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -137,14 +137,23 @@ class Model(Protocol):
     ) -> Reply[Review]: ...  # fmt: skip
 
 
-def grounded(diagnosis: Diagnosis, evidence: Evidence) -> Diagnosis:
-    """The diagnosis, or ``unknown`` if it rests on nothing or on something nobody saw."""
-    seen = {observation.id for observation in evidence.observations}
-    cited = set(diagnosis.observations)
-    if diagnosis.cause is Cause.UNKNOWN or (cited and cited <= seen):
-        return diagnosis
-    return Diagnosis(
-        cause=Cause.UNKNOWN,
-        explanation="The diagnosis cited no observation, or one that does not exist.",
-        observations=(),
+def diagnosis_schema(evidence: Evidence) -> dict[str, Any]:
+    """The form of a diagnosis, which takes only the ids of this evidence."""
+    schema = Diagnosis.model_json_schema()
+    ids = [observation.id for observation in evidence.observations]
+    schema["properties"]["observations"] |= {"items": {"enum": ids}, "minItems": 1}
+    return schema
+
+
+def refusal(diagnosis: Diagnosis, evidence: Evidence) -> str | None:
+    """Why the diagnosis is not taken, if it rests on nothing or on something nobody saw. Whole:
+    who hands it on redacts it before it is cut."""
+    seen = [observation.id for observation in evidence.observations]
+    cited = diagnosis.observations
+    if diagnosis.cause is Cause.UNKNOWN or (cited and set(cited) <= set(seen)):
+        return None
+    names = ", ".join(f'"{name}"' for name in cited) or "nothing"
+    return (
+        f"Refused: the diagnosis ({diagnosis.cause}) cited {names}. "
+        f"What was seen: {', '.join(seen)}."
     )

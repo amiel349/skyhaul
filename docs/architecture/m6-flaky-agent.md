@@ -40,7 +40,7 @@ Every node can also go to `report`, when the time, the budget or the usage limit
 |---|---|---|
 | `pick` | code | The oldest entry the agent has not dealt with (below). A manual run can name any entry. |
 | `reproduce` | code | Runs the unchanged test until it has failed 3 times: at most 30 runs alone, then at most 60 under load. Keeps the first error of each failure. |
-| `diagnose` | Claude, read-only | Answers with a fixed schema: `test`, `product`, `infrastructure` or `unknown`, the cause, and the observations it rests on. A cited observation that does not exist makes the answer `unknown`. |
+| `diagnose` | Claude, read-only | Answers with a fixed schema: `test`, `product`, `infrastructure` or `unknown`, the cause, and the observations it rests on. The form takes only the ids of this run's observations. An answer that cites none, or one that does not exist, becomes `unknown`, and the report shows both what was refused and why. |
 | `fix` | Claude, may edit | Changes the test or its page objects. |
 | `guard` | code | Checks the diff without running it (below). A refusal goes back as text and uses up an attempt. |
 | `check` | code | `mypy`, the boundary tests and 10 runs in the mode that failed, all in the test container. |

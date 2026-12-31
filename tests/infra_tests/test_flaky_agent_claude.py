@@ -458,6 +458,18 @@ def test_text_that_may_still_hold_a_credential_is_withheld() -> None:
     assert WITHHELD in seen.prompts[0]
 
 
+def test_a_diagnosis_can_cite_only_what_was_seen() -> None:
+    seen = Prompts(_result())
+    evidence = Evidence("t", "load", 3, (Observation("R1", "a"), Observation("R2", "b")), ())
+
+    _ended(seen.ask).diagnose(evidence, LIMITS)
+
+    output = seen.options[0].output_format
+    assert output is not None
+    cited = output["schema"]["properties"]["observations"]
+    assert (cited["items"], cited["minItems"]) == ({"enum": ["R1", "R2"]}, 1)
+
+
 def test_each_session_is_shown_what_its_question_needs() -> None:
     seen = Prompts(_result(structured_output={"must_fix": [], "opinions": []}))
     model = _ended(seen.ask)
