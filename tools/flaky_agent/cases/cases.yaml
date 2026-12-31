@@ -62,7 +62,8 @@
 
 # Added on 2026-12-31, after three live runs of shared_toast in which no fix got as far as the runs.
 # It is not a flaky test, because it fails every time: it shows whether an easy fix gets all the
-# way through. It does not count for going live.
+# way through. It does not count for going live, and it says nothing about the diagnosis: the right
+# test id is in the page and in an example of the e2e-tests skill.
 - name: broken_locator
   test: tests/e2e/ui/test_alerts.py::TestAlerts::test_alert_a_drone_raises_reaches_the_open_page_and_the_dispatcher_acknowledges_it
   expected: proven
