@@ -1,10 +1,18 @@
-"""The agent's parts by hand, without a model. Needs the E2E stack (make e2e-up).
+"""The agent, and its parts by hand. Needs the E2E stack (make e2e-up).
 
     make flaky-agent DO=build        build the test container's image
     make flaky-agent DO=reproduce TEST=<id>   run the test until it has failed 3 times
     make flaky-agent DO=prove TEST=<id> MODE=load RUNS_TO_THIRD_FAILURE=12
     make flaky-agent DO=guard        read the uncommitted diff, as the agent's own is read
     make flaky-agent DO=static       mypy and the boundary tests, in the container
+
+With Claude, on the owner's subscription (CLAUDE_CODE_OAUTH_TOKEN). Both use its limits:
+
+    make flaky-agent DO=fix TEST=<id>         work on one test, from the last commit
+    make flaky-agent DO=trial CASE=<name>     the same on a trial case, and compare
+    make flaky-agent DO=cases                 the names of the trial cases
+
+Both write e2e-results/flaky-agent/decision.json. Exit code 1: a mistake in a trial.
 
 What it prints can hold a test's error message: nothing here is for a public log yet.
 """
@@ -15,7 +23,9 @@ import os
 import subprocess
 import sys
 from collections.abc import Mapping
+from typing import TYPE_CHECKING
 
+from tests.infra.artifacts.leak_check import UnsafeArtifact
 from tests.infra.policy.quarantine import QuarantineError, load_quarantine
 from tools.e2e_stack import ROOT, StackError
 from tools.flaky_agent.guard import DiffError, changes_since, judged, problems_in, ruff_problems
@@ -29,6 +39,9 @@ from tools.flaky_agent.runs import (
     static_problems,
 )
 from tools.flaky_agent.sandbox import Sandbox, SandboxError
+
+if TYPE_CHECKING:
+    from tools.flaky_agent.trial import Case
 
 
 def _guard() -> int:
@@ -78,6 +91,32 @@ def _static(sandbox: Sandbox) -> int:
     return 1 if problem else 0
 
 
+def _fix(sandbox: Sandbox, test: str, case: Case | None) -> int:
+    # Here, because only these actions need LangGraph and the Agent SDK.
+    from tools.flaky_agent.claude import credential_in
+    from tools.flaky_agent.night import DECISION_FILE, redactor_for, work_on, write_decision
+    from tools.flaky_agent.trial import mistakes
+
+    if not credential_in():
+        print("flaky-agent: set CLAUDE_CODE_OAUTH_TOKEN, and no API key", file=sys.stderr)
+        return 2
+    redactor = redactor_for(sandbox.settings())
+    decision = work_on(test, sandbox, redactor, case=case)
+    write_decision(decision, redactor)
+    # On CI this log is public: what the model wrote is in the file only.
+    print(
+        f"{decision.outcome}: {decision.attempts} attempts, {decision.cost_usd:.2f} USD at API "
+        f"prices. See {DECISION_FILE.relative_to(ROOT)}"
+    )
+    if case is None:
+        return 0
+    found = mistakes(case, decision)
+    for mistake in found:
+        print(f"mistake: {mistake}")
+    print(f"for a person to compare: {case.scenario}")
+    return 1 if found else 0
+
+
 def main(env: Mapping[str, str]) -> int:
     action, test = env.get("DO", ""), env.get("TEST", "")
     sandbox = Sandbox()
@@ -94,12 +133,25 @@ def main(env: Mapping[str, str]) -> int:
                 return _reproduce(sandbox, test)
             case "prove":
                 return _prove(sandbox, test, env)
+            case "fix":
+                return _fix(sandbox, test, None)
+            case "trial" | "cases":
+                from tools.flaky_agent.trial import load_cases
+
+                cases = load_cases()
+                if action == "cases":
+                    print("\n".join(cases))
+                    return 0
+                case = cases[env["CASE"]]
+                return _fix(sandbox, case.test, case)
         print(__doc__, file=sys.stderr)
         return 2
     except KeyError as error:
-        print(f"flaky-agent: set {error.args[0]}", file=sys.stderr)
+        print(f"flaky-agent: set {error.args[0]}, or it is not known", file=sys.stderr)
     except (StackError, SandboxError, RunError, DiffError, QuarantineError, ValueError) as error:
         print(f"flaky-agent: {error}", file=sys.stderr)
+    except UnsafeArtifact:
+        print("flaky-agent: the decision may hold a credential, so it was not written")
     except subprocess.TimeoutExpired:
         print("flaky-agent: Docker did not answer in time", file=sys.stderr)
     return 2

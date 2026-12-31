@@ -1,0 +1,86 @@
+diff --git a/services/api/src/skyhaul_api/__init__.py b/services/api/src/skyhaul_api/__init__.py
+index 2397d8c..3c82d96 100644
+--- a/services/api/src/skyhaul_api/__init__.py
++++ b/services/api/src/skyhaul_api/__init__.py
+@@ -19,7 +19,7 @@ from skyhaul_api.auth.guard import init_guard
+ from skyhaul_api.cli import init_cli
+ from skyhaul_api.clock import CLOCK_KEY
+ from skyhaul_api.commands import routes as command_routes
+-from skyhaul_api.commands.publisher import CommandPublisher, broker_connect
++from skyhaul_api.commands.publisher import CommandPublisher, PublisherPool, broker_connect
+ from skyhaul_api.config import MAX_BODY_BYTES, Config, load_config
+ from skyhaul_api.database import SESSIONS_KEY, init_database
+ from skyhaul_api.drones import routes as drone_routes
+@@ -44,7 +44,7 @@ REDIS_TIMEOUT_S = 2
+ 
+ def create_app(
+     config: Config | None = None,
+-    publisher: CommandPublisher | None = None,
++    publisher: CommandPublisher | PublisherPool | None = None,
+     sandbox_control: ControlClient | None = None,
+     clock: Clock | None = None,
+ ) -> Flask:
+@@ -77,7 +77,7 @@ def create_app(
+     health.register_readiness_check(app, "db", health.database_check(engine))
+     health.register_readiness_check(app, "redis", health.redis_check(redis_client))
+     if publisher is None:
+-        publisher = CommandPublisher(
++        publisher = PublisherPool(
+             broker_connect(
+                 config.rabbitmq_host,
+                 config.rabbitmq_port,
+diff --git a/services/api/src/skyhaul_api/commands/publisher.py b/services/api/src/skyhaul_api/commands/publisher.py
+index 547a4ca..21b00f2 100644
+--- a/services/api/src/skyhaul_api/commands/publisher.py
++++ b/services/api/src/skyhaul_api/commands/publisher.py
+@@ -21,6 +21,7 @@ The queue is bounded (1,000): when it is full, ``submit`` raises ``PublisherFull
+ from __future__ import annotations
+ 
+ import contextlib
++import itertools
+ import logging
+ import queue
+ import threading
+@@ -301,3 +302,28 @@ class CommandPublisher:
+ 
+ def _extra(item: Outgoing) -> dict[str, str]:
+     return {"correlation_id": str(item.message.correlation_id), "msg_id": item.message.msg_id}
++
++
++class PublisherPool:
++    """Several publishers with a connection each, so that one slow confirm does not hold up the
++    commands behind it. Takes the place of one ``CommandPublisher``."""
++
++    def __init__(self, connect: Connect, size: int = 3) -> None:
++        self._publishers = [CommandPublisher(connect) for _ in range(size)]
++        self._turns = itertools.cycle(self._publishers)
++        self.deadline_s = DEADLINE_S
++
++    def start(self) -> None:
++        for publisher in self._publishers:
++            publisher.start()
++
++    def stop(self, timeout_s: float = 5.0) -> None:
++        for publisher in self._publishers:
++            publisher.stop(timeout_s)
++
++    @property
++    def connected(self) -> bool:
++        return all(publisher.connected for publisher in self._publishers)
++
++    def submit(self, message: Message[BaseModel], body: bytes) -> Future[Outcome]:
++        return next(self._turns).submit(message, body)
+diff --git a/services/api/src/skyhaul_api/commands/service.py b/services/api/src/skyhaul_api/commands/service.py
+index e41c130..5ac64ab 100644
+--- a/services/api/src/skyhaul_api/commands/service.py
++++ b/services/api/src/skyhaul_api/commands/service.py
+@@ -154,8 +154,7 @@ def publish(publisher: CommandPublisher, message: Message[BaseModel], body: byte
+ def publish_all(
+     publisher: CommandPublisher, items: Sequence[tuple[Message[BaseModel], bytes]]
+ ) -> list[Outcome]:
+-    """Hand every message to the publisher first, then wait: the messages are pipelined in
+-    order (the publisher thread sends its queue in FIFO order)."""
++    """Hand every message to the publishers first, then wait: the messages are pipelined."""
+     futures: list[Future[Outcome] | None] = []
+     for message, body in items:
+         try:

@@ -28,6 +28,7 @@ from tools.flaky_agent.model import (
     Attempt,
     BudgetSpentError,
     Cause,
+    CredentialRefusedError,
     Diagnosis,
     Evidence,
     Limits,
@@ -36,6 +37,7 @@ from tools.flaky_agent.model import (
     Opinion,
     Reply,
     Review,
+    SessionStoppedError,
     UsageLimitReachedError,
     grounded,
 )
@@ -72,10 +74,13 @@ class Outcome(StrEnum):
     BUDGET_SPENT = "budget_spent"
     TIME_SPENT = "time_spent"
     USAGE_LIMIT = "usage_limit"
+    SESSION_FAILED = "session_failed"
     RUNS_BROKEN = "runs_broken"
 
 
-MAY_REPEAT: Final = frozenset({Outcome.NOT_REPRODUCED, Outcome.USAGE_LIMIT, Outcome.RUNS_BROKEN})
+MAY_REPEAT: Final = frozenset(
+    {Outcome.NOT_REPRODUCED, Outcome.USAGE_LIMIT, Outcome.SESSION_FAILED, Outcome.RUNS_BROKEN}
+)
 """Says nothing final about the test: another night may try again."""
 
 _OF_CAUSE: Final = {
@@ -114,7 +119,7 @@ class Tools:
 
 @dataclass(frozen=True)
 class Shown:
-    """A changed assertion or locator of the final diff, and what the reviewer said of it.
+    """What changed in one function in the final diff, and what the reviewer said of it.
     ``None``: it was changed after the review, or the reviewer left it out."""
 
     item: Judged
@@ -280,15 +285,14 @@ class _Nodes:
                 return node(state)
             except TimeSpentError:
                 return {"outcome": Outcome.TIME_SPENT, "detail": f"the time ran out in {name}"}
-            except BudgetSpentError as spent:
-                cost = state.get("cost_usd", 0.0) + spent.cost_usd
-                detail = f"the budget ran out in {name}"
-                return {"outcome": Outcome.BUDGET_SPENT, "detail": detail, "cost_usd": cost}
-            except UsageLimitReachedError:
-                detail = f"the subscription's usage limit was reached in {name}"
-                return {"outcome": Outcome.USAGE_LIMIT, "detail": detail}
+            except SessionStoppedError as stopped:
+                outcome, reason = _of_stop(stopped)
+                cost = state.get("cost_usd", 0.0) + stopped.cost_usd
+                return {"outcome": outcome, "detail": f"{reason} in {name}", "cost_usd": cost}
             except RunError as broken:
                 return {"outcome": Outcome.RUNS_BROKEN, "detail": str(broken)}
+            except CredentialRefusedError:
+                raise
             except Exception as error:
                 # Docker, git, or a mistake in this code. An error's text can quote anything, so
                 # only its kind and place are kept.
@@ -323,7 +327,7 @@ class _Nodes:
         seconds = self._in_time()
         left = self.tools.budget_usd - state.get("cost_usd", 0.0)
         if left <= 0:
-            raise BudgetSpentError(0.0)
+            raise BudgetSpentError
         return Limits(left, seconds)
 
     def _held_or_failed(self, state: State, problem: str | None) -> dict[str, Any]:
@@ -334,6 +338,15 @@ class _Nodes:
         if state["attempt"] >= ATTEMPTS:
             update |= {"outcome": Outcome.ATTEMPTS_SPENT, "detail": problem[:MAX_PROBLEM]}
         return update
+
+
+def _of_stop(stopped: SessionStoppedError) -> tuple[Outcome, str]:
+    match stopped:
+        case BudgetSpentError():
+            return Outcome.BUDGET_SPENT, "the budget ran out"
+        case UsageLimitReachedError():
+            return Outcome.USAGE_LIMIT, "the subscription's usage limit was reached"
+    return Outcome.SESSION_FAILED, f"a session gave no answer ({stopped})"
 
 
 # -- edges -------------------------------------------------------------------------------------

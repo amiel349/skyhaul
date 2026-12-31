@@ -74,6 +74,7 @@ e2e = [
 # container does without: only e2e is installed there.
 flaky-agent = [
     { include-group = "e2e" },
+    "claude-agent-sdk>=0.2.200",
     "langgraph>=1.2",
 ]
 # All that the quarantine bot's job with a write token installs (tools/quarantine_bot/

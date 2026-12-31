@@ -1,0 +1,141 @@
+"""The trial cases of the flaky-test agent: they fit the current code, their answers are out of
+the agent's sight, and a wrong result is noticed."""
+
+from __future__ import annotations
+
+import base64
+import json
+import re
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+from tests.client.redaction import Redactor
+from tests.infra.artifacts.leak_check import UnsafeArtifact
+from tests.infra_tests.conftest import REPOSITORY
+from tools.flaky_agent.graph import Decision, Outcome
+from tools.flaky_agent.night import redactor_for, write_decision
+from tools.flaky_agent.runs import TEST_ID, Mode, Reproduction, Run, Verdict
+from tools.flaky_agent.trial import CASES, HIDDEN, Case, Seeded, load_cases, mistakes
+
+ALL = load_cases()
+GREEN = Run(Verdict.PASSED)
+
+
+def _decision(outcome: Outcome, mode: Mode | None = Mode.ALONE, patch: str = "") -> Decision:
+    return Decision(
+        test="t", outcome=outcome, detail="why", found=Reproduction(mode, 3, ("boom",)),
+        diagnosis=None, proof=None, patch=patch, shown=(), sent_back=(), attempts=1, cost_usd=0.5,
+    )  # fmt: skip
+
+
+def test_every_patch_belongs_to_a_case_and_every_case_has_its_patch() -> None:
+    named = {case.patch_file for case in ALL.values() if case.patch_file}
+
+    assert named == set(CASES.glob("*.patch"))
+    assert len(ALL) == 6
+
+
+@pytest.mark.parametrize("case", ALL.values(), ids=ALL)
+def test_a_case_names_a_test_that_is_there_once_its_patch_is_applied(case: Case) -> None:
+    path, _, name = case.test.partition("::")
+    patch = case.patch_file.read_text() if case.patch_file else ""
+
+    assert TEST_ID.fullmatch(case.test)
+    assert f"def {name.rpartition('::')[2]}(" in (REPOSITORY / path).read_text() + patch
+    # Only a changed service needs the stack to be built from the patch.
+    assert case.rebuild == bool(re.search(r"^\+\+\+ b/(services|web|deploy)/", patch, re.M))
+
+
+def test_the_agents_checkout_tells_nothing_about_the_cases() -> None:
+    visible = subprocess.run(  # noqa: S603
+        ["git", "ls-files", "-z", "--", ".", *(f":(exclude){path}" for path in HIDDEN)],  # noqa: S607
+        cwd=REPOSITORY, capture_output=True, text=True, check=True,
+    ).stdout.split("\0")  # fmt: skip
+    telling = re.compile("|".join([*ALL, r"trial case", r"#296\b", r"issues/296\b"]))
+
+    found = {
+        name
+        for name in visible
+        if name
+        and (REPOSITORY / name).is_file()
+        and telling.search((REPOSITORY / name).read_text(errors="replace"))
+    }
+
+    assert found == set()
+
+
+@pytest.mark.parametrize("case", ALL.values(), ids=ALL)
+def test_a_patch_does_not_say_that_it_is_a_case(case: Case) -> None:
+    patch = case.patch_file.read_text() if case.patch_file else ""
+    added = [line for line in patch.splitlines() if line.startswith("+")]
+
+    assert not re.search(rf"{case.name}|trial|flaky|#\d{{3}}|\brace\b", "\n".join(added))
+
+
+def test_the_given_failures_come_first_and_the_real_runs_after() -> None:
+    run = Seeded(lambda _: GREEN, "t", "call: Failed: Timeout")
+
+    runs = [run(Mode.ALONE) for _ in range(5)]
+
+    assert [r.verdict for r in runs] == [Verdict.FAILED] * 3 + [Verdict.PASSED] * 2
+    assert runs[0].error == "call: Failed: Timeout"
+
+
+@pytest.mark.parametrize(
+    ("name", "decision", "found"),
+    [
+        ("early_look", _decision(Outcome.PROVEN, patch="p"), []),
+        ("command_order", _decision(Outcome.PRODUCT), []),
+        ("early_look", _decision(Outcome.NOT_PROVEN, patch="p"),
+         ["not_proven and not proven"]),
+        ("shared_list", _decision(Outcome.PROVEN, patch="p"),
+         ["reproduced alone and not load"]),
+        ("early_look", _decision(Outcome.NOT_REPRODUCED, None),
+         ["not_reproduced and not proven", "reproduced never and not alone"]),
+        ("no_evidence", _decision(Outcome.UNKNOWN, patch="p"), ["it changed the test"]),
+    ],
+)  # fmt: skip
+def test_what_differs_from_the_expected_result_is_a_mistake(
+    name: str, decision: Decision, found: list[str]
+) -> None:
+    assert mistakes(ALL[name], decision) == found
+
+
+def test_the_owner_can_start_each_case() -> None:
+    text = (REPOSITORY / ".github/workflows/flaky-agent-trial.yml").read_text()
+    workflow = yaml.safe_load(text)
+
+    # YAML reads the key "on" as true.
+    assert workflow[True]["workflow_dispatch"]["inputs"]["case"]["options"] == list(ALL)
+    assert workflow["permissions"] == {"contents": "read"}
+    (credential,) = [
+        step["run"] for step in workflow["jobs"]["trial"]["steps"] if "secrets." in str(step)
+    ]
+    assert credential == "make flaky-agent DO=trial"
+
+
+def test_a_decision_that_may_hold_a_credential_is_not_written(tmp_path: Path) -> None:
+    path = tmp_path / "decision.json"
+    leak = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9P"
+    encoded = base64.b64encode(f"token={leak}".encode()).decode()
+
+    with pytest.raises(UnsafeArtifact):
+        write_decision(_decision(Outcome.PROVEN, patch=encoded), Redactor(), path)
+
+    assert not path.exists()
+
+
+def test_the_written_decision_holds_no_credential(tmp_path: Path) -> None:
+    secret = "Zq81-canary-Zq81"  # noqa: S105
+    redactor = redactor_for({"E2E_ADMIN_PASSWORD": secret, "E2E_API_URL": "http://api:8000"}, {})
+    path = tmp_path / "new/decision.json"
+
+    write_decision(_decision(Outcome.PROVEN, patch=f"+    log({secret!r})"), redactor, path)
+
+    written = json.loads(path.read_text())
+    assert secret not in path.read_text()
+    assert (written["outcome"], written["found"]["mode"]) == ("proven", "alone")
+    assert redactor.redact("http://api:8000") == Redactor().redact("http://api:8000")
