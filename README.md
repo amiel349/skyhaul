@@ -117,7 +117,7 @@ flowchart LR
 - **Code decides, not the model.** A static guard refuses sleeps, skips, retries, longer timeouts and removed tests. A proof is 20 to 89 green runs in a row, more for a test that fails rarely.
 - **GitHub Actions** runs it in three jobs. The one with the Claude credential cannot write to the repository. What the model wrote runs in a container with no internet and no credential. A person merges.
 
-**Where it stands:** built, and off at night until it passes six trial cases. In its first live runs it has found causes, and it has not proven a fix yet. Results and design: [`m6-flaky-agent.md`](docs/architecture/m6-flaky-agent.md#live-runs).
+**Where it stands:** built, and off at night until it meets the bar in its design note. In its first live runs it has found causes, and it has not proven a fix yet. Results and design: [`m6-flaky-agent.md`](docs/architecture/m6-flaky-agent.md#live-runs).
 
 ## How it's built
 
