@@ -117,6 +117,10 @@ class Sandbox:
         self._root = root
         self._env = clean_environment(os.environ)
 
+    def settings(self) -> dict[str, str]:
+        """What a run with the stack is given."""
+        return self._stack.settings()
+
     def build(self) -> None:
         """Only from a checkout that no model has changed yet."""
         self._docker("build", "--quiet", "-f", DOCKERFILE, "-t", IMAGE, ".", timeout=900)
@@ -149,7 +153,7 @@ class Sandbox:
         with_stack: bool = True,
     ) -> Finished:
         """Runs ``command`` in a new container, on the tracked files of ``checkout``."""
-        settings = self._stack.settings() if with_stack else {}
+        settings = self.settings() if with_stack else {}
         name = f"{NETWORK}-{uuid.uuid4().hex[:12]}"
         with tempfile.TemporaryDirectory(prefix="skyhaul-flaky-") as directory:
             copy_checkout(checkout or self._root, Path(directory))
