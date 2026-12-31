@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from tools.flaky_agent.claude import LIMITS_OF_A_FIX
 from tools.flaky_agent.guard import (
     Change,
     Judged,
@@ -385,3 +386,51 @@ def test_a_diff_that_does_not_pass_ruff_is_refused(checkout: Path) -> None:
     problems = ruff_problems(checkout, [TEST_PATH])
 
     assert [text.partition(":")[0] for text in problems] == ["ruff check", "ruff format"]
+
+
+# --- what the sessions are told of it ---------------------------------------------------------
+
+ASSERTS = "        assert drone.id\n"
+
+
+@pytest.mark.parametrize(
+    ("words", "change"),
+    [
+        ("No xdist_group", _test('    @pytest.mark.parametrize("kind", KINDS)',
+         '    @pytest.mark.xdist_group("a")\n    @pytest.mark.parametrize("kind", KINDS)')),
+        ("arguments of a test", _test("kind: str)", "kind: str, page)")),
+        ("lists a parametrize uses", _test('["LOW", "HIGH"]', '["LOW"]')),
+        ("No new class", _page("class FleetPageLocators:",
+         "class Row:\n    pass\n\n\nclass FleetPageLocators:")),
+        ("longer or shorter", _test("timeout=5", "timeout=1")),
+        ("No new while", _test(ASSERTS,
+         f"        while not drone.id:\n            pass\n{ASSERTS}")),
+        ("under a new if", _test(ASSERTS, "        if drone:\n            assert drone.id\n")),
+        ("no new return", _test(ASSERTS, f"{ASSERTS}        return\n")),
+        ("route, evaluate", _test(ASSERTS, f"        page.evaluate('1')\n{ASSERTS}")),
+        ("New imports only from", _test("import re\n", "import re\nimport random\n")),
+        ("Attributes are set on self only", _test(ASSERTS, f"        page.name = 1\n{ASSERTS}")),
+        ("silences a check", _test(ASSERTS, "        assert drone.id  # noqa: S101\n")),
+    ],
+)  # fmt: skip
+def test_the_sessions_are_told_of_what_is_refused(words: str, change: Change) -> None:
+    assert words in " ".join(LIMITS_OF_A_FIX.split())
+    assert problems_in([change])
+
+
+@pytest.mark.parametrize(
+    ("words", "change"),
+    [
+        ("a new method or @property", _page("    @property\n    def toast",
+         "    def bell(self) -> Locator:\n"
+         '        return self._page.get_by_test_id("bell")\n\n    @property\n    def toast')),
+        ("a plain helper function", _test('KINDS = ["LOW", "HIGH"]', 'KINDS = ["LOW", "HIGH"]\n\n\n'
+         "def _low(text: str) -> str:\n    return text.lower()")),
+        ("datetime", _test("import re\n", "import re\nfrom datetime import datetime\n")),
+        ("tests.client", _test("from tests.e2e",
+         "from tests.client.waits import wait_until\nfrom tests.e2e")),
+    ],
+)  # fmt: skip
+def test_the_sessions_are_told_of_what_is_allowed(words: str, change: Change) -> None:
+    assert words in " ".join(LIMITS_OF_A_FIX.split())
+    assert problems_in([change]) == []

@@ -92,6 +92,7 @@ class Attempt:
     """An earlier try that did not hold."""
 
     explanation: str
+    plan: str
     patch: str
     problem: str
 

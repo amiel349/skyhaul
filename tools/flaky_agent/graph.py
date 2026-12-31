@@ -60,7 +60,6 @@ TIME_LIMIT_S: Final = 300 * 60.0
 """No new run or session starts after it. The job's own limit is 30 minutes later."""
 MAX_STEPS: Final = 40
 """More than the longest way through: 3 attempts with a review each, and the proof."""
-MAX_PROBLEM: Final = 4000
 
 
 _OF_CAUSE: Final = {
@@ -325,12 +324,14 @@ class _Nodes:
     def _held_or_failed(self, state: State, problem: str | None) -> dict[str, Any]:
         if problem is None:
             return {"problem": None}
-        attempt = Attempt(state["diagnosis"].explanation, state["patch"], problem[:MAX_PROBLEM])
+        # Whole: whoever shows it redacts it before it is cut.
+        tried = state["diagnosis"]
+        attempt = Attempt(tried.explanation, tried.plan, state["patch"], problem)
         update = {"problem": problem, "failed": (*state.get("failed", ()), attempt)}
         # Before the next diagnosis, which reads the checkout and is told that this was undone.
         self.tools.checkout.reset()
         if state["attempt"] >= ATTEMPTS:
-            update |= {"outcome": Outcome.ATTEMPTS_SPENT, "detail": problem[:MAX_PROBLEM]}
+            update |= {"outcome": Outcome.ATTEMPTS_SPENT, "detail": problem}
         return update
 
 

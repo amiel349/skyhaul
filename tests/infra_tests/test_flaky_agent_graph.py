@@ -77,6 +77,7 @@ class ScriptedModel:
         self.must_fix.append(tuple(must_fix))
         if self.checkout and not (must_fix and self.ignores_the_review):
             self.checkout.edits += 1
+            self.checkout.edited = True
         return self._answer("fix", self.fixes, limits)
 
     def review(
@@ -102,6 +103,7 @@ class ScriptedCheckout:
     edits: int = 0
     resets: int = 0
     untouched: bool = False
+    edited: bool = False
 
     def problems(self) -> list[str]:
         return self.refusals.pop(0) if len(self.refusals) > 1 else self.refusals[0]
@@ -114,6 +116,7 @@ class ScriptedCheckout:
 
     def reset(self) -> None:
         self.resets += 1
+        self.edited = False
 
 
 @dataclass
@@ -297,15 +300,15 @@ def test_the_model_is_told_of_every_failed_attempt_and_how_the_test_failed() -> 
 def test_a_failed_attempt_is_undone_before_the_next_diagnosis() -> None:
     class Watching(ScriptedModel):
         def diagnose(self, evidence: Evidence, limits: Limits) -> Reply[Diagnosis]:
-            resets.append(night.checkout.resets)
+            seen.append(night.checkout.edited)
             return super().diagnose(evidence, limits)
 
-    resets: list[int] = []
+    seen: list[bool] = []
     night = Night(model=Watching(), checkout=ScriptedCheckout(refusals=[["it adds a sleep"], []]))
 
     night.pass_by()
 
-    assert resets == [0, 1]
+    assert seen == [False, False]
 
 
 def test_an_attempt_that_changed_nothing_says_why() -> None:

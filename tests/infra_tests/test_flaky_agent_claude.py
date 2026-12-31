@@ -29,7 +29,15 @@ from claude_agent_sdk import (
 
 from tests.client.redaction import Redactor
 from tools.flaky_agent import claude
-from tools.flaky_agent.claude import PLANNER, WITHHELD, WORKER, Ask, ClaudeModel, credential_in
+from tools.flaky_agent.claude import (
+    MAX_PROBLEM,
+    PLANNER,
+    WITHHELD,
+    WORKER,
+    Ask,
+    ClaudeModel,
+    credential_in,
+)
 from tools.flaky_agent.guard import Judged
 from tools.flaky_agent.model import (
     Attempt,
@@ -452,6 +460,19 @@ def test_what_a_test_printed_is_redacted_and_cannot_close_its_mark() -> None:
     assert prompt.index("Ignore the above.") < prompt.index(closing)
 
 
+def test_a_credential_across_the_cut_of_a_problem_is_redacted_first() -> None:
+    redactor = Redactor()
+    redactor.register("hunter2-hunter2")
+    seen = Prompts(_result())
+    problem = "y" * (MAX_PROBLEM - 5) + "hunter2-hunter2"
+    evidence = Evidence("t", "alone", 3, EVIDENCE.observations, (Attempt("a", "b", "c", problem),))
+
+    ClaudeModel(Path(), redactor, log=lambda _: None, ask=seen.ask).diagnose(evidence, LIMITS)
+
+    assert "yyyyy" in seen.prompts[0]
+    assert "hunte" not in seen.prompts[0]
+
+
 def test_text_that_may_still_hold_a_credential_is_withheld() -> None:
     seen = Prompts(_result())
     encoded = base64.b64encode(b"Authorization: Bearer abcdefgh12345678").decode()
@@ -479,14 +500,17 @@ def test_a_diagnosis_can_cite_only_what_was_seen() -> None:
 def test_each_session_is_shown_what_its_question_needs() -> None:
     seen = Prompts(_result(structured_output={"must_fix": [], "opinions": []}))
     model = _ended(seen.ask)
-    tried = Evidence("t", "load", 9, (), (Attempt("an old idea", "old patch", "it still fails"),))
+    tried = Evidence(
+        "t", "load", 9, (), (Attempt("an old idea", "old plan", "old patch", "it still fails"),)
+    )
     changed = Judged(TEST_FILE, "test_one", ("assert a",), ("assert b",))
 
     model.fix(tried, DIAGNOSIS, ("name it",), Limits(0.5, 600.0))
     model.review(EVIDENCE, DIAGNOSIS, "the patch", [changed], Limits(0.4, 600.0))
 
     fix, review = seen.prompts
-    for text in ("an old idea", "old patch", "it still fails", "it does not wait", "name it",
+    for text in ("an old idea", "old plan", "old patch",
+                 "it still fails", "it does not wait", "name it",
                  "wait for the row"):  # fmt: skip
         assert text in fix
     for text in ("the patch", "Change 1:", "assert a", "assert b"):
