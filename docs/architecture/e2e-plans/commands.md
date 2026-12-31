@@ -30,6 +30,12 @@
 
 [test_command_the_drone_never_answers_is_pushed_to_its_sender_as_timed_out](../../../tests/e2e/api/test_commands.py)
 
+## Drone's history of commands
+
+**API · fake drone.** Send ARM and then LAND, each one once the drone has the one before, and read the drone's commands. Both are there, the newest first. This catches a deployed query that loses a command or its order. Two short sends, no wait for a timeout.
+
+[test_drones_history_shows_every_command_newest_first](../../../tests/e2e/api/test_commands.py)
+
 ## One Go to takes a landed drone to its destination
 
 **UI · real simulator.** Launch a landed drone. Submit one point and altitude in the Go to form. Verify the live Go to acknowledgement, then wait for the drone to hover at the point and check the three accepted commands share one correlation ID. Check that the fleet row and the bell both show Arrived for that drone. The route is long enough for an in-flight target report and short enough to bound the wait. This proves the deployed takeoff and travel end with the browser correlating the accepted command, cleared position target and hovering heartbeat.

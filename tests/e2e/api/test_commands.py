@@ -99,6 +99,20 @@ class TestCommandOutcomes:
         assert events.wait_for_command_end(sent).status is CommandStatus.TIMED_OUT
         assert dispatcher.api.commands.get(sent.id).data.status is CommandStatus.TIMED_OUT
 
+    def test_drones_history_shows_every_command_newest_first(self, skyhaul: Skyhaul) -> None:
+        courier = skyhaul.drones.fake()
+        commands = skyhaul.dispatcher.api.drones
+
+        sent = []
+        for command_type in ("ARM", "LAND"):
+            sent.append(commands.send(courier.id, command_type).data)
+            courier.wait_for_command(command_type)
+
+        history = commands.commands(courier.id).data.items
+        assert [command.id for command in history] == sorted(
+            (command.id for command in sent), reverse=True
+        )
+
     @pytest.mark.real_sim
     def test_command_sent_while_the_link_is_lost_is_accepted_and_ends_timed_out(
         self, skyhaul: Skyhaul
