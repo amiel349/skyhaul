@@ -7,7 +7,10 @@ import base64
 import json
 import re
 import subprocess
+from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 import yaml
@@ -15,9 +18,14 @@ import yaml
 from tests.client.redaction import Redactor
 from tests.infra.artifacts.leak_check import UnsafeArtifact
 from tests.infra_tests.conftest import REPOSITORY
-from tools.flaky_agent.graph import Decision, Outcome
+from tools.flaky_agent import __main__ as command
+from tools.flaky_agent.graph import Decision, Shown
+from tools.flaky_agent.guard import Judged
+from tools.flaky_agent.handed import MAX_CHANGES, MAX_PATCH, MAX_TEXT, Outcome, parse
+from tools.flaky_agent.model import CredentialRefusedError, Opinion
 from tools.flaky_agent.night import redactor_for, write_decision
 from tools.flaky_agent.runs import TEST_ID, Mode, Reproduction, Run, Verdict
+from tools.flaky_agent.sandbox import Sandbox
 from tools.flaky_agent.trial import CASES, HIDDEN, Case, Seeded, load_cases, mistakes
 
 ALL = load_cases()
@@ -147,5 +155,91 @@ def test_the_written_decision_holds_no_credential(tmp_path: Path) -> None:
 
     written = json.loads(path.read_text())
     assert secret not in path.read_text()
-    assert (written["outcome"], written["found"]["mode"]) == ("proven", "alone")
+    assert (written["outcome"], written["mode"]) == ("proven", "alone")
     assert redactor.redact("http://api:8000") == Redactor().redact("http://api:8000")
+
+
+# --- what is handed to the job that writes ----------------------------------------------------
+
+
+def _shown(text: str = "x = 1", opinion: Opinion | None = None) -> Shown:
+    return Shown(Judged("tests/e2e/ui/test_a.py", "test_a", (), (text,)), opinion)
+
+
+@pytest.mark.parametrize(
+    "large",
+    [
+        {"patch": "x" * (MAX_PATCH + 1)},
+        {"shown": (_shown(),) * (MAX_CHANGES + 1)},
+        {
+            "shown": (
+                _shown("x = 1\n" * 500, Opinion(number=1, still_proves_the_same=True, why="Yes.")),
+            )
+            * MAX_CHANGES
+        },
+    ],
+    ids=["patch", "changes", "all of it"],
+)
+def test_a_fix_that_does_not_fit_is_reported_and_never_cut(
+    tmp_path: Path, large: dict[str, Any]
+) -> None:
+    decision = replace(_decision(Outcome.PROVEN), **{"patch": "+ x", "shown": (_shown(),), **large})
+
+    write_decision(decision, Redactor(), tmp_path / "decision.json")
+
+    given = parse((tmp_path / "decision.json").read_text())
+    assert (given.outcome, given.patch, given.opinions) == (Outcome.TOO_LARGE, "", ())
+
+
+def test_what_is_written_is_what_the_other_job_reads(tmp_path: Path) -> None:
+    long = "é" * 9000
+    decision = replace(
+        _decision(Outcome.PROVEN),
+        patch="+ x",
+        shown=(_shown(), _shown(opinion=Opinion(number=1, still_proves_the_same=True, why="Yes."))),
+        detail=long,
+        sent_back=(long,),
+    )
+
+    write_decision(decision, Redactor(), tmp_path / "decision.json")
+
+    text = (tmp_path / "decision.json").read_text()
+    given = parse(text)
+    assert text.count("\n") == 1
+    assert (given.outcome, given.patch) == (Outcome.PROVEN, "+ x")
+    assert given.detail.endswith("[cut]")
+    # The change that nobody reviewed is left out: the other job finds it in the patch.
+    assert [opinion.why for opinion in given.opinions] == ["Yes."]
+
+
+def test_a_credential_across_the_cut_is_redacted_before_the_text_is_cut(tmp_path: Path) -> None:
+    secret = "Zq81-canary-Zq81-canary"  # noqa: S105
+    redactor = redactor_for({"E2E_ADMIN_PASSWORD": secret}, {})
+    detail = "a word " * 1000
+    decision = replace(_decision(Outcome.UNKNOWN), detail=detail[: MAX_TEXT - 15] + secret + detail)
+
+    write_decision(decision, redactor, tmp_path / "decision.json")
+
+    assert secret[:8] not in (tmp_path / "decision.json").read_text()
+
+
+@pytest.mark.parametrize(
+    ("broken", "worked"), [(UnsafeArtifact("x"), "yes"), (CredentialRefusedError("x"), "")]
+)
+def test_the_job_that_writes_is_told_of_a_night_that_broke_unless_the_token_was_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, broken: Exception, worked: str
+) -> None:
+    def breaks(*_: Any, **__: Any) -> Decision:
+        raise broken
+
+    outputs = tmp_path / "outputs"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(outputs))
+    monkeypatch.setattr("tools.flaky_agent.claude.credential_in", lambda: True)
+    monkeypatch.setattr("tools.flaky_agent.night.work_on", breaks)
+    sandbox = cast(Sandbox, SimpleNamespace(settings=dict))
+
+    with pytest.raises(type(broken)):
+        command._fix(sandbox, "a test", None)
+
+    # GitHub keeps the last value of a name.
+    assert outputs.read_text().splitlines()[-1] == f"worked={worked}"

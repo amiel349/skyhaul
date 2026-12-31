@@ -14,7 +14,8 @@ from typing import Final
 import yaml
 from pydantic import BaseModel, ConfigDict, TypeAdapter
 
-from tools.flaky_agent.graph import Decision, Outcome
+from tools.flaky_agent.graph import Decision
+from tools.flaky_agent.handed import Outcome
 from tools.flaky_agent.runs import FAILURES_WANTED, Mode, Run, RunOnce, Verdict
 
 CASES: Final = Path(__file__).parent / "cases"
@@ -25,7 +26,7 @@ HIDDEN: Final = (
     "docs/architecture/m6-flaky-agent.md",
     "docs/adr/0029-flaky-test-agent.md",
     "docs/reviews",
-    ".github/workflows/flaky-agent-*.yml",
+    ".github/workflows/flaky-agent*.yml",
 )
 """git pathspecs. Every file that tells of a case or of how the agent is judged."""
 

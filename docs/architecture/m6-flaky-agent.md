@@ -1,6 +1,6 @@
 # M6 · The flaky-test agent
 
-Status: in progress. Built in `tools/flaky_agent/`: the test container, the runner and the guard, usable by hand with `make flaky-agent`, the graph, the Claude sessions and the trial cases. No live run with Claude yet: it waits for the token. Decision: [ADR 0029](../adr/0029-flaky-test-agent.md).
+Status: in progress. Built in `tools/flaky_agent/`: the test container, the runner and the guard, usable by hand with `make flaky-agent`, the graph, the Claude sessions, the trial cases and the workflow. No live run with Claude yet: it waits for the token, and the nightly start is off until the repository variable `FLAKY_AGENT` is `on`. Decision: [ADR 0029](../adr/0029-flaky-test-agent.md).
 
 After the nightly E2E run, an agent takes one quarantined test, finds out why it is flaky, and either opens a pull request with a proven fix or reports what it found. A person merges. It never merges, never pushes to `main` and never changes product code.
 
@@ -48,7 +48,7 @@ Every node can also go to `report`, when the time, the budget or the usage limit
 | `prove` | code | The full number of runs, on the final diff, once a night. |
 | `report` | code | A comment on the test's issue, with the last patch if there is one. Opens an issue if the entry has none. |
 
-**An entry is worked on once.** `pick` skips an entry if, since the entry last changed, `github-actions[bot]` has opened an agent pull request for it (open, merged or closed) or reported on it. Four endings may repeat, for up to 3 nights each and then a report: "not reproduced", which costs no model call, and three that are not about the test: "the usage limit ran out", "a session gave no answer" and "the runs are broken". Comments by anyone else count for nothing: the repository is public. A manual run overrides this.
+**An entry is worked on once.** `pick` skips an entry if, since the entry last changed, `github-actions[bot]` has reported on it, which it does after every night, or has an agent pull request open for it. It knows them by a hash of the entry: in a hidden first line of the comment, and in the branch name. Five endings may repeat, for up to 3 nights each and then a report: "not reproduced", which costs no model call, and four that are not about the test: "the usage limit ran out", "a session gave no answer", "the runs are broken" and "not handed on" (the agent crashed, or its decision was refused). Comments by anyone else count for nothing: the repository is public. A manual run overrides this. A run that waited for another one looks again just before Claude starts.
 
 A diagnosis of `product` is a good result: the test found a race in the product. The agent reports it and leaves the test in quarantine.
 
@@ -96,13 +96,13 @@ A better test name, and the matching line in `e2e-plans/`, are proposed in the p
 
 ## Jobs and trust
 
-`.github/workflows/flaky-agent.yml` starts on `workflow_run`, when a scheduled E2E run of `main` completes, and by hand (a dry run unless unticked). It does not have its own cron time: the nightly run is set for 02:17 UTC and has been starting hours later. It checks out the default branch, never a commit named by the event. One run at a time.
+`.github/workflows/flaky-agent.yml` starts on `workflow_run`, when a scheduled E2E run of `main` completes, and by hand (a dry run unless unticked; the decision is an artifact of the run). The start after the E2E run needs the repository variable `FLAKY_AGENT` to be `on`: that is how the owner switches the agent on and off. It does not have its own cron time: the nightly run is set for 02:17 UTC and has been starting hours later. It checks out the tip of `main` that `pick` found, in all three jobs, never a commit named by the event. One job with Claude at a time, trials included.
 
 | Job | Has | Does |
 |---|---|---|
 | `pick` | Read token | Picks a test, or ends the workflow |
 | `fix` | Read token, Claude credential | Starts the stack, runs the graph, puts out a decision and a patch |
-| `propose` | Write token, no Claude credential | Runs the static guard on the patch again and opens the pull request or comments on the issue. Never imports, collects or runs code from the patch. |
+| `propose` | Write token, no Claude credential | Runs the static guard on the patch again and opens the pull request or comments on the issue. Installs three packages and no test framework. Never imports, collects or runs code from the patch. |
 
 The Claude credential is a secret of a GitHub environment limited to `main`.
 
@@ -112,14 +112,14 @@ The Claude credential is a secret of a GitHub environment limited to `main`.
 - Its network reaches the E2E stack and nothing else, the internet included. The tests expect the stack on `127.0.0.1`, so a small forwarder inside the container keeps those addresses.
 - The image is built from the locked dependencies and `main` before Claude has changed anything. Of what a run writes, only its results file is read, as data with a size limit and a strict schema.
 - The credential is passed in the environment only, never on a command line.
-- Claude has Read, Grep, Glob and, in `fix`, Edit. No shell, no web, no MCP. A hook resolves every path, symlinks included, refuses any outside the checkout, and `.env*` and `.git` inside it, and hands the tool the path that it checked. (The checkout is new, so it holds no results.) A path or pattern with spaces around it or characters that do not print is refused, because the tools trim them. Project settings are not loaded.
+- Claude has Read, Grep, Glob and, in `fix`, Edit. No shell, no web, no MCP. A hook resolves every path, symlinks included, refuses any outside the checkout, and hands the tool the path that it checked. Inside it, `.env*` and `.git` cannot be named, but a search of everything still covers them, so what protects secrets there is that the checkout is new and holds only tracked files. A path or pattern with spaces around it or characters that do not print is refused, because the tools trim them. Project settings are not loaded.
 - Issue text, test output and error messages are data, marked as such in the prompt. If an injection works anyway, the result is still only a diff that passes the guard, in a pull request that a person reads.
 - Evidence comes from the agent's own runs, and from results artifacts under the quarantine bot's trust rules (`tools/quarantine_bot/evidence.py`). Text goes through the redactor and the leak check before it reaches Claude. No traces, screenshots or service logs are sent.
-- The Actions log is public: it gets node names, counts and cost, not the conversation. The patch and all text for GitHub pass the leak check and gitleaks. Model text is escaped, so it cannot mention people or add links.
+- The Actions log is public: it gets node names, counts and cost, not the conversation. The whole decision passes the leak check and gitleaks before it leaves `fix`, and every text passes the leak check again in `propose`. Model text, error messages and code stand in fenced blocks only, so they cannot mention people, add links or forge the hidden line. The list of changes in the pull request is read from the patch by `propose`, and only the reviewer's answers come from the decision. A proven fix that is too large to be shown whole is reported and not cut.
 
 `propose` uses the workflow's own token, like the quarantine bot. So the pull request's CI waits until a person selects **Approve workflows to run**.
 
-This changes one rule in `m4-e2e.md`: a pull request that removes a quarantine entry may now be written by the agent. A person still decides, by merging. `propose` checks that exactly the target's entry is gone. The PR that builds this updates that text and the header of `tests/quarantine.yaml`.
+This changes one rule in `m4-e2e.md`: a pull request that removes a quarantine entry may now be written by the agent. A person still decides, by merging. `propose` checks that exactly the target's entry is gone. `propose` writes in this order: a commit, the branch that points to it, the pull request, the comment. If the pull request cannot be opened, the comment names the branch.
 
 ## Limits and cost
 
@@ -129,19 +129,32 @@ This changes one rule in `m4-e2e.md`: a pull request that removes a quarantine e
 | Attempts | 3, and one proof |
 | Claude use per run | What would cost 3 USD at API prices, tracked across all sessions. Each session also gets what is left as its own cap. The SDK's figure is an estimate and can be passed slightly. |
 | One session | 60 turns and 20 minutes, or the time that is left |
-| Time | The graph stops starting new runs after 300 minutes and reports. The job limit is 330, so GitHub does not kill it before the report. The worst case is about 255: setup 10, reproduce 77, checks 45, proof 101, Claude about 20. |
+| Time | The graph stops starting new runs after 300 minutes and reports. The job limit is 350: setup before the graph, and one session after its limit. So GitHub does not kill it before the report. The worst case is about 255: setup 10, reproduce 77, checks 45, proof 101, Claude about 20. |
 
 At any limit the run ends in a report.
 
 **Credential and model (owner's decision, 2026-12-31).** The current Sonnet model, its ID in config, through the owner's Claude subscription: a token from `claude setup-token`, in the secret `CLAUDE_CODE_OAUTH_TOKEN`. There is no bill per run. What this means:
 
 - A run spends the same usage limits as the owner's own work with Claude. If they run out, the run stops, comments on the issue and may try again, 3 nights at most (above). A token that is refused or expired is another case: the job fails, so it shows red and nobody waits for an agent that stopped working.
-- The token lasts a year and cannot be limited to this workflow, so a leak would expose the whole subscription's usage. This is one more reason for the container and the separate jobs. The answer to a leak is to revoke the token in the owner's Claude account and delete the secret. The owner makes a new one every year, before it ends. PR 5 writes down the exact steps.
+- The token lasts a year and cannot be limited to this workflow, so a leak would expose the whole subscription's usage. This is one more reason for the container and the separate jobs. The answer to a leak is to revoke the token in the owner's Claude account and delete the secret. The owner makes a new one every year, before it ends. The steps are below.
 - The job sets no `ANTHROPIC_API_KEY`, because it would win over the token and be billed.
 
 Estimate, not measured: a test fixed on the first attempt uses what would cost about 1 USD at API prices. An empty night uses nothing. Runner minutes are free for a public repository. PR 4 measures the real use, and how much of the subscription's limit it takes.
 
 An API key works with the same code, if the limits turn out too tight.
+
+### The token
+
+*Set up, once a year:*
+
+1. On GitHub: Settings, Environments, New environment, named `flaky-agent`. Under "Deployment branches and tags", choose "Selected branches and tags" and add `main`. Do this first: if the environment does not exist, the first run creates it without that rule.
+2. On your own computer: `claude setup-token`. Sign in with the account that has the subscription.
+3. Save the token in that environment as the secret `CLAUDE_CODE_OAUTH_TOKEN`. Nowhere else: not in a file, a chat or a repository secret.
+4. Settings, Actions, General: tick "Allow GitHub Actions to create and approve pull requests".
+5. Run the workflow "Flaky-test agent trial" on `main`, one case at a time.
+6. After the trials: Settings, Secrets and variables, Actions, Variables: `FLAKY_AGENT` = `on`.
+
+*If it leaks:* revoke it in the settings of the Claude account, delete the secret, then make a new one. *To stop the agent:* delete the variable `FLAKY_AGENT`.
 
 ## Trial cases
 

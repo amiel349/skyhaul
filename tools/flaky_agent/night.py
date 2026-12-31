@@ -4,13 +4,12 @@ the graph, put together. ``trial`` cases differ only in where they start.
 
 from __future__ import annotations
 
+import json
 import os
 from collections.abc import Callable, Mapping
 from functools import partial
 from pathlib import Path
 from typing import Any, Final
-
-from pydantic import TypeAdapter
 
 from tests.client.redaction import Redactor
 from tests.infra.artifacts.leak_check import LeakCheck
@@ -18,6 +17,15 @@ from tests.infra.policy.quarantine import load_quarantine
 from tools.e2e_stack import ROOT
 from tools.flaky_agent.claude import ClaudeModel
 from tools.flaky_agent.graph import Decision, Tools, run_agent
+from tools.flaky_agent.handed import (
+    MAX_CHANGES,
+    MAX_LENGTH,
+    MAX_PATCH,
+    MAX_TEXT,
+    Handed,
+    Opinion,
+    Outcome,
+)
 from tools.flaky_agent.model import Model
 from tools.flaky_agent.runs import RunOnce, SandboxRuns, static_problems
 from tools.flaky_agent.sandbox import Sandbox
@@ -67,15 +75,78 @@ def redactor_for(
     return redactor
 
 
+def handed(decision: Decision, redactor: Redactor) -> Handed:
+    """The decision without what only the graph needs, cut to the limits of the form. A proven
+    fix is handed over whole or not at all: its reader must see every change."""
+
+    def cut(text: str) -> str:
+        # Redacted first: half a credential is no longer found.
+        text = redactor.redact(text)
+        return text if len(text) <= MAX_TEXT else text[:MAX_TEXT] + " [cut]"
+
+    found, proof = decision.found, decision.proof
+    errors = dict.fromkeys(cut(error) for error in found.errors) if found else {}
+    given = Handed(
+        test=decision.test,
+        outcome=decision.outcome,
+        detail=cut(decision.detail),
+        explanation=cut(decision.diagnosis.explanation) if decision.diagnosis else "",
+        mode=str(found.mode or "") if found else "",
+        runs=found.runs if found else 0,
+        errors=tuple(errors)[:10],
+        green=proof.green if proof else 0,
+        also_failed=tuple(cut(name) for name in sorted(proof.others_failed))[:20] if proof else (),
+        patch="",
+        opinions=(),
+        sent_back=tuple(cut(text) for text in decision.sent_back)[:MAX_CHANGES],
+        attempts=decision.attempts,
+        cost_usd=decision.cost_usd,
+    )
+    if len(decision.patch) > MAX_PATCH or len(decision.shown) > MAX_CHANGES:
+        return _without_the_fix(given)
+    opinions = tuple(
+        Opinion(
+            path=shown.item.path,
+            where=cut(shown.item.where),
+            removed=tuple(cut(text) for text in shown.item.removed),
+            added=tuple(cut(text) for text in shown.item.added),
+            still_proves_the_same=shown.opinion.still_proves_the_same,
+            why=cut(shown.opinion.why),
+        )
+        for shown in decision.shown
+        if shown.opinion
+    )
+    return given.model_copy(update={"patch": decision.patch, "opinions": opinions})
+
+
+def _without_the_fix(given: Handed) -> Handed:
+    proven = given.outcome is Outcome.PROVEN
+    return given.model_copy(
+        update={
+            "outcome": Outcome.TOO_LARGE if proven else given.outcome,
+            "patch": "",
+            "opinions": (),
+            "sent_back": (),
+        }
+    )
+
+
 def write_decision(decision: Decision, redactor: Redactor, path: Path = DECISION_FILE) -> None:
-    """For the job that writes to GitHub. Every text in it is redacted, the patch too: a patch
-    that held a credential no longer applies, and must not. ``UnsafeArtifact`` if something that
-    looks like a credential is left."""
-    plain = TypeAdapter(Decision).dump_python(decision, mode="json")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    content = TypeAdapter(Any).dump_json(_clean(plain, redactor), indent=2)
+    """One line of JSON for the job that writes to GitHub. Every text in it is redacted, the
+    patch too: a patch that held a credential no longer applies, and must not.
+    ``UnsafeArtifact`` if something that looks like a credential is left."""
+    given = handed(decision, redactor)
+    content = _encoded(given, redactor)
+    if len(content) > MAX_LENGTH:
+        content = _encoded(_without_the_fix(given), redactor)
     LeakCheck(redactor).require_clean(content, path.name)
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(content)
+
+
+def _encoded(given: Handed, redactor: Redactor) -> bytes:
+    clean = _clean(given.model_dump(mode="json"), redactor)
+    return json.dumps(clean, ensure_ascii=False).encode() + b"\n"
 
 
 def _clean(value: Any, redactor: Redactor) -> Any:

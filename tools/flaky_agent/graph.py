@@ -16,7 +16,6 @@ import time
 import traceback
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from enum import StrEnum
 from pathlib import Path
 from typing import Any, Final, Protocol, TypedDict
 
@@ -24,6 +23,7 @@ from langgraph.graph import END, START, StateGraph
 from langsmith import tracing_context
 
 from tools.flaky_agent.guard import Judged
+from tools.flaky_agent.handed import Outcome
 from tools.flaky_agent.model import (
     Attempt,
     BudgetSpentError,
@@ -62,26 +62,6 @@ MAX_STEPS: Final = 40
 """More than the longest way through: 3 attempts with a review each, and the proof."""
 MAX_PROBLEM: Final = 4000
 
-
-class Outcome(StrEnum):
-    PROVEN = "proven"
-    NOT_REPRODUCED = "not_reproduced"
-    PRODUCT = "product"
-    INFRASTRUCTURE = "infrastructure"
-    UNKNOWN = "unknown"
-    ATTEMPTS_SPENT = "attempts_spent"
-    NOT_PROVEN = "not_proven"
-    BUDGET_SPENT = "budget_spent"
-    TIME_SPENT = "time_spent"
-    USAGE_LIMIT = "usage_limit"
-    SESSION_FAILED = "session_failed"
-    RUNS_BROKEN = "runs_broken"
-
-
-MAY_REPEAT: Final = frozenset(
-    {Outcome.NOT_REPRODUCED, Outcome.USAGE_LIMIT, Outcome.SESSION_FAILED, Outcome.RUNS_BROKEN}
-)
-"""Says nothing final about the test: another night may try again."""
 
 _OF_CAUSE: Final = {
     Cause.PRODUCT: Outcome.PRODUCT,
