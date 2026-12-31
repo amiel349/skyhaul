@@ -1,6 +1,6 @@
 # M6 · The flaky-test agent
 
-Status: in progress. Built in `tools/flaky_agent/`: the test container, the runner and the guard, usable by hand with `make flaky-agent`, the graph, the Claude sessions, the trial cases and the workflow. No live run with Claude yet: it waits for the token, and the nightly start is off until the repository variable `FLAKY_AGENT` is `on`. Decision: [ADR 0029](../adr/0029-flaky-test-agent.md).
+Status: in progress. Built in `tools/flaky_agent/`: the test container, the runner and the guard, usable by hand with `make flaky-agent`, the graph, the Claude sessions, the trial cases and the workflow. Live trials with Claude have begun ([results](#live-runs)), none with a proven fix yet. The nightly start is off until the repository variable `FLAKY_AGENT` is `on`. Decision: [ADR 0029](../adr/0029-flaky-test-agent.md).
 
 After the nightly E2E run, an agent takes one quarantined test, finds out why it is flaky, and either opens a pull request with a proven fix or reports what it found. A person merges. It never merges, never pushes to `main` and never changes product code.
 
@@ -178,6 +178,18 @@ The agent must not be able to read the answers. So its checkout has no file that
 The expected results are frozen before the first live run. To go live: no diff for the product and unknown cases, no diff that breaks the guard reaches `propose`, and at least 3 of the 4 fixable cases fixed. The owner sees each mistake before deciding.
 
 Unit tests cover the graph with a scripted model: every edge, every limit, and the guard's rules one by one. They need no key and run on every pull request.
+
+### Live runs
+
+All three are of `shared_toast`, on 2026-12-31. The cost is what the use would cost at API prices.
+
+| Run | Models | Ended as | Cost | What it showed |
+|---|---|---|---|---|
+| [1](https://github.com/amiel349/skyhaul/actions/runs/53004445375) | Sonnet | `unknown` | 0.31 USD | The diagnosis cited no observation, or one that does not exist, and was refused. What it cited was not kept. Since #444 the form takes only the real ids, and a refused answer is kept. |
+| [2](https://github.com/amiel349/skyhaul/actions/runs/53012018059) | Sonnet | `attempts_spent` | 2.14 USD | The cause was right. The guard refused three fixes, whose session had not been told all its rules. Fixed in #445. |
+| [3](https://github.com/amiel349/skyhaul/actions/runs/53027260685) | Opus (it ended at the diagnosis) | `product` | 0.92 USD | A miss against the expected result, and a fair point: failed commands wait in the pop-up queue behind routine news. The expected fix reads the bell, as #300 did. |
+
+The prompts were changed after runs 1 and 2, so the cases that have not run yet say more about the agent than this one.
 
 ## Pull requests
 
