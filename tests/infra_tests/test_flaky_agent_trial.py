@@ -54,7 +54,17 @@ def test_the_agents_checkout_tells_nothing_about_the_cases() -> None:
         ["git", "ls-files", "-z", "--", ".", *(f":(exclude){path}" for path in HIDDEN)],  # noqa: S607
         cwd=REPOSITORY, capture_output=True, text=True, check=True,
     ).stdout.split("\0")  # fmt: skip
-    telling = re.compile("|".join([*ALL, r"trial case", r"#296\b", r"issues/296\b"]))
+    telling = re.compile(
+        "|".join(
+            [
+                *ALL,
+                r"trial case",
+                r"#(296|298|300)\b",
+                r"/(issues|pull)/(296|298|300)\b",
+                r"[Ss]hared toast",
+            ]
+        )
+    )
 
     found = {
         name

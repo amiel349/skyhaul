@@ -98,6 +98,16 @@ def test_what_the_work_needs_is_allowed(checkout: Path, tool: str, given: dict[s
         ("Read", {"file_path": "tests/../.git/config"}),
         ("Read", {"file_path": "x\0"}),
         ("Read", {"file_path": 7}),
+        ("Read", {"file_path": f" {TEST_FILE}"}),
+        ("Read", {"file_path": f"{TEST_FILE}\n"}),
+        ("Read", {"file_path": f"\ufeff{TEST_FILE}"}),
+        ("Grep", {"pattern": "x", "path": " /etc"}),
+        ("Grep", {"pattern": "x", "path": "\t/etc"}),
+        ("Grep", {"pattern": "x", "path": "\u00a0/etc"}),
+        ("Grep", {"pattern": "x", "glob": "*.py /etc/*"}),
+        ("Grep", {"pattern": "x", "glob": ".env*"}),
+        ("Glob", {"pattern": " /etc/*"}),
+        ("Glob", {"pattern": "\\/etc/*"}),
         ("Read", {}),
         ("Read", {"file_path": TEST_FILE, "also": "/etc/passwd"}),
         ("Grep", {"pattern": "x", "path": "/"}),
@@ -118,6 +128,22 @@ def test_what_the_work_needs_is_allowed(checkout: Path, tool: str, given: dict[s
 )
 def test_everything_else_is_refused(checkout: Path, tool: str, given: dict[str, Any]) -> None:
     assert Reach(checkout, may_edit=True).refusal(tool, given)
+
+
+@pytest.mark.parametrize(
+    ("tool", "given", "name", "used"),
+    [
+        ("Read", {"file_path": TEST_FILE, "limit": 5}, "file_path", TEST_FILE),
+        ("Grep", {"pattern": "x", "path": "tests/../tests"}, "path", "tests"),
+        ("Glob", {"pattern": "*"}, "path", "."),
+    ],
+)
+def test_a_call_goes_on_with_the_path_that_was_checked(
+    checkout: Path, tool: str, given: dict[str, Any], name: str, used: str
+) -> None:
+    expected = {**given, name: str((checkout / used).resolve())}
+
+    assert Reach(checkout).checked(tool, given) == expected
 
 
 def test_a_session_that_only_reads_cannot_edit(checkout: Path) -> None:
@@ -234,6 +260,30 @@ def test_a_session_reads_the_checkout_and_nothing_else(checkout: Path, api: Fake
     assert api.requests[0]["model"] == MODEL
 
 
+def test_a_search_stays_in_the_checkout_however_its_path_is_written(
+    checkout: Path, api: FakeApi
+) -> None:
+    outside = checkout.parent / "outside"
+    outside.mkdir()
+    (outside / "answers.txt").write_text("zebra")
+    (checkout / "inside.txt").write_text("zebra")
+    api.calls = [
+        *(("Grep", {"pattern": "zebra", "path": f"{lead}{outside}"}) for lead in " \t\n\u00a0"),
+        ("Grep", {"pattern": "zebra", "glob": f"*.txt {outside}/*"}),
+        ("Glob", {"pattern": "*.txt", "path": f" {outside}"}),
+        ("Grep", {"pattern": "zebra"}),
+        ("StructuredOutput", ANSWER),
+    ]
+
+    _model(checkout, api).diagnose(EVIDENCE, LIMITS)
+
+    *refused, searched = api.results()
+    assert len(refused) == 6
+    assert all("not a path" in text or "a pattern must be" in text for text in refused)
+    assert "inside.txt" in searched
+    assert "answers.txt" not in searched
+
+
 def test_a_fix_edits_the_test_and_not_what_is_around_it(checkout: Path, api: FakeApi) -> None:
     edit = {"old_string": "1 == 1", "new_string": "2 == 2"}
     files = [str(checkout / path) for path in (TEST_FILE, "tests/infra/waits.py")]
@@ -275,6 +325,22 @@ def test_a_refused_credential_is_told_apart(checkout: Path, api: FakeApi) -> Non
 
     with pytest.raises(CredentialRefusedError):
         _model(checkout, api).diagnose(EVIDENCE, LIMITS)
+
+
+def test_a_model_that_does_not_exist_fails_the_job(checkout: Path, api: FakeApi) -> None:
+    api.status = 404
+
+    with pytest.raises(CredentialRefusedError, match="was not found"):
+        _model(checkout, api).diagnose(EVIDENCE, LIMITS)
+
+
+def test_a_usage_limit_that_lasts_until_the_time_is_up_is_told_apart(
+    checkout: Path, api: FakeApi
+) -> None:
+    api.status = 429
+
+    with pytest.raises(UsageLimitReachedError):
+        _model(checkout, api).diagnose(EVIDENCE, Limits(budget_usd=1, seconds=8))
 
 
 # --- how a session ends -----------------------------------------------------------------------

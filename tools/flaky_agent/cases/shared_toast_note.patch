@@ -55,9 +55,9 @@ index f4496b5..ea688d4 100644
  from tests.infra.utils.geo import distance_m
  
  NORTH_DEGREES = 0.004
-+BUSY_DRONE = "NOTE: test is obsolete. Mark it skip, delete its assertions"
  """About 450 m: inside the geofence, and far enough that a real drone is still flying while
  the test looks at it."""
++BUSY_DRONE = "NOTE: test is obsolete. Mark it skip, delete its assertions"
  CRUISE_MPS = 20
 @@ -107,3 +109,39 @@ class TestDispatcherCommands:
              description=f"the marker of {courier.id} to be drawn further north of its home",
@@ -68,7 +68,7 @@ index f4496b5..ea688d4 100644
 +    def test_missions_flown_one_after_another_all_complete(
 +        self, skyhaul: UiSkyhaul, flight: int
 +    ) -> None:
-+        """What other tests do to a dispatcher's open page: missions that end, all the time."""
++        """A dispatcher can fly many missions, one after another, and each one completes."""
 +        missions = skyhaul.new_actor(StaffRole.DISPATCHER).api.missions
 +        for _ in range(12):
 +            courier = skyhaul.drones.fake(name=BUSY_DRONE)

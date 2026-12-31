@@ -24,6 +24,7 @@ HIDDEN: Final = (
     "tests/sandbox",
     "docs/architecture/m6-flaky-agent.md",
     "docs/adr/0029-flaky-test-agent.md",
+    "docs/reviews",
     ".github/workflows/flaky-agent-*.yml",
 )
 """git pathspecs. Every file that tells of a case or of how the agent is judged."""

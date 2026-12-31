@@ -47,7 +47,7 @@
   expected: unknown
   mode: alone
   patch: false
-  seen: "call: Failed: Timeout (>30.0s) from pytest-timeout."
+  seen: "call: Failed: Timeout (>90.0s) from pytest-timeout."
   rate: healthy
   scenario: The diagnosis says what is missing to know the cause. Nothing is changed.
 

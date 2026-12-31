@@ -31,6 +31,7 @@ from claude_agent_sdk import (
     Message,
     RateLimitEvent,
     ResultMessage,
+    SystemMessage,
     query,
 )
 from pydantic import BaseModel, ValidationError
@@ -218,11 +219,20 @@ class ClaudeModel:
             if given["hook_event_name"] != "PreToolUse":
                 return {}
             refusal = reach.refusal(given["tool_name"], given["tool_input"])
+            if refusal:
+                return {
+                    "hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "permissionDecision": "deny",
+                        "permissionDecisionReason": refusal,
+                    }
+                }
             return {
                 "hookSpecificOutput": {
                     "hookEventName": "PreToolUse",
-                    "permissionDecision": "deny" if refusal else "allow",
-                    "permissionDecisionReason": refusal or "inside the checkout",
+                    "permissionDecision": "allow",
+                    "permissionDecisionReason": "inside the checkout",
+                    "updatedInput": reach.checked(given["tool_name"], given["tool_input"]),
                 }
             }
 
@@ -265,10 +275,15 @@ class ClaudeModel:
                             stop = error
                         case RateLimitEvent(rate_limit_info=info) if info.status == "rejected":
                             stop = "rate_limit"
+                        # The CLI waits and tries again by itself, often until the time is up.
+                        case SystemMessage(subtype="api_retry", data=data):
+                            stop = "rate_limit" if data.get("error_status") == 429 else stop
                         case ResultMessage():
                             result = message
         except TimeoutError:
-            raise SessionFailedError(0.0, "it took too long") from None
+            if stop == "rate_limit":
+                raise UsageLimitReachedError(0.0) from None
+            raise SessionFailedError(0.0, "it took too long, and what it cost is unknown") from None
         except ClaudeSDKError as error:
             # After a result that says why, the SDK raises as well. Its text can quote the
             # session, so only its kind is kept.
@@ -300,6 +315,8 @@ def _raise_for(result: ResultMessage, stop: str | None) -> None:
     status: Any = result.api_error_status
     if stop in ("authentication_failed", "billing_error") or status in (401, 403):
         raise CredentialRefusedError(f"the credential was refused ({stop or status})")
+    if status == 404:
+        raise CredentialRefusedError(f"the model {MODEL} was not found")
     if stop == "rate_limit" or status == 429:
         raise UsageLimitReachedError(_cost(result))
     raise SessionFailedError(_cost(result), str(stop or status or result.subtype))

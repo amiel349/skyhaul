@@ -2,6 +2,9 @@
 
 The checkout holds no secret (``workspace``), but the machine it lies on does. So every path is
 resolved, links included, and must end inside the checkout. What is not understood is refused.
+
+The tools read a path in their own way: they trim it, for example. So a call goes on with the
+resolved path that was checked, and never with the one that was asked for.
 """
 
 from __future__ import annotations
@@ -10,7 +13,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, TypeGuard
 
 from tools.flaky_agent.guard import PAGE_OBJECT, TEST_FILE
 
@@ -49,12 +52,19 @@ class Reach:
             return "file_path is missing"
         # Grep's own pattern is a regular expression over contents, not a path.
         pattern = given.get({"Grep": "glob", "Glob": "pattern"}.get(tool, ""))
-        if pattern is not None and _leaves(pattern):
+        if pattern is not None and (not _is_plain(pattern) or _leaves(pattern)):
             return "a pattern must be relative and stay inside the checkout"
         return self._refused_path(named, editing=tool == EDITING) if named is not None else None
 
+    def checked(self, tool: str, given: Mapping[str, Any]) -> dict[str, Any]:
+        """The input of a call that was not refused, with the path as it was checked."""
+        if tool not in _INPUTS:
+            return dict(given)
+        name = "file_path" if tool in ("Read", "Edit") else "path"
+        return {**given, name: str((self.root.resolve() / given.get(name, "")).resolve())}
+
     def _refused_path(self, named: object, *, editing: bool) -> str | None:
-        if not isinstance(named, str) or "\0" in named or named.startswith("~"):
+        if not _is_plain(named) or named.startswith("~"):
             return "not a path"
         root = self.root.resolve()
         try:
@@ -78,8 +88,13 @@ class Reach:
         return None
 
 
-def _leaves(pattern: object) -> bool:
-    if not isinstance(pattern, str) or "\0" in pattern:
-        return True
-    # Also inside braces, where a shell-like glob can hide them: {/etc,x}, {..,x}/y.
-    return ".." in pattern or re.search(r"(?:^|[{,!])[/~]", pattern) is not None
+def _is_plain(text: object) -> TypeGuard[str]:
+    """Nothing that a tool could trim or that a person would not see."""
+    return isinstance(text, str) and text == text.strip() and text.isprintable()
+
+
+def _leaves(pattern: str) -> bool:
+    # Also inside braces, where a shell-like glob can hide them: {/etc,x}, {..,x}/y. Grep takes
+    # several patterns with spaces between them.
+    outside = re.search(r"(?:^|[{,!\s])[/~]", pattern)
+    return outside is not None or any(part in pattern for part in ("..", "\\", ".env", ".git/"))

@@ -40,8 +40,8 @@ class SessionFailedError(SessionStoppedError):
 
 
 class CredentialRefusedError(Exception):
-    """The credential is wrong, ended or was revoked. Not an outcome of the graph: it fails the
-    job, so that a person sees it."""
+    """The credential is wrong, ended or was revoked, or the model does not exist. Not an outcome
+    of the graph: it fails the job, so that a person sees it."""
 
 
 class Cause(StrEnum):
