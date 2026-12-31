@@ -10,6 +10,7 @@ import pytest
 from langsmith import tracing_context
 from langsmith.utils import tracing_is_enabled
 
+from tests.client.redaction import Redactor
 from tools.flaky_agent.graph import (
     ATTEMPTS,
     Decision,
@@ -19,7 +20,7 @@ from tools.flaky_agent.graph import (
     run_agent,
 )
 from tools.flaky_agent.guard import Judged
-from tools.flaky_agent.handed import MAY_REPEAT, Outcome
+from tools.flaky_agent.handed import MAX_TEXT, MAY_REPEAT, Outcome
 from tools.flaky_agent.model import (
     BudgetSpentError,
     Cause,
@@ -33,6 +34,7 @@ from tools.flaky_agent.model import (
     SessionFailedError,
     UsageLimitReachedError,
 )
+from tools.flaky_agent.night import handed
 from tools.flaky_agent.runs import CHECK_RUNS, EXTRA_LOAD_RUNS, MIN_PROOF_RUNS, Mode, Run, Verdict
 
 TEST = "tests/e2e/ui/test_alerts.py::TestAlerts::test_one"
@@ -205,15 +207,22 @@ def test_a_diagnosis_that_rests_on_nothing_seen_is_unknown(cited: tuple[str, ...
     assert decision.outcome is Outcome.UNKNOWN
     assert night.model.calls == ["diagnose"]
     # A person can still see what was refused.
-    assert "surely a sleep" in decision.detail
-    assert all(repr(name) in decision.detail for name in cited)
+    assert decision.diagnosis == made_up
+    assert all(f'"{name}"' in decision.detail for name in cited)
 
 
-def test_a_refused_diagnosis_of_any_length_is_kept_within_the_limit() -> None:
-    longest = Diagnosis(cause=Cause.TEST, explanation="x" * 2000, observations=("y" * 5000,) * 20)
-    night = Night(model=ScriptedModel(diagnoses=[longest]))
+def test_a_credential_in_a_refused_citation_is_redacted_before_the_cut() -> None:
+    credential = "hunter2-hunter2-hunter2"
+    redactor = Redactor()
+    redactor.register(credential)
+    cited = ("y" * (MAX_TEXT - 50) + credential * 5,)
+    made_up = Diagnosis(cause=Cause.TEST, explanation="surely a sleep", observations=cited)
+    decision = Night(model=ScriptedModel(diagnoses=[made_up])).pass_by()
 
-    assert night.pass_by().outcome is Outcome.UNKNOWN
+    given = handed(decision, redactor)
+
+    assert given.detail.endswith("[cut]")
+    assert "hunter2" not in given.detail
 
 
 def test_the_model_is_shown_each_different_error_once() -> None:

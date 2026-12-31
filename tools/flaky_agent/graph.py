@@ -39,7 +39,7 @@ from tools.flaky_agent.model import (
     Review,
     SessionStoppedError,
     UsageLimitReachedError,
-    grounded,
+    refusal,
 )
 from tools.flaky_agent.runs import (
     Mode,
@@ -173,9 +173,11 @@ class _Nodes:
     def diagnose(self, state: State) -> dict[str, Any]:
         evidence = _evidence(state)
         reply = self.tools.model.diagnose(evidence, self._limits(state))
-        diagnosis = grounded(reply.value, evidence)
+        diagnosis = reply.value
         update = {"diagnosis": diagnosis, **_spent(state, reply)}
-        if diagnosis.cause is not Cause.TEST:
+        if refused := refusal(diagnosis, evidence):
+            update |= {"outcome": Outcome.UNKNOWN, "detail": refused}
+        elif diagnosis.cause is not Cause.TEST:
             update |= {"outcome": _OF_CAUSE[diagnosis.cause], "detail": diagnosis.explanation}
         return update
 
