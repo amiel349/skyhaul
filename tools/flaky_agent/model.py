@@ -10,13 +10,14 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Annotated, Protocol
+from typing import Annotated, Any, Final, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from tools.flaky_agent.guard import Judged
 
-Text = Annotated[str, Field(min_length=1, max_length=2000)]
+MAX_TEXT: Final = 2000
+Text = Annotated[str, Field(min_length=1, max_length=MAX_TEXT)]
 
 
 class SessionStoppedError(Exception):
@@ -137,14 +138,24 @@ class Model(Protocol):
     ) -> Reply[Review]: ...  # fmt: skip
 
 
+def diagnosis_schema(evidence: Evidence) -> dict[str, Any]:
+    """The form of a diagnosis, which takes only the ids of this evidence."""
+    schema = Diagnosis.model_json_schema()
+    ids = [observation.id for observation in evidence.observations]
+    schema["properties"]["observations"] |= {"items": {"enum": ids}, "minItems": 1}
+    return schema
+
+
 def grounded(diagnosis: Diagnosis, evidence: Evidence) -> Diagnosis:
-    """The diagnosis, or ``unknown`` if it rests on nothing or on something nobody saw."""
+    """The diagnosis, or ``unknown`` if it rests on nothing or on something nobody saw. What was
+    refused stays in the explanation, or nobody could tell a wrong id from a made-up cause."""
     seen = {observation.id for observation in evidence.observations}
     cited = set(diagnosis.observations)
     if diagnosis.cause is Cause.UNKNOWN or (cited and cited <= seen):
         return diagnosis
-    return Diagnosis(
-        cause=Cause.UNKNOWN,
-        explanation="The diagnosis cited no observation, or one that does not exist.",
-        observations=(),
+    ids = ", ".join(repr(name[:40]) for name in diagnosis.observations) or "nothing"
+    refused = (
+        f"Refused: the diagnosis cited {ids}, and what was seen is {', '.join(sorted(seen))}. "
+        f"It said {diagnosis.cause}: {diagnosis.explanation}"
     )
+    return Diagnosis(cause=Cause.UNKNOWN, explanation=refused[:MAX_TEXT], observations=())

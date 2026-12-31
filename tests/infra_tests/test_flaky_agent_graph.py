@@ -200,8 +200,20 @@ def test_a_diagnosis_that_rests_on_nothing_seen_is_unknown(cited: tuple[str, ...
     made_up = Diagnosis(cause=Cause.TEST, explanation="surely a sleep", observations=cited)
     night = Night(model=ScriptedModel(diagnoses=[made_up]))
 
-    assert night.pass_by().outcome is Outcome.UNKNOWN
+    decision = night.pass_by()
+
+    assert decision.outcome is Outcome.UNKNOWN
     assert night.model.calls == ["diagnose"]
+    # A person can still see what was refused.
+    assert "surely a sleep" in decision.detail
+    assert all(repr(name) in decision.detail for name in cited)
+
+
+def test_a_refused_diagnosis_of_any_length_is_kept_within_the_limit() -> None:
+    longest = Diagnosis(cause=Cause.TEST, explanation="x" * 2000, observations=("y" * 5000,) * 20)
+    night = Night(model=ScriptedModel(diagnoses=[longest]))
+
+    assert night.pass_by().outcome is Outcome.UNKNOWN
 
 
 def test_the_model_is_shown_each_different_error_once() -> None:

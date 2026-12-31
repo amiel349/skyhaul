@@ -49,6 +49,7 @@ from tools.flaky_agent.model import (
     Review,
     SessionFailedError,
     UsageLimitReachedError,
+    diagnosis_schema,
 )
 from tools.flaky_agent.reach import EDITING, READING, Reach
 
@@ -90,7 +91,8 @@ pages, panels and widgets, or in the machine.
 - unknown: the evidence does not settle it. Say what is missing. This is a good answer; a guess \
 is not.
 
-In observations, cite the ids of the observations your answer rests on. In explanation, give \
+In observations, cite the observations your answer rests on, at least one, by id only: "R1", not \
+"Observation R1" and not what it says. In explanation, give \
 the sequence of events that makes the test fail and, for test, what has to change. If earlier \
 attempts are shown, explain what their failure says about the cause.
 """
@@ -132,7 +134,9 @@ class ClaudeModel:
     """More of the session's environment, for a test."""
 
     def diagnose(self, evidence: Evidence, limits: Limits) -> Reply[Diagnosis]:
-        return self._answer(DIAGNOSE, self._shown(evidence), Diagnosis, limits)
+        return self._answer(
+            DIAGNOSE, self._shown(evidence), Diagnosis, limits, diagnosis_schema(evidence)
+        )
 
     def fix(
         self,
@@ -188,9 +192,11 @@ class ClaudeModel:
     # -- the session ---------------------------------------------------------------------------
 
     def _answer[A: BaseModel](
-        self, system: str, prompt: str, form: type[A], limits: Limits
-    ) -> Reply[A]:
-        result = self._session(system, prompt, limits, tools=READING, schema=form)
+        self, system: str, prompt: str, form: type[A], limits: Limits,
+        schema: dict[str, Any] | None = None,
+    ) -> Reply[A]:  # fmt: skip
+        schema = schema or form.model_json_schema()
+        result = self._session(system, prompt, limits, tools=READING, schema=schema)
         try:
             return Reply(form.model_validate(result.structured_output), _cost(result))
         except ValidationError:
@@ -198,7 +204,7 @@ class ClaudeModel:
 
     def _session(
         self, system: str, prompt: str, limits: Limits, *,
-        tools: Sequence[str], schema: type[BaseModel] | None,
+        tools: Sequence[str], schema: dict[str, Any] | None,
     ) -> ResultMessage:  # fmt: skip
         with tempfile.TemporaryDirectory(prefix="skyhaul-flaky-claude-") as home:
             options = self._options(system, limits.budget_usd, tools, schema, Path(home))
@@ -211,7 +217,7 @@ class ClaudeModel:
 
     def _options(
         self, system: str, budget_usd: float, tools: Sequence[str],
-        schema: type[BaseModel] | None, home: Path,
+        schema: dict[str, Any] | None, home: Path,
     ) -> ClaudeAgentOptions:  # fmt: skip
         reach = Reach(self.checkout, may_edit=EDITING in tools)
 
@@ -236,7 +242,7 @@ class ClaudeModel:
                 }
             }
 
-        output = {"type": "json_schema", "schema": schema.model_json_schema()} if schema else None
+        output = {"type": "json_schema", "schema": schema} if schema else None
         return ClaudeAgentOptions(
             model=MODEL,
             system_prompt=system,
