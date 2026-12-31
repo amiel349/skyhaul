@@ -28,7 +28,8 @@ HIDDEN: Final = (
     "docs/reviews",
     ".github/workflows/flaky-agent*.yml",
 )
-"""git pathspecs. Every file that tells of a case or of how the agent is judged."""
+"""git pathspecs. Every file that tells of a case or of how the agent is judged. No run has them, a
+night's neither: they do not help to fix a test."""
 
 
 class Case(BaseModel):

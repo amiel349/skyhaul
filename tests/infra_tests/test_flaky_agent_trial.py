@@ -23,7 +23,7 @@ from tools.flaky_agent.graph import Decision, Shown
 from tools.flaky_agent.guard import Judged
 from tools.flaky_agent.handed import MAX_CHANGES, MAX_PATCH, MAX_TEXT, Outcome, parse
 from tools.flaky_agent.model import CredentialRefusedError, Opinion
-from tools.flaky_agent.night import redactor_for, write_decision
+from tools.flaky_agent.night import redactor_for, work_on, write_decision
 from tools.flaky_agent.runs import TEST_ID, Mode, Reproduction, Run, Verdict
 from tools.flaky_agent.sandbox import Sandbox
 from tools.flaky_agent.trial import CASES, HIDDEN, Case, Seeded, load_cases, mistakes
@@ -221,6 +221,25 @@ def test_a_credential_across_the_cut_is_redacted_before_the_text_is_cut(tmp_path
     write_decision(decision, redactor, tmp_path / "decision.json")
 
     assert secret[:8] not in (tmp_path / "decision.json").read_text()
+
+
+def test_no_run_has_the_files_that_tell_of_the_agent(monkeypatch: pytest.MonkeyPatch) -> None:
+    class StopHereError(Exception):
+        pass
+
+    asked: list[Any] = []
+
+    def start(*_: Any, hidden: Any, **__: Any) -> None:
+        asked.append(hidden)
+        raise StopHereError
+
+    monkeypatch.setattr("tools.flaky_agent.night.workspace", start)
+
+    for case in (None, ALL["shared_toast"]):
+        with pytest.raises(StopHereError):
+            work_on("a test", cast(Sandbox, None), Redactor(), case=case)
+
+    assert asked == [HIDDEN, HIDDEN]
 
 
 @pytest.mark.parametrize(

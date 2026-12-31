@@ -10,7 +10,7 @@ This replaces the first M6 plan (a report-only triage of red runs with Gemini). 
 
 `tests/quarantine.yaml`, both states (`flaky` and `skip`). The [quarantine bot](m4-e2e.md#the-quarantine-bot) fills it and does not change.
 
-The file is empty today, and one test has been proposed for it so far (#298). So most nights end after a few seconds with "nothing to do", at no model cost. So the agent is tested on [trial cases](#trial-cases), and shown on one test that is made flaky on purpose on `main`.
+The file is nearly always empty: one test had been proposed for it before the agent was built (#298). So most nights end after a few seconds with "nothing to do", at no model cost. So the agent is tested on [trial cases](#trial-cases), and shown on one test that is made flaky on purpose on `main`.
 
 ## Flow
 
@@ -171,7 +171,7 @@ Six cases that show whether the agent does the right thing before it runs by its
 
 "Fixed" means proven by the runs, and every changed assertion still proves the case's scenario, which is written down with the expected results. The cases have their own injected failure rate, high enough to reproduce.
 
-The agent must not be able to read the answers. So in a trial its checkout has no file that is about the agent: the cases, its code and tests, its workflows, this document and the ADR. They are removed and not only refused by the path hook, so a search cannot find them either. A unit test checks that the rest of the repository names no case.
+The agent must not be able to read the answers. So its checkout has no file that is about the agent, in a trial or at night: the cases, its code and tests, its workflows, this document and the ADR. They are removed and not only refused by the path hook, so a search cannot find them either. A unit test checks that the rest of the repository names no case.
 
 The expected results are frozen before the first live run. To go live: no diff for the product and unknown cases, no diff that breaks the guard reaches `propose`, and at least 3 of the 4 fixable cases fixed. The owner sees each mistake before deciding.
 
@@ -190,6 +190,6 @@ Unit tests cover the graph with a scripted model: every edge, every limit, and t
 
 ## The show case on `main`
 
-The owner agreed to break one test on purpose. It is an extra test, so no real coverage is lost, and it enters `main` together with its `flaky` entry, so it runs only in the flaky job and never turns `main` red. The product is not touched. What was broken is written in that pull request only, not in the repository, because the agent can read the repository. So the test's name and comments, its line in `e2e-plans/`, the entry's `reason` and the linked issue describe only the symptom, as the quarantine bot would.
+The owner agreed to break one test on purpose. It is an extra test, so no real coverage is lost, and it enters `main` together with its `flaky` entry, so it runs only in the flaky job and never turns `main` red. The product is not touched. What was broken is written in that pull request only, not in the repository, because the agent can read the repository (except the files about itself, this one included). So the test's name and comments, its line in `e2e-plans/`, the entry's `reason` and the linked issue describe only the symptom, as the quarantine bot would.
 
 It must be reproducible: PR 6 is ready when the test fails in 15% to 50% of runs, measured in the container in the mode it is meant to fail in. After the agent's fix is merged and shown, the extra test is removed, because another test already covers what it checks.
