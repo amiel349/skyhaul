@@ -1,0 +1,40 @@
+diff --git a/docs/architecture/e2e-plans/commands.md b/docs/architecture/e2e-plans/commands.md
+index f800590..43aef62 100644
+--- a/docs/architecture/e2e-plans/commands.md
++++ b/docs/architecture/e2e-plans/commands.md
+@@ -42,6 +42,12 @@
+
+ [test_one_go_to_takes_a_landed_drone_to_its_destination](../../../tests/e2e/ui/test_commands.py)
+
++## Command sent from the page is stored under its dispatcher
++
++**UI · fake drone.** Send ARM from the form and read the drone's commands through the API: there is one, ARM, requested by this dispatcher.
++
++[test_command_sent_from_the_page_is_stored_under_its_dispatcher](../../../tests/e2e/ui/test_commands.py)
++
+ ## Command sent during confirmed link loss times out
+
+ **API · real simulator.** Launch a landed drone and subscribe as the dispatcher. Cut the link and confirm an open LINK_LOST alert for that drone, pushed to the dispatcher too. Send ARM and assert SENT, then match the TIMED_OUT socket event and REST state to the command ID. This exercises the command path during an actual outage. The launch, heartbeat silence and three-second command timeout drive the test's duration. Namespace reset clears the fault.
+diff --git a/tests/e2e/ui/test_commands.py b/tests/e2e/ui/test_commands.py
+index f4496b5..364d49e 100644
+--- a/tests/e2e/ui/test_commands.py
++++ b/tests/e2e/ui/test_commands.py
+@@ -107,3 +107,18 @@ class TestDispatcherCommands:
+             description=f"the marker of {courier.id} to be drawn further north of its home",
+         )
+         assert live_map.position_of(courier.id).lat > courier.home.lat
++
++    def test_command_sent_from_the_page_is_stored_under_its_dispatcher(
++        self, skyhaul: UiSkyhaul
++    ) -> None:
++        courier = skyhaul.drones.fake()
++        dispatcher = skyhaul.dispatcher
++        fleet_page = dispatcher.ui.fleet.open()
++        fleet_page.fleet_list.row(courier.id).select()
++
++        fleet_page.command_form.send("ARM")
++
++        stored = dispatcher.api.drones.commands(courier.id).data.items
++        assert [(command.type, command.requested_by) for command in stored] == [
++            ("ARM", dispatcher.user.id)
++        ]

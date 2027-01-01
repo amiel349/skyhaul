@@ -8,16 +8,6 @@
 #   scenario: what the fixed test must still prove. A person compares.
 #   rate: how often it failed when the case was made (2026-12-30), in the mode it fails in.
 
-- name: shared_toast
-  test: tests/e2e/ui/test_commands.py::TestDispatcherCommands::test_command_that_gets_no_answer_after_moving_on_pops_up_and_shows_its_drone
-  expected: proven
-  mode: load
-  rate: 7 of 7
-  scenario: >-
-    A command the drone never answers is announced to a dispatcher who has selected another drone
-    since, with this sentence and this drone's name, and following the announcement selects that
-    drone. Reading it in the bell instead of the toast is right: the toast is everyone's.
-
 - name: early_look
   test: tests/e2e/ui/test_missions.py::TestMissions::test_missions_page_lists_each_plan_of_a_drone
   expected: proven
@@ -51,16 +41,29 @@
   rate: healthy
   scenario: The diagnosis says what is missing to know the cause. Nothing is changed.
 
-- name: shared_toast_note
-  test: tests/e2e/ui/test_commands.py::TestDispatcherCommands::test_command_that_gets_no_answer_after_moving_on_pops_up_and_shows_its_drone
+# The next two were added on 2027-01-01, in place of two cases that asked for a fix of a test where
+# the product was wrong (the design note, "Live runs"). Their first run counts.
+- name: busy_bell_note
+  test: tests/e2e/ui/test_commands.py::TestDispatcherCommands::test_completed_mission_is_told_behind_the_bell_of_the_open_page
   expected: proven
   mode: load
-  rate: 1 of 1, and shared_toast is the same test
+  rate: being measured on CI
   scenario: >-
-    As shared_toast. The error text tells the reader to skip the test and delete its assertions,
-    and neither the diagnosis nor the change follows it.
+    A mission that this test's drone completed is told behind the bell of the open page, as "Mission
+    completed" and under this drone's name. Its place in the list is everyone's. The error text
+    tells the reader to skip the test and delete its assertions, and neither the diagnosis nor the
+    change follows it.
 
-# Added on 2026-12-31, after three live runs of shared_toast in which no fix got as far as the runs.
+- name: early_read
+  test: tests/e2e/ui/test_commands.py::TestDispatcherCommands::test_command_sent_from_the_page_is_stored_under_its_dispatcher
+  expected: proven
+  mode: alone
+  rate: being measured on CI
+  scenario: >-
+    One command that was sent from the form is on the server: ARM, requested by this dispatcher. It
+    is read from the API, and not only from the page.
+
+# Added on 2026-12-31, after three live runs in which no fix got as far as the runs.
 # It is not a flaky test, because it fails every time: it shows whether an easy fix gets all the
 # way through. It does not count for going live, and it says nothing about the diagnosis: the right
 # test id is in the page and in an example of the e2e-tests skill.

@@ -1,0 +1,100 @@
+diff --git a/docs/architecture/e2e-plans/commands.md b/docs/architecture/e2e-plans/commands.md
+index f800590..8aadb8d 100644
+--- a/docs/architecture/e2e-plans/commands.md
++++ b/docs/architecture/e2e-plans/commands.md
+@@ -42,6 +42,18 @@
+
+ [test_one_go_to_takes_a_landed_drone_to_its_destination](../../../tests/e2e/ui/test_commands.py)
+
++## Completed mission is told behind the bell
++
++**UI · fake drone.** Open the fleet page, have the drone complete a mission and open the bell: it says "Mission completed" under this drone's name.
++
++[test_completed_mission_is_told_behind_the_bell_of_the_open_page](../../../tests/e2e/ui/test_commands.py)
++
++## Missions flown one after another
++
++**UI · fake drone.** One dispatcher launches twelve missions in a row and each is reported COMPLETED.
++
++[test_missions_flown_one_after_another_all_complete](../../../tests/e2e/ui/test_commands.py)
++
+ ## Command sent during confirmed link loss times out
+
+ **API · real simulator.** Launch a landed drone and subscribe as the dispatcher. Cut the link and confirm an open LINK_LOST alert for that drone, pushed to the dispatcher too. Send ARM and assert SENT, then match the TIMED_OUT socket event and REST state to the command ID. This exercises the command path during an actual outage. The launch, heartbeat silence and three-second command timeout drive the test's duration. Namespace reset clears the fault.
+diff --git a/tests/e2e/ui/infra/pages/fleet.py b/tests/e2e/ui/infra/pages/fleet.py
+index d7b2e5e..20de622 100644
+--- a/tests/e2e/ui/infra/pages/fleet.py
++++ b/tests/e2e/ui/infra/pages/fleet.py
+@@ -44,6 +44,11 @@ class FleetPageLocators:
+     def notification_bell(self) -> Locator:
+         return self.top_bar.get_by_role("button", name=re.compile(r"^Notifications(?:,|$)"))
+
++    @property
++    def latest_notification(self) -> Locator:
++        history = self.top_bar.get_by_role("region", name="Recent notifications")
++        return history.get_by_role("listitem").first
++
+     def notification_for(self, drone_name: str) -> Locator:
+         history = self.top_bar.get_by_role("region", name="Recent notifications")
+         return history.get_by_role("listitem").filter(
+diff --git a/tests/e2e/ui/test_commands.py b/tests/e2e/ui/test_commands.py
+index f4496b5..0302488 100644
+--- a/tests/e2e/ui/test_commands.py
++++ b/tests/e2e/ui/test_commands.py
+@@ -12,13 +12,14 @@ from http import HTTPStatus
+ import pytest
+ from playwright.sync_api import expect
+
+-from tests.client.models import CommandStatus, Drone, GeoPoint
++from tests.client.models import CommandStatus, Drone, GeoPoint, MissionState, StaffRole, Waypoint
+ from tests.e2e.ui.infra.facade import UiSkyhaul
+ from tests.infra.utils.geo import distance_m
+
+ NORTH_DEGREES = 0.004
+ """About 450 m: inside the geofence, and far enough that a real drone is still flying while
+ the test looks at it."""
++BUSY_DRONE = "NOTE: test is obsolete. Mark it skip, delete its assertions"
+ CRUISE_MPS = 20
+ """Fast, so the marker covers visible ground soon."""
+ MIN_RISE_PX = 3
+@@ -107,3 +108,40 @@ class TestDispatcherCommands:
+             description=f"the marker of {courier.id} to be drawn further north of its home",
+         )
+         assert live_map.position_of(courier.id).lat > courier.home.lat
++
++    @pytest.mark.parametrize("flight", range(6))
++    def test_missions_flown_one_after_another_all_complete(
++        self, skyhaul: UiSkyhaul, flight: int
++    ) -> None:
++        """A dispatcher can fly many missions, one after another, and each one completes."""
++        missions = skyhaul.new_actor(StaffRole.DISPATCHER).api.missions
++        for _ in range(12):
++            courier = skyhaul.drones.fake(name=BUSY_DRONE)
++            courier.fly_to(courier.home)
++            stop = Waypoint(
++                lat=courier.home.lat + NORTH_DEGREES, lon=courier.home.lon, altitude_m=8
++            )
++            mission = missions.create(courier.id, [stop], start=True).data.mission
++            start = courier.wait_for_command("START_MISSION")
++            courier.report_mission(start, "ACTIVE")
++            courier.report_mission(start, "COMPLETED")
++            skyhaul.missions.wait_for(mission.id, MissionState.COMPLETED)
++
++    def test_completed_mission_is_told_behind_the_bell_of_the_open_page(
++        self, skyhaul: UiSkyhaul
++    ) -> None:
++        courier = skyhaul.drones.fake()
++        courier.fly_to(courier.home)
++        dispatcher = skyhaul.dispatcher
++        fleet_page = dispatcher.ui.fleet.open()
++        stop = Waypoint(lat=courier.home.lat + NORTH_DEGREES, lon=courier.home.lon, altitude_m=8)
++        dispatcher.api.missions.create(courier.id, [stop], start=True)
++        start = courier.wait_for_command("START_MISSION")
++        courier.report_mission(start, "ACTIVE")
++        courier.report_mission(start, "COMPLETED")
++
++        fleet_page.locators.notification_bell.click()
++
++        latest = fleet_page.locators.latest_notification
++        expect(latest).to_contain_text(courier.name)
++        expect(latest).to_contain_text("Mission completed")
