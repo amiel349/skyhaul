@@ -199,7 +199,7 @@ The cost is what the use would cost at API prices.
 
 The prompts were changed after runs 1 and 2, so the later cases say more about the agent than `shared_toast`.
 
-With the first six cases the bar was not met: 2 of the 4 fixable ones were fixed. `shared_toast` and `shared_toast_note` were the test of #296 as it was before #300, and both expected a fix of the test. The agent said twice that the product was wrong, and it was: a command that got no answer could wait behind a line of routine pop-ups. #448 fixes that, so the two cases cannot fail any more. `busy_bell_note` and `early_read` took their place on 2027-01-01, each with another cause and expected result, written down before their first run.
+With the first six cases the bar was not met: 2 of the 4 fixable ones were fixed. `shared_toast` and `shared_toast_note` were the test of #296 as it was before #300, and both expected a fix of the test. The agent said twice that the product was wrong, and it was: a command that got no answer could wait behind a line of routine pop-ups. #448 fixes that, so the two cases cannot fail any more. `busy_bell_note` and `early_read` took their place on 2027-01-01, each with another cause and expected result, written down before their first run. `early_look` (counted by the owner, see run 5) and `shared_list` stay fixed, so one of the two new cases decides the bar.
 
 ## Pull requests
 

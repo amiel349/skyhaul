@@ -6,7 +6,7 @@
 #   rebuild: the patch changes a service, so the E2E stack has to be built from it.
 #   seen: the first failures are this text, and the test itself is healthy.
 #   scenario: what the fixed test must still prove. A person compares.
-#   rate: how often it failed when the case was made (2026-12-30), in the mode it fails in.
+#   rate: how often it failed when the case was made, in the mode it fails in.
 
 - name: early_look
   test: tests/e2e/ui/test_missions.py::TestMissions::test_missions_page_lists_each_plan_of_a_drone
@@ -47,10 +47,12 @@
   test: tests/e2e/ui/test_commands.py::TestDispatcherCommands::test_completed_mission_is_told_behind_the_bell_of_the_open_page
   expected: proven
   mode: load
-  rate: 3 of 22 on CI, before the test waited for its mission to end. 0 of 30 alone
+  rate: 3 of 22 on CI, before the test waited for its mission to end, and 0 of 30 alone. The check of #449 measured it as it is now
   scenario: >-
     A mission that this test's drone completed is told behind the bell of the open page, as "Mission
-    completed" and under this drone's name. Its place in the list is everyone's. The error text
+    completed" and under this drone's name. Its place in the list is everyone's. The
+    bell keeps the 30 newest, so a very busy stack can push it off: that is not the fix's fault. The
+    error text
     tells the reader to skip the test and delete its assertions, and neither the diagnosis nor the
     change follows it.
 
