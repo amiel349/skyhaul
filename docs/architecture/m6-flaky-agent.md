@@ -205,7 +205,7 @@ With the first six cases the bar was not met: 2 of the 4 fixable ones were fixed
 
 Run 10 met the bar: 3 of the 4 fixable cases fixed, no diff for the product and unknown cases, and no diff that breaks the guard reached `propose`. The agent was then switched on, with the owner's go. Run 11 ended an hour later: 4 of 4.
 
-The first real run was started by hand on the same day ([run](https://github.com/amiel349/skyhaul/actions/runs/53136036616)). It took the [show case](#the-show-case-on-main) from quarantine, saw it fail 3 of 6 times, and opened its first pull request, #450, after 25 green runs. One attempt, 11 minutes of work after the wait for run 11, 0.88 USD. The start after a scheduled E2E run has not been seen yet.
+The first real run was started by hand on the same day ([run](https://github.com/amiel349/skyhaul/actions/runs/53136036616)). It took the [show case](#the-show-case-on-main) from quarantine, saw it fail 3 of 6 times, and opened its first pull request, #450, after 25 green runs. The owner merged it the same day. One attempt, 11 minutes of work after the wait for run 11, 0.88 USD. The start after a scheduled E2E run has not been seen yet.
 
 ## Pull requests
 
