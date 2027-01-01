@@ -12,12 +12,12 @@ on:
         type: choice
         required: true
         options:
-          - shared_toast
           - early_look
           - shared_list
           - command_order
           - no_evidence
-          - shared_toast_note
+          - busy_bell_note
+          - early_read
           - broken_locator
 
 permissions:

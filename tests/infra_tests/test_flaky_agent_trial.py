@@ -235,7 +235,7 @@ def test_no_run_has_the_files_that_tell_of_the_agent(monkeypatch: pytest.MonkeyP
 
     monkeypatch.setattr("tools.flaky_agent.night.workspace", start)
 
-    for case in (None, ALL["shared_toast"]):
+    for case in (None, ALL["shared_list"]):
         with pytest.raises(StopHereError):
             work_on("a test", cast(Sandbox, None), Redactor(), case=case)
 
