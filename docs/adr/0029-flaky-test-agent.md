@@ -1,6 +1,6 @@
 # 0029 · An agent that fixes flaky tests
 
-Status: proposed · 2026-12-30
+Status: accepted · 2026-12-30
 
 Design: [`docs/architecture/m6-flaky-agent.md`](../architecture/m6-flaky-agent.md). Builds on [ADR 0021](0021-e2e-framework.md).
 

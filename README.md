@@ -12,7 +12,7 @@ It is built to show three things end to end:
 
 - **Test automation** (the centrepiece): a layered test pyramid and an end-to-end framework in Python with Playwright and pytest.
 - **A full-stack product**: Flask services, PostgreSQL, RabbitMQ, Redis, and a Vue 3 + TypeScript UI with a live map.
-- **An AI copilot in the product, and AI-assisted development around it.** SkyhaulAI calls Gemini, and a rules parser answers when Gemini is not eligible. Agents and skills in the repo do the development work; a human approves every merge. A [LangGraph agent for flaky tests](#the-flaky-test-agent-langgraph-and-claude) finds the cause with Claude and has to prove its fix; it is in live trials.
+- **An AI copilot in the product, and AI-assisted development around it.** SkyhaulAI calls Gemini, and a rules parser answers when Gemini is not eligible. Agents and skills in the repo do the development work; a human approves every merge. A [LangGraph agent for flaky tests](#the-flaky-test-agent-langgraph-and-claude) finds the cause with Claude and has to prove its fix; it is switched on for every night.
 
 A visitor talking to their fleet in plain words, recorded on a local stack with Gemini:
 
@@ -122,7 +122,7 @@ Any step can also end in the report: when 3 attempts are used up, or the time or
 - **Code decides, not the model.** A static guard refuses sleeps, skips, retries, new or changed timeouts and removed tests. A proof is 20 to 89 green runs in a row, more for a test that fails rarely.
 - **GitHub Actions** runs it in three jobs. The one with the Claude credential cannot write to the repository. What the model wrote runs in a container with no internet and no credential. A person merges.
 
-**Where it stands:** built, and off at night until it meets the bar in its design note. In its first live runs it has found causes, and it has not proven a fix yet. Results and design: [`m6-flaky-agent.md`](docs/architecture/m6-flaky-agent.md#live-runs).
+**Where it stands:** switched on for every night on 2027-01-01, after it met the bar in its design note. In the trials it fixed all 4 flaky tests whose cause was in the test, each on the first attempt (one is counted by the owner's decision, see the design note), and changed nothing in the 2 where a fix of the test would have been wrong. Before that, two runs ended without a fix because of faults in the agent, since repaired. In two more it blamed the product where a fix of the test was expected, and it was right: the product was fixed, and other tests took their place. A trial cost 0.31 to 2.14 USD at API prices. Its first real run opened its first pull request, [#450](https://github.com/amiel349/skyhaul/pull/450), for 0.88 USD. Results and design: [`m6-flaky-agent.md`](docs/architecture/m6-flaky-agent.md#live-runs).
 
 ## How it's built
 
@@ -157,7 +157,7 @@ A team of Claude Code subagents in [`.claude/agents/`](.claude/agents) (product,
 | M4 | End-to-end test framework: isolated stack, Playwright, Allure, quarantine | Done |
 | M5 | SkyhaulAI: Gemini with a rules fallback, confirmation, memory, evals | Done |
 | M5b | Console v2: mission names and removal, fleet, alerts and logs pages | Done |
-| M6 | A LangGraph agent that fixes flaky tests | In live trials ([`docs/architecture/m6-flaky-agent.md`](docs/architecture/m6-flaky-agent.md)) |
+| M6 | A LangGraph agent that fixes flaky tests | Switched on for every night ([`docs/architecture/m6-flaky-agent.md`](docs/architecture/m6-flaky-agent.md)) |
 | M7 | Public demo deployment | Live at [skyhaul.dev](https://skyhaul.dev) |
 
 M5's evals score fake model replies on every pull request and Gemini on a schedule ([`.github/workflows/copilot-evals.yml`](.github/workflows/copilot-evals.yml)). M7 runs from [`deploy/compose.prod.yaml`](deploy/compose.prod.yaml) with `make prod-up TAG=<sha>` ([runbook](docs/operations/deploy.md)).
