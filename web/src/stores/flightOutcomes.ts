@@ -107,6 +107,17 @@ export const useFlightOutcomesStore = defineStore("flightOutcomes", () => {
     }
   }
 
+  /** A command failure goes ahead of the routine news that waits, and after the toast on screen. */
+  function queueToast(event: FlightOutcome): void {
+    const queue = pendingToasts.value;
+    const isNotice = ({ text }: FlightOutcome): boolean => text !== undefined;
+    const showing = queue.findIndex(({ id }) => id === toast.value?.id);
+    const routine = queue.findIndex((waiting, index) => index > showing && !isNotice(waiting));
+    const at = isNotice(event) && routine !== -1 ? routine : queue.length;
+    pendingToasts.value = [...queue.slice(0, at), event, ...queue.slice(at)];
+    startToast();
+  }
+
   function startToast(): void {
     if (timer !== undefined || !pendingToasts.value.length) return;
     timer = setTimeout(() => {
@@ -137,8 +148,7 @@ export const useFlightOutcomesStore = defineStore("flightOutcomes", () => {
       recent: [{ ...event, unread: true }, ...recent]
         .sort((a, b) => time(b.at) - time(a.at)).slice(0, RECENT_LIMIT),
     });
-    pendingToasts.value = [...pendingToasts.value, event];
-    startToast();
+    queueToast(event);
   }
 
   function arrived(droneId: string, before: DroneLiveState | null, after: DroneLiveState, commands: readonly Command[]): void {
