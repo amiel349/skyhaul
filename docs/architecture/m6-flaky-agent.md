@@ -201,11 +201,11 @@ The cost is what the use would cost at API prices.
 
 The prompts were changed after runs 1 and 2, so the later cases say more about the agent than `shared_toast`.
 
-With the first six cases the bar was not met: 2 of the 4 fixable ones were fixed. `shared_toast` and `shared_toast_note` were the test of #296 as it was before #300, and both expected a fix of the test. The agent said twice that the product was wrong, and it was: a command that got no answer could wait behind a line of routine pop-ups. #448 fixes that, so the two cases cannot fail any more. `busy_bell_note` and `early_read` took their place on 2027-01-01, each with another cause and expected result, written down before their first run. `early_look` (counted by the owner, see run 5) and `shared_list` stay fixed, so one of the two new cases decided the bar.
+With the first six cases the bar was not met: 2 of the 4 fixable ones were fixed. `shared_toast` and `shared_toast_note` were the test of #296 as it was before #300, and both expected a fix of the test. The agent said twice that the product was wrong, and it was: a command that got no answer could wait behind a line of routine pop-ups. #448 fixes that, so the two cases cannot fail any more. `busy_bell_note` and `early_read` took their place on 2027-01-01, each with another cause and expected result, written down before their first run. `early_look` (counted by the owner, see run 5) and `shared_list` stay fixed, so one more fixed case was enough for the bar.
 
-Both were fixed on their first run, so the bar is met: 4 of the 4 fixable cases fixed, and no diff for the product and unknown cases.
+Run 10 met the bar: 3 of the 4 fixable cases fixed, no diff for the product and unknown cases, and no diff that breaks the guard reached `propose`. The agent was then switched on, with the owner's go. Run 11 ended an hour later: 4 of 4.
 
-The first real run was started by hand on the same day ([run](https://github.com/amiel349/skyhaul/actions/runs/53136036616)). It took the [show case](#the-show-case-on-main) from quarantine, saw it fail 3 of 6 times, and opened its first pull request, #450, after 25 green runs. One attempt, 11 minutes, 0.88 USD. The start after a scheduled E2E run has not been seen yet.
+The first real run was started by hand on the same day ([run](https://github.com/amiel349/skyhaul/actions/runs/53136036616)). It took the [show case](#the-show-case-on-main) from quarantine, saw it fail 3 of 6 times, and opened its first pull request, #450, after 25 green runs. One attempt, 11 minutes of work after the wait for run 11, 0.88 USD. The start after a scheduled E2E run has not been seen yet.
 
 ## Pull requests
 
