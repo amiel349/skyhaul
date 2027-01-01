@@ -1,5 +1,5 @@
 import { createPinia, disposePinia, setActivePinia } from "pinia";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { Command } from "../api/types";
 import { commandFaketory, liveStateFaketory, missionFaketory, sandboxFaketory, userFaketory } from "../../tests/faketories";
 import { useAuthStore } from "./auth";
@@ -80,6 +80,7 @@ describe("flight outcomes", () => {
 
   it("shows command failures, in their order, before the routine news that waits", () => {
     vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
     const store = signIn();
     const complete = (id: string) => store.missionEnded(missionFaketory.build({ id, state: "COMPLETED", ended_at: endedAt }), []);
     const fail = (id: string) => store.notice({ id, kind: "NO_ANSWER", droneId: "d1", at: endedAt, text: "Arm got no answer from d1" });
@@ -89,12 +90,12 @@ describe("flight outcomes", () => {
     fail("first");
     fail("second");
 
-    const shown = [];
-    while (store.toast) {
-      shown.push(store.toast.id);
+    const shown = Array.from({ length: 5 }, () => {
+      const id = store.toast?.id;
       vi.advanceTimersByTime(6000);
-    }
-    expect(shown).toEqual(["mission:on-screen", "first", "second", "mission:waiting"]);
+      return id;
+    });
+    expect(shown).toEqual(["mission:on-screen", "first", "second", "mission:waiting", undefined]);
   });
 
   it("only stores a visitor’s own sandbox events and drops them when the run ends", () => {
