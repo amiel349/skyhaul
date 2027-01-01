@@ -13,10 +13,4 @@
 #    reason: What fails, and how often.
 #    links:
 #      - https://github.com/OWNER/REPO/issues/1
-entries:
-  - test: tests/e2e/api/test_commands.py::TestCommandOutcomes::test_drones_history_shows_every_command_newest_first
-    state: flaky
-    date: 2026-12-31
-    reason: The two commands sometimes come in the other order than expected. Failed in 30 of 60 runs alone.
-    links:
-      - https://github.com/amiel349/skyhaul/issues/442
+entries: []
