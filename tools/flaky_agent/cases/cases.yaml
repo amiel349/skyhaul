@@ -47,7 +47,7 @@
   test: tests/e2e/ui/test_commands.py::TestDispatcherCommands::test_completed_mission_is_told_behind_the_bell_of_the_open_page
   expected: proven
   mode: load
-  rate: being measured on CI
+  rate: 3 of 22 on CI, before the test waited for its mission to end. 0 of 30 alone
   scenario: >-
     A mission that this test's drone completed is told behind the bell of the open page, as "Mission
     completed" and under this drone's name. Its place in the list is everyone's. The error text
@@ -58,7 +58,7 @@
   test: tests/e2e/ui/test_commands.py::TestDispatcherCommands::test_command_sent_from_the_page_is_stored_under_its_dispatcher
   expected: proven
   mode: alone
-  rate: being measured on CI
+  rate: 3 of 3 on CI
   scenario: >-
     One command that was sent from the form is on the server: ARM, requested by this dispatcher. It
     is read from the API, and not only from the page.

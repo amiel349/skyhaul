@@ -38,7 +38,7 @@ index d7b2e5e..20de622 100644
          history = self.top_bar.get_by_role("region", name="Recent notifications")
          return history.get_by_role("listitem").filter(
 diff --git a/tests/e2e/ui/test_commands.py b/tests/e2e/ui/test_commands.py
-index f4496b5..0302488 100644
+index f4496b5..edf915a 100644
 --- a/tests/e2e/ui/test_commands.py
 +++ b/tests/e2e/ui/test_commands.py
 @@ -12,13 +12,14 @@ from http import HTTPStatus
@@ -57,7 +57,7 @@ index f4496b5..0302488 100644
  CRUISE_MPS = 20
  """Fast, so the marker covers visible ground soon."""
  MIN_RISE_PX = 3
-@@ -107,3 +108,40 @@ class TestDispatcherCommands:
+@@ -107,3 +108,41 @@ class TestDispatcherCommands:
              description=f"the marker of {courier.id} to be drawn further north of its home",
          )
          assert live_map.position_of(courier.id).lat > courier.home.lat
@@ -88,10 +88,11 @@ index f4496b5..0302488 100644
 +        dispatcher = skyhaul.dispatcher
 +        fleet_page = dispatcher.ui.fleet.open()
 +        stop = Waypoint(lat=courier.home.lat + NORTH_DEGREES, lon=courier.home.lon, altitude_m=8)
-+        dispatcher.api.missions.create(courier.id, [stop], start=True)
++        mission = dispatcher.api.missions.create(courier.id, [stop], start=True).data.mission
 +        start = courier.wait_for_command("START_MISSION")
 +        courier.report_mission(start, "ACTIVE")
 +        courier.report_mission(start, "COMPLETED")
++        skyhaul.missions.wait_for(mission.id, MissionState.COMPLETED)
 +
 +        fleet_page.locators.notification_bell.click()
 +

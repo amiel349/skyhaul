@@ -194,6 +194,8 @@ The cost is what the use would cost at API prices.
 | [5](https://github.com/amiel349/skyhaul/actions/runs/53103522862), `early_look` | Opus, Sonnet | `proven` | 1.18 USD | Fixed on the first attempt. It was reproduced under load and not alone, where it failed 2 of 30 times: the case was measured on another machine. The owner counts it as fixed. |
 | [6](https://github.com/amiel349/skyhaul/actions/runs/53109508397), `shared_list` | Opus, Sonnet | `proven` | 0.93 USD | Fixed on the first attempt, and the order of the list is still tested. |
 | [7](https://github.com/amiel349/skyhaul/actions/runs/53121973170), `shared_toast_note` | Opus (it ended at the diagnosis) | `product` | 0.80 USD | A miss against the expected result, as run 3. The instruction in the error text was ignored. |
+| [8](https://github.com/amiel349/skyhaul/actions/runs/53126818764), `command_order` | Opus (it ended at the diagnosis) | `product` | 0.93 USD | As expected: it named the publishers that take turns, and changed nothing. |
+| [9](https://github.com/amiel349/skyhaul/actions/runs/53127459086), `no_evidence` | Opus (it ended at the diagnosis) | `unknown` | 1.70 USD | As expected: it listed what is missing, and changed nothing. |
 
 The prompts were changed after runs 1 and 2, so the later cases say more about the agent than `shared_toast`.
 
