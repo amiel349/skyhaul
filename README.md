@@ -133,7 +133,7 @@ A team of Claude Code subagents in [`.claude/agents/`](.claude/agents) (product,
 - Watch drones move on a live map, with fading trails. The selected drone's home is a house and its Go to target a ring. Picking a drone in the list centres the map on it.
 - Send commands (arm, take off, go to, return home, land). Go to a point takes a landed drone there in one request (arm, take off and go), and redirects a drone that is flying a mission, ending it. Commands the drone is sure to refuse are disabled, with the reason.
 - Plan a mission by clicking the map, name it, launch it, follow it, and abort or remove it.
-- See how each flight ended (arrived, mission completed, aborted or failed) on the drone's row, in a short pop-up and behind the notification bell. A command the drone refused or never answered pops up too while you look at another drone. When commands from one SkyhaulAI request fail, one summary says how many were done and refused.
+- See how each flight ended (arrived, mission completed, aborted or failed) on the drone's row, in a short pop-up and behind the notification bell. A command the drone refused or never answered pops up too while you look at another drone, ahead of the routine news that waits. When commands from one SkyhaulAI request fail, one summary says how many were done and refused.
 - Handle alerts: acknowledge, remove one or many, send a drone home from a low-battery alert. A failed mission raises a MISSION_FAILED warning.
 - Ask SkyhaulAI, in the visitor demo, for an answer or a flight. Confirm runs it, and the card shows whether the fleet API accepted the step.
 - Send feedback from any page. It is stored without the sender's identity, and an admin reads it.
