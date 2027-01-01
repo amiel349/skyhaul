@@ -109,9 +109,7 @@ class TestCommandOutcomes:
             courier.wait_for_command(command_type)
 
         history = commands.commands(courier.id).data.items
-        assert [command.id for command in history] == sorted(
-            (command.id for command in sent), reverse=True
-        )
+        assert [command.id for command in history] == [command.id for command in reversed(sent)]
 
     @pytest.mark.real_sim
     def test_command_sent_while_the_link_is_lost_is_accepted_and_ends_timed_out(
