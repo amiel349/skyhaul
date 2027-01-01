@@ -205,6 +205,8 @@ With the first six cases the bar was not met: 2 of the 4 fixable ones were fixed
 
 Both were fixed on their first run, so the bar is met: 4 of the 4 fixable cases fixed, and no diff for the product and unknown cases.
 
+The first real run was started by hand on the same day ([run](https://github.com/amiel349/skyhaul/actions/runs/53136036616)). It took the [show case](#the-show-case-on-main) from quarantine, saw it fail 3 of 6 times, and opened its first pull request, #450, after 25 green runs. One attempt, 11 minutes, 0.88 USD. The start after a scheduled E2E run has not been seen yet.
+
 ## Pull requests
 
 | PR | Delivers | Done when |
